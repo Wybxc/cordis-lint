@@ -310,6 +310,29 @@ a ready retiring ledger can claim the newest pending lease. Each accepted claim 
 spends one unit of the cleanup rank. Eventual physical drain assumes that the host operations
 settle and that the scheduler continues to select enabled work.
 
+[ReactiveCutJoint.v](rocq/ReactiveCutJoint.v) proves a bound directly over a chronological word
+accepted by the actual combined checker. At an accepted `joint-complete`, the attempts of
+each watch are bounded by completed visibility cuts, and those cuts are bounded by accepted
+physical publish and close actions. The proof derives watch uniqueness, the matching of begin
+with end markers, and the per-cut revision credit from accepted transitions. It also bounds
+attempts in accepted prefixes by the cuts already opened.
+[Trace counting proof](rocq/ReactiveCutAutomatic.v)
+
+[The SQLite restart fixture](conformance/reactive-progress-evidence.mjs) keeps a stable source
+and derived watch while an abort listener submits further restarts. Both bounded runs use a
+real Realm admission and settle all acquisitions and releases. This establishes that a bound
+on management requests must count requests issued by callbacks as well as direct host calls.
+The `ranked-catalog` replay query uses the extracted Realm topological order for the current
+declaration table's public provider and spawn edges, including optional dependencies. Placement
+and lexical support are checked separately at admission.
+
+[The optional-cycle witness](rocq/CyclicOptionalCutWitness.v) exercises a pair in which one
+provider optionally requires the other and the other requires the first. The compatibility
+replay admits a finite prefix of repeated activation before any valid finalization. The rank
+query refuses its graph, and the runtime refuses it at admission. Establishing that every
+admitted execution has finitely many physical cuts after finite accepted management input
+still requires a rank-based bound on physical generations.
+
 A nonempty scheduler sweep has a separate origin receipt. [SchedulerSweep.v](rocq/SchedulerSweep.v)
 uses the instance allocation order and recomputes the remaining scan after each accepted close
 tree. It proves that the sweep reaches a state with no stale candidates. The

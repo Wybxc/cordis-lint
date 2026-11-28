@@ -102,9 +102,12 @@ root sequence when a sweep starts and checks each reported tree before allowing 
 check reject endpoints with pending starts, stale views, live invocations or unfinished obsolete
 drafts. Missing dependencies and an unchanged saved failure can be terminal. The
 [retired cleanup rank](../../verification/rocq/ReactiveRetiredRank.v) decreases under the
-accepted reverse-order cleanup transitions. Overall progress still depends on host settlement,
-call acknowledgment and scheduling, and trace emission still requires further refinement
-evidence.
+accepted reverse-order cleanup transitions. [The reactive attempt bound](../../verification/rocq/ReactiveCutJoint.v) uses actual accepted
+physical publish and close actions as an upper bound for the number of attempts per watch.
+The accompanying catalog check recovers strict ranks for declared public provider and spawn
+edges when the extracted topological order succeeds. A finite-cut theorem from finite accepted
+management inputs, host settlement, call acknowledgment and scheduling is still open, as is
+the refinement of arbitrary TypeScript trace emission.
 [Managed prompt publication fixture](../../tests/integration/prompt-publication.test.mjs) ·
 [Grouped HTTP and SQLite fixture](../../tests/integration/grouped-observation.test.mjs)
 

@@ -457,12 +457,19 @@ let chron_command = function
   | ["reactive"; "complete"] -> Chronology.Reactive Managed.Complete
   | words -> Chronology.Lifecycle (command words)
 
+let print_catalog_rank state =
+  let rows = JointReplay.D.declarations (JointReplay.direct state) in
+  let sorted = JointReplay.R.fixed_catalog_order rows in
+  Printf.printf "{\"ranked\":%b}\n%!" (Option.is_some sorted)
+
 let run_chronological () =
   let state = ref ChronologicalReplay.initial in
-  for_lines (fun words ->
-    let accepted, next = ChronologicalReplay.replay_one !state (chron_command words) in
-    state := next;
-    print_accepted accepted)
+  for_lines (function
+    | ["ranked-catalog"] -> print_catalog_rank (Chronology.base !state)
+    | words ->
+      let accepted, next = ChronologicalReplay.replay_one !state (chron_command words) in
+      state := next;
+      print_accepted accepted)
 
 let () =
   match Array.to_list Sys.argv with

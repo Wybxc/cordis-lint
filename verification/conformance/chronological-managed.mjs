@@ -517,3 +517,55 @@ export function verifyChronologicalGroupedObservations(replay, { dynamic, static
     `Rocq grouped chronological observations: ${trace.length + staticAssembly.chronologicalTrace.length} receipts and 9 rejected variants.`,
   )
 }
+
+function verifyCatalogRank(replay, commands, expected, note) {
+  const replies = replay([...commands, 'ranked-catalog'].join('\n') + '\n')
+    .trimEnd()
+    .split('\n')
+    .map(JSON.parse)
+  assert.equal(replies.length, commands.length + 1)
+  assert.ok(
+    replies.slice(0, -1).every(({ accepted }) => accepted),
+    note,
+  )
+  assert.deepEqual(replies.at(-1), { ranked: expected }, note)
+}
+
+export function verifyReactiveProgress(replay, { runs, optionalCycleRejected }) {
+  assert.equal(optionalCycleRejected, true)
+  const measurements = []
+  for (const { limit, outsideRestarts, chronologicalTrace: trace } of runs) {
+    verifyChronology(replay, trace, 'finite notification sequence')
+    verifyCatalogRank(replay, trace.map(wireChronological), true, 'rank the feedback fixture catalog')
+    let cutCount = 0
+    let visibleActions = 0
+    let restarts = 0
+    const attempts = new Map()
+    for (const { kind, event } of trace) {
+      if (kind === 'visibility-end') cutCount++
+      if (kind === 'lifecycle') {
+        if (event.kind === 'close' || event.kind === 'publish') visibleActions++
+        if (event.kind === 'request' && event.action === 'restart') restarts++
+      }
+      if (kind === 'reactive' && event.kind === 'attempt') {
+        attempts.set(event.watch, (attempts.get(event.watch) ?? 0) + 1)
+      }
+    }
+    assert.ok(attempts.size > 0, 'Exercise actual draft attempts.')
+    assert.ok(cutCount <= visibleActions)
+    for (const count of attempts.values()) assert.ok(count <= cutCount)
+    assert.equal(restarts, limit)
+    assert.equal(outsideRestarts, 1)
+    measurements.push(
+      `${restarts} accepted restarts, ${cutCount} complete cuts, ${[...attempts.values()].join('/')} attempts per watch`,
+    )
+  }
+  assert.ok(measurements.length >= 2)
+  verifyCatalogRank(
+    replay,
+    ['declare 0 1 1:0:1 0:0 - -', 'declare 1 1 0:0:0 1:0 - -'],
+    false,
+    'an optional dependency can close a provider cycle',
+  )
+  console.log(`Rocq reactive attempt accounting: ${measurements.join(' | ')}.`)
+}

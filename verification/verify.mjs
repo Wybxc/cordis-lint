@@ -19,9 +19,11 @@ import { verifyCompiledEffects, verifyConstructedEffects } from './conformance/c
 import {
   verifyChronologicalGroupedObservations,
   verifyChronologicalManagedUpdates,
+  verifyReactiveProgress,
 } from './conformance/chronological-managed.mjs'
 import { runChronologicalPriorityEvidence } from './conformance/chronological-priority-evidence.mjs'
 import { runSchedulerOriginEvidence } from './conformance/scheduler-origin-evidence.mjs'
+import { runReactiveProgressEvidence } from './conformance/reactive-progress-evidence.mjs'
 import { verifyDataMembers } from './conformance/data-members.mjs'
 import { verifyDirectLifecycle } from './conformance/direct-lifecycle.mjs'
 import {
@@ -217,6 +219,7 @@ await withRocqReference(
     verifyChronologicalGroupedObservations(chronologicalReplay, grouped)
     verifyGroupedManagedUpdates(managedUpdateReplay, grouped.dynamic, grouped.staticAssembly)
     verifyGroupedSettlementCompletion(chronologicalReplay, await runGroupedSettlementEvidence())
+    verifyReactiveProgress(chronologicalReplay, await runReactiveProgressEvidence(api))
     const publicationCuts = await Promise.all(
       [false, true].map(async (throughRelay) => ({
         trace: await runPublicationCutEvidence(api, { throughRelay }),

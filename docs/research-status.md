@@ -117,6 +117,12 @@ Rocq 证明受检扫描会终止于固定点。调度器的进入记录仍依赖
 任意宿主驱动和业务回调的终止性仍是独立前提。
 [SQLite 排空回归](../tests/integration/grouped-settlement.test.mjs) · [终态判据](../verification/rocq/ReactiveFinalQuiet.v) · [清理秩](../verification/rocq/ReactiveRetiredRank.v)
 
+实际联合回放中，每个监视器的构建次数受可见性切点数约束。在已接受的静止终点，切点数又受物理发布和关闭次数约束。
+SQLite 对照显示，一次外部重启可由取消回调触发 3 次或 9 次已接纳重启，所有启动和释放均完成。
+因此进展证明要计入回调发起的管理请求。包含可选依赖边的环在兼容回放中能反复启动，运行时准入和提取后的秩查询均拒绝该环。
+从有限管理请求进一步推出物理代际和切点有界，仍需连接接纳秩与重建的因果证据。
+[实际轨迹计数](../verification/rocq/ReactiveCutJoint.v) · [SQLite 重启回归](../tests/integration/reactive-progress.test.mjs)
+
 调用确认记录仍先于清理。只有退役代际失去最后一个调用持有时，确认路径才再次推进退役调度。
 Realm Agent Harness 基准分别测量无 I/O 调用、实际文件与 SQLite 工作，以及撤回后排空。
 [工程基准](../benchmarks/README.md)

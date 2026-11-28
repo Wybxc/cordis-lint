@@ -2841,6 +2841,7 @@ From Stdlib Require Extraction ExtrOcamlBasic ExtrOcamlNatInt.
 Extraction Language OCaml.
 Set Extraction Output Directory ".".
 Extraction "joint_reference.ml" JointReplay.initial JointReplay.replay_one JointReplay.R.make_import
+  JointReplay.R.fixed_catalog_order
   DirectScopedBegin.initial DirectScopedBegin.replay_one DirectScopedBegin.observe
   DirectScopedBegin.binding_pid DirectScopedBegin.observed_binding DirectScopedBegin.observe_failure
   DirectScopedBegin.observe_optional_view

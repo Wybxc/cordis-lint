@@ -166,6 +166,9 @@ Fixpoint stable_order table fuel pending : option (list nat) :=
          end
   end.
 
+Definition fixed_catalog_order (table : D.Map D.Declaration) :=
+  let nodes := map fst table in stable_order table (length nodes) nodes.
+
 Definition children_of table node :=
   match D.get table node with Some row => D.children row | None => [] end.
 Fixpoint catalog_closure table fuel nodes :=
