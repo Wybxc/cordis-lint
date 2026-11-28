@@ -28,7 +28,7 @@ function invocationWire(action) {
   }
 }
 
-function wire(event) {
+export function wireDirectLifecycle(event) {
   const { kind, component, instance, generation, token } = event
   switch (kind) {
     case 'declare':
@@ -104,7 +104,7 @@ function checkReplay(replay, commands, note) {
 }
 
 function assertReplay(replay, trace, variants, note, complete = true) {
-  const commands = trace.map((event) => ({ command: wire(event) }))
+  const commands = trace.map((event) => ({ command: wireDirectLifecycle(event) }))
   if (complete) commands.push({ command: 'joint-complete' })
   const expected = checkReplay(replay, commands, note)
   const withProbes = commands.flatMap((command, index) => [...(variants.get(index) ?? []), command])
@@ -131,14 +131,14 @@ function probesFor(trace) {
     before(predicate, event, probe) {
       const index = locate(predicate, probe)
       const commands = variants.get(index) ?? []
-      commands.push({ command: wire(event), probe })
+      commands.push({ command: wireDirectLifecycle(event), probe })
       variants.set(index, commands)
     },
     after(predicate, event, probe) {
       const index = locate(predicate, probe) + 1
       assert.ok(index < trace.length, `Missing continuation for ${probe}.`)
       const commands = variants.get(index) ?? []
-      commands.push({ command: wire(event), probe })
+      commands.push({ command: wireDirectLifecycle(event), probe })
       variants.set(index, commands)
     },
   }
@@ -949,10 +949,12 @@ function verifyReplacedStartupView(replay, trace) {
   assert.ok(trace.indexOf(start) < published && published < closing)
   // Branch at real publication, before the scheduler closes the stale dependent.
   // The in-flight driver may return, but its changed capture bars preparation.
-  const commands = trace.slice(0, published + 1).map((event) => ({ command: wire(event) }))
-  commands.push({ command: wire({ ...start, action: 'acquired' }) })
+  const commands = trace
+    .slice(0, published + 1)
+    .map((event) => ({ command: wireDirectLifecycle(event) }))
+  commands.push({ command: wireDirectLifecycle({ ...start, action: 'acquired' }) })
   commands.push({
-    command: wire({ ...start, action: 'prepared' }),
+    command: wireDirectLifecycle({ ...start, action: 'prepared' }),
     probe: 'prepare from the obsolete optional view before closing its generation',
   })
   checkReplay(replay, commands, 'view replaced during startup')

@@ -160,7 +160,7 @@ export async function withRocqReference(
         run('rocq', ['compile', '-Q', '.', '', ...namespaces, proof], { cwd: scratch })
       }
       const binary = buildReplay(scratch, target, driver, [`${library}.mli`, `${library}.ml`])
-      return (input) => run(binary, [], { input })
+      return (input, args = []) => run(binary, args, { input })
     }
     const queueReplay = queue
       ? extensionReplay(['QueueExtract.v'], 'queue-replay.ml', 'queue_reference', 'queue_replay')
@@ -192,7 +192,7 @@ export async function withRocqReference(
       : undefined
     const directReplay = direct
       ? extensionReplay(
-          ['JointLifecycle.v'],
+          ['DirectScopedBegin.v', 'JointLifecycle.v'],
           'direct-lifecycle-replay.ml',
           'joint_reference',
           'direct_lifecycle_replay',
@@ -206,6 +206,7 @@ export async function withRocqReference(
       dataReplay,
       startupReplay,
       directReplay,
+      directScopedReplay: directReplay && ((input) => directReplay(input, ['shadow'])),
     })
   } finally {
     rmSync(scratch, { recursive: true, force: true })

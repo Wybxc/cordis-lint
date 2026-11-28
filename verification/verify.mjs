@@ -2,6 +2,11 @@ import { compileProject } from '../packages/eslint-plugin-cordis/lib/analyzer/in
 import { verifyCompiledEffects, verifyConstructedEffects } from './conformance/constructed-effects.mjs'
 import { verifyDataMembers } from './conformance/data-members.mjs'
 import { verifyDirectLifecycle } from './conformance/direct-lifecycle.mjs'
+import {
+  runOptionalInheritedBegin,
+  runScopedBeginEvidence,
+} from './conformance/scoped-begin-evidence.mjs'
+import { verifyScopedBegin } from './conformance/scoped-begin.mjs'
 import { verifyDirectEffects } from './conformance/direct-effects.mjs'
 import { verifyInvocationRuntime } from './conformance/invocation.mjs'
 import { verifyPreparedReads } from './conformance/prepared-reads.mjs'
@@ -27,7 +32,15 @@ try {
 await withRocqReference(
   async (
     run,
-    { queueReplay, scopedReplay, invocationReplay, dataReplay, startupReplay, directReplay },
+    {
+      queueReplay,
+      scopedReplay,
+      invocationReplay,
+      dataReplay,
+      startupReplay,
+      directReplay,
+      directScopedReplay,
+    },
   ) => {
     const version = JSON.parse(run('version\n'))
     if (version.protocol !== kernelProtocol || version.revision !== rocqRevision) {
@@ -46,7 +59,17 @@ await withRocqReference(
     const invocationScenarios = await verifyInvocationRuntime(api, invocationReplay)
     await verifyDataMembers(api, dataReplay)
     const startupScenarios = await verifyStartupRuntime(api, startupReplay)
-    await verifyDirectLifecycle(api, directReplay, [...invocationScenarios, ...startupScenarios])
+    const scopedBegin = await runScopedBeginEvidence(api)
+    verifyScopedBegin(directScopedReplay, directReplay, scopedBegin)
+    await verifyDirectLifecycle(api, directReplay, [
+      ...invocationScenarios,
+      ...startupScenarios,
+      { trace: scopedBegin.trace, note: 'scoped inheritance and provider handover' },
+      {
+        trace: await runOptionalInheritedBegin(api),
+        note: 'optional view during reentrant retirement',
+      },
+    ])
     console.log(
       `Rocq scoped token erasure: ${scopedStates + compiledStates} matching concrete and erased observations.`,
     )

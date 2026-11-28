@@ -63,6 +63,12 @@ holds. The trace supplies the canonical positions, registration priorities, and 
 Projector and key encoder refinement, external operation results, and the relation between
 direct subtree retirement and upstream `Scoped.krun` are separate proof obligations.
 
+[DirectScopedBegin.v](../../verification/rocq/DirectScopedBegin.v) connects the required-dependency
+publication prefix to upstream `Scoped.kstep`. It links root and spawn slots to the reference
+scopes and takes each service PID from the reference provision step. Accepted `LBegin` steps
+resolve the reported direct view to those scoped PIDs. The complete handover, including
+teardown and replacement, is replayed in the joined direct model.
+
 [Direct effects tests](../../tests/integration/lifecycle-effects.test.mjs) ·
 [Settled Rocq observations for direct effects](../../verification/conformance/direct-effects.mjs)
 
@@ -72,7 +78,7 @@ direct subtree retirement and upstream `Scoped.krun` are separate proof obligati
 | Teardown and exact withdrawal | Calls, descendant scopes and dependent episodes hold providers. Closing hides all subtree exports before abort callbacks. The journal reverses owned contributions and cleans resources, including after partial startup. | Prove host-driver cleanup contracts and transport the composed scheduler to the upstream model.                        |
 | Progress                      | Ranked child and global dependency graph, an effect budget, and recomputation against the current view. Pending invocations keep their resources.                                                                         | Prove activation termination and eventual drain under stated callback and driver premises.                             |
 | Configuration observation     | Unique top provider and a conservative conflict for multiple eligible top executable registrations. An ineligible registration cannot hide an eligible fallback. Withdrawal restores the surviving exact entry.           | Establish equivalence for closures with an appropriate domain observation and the complete direct transition relation. |
-| Scoped and optional services  | Independent configured instances, inherited global choices, private ancestors, and tests of changing optional dependencies.                                                                                               | Reconcile these combinations and failures with an upstream reference semantics under composition.                      |
+| Scoped and optional services  | Independent configured instances, inherited global choices and private ancestors. The required publication prefix uses Scoped steps, with changing optional dependencies tested in direct replay.                         | Reconcile these combinations and failures with an upstream reference semantics under composition.                      |
 
 The remaining reference tables describe the extracted kernel and its checked traces.
 

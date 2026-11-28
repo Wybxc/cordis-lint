@@ -115,6 +115,29 @@ encoder, which executes once per operation. Separate obligations cover projector
 JavaScript key encoder, arbitrary business results and the general simulation to upstream
 `Scoped.krun`.
 
+[DirectScopedBegin.v](rocq/DirectScopedBegin.v) advances a reference state with the pinned
+`Scoped.kstep` while replaying a required-dependency startup prefix. It reads the manifest
+from the observed declaration and its published order of provisions and spawns. Each root slot
+has its own upstream insertion alias. Spawn slots extend the ancestor path, while instance
+identity stays separate from activation generation. Each provision PID comes from the
+upstream binding created by `LStep`. Several services provided by one runtime generation can
+therefore have distinct PIDs.
+
+For each `LBegin`, the checker compares direct export candidates, translated to their
+provider scopes, with the reference candidates. It checks inherited global selection, private
+keys and exact visible PIDs before executing the upstream step.
+`accepted_begin_commits_exact_scoped_view` proves that the upstream step commits that same
+view. `checked_prefix_reaches_upstream_scoped` proves reachability from the pinned calculus's
+initial state for every accepted prefix under the fixed manifest. The
+[shared scenario](conformance/scoped-begin-evidence.mjs) checks duplicate mounts, nearest and
+grandparent private bindings, and two inherited public services supplied by one generation.
+Its complete sequence, including higher-priority replacement and fallback, runs through the
+joint checker. The upstream bridge covers the publication prefix with required dependencies
+and a stable observed provision/spawn body per declaration. Optional bindings, contribution
+values and teardown remain outside that bridge. The same fixture module tests a reentrant
+retirement in which an optional child begins with an empty view. This remains an accepted
+case in direct replay. A required inherited service whose current winner has changed is refused.
+
 [JointLifecycle.v](rocq/JointLifecycle.v) checks the base transitions and invocation effects in
 one event stream. It derives the invocation snapshot from the admitted handler's owner, provider
 view, pin set and declared resources. The scheduler state supplies the disposal guard. The

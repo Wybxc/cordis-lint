@@ -1285,7 +1285,10 @@ Proof.
 Qed.
 
 End JointReplay.
+Require Import DirectScopedBegin.
 From Stdlib Require Extraction ExtrOcamlBasic ExtrOcamlNatInt.
 Extraction Language OCaml.
 Set Extraction Output Directory ".".
-Extraction "joint_reference.ml" JointReplay.initial JointReplay.replay_one.
+Extraction "joint_reference.ml" JointReplay.initial JointReplay.replay_one
+  DirectScopedBegin.initial DirectScopedBegin.replay_one DirectScopedBegin.observe
+  DirectScopedBegin.binding_pid.

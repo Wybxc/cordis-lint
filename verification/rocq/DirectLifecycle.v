@@ -57,14 +57,21 @@ Record Owned := owned {
   priority : option nat
 }.
 
+Inductive InstancePlacement :=
+| AtRoot (slot : nat)
+| AtSpawn (parent slot : nat).
+
 Record Instance := instance {
   component : nat;
-  root_scope : option nat;
-  parent_generation : option nat;
+  placement : InstancePlacement;
   is_wanted : bool;
   current_generation : option nat;
   failed_view : option View
 }.
+Definition root_scope x :=
+  match placement x with AtRoot slot => Some slot | _ => None end.
+Definition parent_generation x :=
+  match placement x with AtSpawn parent _ => Some parent | _ => None end.
 Record Episode := episode {
   owner_instance : nat;
   view : View;
@@ -151,9 +158,9 @@ Definition add_call s i invocation :=
   state (declarations s) (instances s) (episodes s) (put (calls s) i invocation)
     (used_instances s) (used_generations s) (used_tokens s) (i :: used_calls s) (routing_state s).
 
-Definition new_instance c root parent := instance c root parent true None None.
+Definition new_instance c place := instance c place true None None.
 Definition instance_update x wanted generation failure :=
-  instance (component x) (root_scope x) (parent_generation x) wanted generation failure.
+  instance (component x) (placement x) wanted generation failure.
 Definition mark_unwanted x := instance_update x false (current_generation x) (failed_view x).
 
 Definition new_episode i v budget := episode i v Activating budget [] false [] 0 [] None false false.
@@ -226,6 +233,28 @@ Definition select_export s name := ScopedSelection.unique (ScopedSelection.top (
 Definition instance_of s e := get (instances s) (owner_instance e).
 Definition episode_parent s e :=
   let? x := (instance_of s e) in parent_generation x.
+
+Inductive ScopeSegment := RootSlot (slot : nat) | SpawnSlot (slot : nat).
+
+(** Match the upstream scope order: a spawn segment precedes its parent's path. *)
+Fixpoint scope_path s fuel place : option (list ScopeSegment) :=
+  match fuel with
+  | 0 => None
+  | S rest =>
+      match place with
+      | AtRoot slot => Some [RootSlot slot]
+      | AtSpawn g slot =>
+          let? e := (episode_at s g) in
+          let? x := (instance_of s e) in
+          option_map (cons (SpawnSlot slot)) (scope_path s rest (placement x))
+      end
+  end.
+
+Definition scoped_location s x := scope_path s (S (length (instances s))) (placement x).
+Definition generation_location s g :=
+  let? e := (episode_at s g) in
+  let? x := (instance_of s e) in scoped_location s x.
+
 Definition private_here s e name :=
   member name (staged e) &&
   match episode_definition s e with
@@ -266,6 +295,27 @@ Definition compute_view s x :=
   if match parent with Some g => active_id s g | None => true end then
     resolve_requirements s parent (requirements row)
   else None.
+
+(** A child inherits required exported bindings from its generation parent.
+    Before admitting Begin, confirm that each is still the unique export
+    winner. Optional dependencies may be absent in the direct runtime's
+    extension and are checked separately by compute_view. *)
+Definition inherited_globals_fresh s x d :=
+  match parent_generation x with
+  | None => true
+  | Some parent =>
+      match episode_at s parent with
+      | None => false
+      | Some e =>
+          forallb (fun dep =>
+            if local dep || optional dep then true
+            else
+              match get (view e) (service dep), select_export s (service dep) with
+              | Some inherited, Some selected => Nat.eqb inherited selected
+              | _, _ => false
+              end) (requirements d)
+      end
+  end.
 
 Definition same_target s x e :=
   is_wanted x &&
@@ -430,7 +480,7 @@ Definition declare s c d :=
 
 Definition install s i c slot :=
   guard (has (declarations s) c && negb (member i (used_instances s)) && negb (owns_root s slot))
-    return add_instance s i (new_instance c (Some slot) None).
+    return add_instance s i (new_instance c (AtRoot slot)).
 
 Definition request s i which :=
   let? x := (get (instances s) i) in
@@ -453,7 +503,8 @@ Definition begin_generation s i g captured :=
   let? x := (get (instances s) i) in
   let? d := (definition_of s x) in
   let? expected := (compute_view s x) in
-  guard (negb (member g (used_generations s)) && new_attempt x expected && eq_view captured expected)
+  guard (negb (member g (used_generations s)) && new_attempt x expected && eq_view captured expected &&
+    inherited_globals_fresh s x d)
     return add_episode s i g (instance_update x true (Some g) None) (new_episode i expected (max_effects d)).
 
 Definition charge_effect s g e :=
@@ -477,7 +528,7 @@ Definition spawn_child s g e i c slot :=
   let? d := (episode_definition s e) in
   guard (may_effect s e && debited e && member c (children d) && has (declarations s) c &&
     negb (member i (used_instances s)) && Nat.eqb slot (spawn_slot e)) return
-    add_instance (set_episode s g (allocate_child e)) i (new_instance c None (Some g)).
+    add_instance (set_episode s g (allocate_child e)) i (new_instance c (AtSpawn g slot)).
 
 Definition own_entry s g e token item :=
   guard (may_effect s e && can_own e item && negb (member token (used_tokens s)) && valid_owned e g item && registration_metadata item)
@@ -770,10 +821,11 @@ Theorem selected_export_is_upstream_top_policy s service :
   select_export s service = ScopedSelection.unique (snd (ScopedSelection.one_pass (candidates s service))).
 Proof. unfold select_export; rewrite ScopedSelection.one_pass_agrees_with_fold_filter. reflexivity. Qed.
 
-Theorem begin_uses_recomputed_view s after instance_id g captured :
+Lemma accepted_begin s after instance_id g captured :
   next s (Begin instance_id g captured) = Some after ->
   exists x d, get (instances s) instance_id = Some x /\ definition_of s x = Some d /\
     compute_view s x = Some captured /\ ~ In g (used_generations s) /\
+    inherited_globals_fresh s x d = true /\
     get (episodes after) g = Some (new_episode instance_id captured (max_effects d)).
 Proof.
   cbn [next]. destruct (active_batch (routing_state s)); [discriminate|].
@@ -783,9 +835,71 @@ Proof.
   destruct (compute_view s x) as [expected|] eqn:Resolved; cbn [then_check]; [|discriminate].
   intros Checked. apply guarded_accept in Checked as [Guard ->].
   rewrite !andb_true_iff, negb_true_iff, member_false_spec, eq_view_spec in Guard.
-  destruct Guard as [[Fresh _] ->].
+  destruct Guard as [[[Fresh _] ->] Inherited].
   exists x, row. repeat split; try assumption.
   cbn [add_episode episodes]. apply get_put_same.
+Qed.
+
+Theorem begin_uses_recomputed_view s after instance_id g captured :
+  next s (Begin instance_id g captured) = Some after ->
+  exists x d, get (instances s) instance_id = Some x /\ definition_of s x = Some d /\
+    compute_view s x = Some captured /\ ~ In g (used_generations s) /\
+    get (episodes after) g = Some (new_episode instance_id captured (max_effects d)).
+Proof.
+  intros Accepted. apply accepted_begin in Accepted as (x & d & At & Declared & View & Fresh & _ & New).
+  now exists x, d.
+Qed.
+
+Lemma inherited_globals_fresh_required s x d parent dep :
+  inherited_globals_fresh s x d = true ->
+  parent_generation x = Some parent ->
+  In dep (requirements d) -> local dep = false -> optional dep = false ->
+  exists e g, episode_at s parent = Some e /\ get (view e) (service dep) = Some g /\
+    select_export s (service dep) = Some g.
+Proof.
+  unfold inherited_globals_fresh.
+  intros Fresh Parent Member Local Required. rewrite Parent in Fresh.
+  destruct (episode_at s parent) as [e|] eqn:At; [|discriminate].
+  rewrite forallb_forall in Fresh. specialize (Fresh dep Member).
+  rewrite Local, Required in Fresh. cbn [orb] in Fresh.
+  destruct (get (view e) (service dep)) as [inherited|] eqn:Inherited; [|discriminate].
+  destruct (select_export s (service dep)) as [selected|] eqn:Selected; [|discriminate].
+  apply Nat.eqb_eq in Fresh. subst selected. now exists e, inherited.
+Qed.
+
+Theorem begin_inherits_current_required_globals s after i g captured :
+  next s (Begin i g captured) = Some after ->
+  exists x d, get (instances s) i = Some x /\ definition_of s x = Some d /\
+    forall parent dep, parent_generation x = Some parent ->
+      In dep (requirements d) -> local dep = false -> optional dep = false ->
+      exists e provider, episode_at s parent = Some e /\ get (view e) (service dep) = Some provider /\
+        select_export s (service dep) = Some provider.
+Proof.
+  intros Accepted. apply accepted_begin in Accepted as (x & d & At & Declared & _ & _ & Fresh & _).
+  exists x, d. repeat split; try assumption.
+  intros. eapply inherited_globals_fresh_required; eassumption.
+Qed.
+
+Theorem root_retains_scope_slot s after i c slot :
+  next s (Root i c slot) = Some after ->
+  get (instances after) i = Some (new_instance c (AtRoot slot)).
+Proof.
+  cbn [next]. destruct (active_batch (routing_state s)); [discriminate|].
+  cbn [ordinary_next]. unfold install.
+  intros Accepted. apply guarded_accept in Accepted as [_ ->].
+  cbn [add_instance instances]. apply get_put_same.
+Qed.
+
+Theorem spawn_retains_scope_slot s after parent i c slot :
+  next s (Spawn parent i c slot) = Some after ->
+  get (instances after) i = Some (new_instance c (AtSpawn parent slot)).
+Proof.
+  cbn [next]. destruct (active_batch (routing_state s)); [discriminate|].
+  cbn [ordinary_next]. destruct (episode_at s parent) as [e|]; cbn [then_check]; [|discriminate].
+  unfold spawn_child.
+  destruct (episode_definition s e); cbn [then_check]; [|discriminate].
+  intros Accepted. apply guarded_accept in Accepted as [_ ->].
+  cbn [add_instance instances]. apply get_put_same.
 Qed.
 
 Theorem publish_requires_complete_current_view s g after :

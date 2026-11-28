@@ -59,6 +59,13 @@ let asynchronous = function
   | "async" -> true
   | word -> invalid_arg ("unknown provision mode " ^ word)
 
+let declaration budget deps provisions children = {
+  max_effects = nat budget;
+  requirements = csv dependency deps;
+  provisions = csv provision provisions;
+  children = csv nat children;
+}
+
 let lifecycle_command = function
   | ["root"; instance; component; root] -> Root (nat instance, nat component, nat root)
   | ["request"; instance; "restart"] -> Request (nat instance, Restart)
@@ -131,12 +138,8 @@ let ticket_action = function
 let command = function
   | ["joint-complete"] -> JointReplay.JointComplete
   | ["declare"; component; budget; deps; provisions; children; resources] ->
-      JointReplay.Declare (nat component, {
-        max_effects = nat budget;
-        requirements = csv dependency deps;
-        provisions = csv provision provisions;
-        children = csv nat children;
-      }, csv nat resources)
+      JointReplay.Declare
+        (nat component, declaration budget deps provisions children, csv nat resources)
   | ["route"; request; caller; work; service; dispatch; observed; generation] ->
       JointReplay.Route (nat request, optional nat caller, optional nat work,
         nat service, mode dispatch, result observed, optional nat generation)
@@ -145,15 +148,85 @@ let command = function
       JointReplay.StartupEvent (nat generation, nat ticket, ticket_action action)
   | words -> JointReplay.Lifecycle (lifecycle_command words)
 
-let () =
-  let state = ref JointReplay.initial in
+let print_accepted accepted = Printf.printf "{\"accepted\":%b}\n%!" accepted
+
+let for_lines consume =
   try
     while true do
       let line = String.trim (read_line ()) in
-      if line <> "" then begin
-        let accepted, next = JointReplay.replay_one !state (command (String.split_on_char ' ' line)) in
-        state := next;
-        Printf.printf "{\"accepted\":%b}\n%!" accepted
-      end
+      if line <> "" then consume (String.split_on_char ' ' line)
     done
   with End_of_file -> ()
+
+let run_joint () =
+  let state = ref JointReplay.initial in
+  for_lines (fun words ->
+    let accepted, next = JointReplay.replay_one !state (command words) in
+    state := next;
+    print_accepted accepted)
+
+let body_effect word =
+  match String.split_on_char ':' word with
+  | ["p"; service] -> DirectScopedBegin.Stage (nat service)
+  | ["s"; component] -> DirectScopedBegin.Child (nat component)
+  | _ -> invalid_arg ("invalid observed startup effect " ^ word)
+
+let shadow_command = function
+  | ["declare"; component; budget; deps; provisions; children; _resources] ->
+      Declare (nat component, declaration budget deps provisions children)
+  | words -> lifecycle_command words
+
+let json_list encode entries = "[" ^ String.concat "," (List.map encode entries) ^ "]"
+
+let json_scope = json_list (function
+  | Rt root -> Printf.sprintf "[\"root\",%d]" root
+  | Sp slot -> Printf.sprintf "[\"spawn\",%d]" slot
+  | Re (handler, firing) -> Printf.sprintf "[\"reaction\",%d,%d]" handler firing)
+
+let json_view = json_list (fun ((scope, service), provision) ->
+  Printf.sprintf "[%s,%d,%d]" (json_scope scope) service provision)
+
+let json_observation ((fiber, scope), view) =
+  Printf.sprintf "{\"fiber\":%d,\"scope\":%s,\"view\":%s}"
+    fiber (json_scope scope) (json_view view)
+
+let print_observation encode value =
+  let observation = match value with None -> "null" | Some item -> encode item in
+  Printf.printf "{\"observation\":%s}\n%!" observation
+
+let run_shadow () =
+  let rows = ref [] in
+  let state = ref None in
+  let current () =
+    match !state with
+    | Some current -> current
+    | None ->
+        let initial = DirectScopedBegin.initial (List.rev !rows) in
+        state := Some initial;
+        initial
+  in
+  for_lines (function
+    | ["row"; component; budget; deps; provisions; children; body] ->
+        (match !state with
+         | Some _ -> invalid_arg "reference rows precede the direct startup prefix"
+         | None ->
+             let row : DirectScopedBegin.coq_Row = {
+               declaration = declaration budget deps provisions children;
+               body = csv body_effect body;
+             } in
+             rows := (nat component, row) :: !rows)
+    | ["fiber"; instance] ->
+        print_observation json_observation (DirectScopedBegin.observe (current ()) (nat instance))
+    | ["binding"; generation; service] ->
+        print_observation string_of_int
+          (DirectScopedBegin.binding_pid (current ()) (nat generation) (nat service))
+    | words ->
+        let accepted, next = DirectScopedBegin.replay_one (current ()) (shadow_command words) in
+        state := Some next;
+        print_accepted accepted)
+
+let () =
+  match Array.to_list Sys.argv with
+  | [_] -> run_joint ()
+  | [_; "shadow"] -> run_shadow ()
+  | _ -> invalid_arg "expected the joint replay or the shadow replay"
