@@ -64,13 +64,21 @@ Projector and key encoder refinement, external operation results, and a complete
 direct TypeScript execution are separate proof obligations.
 
 [DirectScopedBegin.v](../../verification/rocq/DirectScopedBegin.v) connects required-dependency
-publication, handover and teardown to upstream `Scoped.kstep` under a fixed observed
-provision/spawn manifest. It links root and spawn slots to the reference scopes and resolves
+publication, handover, failure and teardown to upstream `Scoped.kstep` under a fixed observed
+provision/spawn manifest with terminal outcomes. It links root and spawn slots to the reference scopes and resolves
 each accepted `LBegin` view to actual provision PIDs. The bridge proves that accepted provision
 undo removes the exact recorded, unheld binding and preserves unrelated scoped keys.
 Spawn undo requires the child fiber to be absent. Every accepted prefix entails upstream
 well-formedness and scoped invariants. The retirement witness uses generated child disposals in
 unrestricted `Scoped.krun`.
+
+For required dependencies, a current terminal failure and its cleanup can be replayed as
+upstream Scoped steps, and the exact saved failure view comes from `ViewFail`. The reset
+compatibility lemmas cover a replacement that wins selection while the old binding remains
+visible. The failure scenarios exercise guarded automatic retry, explicit retry under an
+unchanged view, and agreement with fresh assembly after the failed root is removed.
+An asynchronous rejection from a superseded view is separately checked to leave no failure mark.
+[Failure proof](../../verification/rocq/ScopedFailureLabels.v) · [Failure scenarios](../../verification/conformance/scoped-failure-evidence.mjs)
 
 The endpoint proof instantiates `ScopedSpawn.final_agreeX` and `select_corr` for that structural projection. Two accepted
 histories with one certified manifest and matching surviving root slots and component identities
@@ -85,13 +93,13 @@ behavior during handover remain separate obligations. [Fallback fixture](../../v
 [Direct effects tests](../../tests/integration/lifecycle-effects.test.mjs) ·
 [Settled Rocq observations for direct effects](../../verification/conformance/direct-effects.mjs)
 
-| Property                      | Engineering evidence                                                                                                                                                                                                   | Remaining proof boundary                                                                                               |
-| ----------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------- |
-| Authority and well-formedness | Typed declarations, exact runtime identities, generation-bound method facades, and sticky refusal of an illegal activation effect.                                                                                     | General refinement of TypeScript execution and static provenance through arbitrary aliases.                            |
-| Teardown and exact withdrawal | Calls, descendant scopes and dependent episodes hold providers. Closing hides all subtree exports before abort callbacks. Upstream replay withdraws exact PIDs and checks structural child removal before parent undo. | Prove host-driver cleanup contracts and lift root-input properties to the composed scheduler.                          |
-| Progress                      | Ranked child and global dependency graph, an effect budget, and recomputation against the current view. Pending invocations keep their resources.                                                                      | Prove activation termination and eventual drain under stated callback and driver premises.                             |
-| Configuration observation     | Unique top provider and a conservative conflict for multiple eligible top executable registrations. An ineligible registration cannot hide an eligible fallback. Withdrawal restores the surviving exact entry.        | Establish equivalence for closures with an appropriate domain observation and the complete direct transition relation. |
-| Scoped and optional services  | Independent configured instances, inherited global choices and private ancestors. Required-dependency handover and teardown use Scoped steps. Direct replay exercises changing optional dependencies.                  | Relate optional bindings and failures to the upstream reference semantics under composition.                           |
+| Property                      | Engineering evidence                                                                                                                                                                                                    | Remaining proof boundary                                                                                               |
+| ----------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------- |
+| Authority and well-formedness | Typed declarations, exact runtime identities, generation-bound method facades, and sticky refusal of an illegal activation effect.                                                                                      | General refinement of TypeScript execution and static provenance through arbitrary aliases.                            |
+| Teardown and exact withdrawal | Calls, descendant scopes and dependent episodes hold providers. Closing hides all subtree exports before abort callbacks. Upstream replay withdraws exact PIDs and checks structural child removal before parent undo.  | Prove host-driver cleanup contracts and lift root-input properties to the composed scheduler.                          |
+| Progress                      | Ranked child and global dependency graph, an effect budget, and recomputation against the current view. Pending invocations keep their resources.                                                                       | Prove activation termination and eventual drain under stated callback and driver premises.                             |
+| Configuration observation     | Unique top provider and a conservative conflict for multiple eligible top executable registrations. An ineligible registration cannot hide an eligible fallback. Withdrawal restores the surviving exact entry.         | Establish equivalence for closures with an appropriate domain observation and the complete direct transition relation. |
+| Scoped and optional services  | Independent configured instances, inherited global choices and private ancestors. Required-dependency handover, terminal failure and teardown use Scoped steps. Direct replay exercises changing optional dependencies. | Relate optional bindings and variable outcomes to the upstream reference semantics under composition.                  |
 
 The remaining reference tables describe the extracted kernel and its checked traces.
 

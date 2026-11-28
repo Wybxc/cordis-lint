@@ -116,8 +116,8 @@ JavaScript key encoder, arbitrary business results and the general simulation to
 `Scoped.krun`.
 
 [DirectScopedBegin.v](rocq/DirectScopedBegin.v) advances a reference state with the pinned
-`Scoped.kstep` while replaying required dependencies, publication, and retirement. It reads the manifest
-from the observed declaration and its published order of provisions and spawns. Each root slot
+`Scoped.kstep` while replaying required dependencies, publication, failure, and retirement. The
+manifest records each declaration's order of provisions and spawns and its terminal outcome. Each root slot
 has its own upstream insertion alias. Spawn slots extend the ancestor path, while instance
 identity stays separate from activation generation. Each provision PID comes from the
 upstream binding created by `LStep`. Several services provided by one runtime generation can
@@ -152,6 +152,27 @@ old parent, and that an unbegun child is removed. Both the scoped projection and
 checker replay these traces. The scoped projection checks structural state and managed binding
 identities. The joint checker also checks invocation tickets, startup tickets, and owned effects.
 
+For a current failed activation, the scoped projection executes an actual `LStep` at `PFail`
+and observes the failure's captured bindings. The `ViewFail` unload step saves the exact physical
+PID view after the journal is unwound. Before an automatic retry, the checker runs `VClear`
+against the view the next root activation would select, then executes the compatible `Scoped`
+reset and checked begin. The compatibility proof shows that clearing the failure preserves
+provider selection, including when the old provider is still serving at lower priority. An
+explicit restart of an idle failed root authorizes `OReset` even with an unchanged view.
+[Failure transition compatibility](rocq/ScopedFailureLabels.v)
+
+The failure scenarios cover restart in the same root slot, priority replacement while the older
+provider remains active, and explicit retry without a provider change. They check that failed
+drafts stay absent and each listener is released exactly once. A failed root prevents endpoint
+certification. Removing it lets the surviving provider agree with a fresh assembly.
+[Failure and recovery scenarios](conformance/scoped-failure-evidence.mjs)
+
+An asynchronous startup can become obsolete while a driver is pending. The scoped checker
+diverts the obsolete generation and keeps its failure view empty after the driver later rejects.
+A rejection in the replacement generation saves its current PID view. The joint replay also
+checks release of a prepared listener and retains the startup hold until cleanup can run.
+[Superseded startup scenario](conformance/scoped-failure-evidence.mjs)
+
 The reachability theorem uses unrestricted `Scoped.krun`, whose `ODispose` accepts a child fiber.
 Upstream `ScopedDynamic.KDRun` derives disposal inputs from its root ledger. The endpoint
 comparison instead applies upstream `ScopedSpawn.final_agreeX` directly to normalized states.
@@ -173,10 +194,12 @@ incorrect rank witness, and a declaration whose body omits a provision.
 [Fallback and static assembly](conformance/scoped-cut-evidence.mjs)
 
 The upstream projection uses required dependencies and one stable observed provision/spawn
-body per declaration. Its state and export equivalences cover structural semantics. The joint
+body and terminal outcome per declaration. An interrupted attempt must follow a prefix of
+that body. Explicit restart of a failed activation during in-flight cleanup remains outside the
+scoped profile. Its state and export equivalences cover structural semantics. The joint
 replay and end-to-end assertions provide separate evidence for managed callbacks and resource
 cleanup, and the proof of arbitrary TypeScript execution is still open. Optional dependencies
-and failures remain separate upstream obligations. Direct replay accepts a reentrant optional
+and branches with different terminal outcomes remain separate upstream obligations. Direct replay accepts a reentrant optional
 child beginning with an empty view and refuses a required inherited service whose winner
 has changed.
 

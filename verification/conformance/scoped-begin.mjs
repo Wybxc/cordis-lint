@@ -3,10 +3,11 @@ import { wireDirectLifecycle } from './direct-lifecycle.mjs'
 
 const list = (values) => (values.length ? values.join(',') : '-')
 
-function publishedRows(trace) {
+function structuralRows(trace) {
   const rows = new Map()
   const components = new Map()
   const attempts = new Map()
+  const interrupted = []
   const put = (event, instruction) => {
     const attempt = attempts.get(event.generation)
     assert.ok(attempt, 'An observed startup effect needs a generation.')
@@ -30,25 +31,45 @@ function publishedRows(trace) {
         put(event, `s:${event.component}`)
         components.set(event.instance, event.component)
         break
-      case 'publish': {
+      case 'publish':
+      case 'fault': {
         const { component, body } = attempts.get(event.generation)
         const row = rows.get(component)
-        if (row.body)
-          assert.deepEqual(body, row.body, 'Published generations use one body per declaration.')
-        else row.body = body
+        const fails = event.kind === 'fault'
+        if (row.body) {
+          assert.deepEqual(body, row.body, 'Observed generations use one structural body.')
+          assert.equal(fails, row.fails, 'Each structural row has one terminal outcome.')
+        } else {
+          row.body = body
+          row.fails = fails
+        }
         attempts.delete(event.generation)
         break
       }
+      case 'close':
+        for (const generation of event.generations) {
+          const prefix = attempts.get(generation)
+          if (prefix) {
+            interrupted.push(prefix)
+            attempts.delete(generation)
+          }
+        }
+        break
     }
   }
   assert.equal(attempts.size, 0, 'The checked trace supplies a body for each begun generation.')
+  for (const { component, body } of interrupted) {
+    const full = rows.get(component)?.body
+    assert.ok(full, 'An interrupted generation needs an independently observed terminal body.')
+    assert.deepEqual(body, full.slice(0, body.length), 'Interrupted work follows the same body.')
+  }
   return rows
 }
 
-function rowWire({ declaration, body }) {
+function rowWire({ declaration, body, fails }) {
   const [, component, budget, requirements, provisions, children] =
     wireDirectLifecycle(declaration).split(' ')
-  return `row ${component} ${budget} ${requirements} ${provisions} ${children} ${list(body ?? [])}`
+  return `row ${component} ${budget} ${requirements} ${provisions} ${children} ${list(body ?? [])} ${Number(Boolean(fails))}`
 }
 
 function checkedReplies(replay, rows, commands) {
@@ -66,6 +87,7 @@ function shadowSchedule(trace, probes) {
   const instances = new Map()
   const generations = new Map()
   const bindings = new Map()
+  const failures = new Map()
   const commands = []
   const accepted = { accepted: true }
   let next = 0
@@ -118,6 +140,7 @@ function shadowSchedule(trace, probes) {
           return [provider.scope, service, provision]
         })
         fiber(event.instance)
+        observe(`failure-view ${event.instance}`, null)
         break
       }
       case 'provide': {
@@ -137,10 +160,21 @@ function shadowSchedule(trace, probes) {
         fiber(generations.get(event.generation))
         ownedBindings(event.generation, 'active')
         break
+      case 'fault': {
+        const instance = generations.get(event.generation)
+        const { view } = instances.get(instance)
+        failures.set(event.generation, view)
+        fiber(instance)
+        ownedBindings(event.generation, 'draining')
+        observe(`failure-view ${instance}`, view)
+        break
+      }
       case 'close':
         for (const generation of event.generations) {
-          fiber(generations.get(generation))
+          const instance = generations.get(generation)
+          fiber(instance)
           ownedBindings(generation, 'draining')
+          observe(`failure-view ${instance}`, failures.get(generation) ?? null)
         }
         break
       case 'finish': {
@@ -148,11 +182,13 @@ function shadowSchedule(trace, probes) {
         instances.get(instance).view = []
         fiber(instance)
         ownedBindings(event.generation, 'finished')
+        observe(`failure-view ${instance}`, failures.get(event.generation) ?? null)
         break
       }
       case 'remove':
         instances.delete(event.instance)
         fiber(event.instance)
+        observe(`failure-view ${event.instance}`, null)
         break
     }
   }
@@ -207,7 +243,7 @@ function verifyStaleInheritedBegin(replay, { scopedPrefix, initial }) {
 export function verifyScopedBegin(replay, directReplay, evidence) {
   const { scopedPrefix, initial } = evidence
   verifyStaleInheritedBegin(directReplay, evidence)
-  const rows = publishedRows(scopedPrefix)
+  const rows = structuralRows(scopedPrefix)
   const probes = new Map()
   function refuse(event, altered) {
     assert.ok(event)
@@ -269,7 +305,7 @@ export function verifyScopedBegin(replay, directReplay, evidence) {
   )
 
   const { commands: handover } = shadowSchedule(evidence.trace, new Map())
-  checkedReplies(replay, [...publishedRows(evidence.trace).values()].map(rowWire), handover)
+  checkedReplies(replay, [...structuralRows(evidence.trace).values()].map(rowWire), handover)
   const begins = scopedPrefix.filter(({ kind }) => kind === 'begin').length
   console.log(
     `Rocq Scoped startup and handover: ${begins} initial LBegin views, ${evidence.trace.length} direct events through replacement and teardown, 4 refused bridge probes and 1 stale direct Begin refusal.`,
@@ -280,7 +316,7 @@ export function verifyScopedRetirement(replay, { leaf, held, nested, cut, unbegu
   let refused = 0
   function run(trace, probes) {
     const { commands, ...expected } = shadowSchedule(trace, probes)
-    checkedReplies(replay, [...publishedRows(trace).values()].map(rowWire), commands)
+    checkedReplies(replay, [...structuralRows(trace).values()].map(rowWire), commands)
     for (const rejected of probes.values()) refused += rejected.length
     return expected
   }
@@ -347,7 +383,7 @@ export function verifyScopedRetirement(replay, { leaf, held, nested, cut, unbegu
 export function verifyScopedEndpointAgreement(replay, dynamic) {
   const accepted = { accepted: true }
   const refused = { accepted: false }
-  const rows = publishedRows(dynamic.trace)
+  const rows = structuralRows(dynamic.trace)
   const orderedRows = (manifest) =>
     [...manifest.values()].sort(
       (left, right) => left.declaration.component - right.declaration.component,
@@ -355,7 +391,7 @@ export function verifyScopedEndpointAgreement(replay, dynamic) {
   const wireRows = orderedRows(rows).map(rowWire)
   for (const run of [dynamic.static, dynamic.changed]) {
     assert.deepEqual(
-      orderedRows(publishedRows(run.modelTrace)).map(rowWire),
+      orderedRows(structuralRows(run.modelTrace)).map(rowWire),
       wireRows,
       'Each comparison must use the same numeric declarations and structural bodies.',
     )
@@ -413,5 +449,94 @@ export function verifyScopedEndpointAgreement(replay, dynamic) {
   )
   console.log(
     `Rocq Scoped endpoint agreement: dynamic replacement and static assembly agree at ${dynamic.rootManifest.length} roots; refused an open retirement, different root identity, incorrect rank, and missing provision.`,
+  )
+}
+
+export function verifyScopedFailure(replay, scenarios) {
+  const accepted = { accepted: true }
+  const refused = { accepted: false }
+  let eventCount = 0
+  let refusalCount = 0
+  for (const { trace, attempts, checkpoints } of Object.values(scenarios)) {
+    const rows = structuralRows(trace)
+    const [first, retry] = attempts
+    const initialEffect = trace.find(
+      (event) => event.kind === 'effect' && event.generation === first.generation,
+    )
+    assert.ok(initialEffect)
+    const probes = new Map([
+      [initialEffect, [trace[first.fault]]],
+      [trace[first.fault], [{ kind: 'publish', generation: first.generation }]],
+      [trace[checkpoints.unchanged.after], [{ ...trace[retry.begin], view: trace[first.begin].view }]],
+    ])
+    const { commands } = shadowSchedule(trace, probes)
+    checkedReplies(replay, [...rows.values()].map(rowWire), commands)
+    eventCount += trace.length
+    refusalCount += probes.size
+  }
+  console.log(
+    `Rocq Scoped failure replay: ${eventCount} direct events across ${Object.keys(scenarios).length} retry paths, ${refusalCount} refused probes.`,
+  )
+}
+
+export function verifyScopedFailureRecovery(replay, restart) {
+  const accepted = { accepted: true }
+  const rows = structuralRows(restart.trace)
+  const provider = restart.trace.find(
+    (event) => event.kind === 'root' && event.instance === restart.oldProvider.instance,
+  )
+  const failed = restart.trace.find(
+    (event) => event.kind === 'root' && event.instance === restart.consumer,
+  )
+  assert.ok(provider && failed)
+  const providerRow = rows.get(provider.component)
+  assert.deepEqual(
+    [...structuralRows(restart.assembly.trace).values()].map(rowWire),
+    [rowWire(providerRow)],
+    'The clean assembly installs the same surviving provider declaration.',
+  )
+
+  const project = (trace) => shadowSchedule(trace, new Map()).commands
+  const { retried, recovered } = restart.checkpoints
+  const roots = [[provider.root, provider.component]]
+  const ranks = `${provider.component}:0,${failed.component}:1`
+  checkedReplies(replay, [...rows.values()].map(rowWire), [
+    ...project(restart.assembly.trace.slice(0, restart.assembly.settled)),
+    { command: 'endpoint', expected: { certified: true, roots } },
+    { command: 'save-endpoint', expected: accepted },
+    { command: 'reset', expected: accepted },
+    ...project(restart.trace.slice(0, recovered.after)),
+    { command: 'endpoint', expected: { certified: true, roots } },
+    { command: `agree ${ranks}`, expected: accepted },
+  ])
+  checkedReplies(replay, [...rows.values()].map(rowWire), [
+    ...project(restart.trace.slice(0, retried.after)),
+    {
+      command: 'endpoint',
+      expected: { certified: false, roots: [...roots, [failed.root, failed.component]] },
+    },
+  ])
+  console.log(
+    'Rocq Scoped failure recovery: removing the failed root restores certified agreement with a fresh assembly of the surviving provider.',
+  )
+}
+
+export function verifyScopedSupersededFailure(replay, { trace, attempts }) {
+  const [obsolete] = attempts
+  const pending = trace.find(
+    (event, index) =>
+      index > obsolete.close &&
+      event.kind === 'startup-done' &&
+      event.generation === obsolete.generation,
+  )
+  assert.ok(pending)
+  const probes = new Map([
+    [trace[obsolete.close], [{ kind: 'fault', generation: obsolete.generation }]],
+    [pending, [{ kind: 'clean', generation: obsolete.generation }]],
+  ])
+  const { commands } = shadowSchedule(trace, probes)
+  checkedReplies(replay, [...structuralRows(trace).values()].map(rowWire), commands)
+  console.log(
+    `Rocq Scoped superseded startup: ${trace.length} direct events; obsolete rejection leaves no failure view, and the current rejection retains its exact view.`,
   )
 }

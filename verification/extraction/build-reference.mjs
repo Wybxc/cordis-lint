@@ -193,6 +193,7 @@ export async function withRocqReference(
     const directReplay = direct
       ? extensionReplay(
           [
+            'ScopedFailureLabels.v',
             'DirectScopedBegin.v',
             'DirectScopedPremises.v',
             'DirectScopedEndpoint.v',

@@ -31,9 +31,10 @@ Definition source_rank (ranks : D.Map nat) component :=
 Definition manifest_rank ranks alias := source_rank ranks (B.source alias).
 Definition manifest_rank_bound (ranks : D.Map nat) := fold_right Nat.max 0 (map snd ranks).
 
+(** Only paths ending in PDone must supply all declared provisions. *)
 Definition manifest_total_provision (rows : Manifest) :=
   forallb (fun '(_, r) =>
-    forallb (fun name => D.member name (row_stages r)) (row_provides r)) rows.
+    B.fails r || forallb (fun name => D.member name (row_stages r)) (row_provides r)) rows.
 
 Definition name_edge from to :=
   existsb (fun name => D.member name (row_needs to)) (row_provides from).
@@ -74,18 +75,18 @@ Proof.
   eapply Nat.le_trans; [now apply IH|apply Nat.le_max_r].
 Qed.
 
-Lemma compiled_body_bounded effects bound :
-  length effects <= bound -> Bounded Sigma bound (B.compile effects).
+Lemma compiled_body_bounded effects fails bound :
+  length effects <= bound -> Bounded Sigma bound (B.compile effects fails).
 Proof.
   revert bound; induction effects as [|effect rest IH]; intros bound Fit.
-  - constructor.
+  - destruct fails; constructor.
   - destruct bound as [|remaining]; [simpl in Fit; lia|].
     assert (TailFits : length rest <= remaining) by (simpl in Fit; lia).
     destruct effect; simpl; constructor; now apply IH.
 Qed.
 
-Lemma compiled_body_has_stage effects name :
-  In (B.Stage name) effects -> AllDoneProv Sigma name (B.compile effects).
+Lemma compiled_body_has_stage effects fails name :
+  In (B.Stage name) effects -> AllDoneProv Sigma name (B.compile effects fails).
 Proof.
   induction effects as [|effect rest IH]; cbn [In B.compile]; [contradiction|].
   destruct effect; intros [Here|Later].
@@ -93,6 +94,15 @@ Proof.
   - apply adp_prov. now apply IH.
   - discriminate.
   - apply adp_spawn. now apply IH.
+Qed.
+
+Lemma compiled_failed_body_total effects name :
+  AllDoneProv Sigma name (B.compile effects true).
+Proof.
+  induction effects as [|[key|child] rest IH]; cbn [B.compile].
+  - apply adp_fail.
+  - now apply adp_prov.
+  - now apply adp_spawn.
 Qed.
 
 Lemma manifest_bounds_row rows component :
@@ -151,11 +161,13 @@ Theorem certified_manifest_total_provision rows :
 Proof.
   intros Checked alias name Provided.
   apply table_provisions_names in Provided.
+  cbn [B.table Scoped.xbody]. unfold B.row_at in *.
+  destruct (D.get rows (B.source alias)) as [row|] eqn:Found; [|contradiction].
+  destruct (B.fails row) eqn:Terminal; [apply compiled_failed_body_total|].
   apply compiled_body_has_stage, row_stage_member.
   unfold manifest_total_provision in Checked.
-  unfold B.row_at in *.
-  destruct (D.get rows (B.source alias)) as [row|] eqn:Found; [|contradiction].
   apply forallb_forall with (x := (B.source alias, row)) in Checked; [|now apply get_member].
+  cbn in Checked. rewrite Terminal in Checked. cbn in Checked.
   apply D.member_spec. exact (proj1 (forallb_forall _ _) Checked name Provided).
 Qed.
 
@@ -178,11 +190,11 @@ Proof.
   destruct (D.local dep); cbn; now rewrite IH.
 Qed.
 
-Lemma compiled_body_spawn effects child :
-  SpawnIn Sigma (B.ChildBase child) (B.compile effects) <-> In (B.Child child) effects.
+Lemma compiled_body_spawn effects fails child :
+  SpawnIn Sigma (B.ChildBase child) (B.compile effects fails) <-> In (B.Child child) effects.
 Proof.
   induction effects as [|[name|component] rest IH]; cbn [B.compile In].
-  - split; [intro H; inversion H|contradiction].
+  - split; [destruct fails; intro H; inversion H|contradiction].
   - split.
     + intros H. right. apply IH. now inversion H.
     + intros [Equal|Later]; [discriminate|].
@@ -194,11 +206,13 @@ Proof.
       * apply spi_spawn. now apply IH.
 Qed.
 
-Lemma compiled_body_no_root_spawn effects component slot :
-  ~ SpawnIn Sigma (B.RootAlias component slot) (B.compile effects).
+Lemma compiled_body_no_root_spawn effects fails component slot :
+  ~ SpawnIn Sigma (B.RootAlias component slot) (B.compile effects fails).
 Proof.
-  induction effects as [|[name|child] rest IH]; cbn [B.compile]; intro Spawns;
-    inversion Spawns; contradiction.
+  induction effects as [|[name|child] rest IH]; cbn [B.compile]; intro Spawns.
+  - destruct fails; inversion Spawns.
+  - inversion Spawns; contradiction.
+  - inversion Spawns; contradiction.
 Qed.
 
 Lemma row_spawn_member row child :

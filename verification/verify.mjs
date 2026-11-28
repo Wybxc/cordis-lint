@@ -9,13 +9,20 @@ import {
 import {
   verifyScopedBegin,
   verifyScopedEndpointAgreement,
+  verifyScopedFailure,
+  verifyScopedFailureRecovery,
   verifyScopedRetirement,
+  verifyScopedSupersededFailure,
 } from './conformance/scoped-begin.mjs'
 import {
   runScopedCutEvidence,
   runScopedUnbegunChildEvidence,
 } from './conformance/scoped-cut-evidence.mjs'
 import { runScopedRetirementEvidence } from './conformance/scoped-retirement-evidence.mjs'
+import {
+  runScopedFailureEvidence,
+  runScopedSupersededFailureEvidence,
+} from './conformance/scoped-failure-evidence.mjs'
 import { verifyDirectEffects } from './conformance/direct-effects.mjs'
 import { verifyInvocationRuntime } from './conformance/invocation.mjs'
 import { verifyPreparedReads } from './conformance/prepared-reads.mjs'
@@ -75,6 +82,11 @@ await withRocqReference(
     const unbegun = await runScopedUnbegunChildEvidence(api)
     verifyScopedRetirement(directScopedReplay, { ...retirement, cut, unbegun })
     verifyScopedEndpointAgreement(directScopedReplay, cut)
+    const failures = await runScopedFailureEvidence(api)
+    verifyScopedFailure(directScopedReplay, failures)
+    verifyScopedFailureRecovery(directScopedReplay, failures.restart)
+    const obsoleteFailure = await runScopedSupersededFailureEvidence(api)
+    verifyScopedSupersededFailure(directScopedReplay, obsoleteFailure)
     await verifyDirectLifecycle(api, directReplay, [
       ...invocationScenarios,
       ...startupScenarios,
@@ -86,6 +98,12 @@ await withRocqReference(
       { trace: cut.static.trace, note: 'static assembly of the surviving scoped roots' },
       { trace: cut.changed.trace, note: 'static assembly at a different root slot' },
       { trace: unbegun.trace, note: 'retirement removes a child that never began' },
+      ...Object.entries(failures).map(([mode, { trace }]) => ({
+        trace,
+        note: `scoped failure ${mode}`,
+      })),
+      { trace: failures.restart.assembly.trace, note: 'assembly after removing the failed root' },
+      { trace: obsoleteFailure.trace, note: 'obsolete async startup failure and current retry' },
       {
         trace: await runOptionalInheritedBegin(api),
         note: 'optional view during reentrant retirement',

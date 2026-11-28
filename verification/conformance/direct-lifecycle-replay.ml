@@ -218,13 +218,14 @@ let run_shadow () =
         start
   in
   for_lines (function
-    | ["row"; component; budget; deps; provisions; children; body] ->
+    | ["row"; component; budget; deps; provisions; children; body; fails] ->
         (match !state with
          | Some _ -> invalid_arg "reference rows precede the direct trace"
          | None ->
              let row : DirectScopedBegin.coq_Row = {
                declaration = declaration budget deps provisions children;
                body = csv body_effect body;
+               fails = boolean fails;
              } in
              rows := (nat component, row) :: !rows)
     | ["premises"; ranks] ->
@@ -255,6 +256,8 @@ let run_shadow () =
                (List.rev !rows) (csv pair ranks) left (current ())))
     | ["fiber"; instance] ->
         print_observation json_observation (DirectScopedBegin.observe (current ()) (nat instance))
+    | ["failure-view"; instance] ->
+        print_observation json_view (DirectScopedBegin.observe_failure (current ()) (nat instance))
     | ["binding"; generation; service] ->
         print_observation string_of_int
           (DirectScopedBegin.binding_pid (current ()) (nat generation) (nat service))

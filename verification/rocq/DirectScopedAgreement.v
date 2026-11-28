@@ -17,12 +17,13 @@ Local Abbreviation Instance := (Scoped.XC (N := nat) (C := B.Alias)).
 Local Abbreviation Shadow := (@State Key Sigma Instance).
 Local Abbreviation Manifest := (D.Map B.Row).
 
-Lemma compiled_lift_has_no_operations (rows : Manifest) actor cursor effects key op :
-  ~ OpAt Sigma key op (Scoped.lift Nat.eq_dec Sigma (B.table rows) actor cursor (B.compile effects)).
+Lemma compiled_lift_has_no_operations (rows : Manifest) actor cursor effects fails key op :
+  ~ OpAt Sigma key op (Scoped.lift Nat.eq_dec Sigma (B.table rows) actor cursor (B.compile effects fails)).
 Proof.
-  revert cursor. induction effects as [|[name|child] tail IH]; intros cursor At;
-    cbn [B.compile Scoped.lift] in At; inversion At; subst;
-    eapply IH; eassumption.
+  revert cursor. induction effects as [|[name|child] tail IH]; intros cursor At.
+  - destruct fails; cbn [B.compile Scoped.lift] in At; inversion At.
+  - cbn [B.compile Scoped.lift] in At. inversion At; subst. eapply IH; eassumption.
+  - cbn [B.compile Scoped.lift] in At. inversion At; subst. eapply IH; eassumption.
 Qed.
 
 Lemma scoped_shadow_no_operation_pair rows key first second :
