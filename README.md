@@ -116,5 +116,6 @@ See [architecture](docs/architecture/overview.md), [contributing](CONTRIBUTING.m
 ## Research
 
 `cordis-rocq` contains the lifecycle theorems and reference semantics.
+The [research record](docs/research-status.md) tracks the hypothesis, experiments and open proof obligations.
 The paper, original formalization, experimental corpora and reproduction procedure live in
 the [pinned cordis-research revision](https://github.com/Wybxc/cordis-research/tree/b5c2c7e5e6be1801e9f965b77dceb8ab81613b13).
