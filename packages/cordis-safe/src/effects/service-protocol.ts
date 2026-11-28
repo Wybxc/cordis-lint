@@ -1,0 +1,249 @@
+import { types } from 'node:util'
+import type {
+  CallbackProjector,
+  CallbackRegistration,
+  EffectService,
+  EmissionResult,
+  EventHandler,
+  RegistryHandler,
+} from './definitions.js'
+import {
+  defineIdentityKey,
+  isCallbackNamespace,
+  type CallbackNamespace,
+  type IdentityKey,
+  type RegistryKey,
+} from './key-space.js'
+import {
+  isMethodDescriptor,
+  method,
+  type MethodDescriptor,
+  type MethodSignature,
+} from './operational.js'
+import type { DispatchResult } from './runtime.js'
+
+export { method as operation }
+
+declare const callbackType: unique symbol
+declare const multicastType: unique symbol
+declare const protocolType: unique symbol
+declare const activationAuthority: unique symbol
+
+export interface CallbackDescriptor<Keys extends readonly RegistryKey[], Input, Output> {
+  readonly [callbackType]: readonly [Keys, Input, Output]
+}
+
+export interface MulticastDescriptor<Payload> {
+  readonly [multicastType]: Payload
+}
+
+type AnyCallback = CallbackDescriptor<readonly RegistryKey[], unknown, unknown>
+type AnyMulticast = MulticastDescriptor<unknown>
+type AnyOperation = MethodDescriptor<MethodSignature>
+type MemberDescriptor = AnyCallback | AnyMulticast | AnyOperation
+
+type MemberName<Name> = Name extends string | number
+  ? `${Name}` extends '' | 'then'
+    ? never
+    : `${Name}`
+  : never
+
+type MemberTable<Members> = {
+  readonly [Name in keyof Members]: [MemberName<Name>] extends [never] ? never : MemberDescriptor
+}
+
+export interface ServiceProtocol<Members = unknown> extends EffectService {
+  readonly [protocolType]: Members
+}
+
+export type AnyServiceProtocol = ServiceProtocol
+
+type MembersOf<Protocol> = Protocol extends ServiceProtocol<infer Members> ? Members : never
+
+export type ProviderOf<Protocol extends ServiceProtocol> = {
+  readonly [
+    Name in keyof MembersOf<Protocol> as MembersOf<Protocol>[Name] extends AnyOperation
+      ? MemberName<Name>
+      : never
+  ]: MembersOf<Protocol>[Name] extends MethodDescriptor<infer Signature> ? Signature : never
+}
+
+type RegistrationMember<Member, Available extends EffectService, Resources extends EffectService> =
+  Member extends CallbackDescriptor<infer Keys, infer Input, infer Output>
+    ? (...args: [...keys: Keys, handler: RegistryHandler<Input, Output, Available, Resources>]) => void
+    : Member extends MulticastDescriptor<infer Payload>
+      ? (handler: EventHandler<Payload, Available, Resources>) => void
+      : never
+
+export type ActivationOf<
+  Protocol extends ServiceProtocol,
+  Available extends EffectService = Protocol,
+  Resources extends EffectService = never,
+> = {
+  readonly [
+    Name in keyof MembersOf<Protocol> as MembersOf<Protocol>[Name] extends AnyCallback | AnyMulticast
+      ? MemberName<Name>
+      : never
+  ]: RegistrationMember<MembersOf<Protocol>[Name], Available, Resources>
+} & {
+  readonly [activationAuthority]: (
+    available: Available,
+    resources: Resources,
+  ) => readonly [Available, Resources]
+}
+
+type HostMember<Member> =
+  Member extends CallbackDescriptor<infer Keys, infer Input, infer Output>
+    ? (...args: [...keys: Keys, input: Input]) => Promise<DispatchResult<Output>>
+    : Member extends MulticastDescriptor<infer Payload>
+      ? (payload: Payload) => Promise<EmissionResult>
+      : never
+
+export type HostOf<Protocol extends ServiceProtocol> = {
+  readonly [
+    Name in keyof MembersOf<Protocol> as MembersOf<Protocol>[Name] extends AnyCallback | AnyMulticast
+      ? MemberName<Name>
+      : never
+  ]: HostMember<MembersOf<Protocol>[Name]>
+}
+
+export type InvocationOf<Protocol extends ServiceProtocol> = ProviderOf<Protocol> & HostOf<Protocol>
+
+export interface CallbackOptions<Keys extends readonly RegistryKey[], Input, Output> {
+  readonly key?: (...keys: Keys) => RegistryKey | CallbackRegistration
+  readonly namespace?: CallbackNamespace<NoInfer<Input>, NoInfer<Output>>
+}
+
+interface CallbackSpec {
+  readonly namespace?: IdentityKey
+  readonly projector?: CallbackProjector
+}
+
+export type ProtocolMember =
+  | { readonly kind: 'operation' }
+  | ({ readonly kind: 'callback'; readonly namespace: IdentityKey } & CallbackSpec)
+  | { readonly kind: 'multicast'; readonly namespace: IdentityKey }
+
+export interface ServiceProtocolMetadata {
+  readonly name: string
+  readonly members: ReadonlyMap<string, ProtocolMember>
+}
+
+const callbackSpecs = new WeakMap<object, CallbackSpec>()
+const multicastDescriptors = new WeakSet<object>()
+const protocols = new WeakMap<object, ServiceProtocolMetadata>()
+
+function identity<Value extends object>(): Value {
+  return Object.freeze(Object.create(null)) as Value
+}
+
+function ownData(input: unknown, subject: string): ReadonlyMap<string, unknown> {
+  if (typeof input !== 'object' || input === null || types.isProxy(input)) {
+    throw new TypeError(`Expected a plain ${subject} object.`)
+  }
+  const prototype: unknown = Object.getPrototypeOf(input)
+  if (prototype !== Object.prototype && prototype !== null) {
+    throw new TypeError(`Expected a plain ${subject} object.`)
+  }
+  const entries = new Map<string, unknown>()
+  for (const key of Reflect.ownKeys(input)) {
+    if (typeof key !== 'string') throw new TypeError(`Expected string keys for ${subject}.`)
+    const property = Object.getOwnPropertyDescriptor(input, key)
+    if (!property?.enumerable || !Object.hasOwn(property, 'value')) {
+      throw new TypeError(`Expected own enumerable data properties for ${subject}.`)
+    }
+    entries.set(key, property.value)
+  }
+  return entries
+}
+
+export function callback<Keys extends readonly RegistryKey[], Input, Output>(
+  options?: CallbackOptions<Keys, Input, Output>,
+): CallbackDescriptor<Keys, Input, Output> {
+  let namespace: IdentityKey | undefined
+  let projector: CallbackProjector | undefined
+  if (options !== undefined) {
+    for (const [name, value] of ownData(options, 'callback options')) {
+      if (name === 'namespace' && isCallbackNamespace(value)) {
+        namespace = value
+      } else if (
+        name === 'key' &&
+        typeof value === 'function' &&
+        !types.isProxy(value) &&
+        !types.isAsyncFunction(value) &&
+        !types.isGeneratorFunction(value)
+      ) {
+        projector = value as CallbackProjector
+      } else {
+        throw new TypeError(`Invalid callback option ${name}.`)
+      }
+    }
+  }
+  const descriptor = identity<CallbackDescriptor<Keys, Input, Output>>()
+  callbackSpecs.set(descriptor, {
+    ...(namespace === undefined ? {} : { namespace }),
+    ...(projector === undefined ? {} : { projector }),
+  })
+  return descriptor
+}
+
+export function multicast<Payload>(): MulticastDescriptor<Payload> {
+  const descriptor = identity<MulticastDescriptor<Payload>>()
+  multicastDescriptors.add(descriptor)
+  return descriptor
+}
+
+function buildProtocol<Members>(
+  name: string,
+  members: unknown,
+  inherited?: ServiceProtocolMetadata['members'],
+): ServiceProtocol<Members> {
+  if (typeof name !== 'string' || name.trim() === '') throw new TypeError('Expected a protocol name.')
+  const definitions = new Map(inherited)
+  for (const [member, descriptor] of ownData(members, 'protocol members')) {
+    if (!member.trim() || member === 'then') throw new TypeError(`Invalid protocol member ${member}.`)
+    if (definitions.has(member)) throw new TypeError(`Protocol member ${member} is already defined.`)
+    if (typeof descriptor !== 'object' || descriptor === null) {
+      throw new TypeError(`Expected a protocol descriptor for ${member}.`)
+    }
+    const spec = callbackSpecs.get(descriptor)
+    if (isMethodDescriptor(descriptor)) {
+      definitions.set(member, { kind: 'operation' })
+    } else if (spec) {
+      const namespace = spec.namespace ?? defineIdentityKey(member)
+      definitions.set(member, { ...spec, kind: 'callback', namespace })
+    } else if (multicastDescriptors.has(descriptor)) {
+      definitions.set(member, { kind: 'multicast', namespace: defineIdentityKey(member) })
+    } else {
+      throw new TypeError(`Expected a protocol descriptor for ${member}.`)
+    }
+  }
+  const protocol = identity<ServiceProtocol<Members>>()
+  protocols.set(protocol, { name, members: definitions })
+  return protocol
+}
+
+export function defineProtocol<const Members extends object & MemberTable<Members>>(
+  name: string,
+  members: Members,
+): ServiceProtocol<Members> {
+  return buildProtocol(name, members)
+}
+
+type NonOverlappingMembers<Members, Base> = {
+  [Name in keyof Members]: MemberName<Name> extends MemberName<keyof Base> ? never : Members[Name]
+}
+
+/** An extension declares a new service reference. The base and its installed generations are unchanged. */
+export function extendProtocol<
+  Base extends AnyServiceProtocol,
+  const Members extends object & MemberTable<Members> & NonOverlappingMembers<Members, MembersOf<Base>>,
+>(base: Base, name: string, members: Members): ServiceProtocol<MembersOf<Base> & Members> {
+  const metadata = protocolMetadata(base)
+  if (!metadata) throw new TypeError('Expected a base service protocol.')
+  return buildProtocol(name, members, metadata.members)
+}
+
+export function protocolMetadata(service: unknown): ServiceProtocolMetadata | undefined {
+  return typeof service === 'object' && service !== null ? protocols.get(service) : undefined
+}

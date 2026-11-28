@@ -29,6 +29,12 @@ until cleanup finishes. [EventSubscriptions.v](../../verification/rocq/EventSubs
 independent withdrawal of owned registration tokens and permutation equivalence of the active
 audience after successful additions. The audience observation excludes the order and business results
 of arbitrary listener code.
+[StructuralKeys.v](../../verification/rocq/StructuralKeys.v) proves injective tree-key encoding over
+distinct abstract atoms, namespace disjointness, independent withdrawal at equal keys, and a pointwise
+product observation for owned registrations. The mixed protocol replay observes one provider generation
+across selection, multicast and direct business methods. The TypeScript primitive encoding and
+correspondence of all host transitions remain separate obligations.
+
 [Direct effects tests](../../tests/integration/lifecycle-effects.test.mjs) ·
 [Settled Rocq observations for direct effects](../../verification/conformance/direct-effects.mjs)
 

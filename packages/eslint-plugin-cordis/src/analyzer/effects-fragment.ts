@@ -5,13 +5,19 @@ import { constInitializer, type NativeProvenance } from './native-provenance.js'
 export type Callback =
   ts.ArrowFunction | ts.FunctionExpression | ts.FunctionDeclaration | ts.MethodDeclaration
 
-type RegistrationShape = 'registry' | 'event'
+export interface ProtocolShape {
+  readonly registrations: ReadonlyMap<string, 'callback' | 'multicast' | 'projected'>
+  readonly hasOperations: boolean
+}
+
+type RegistrationShape = 'registry' | 'event' | ProtocolShape
 
 interface Syntax {
   readonly provenance: NativeProvenance
   unwrap(expression: ts.Expression): ts.Expression
-  factory(expression: ts.Expression): RegistrationShape | 'component' | undefined
+  reference(expression: ts.Expression): RegistrationShape | 'component' | undefined
   method(call: ts.CallExpression): string | undefined
+  protocolRegistration(call: ts.CallExpression): boolean
 }
 
 export interface CallbackProof {
@@ -26,7 +32,7 @@ export interface ActivationProof extends CallbackProof {
   readonly handlers: ReadonlyMap<Callback, CallbackProof>
 }
 
-type Data = 'undefined' | 'scalar' | 'string' | 'number' | 'plain'
+type Data = 'undefined' | 'scalar' | 'string' | 'number' | 'plain' | 'tuple'
 type Environment = ReadonlyMap<ts.Symbol, Value>
 type Value =
   | { readonly kind: 'data'; readonly shape: Data; readonly allocationOwner?: object }
@@ -230,7 +236,9 @@ class Fragment {
         outside(node, 'This callback would use authority from a different scope.')
       const known =
         value.kind === 'registration'
-          ? name === (value.shape === 'event' ? 'on' : 'register')
+          ? typeof value.shape === 'object'
+            ? value.shape.registrations.has(name)
+            : name === (value.shape === 'event' ? 'on' : 'register')
           : (this.#activation ? activationFields : handlerFields).has(name)
       if (known) return { kind: 'method', name, target: value }
     }
@@ -329,7 +337,7 @@ class Fragment {
     if (!initial) return outside(node, 'External or mutable values require separate evidence.')
     const expression = this.#syntax.unwrap(initial)
     if (ts.isCallExpression(expression)) {
-      const shape = this.#syntax.factory(expression.expression)
+      const shape = this.#syntax.reference(expression)
       if (shape) return { kind: 'reference', shape }
     }
     const callback = immutableCallback(expression, this.#syntax)
@@ -363,7 +371,7 @@ class Fragment {
       return data('scalar')
   }
 
-  #plain(node: ts.Expression, environment: Environment): Value {
+  #plain(node: ts.Expression, environment: Environment): Extract<Value, { kind: 'data' }> {
     const value = this.#expression(node, environment)
     if (value.kind !== 'data') outside(node, 'Only closed plain data may cross this boundary.')
     return value
@@ -406,8 +414,11 @@ class Fragment {
       return outside(node, 'This operator would require an unsupported value conversion.')
     }
     if (ts.isArrayLiteralExpression(node)) {
-      for (const element of node.elements) this.#plain(element, environment)
-      return data('plain', this.#owner)
+      const elements = node.elements.map((element) => this.#plain(element, environment))
+      const tuple = elements.every(
+        (element) => element.shape !== 'plain' && element.shape !== 'undefined',
+      )
+      return data(tuple ? 'tuple' : 'plain', this.#owner)
     }
     if (ts.isObjectLiteralExpression(node)) {
       for (const property of node.properties) {
@@ -440,15 +451,39 @@ class Fragment {
     method: Extract<Value, { kind: 'method' }>,
     args: readonly Value[],
   ): Value {
-    if (
-      !this.#activation ||
-      method.target.owner !== this.#owner ||
-      this.#syntax.method(node) !== method.name
-    ) {
+    const protocol =
+      method.target.kind === 'registration' && typeof method.target.shape === 'object'
+        ? method.target.shape
+        : undefined
+    const managed = protocol
+      ? this.#syntax.protocolRegistration(node)
+      : this.#syntax.method(node) === method.name
+    if (!this.#activation || method.target.owner !== this.#owner || !managed) {
       return outside(
         node,
         'A call lacks a proven managed activation target or invokes an opaque service.',
       )
+    }
+    if (protocol) {
+      const registration = protocol.registrations.get(method.name)
+      const handler = args.at(-1)
+      const keys = args.slice(0, -1)
+      if (
+        handler?.kind !== 'callback' ||
+        registration === 'projected' ||
+        (registration === 'multicast' && keys.length !== 0) ||
+        keys.some(
+          (value) => value.kind !== 'data' || value.shape === 'plain' || value.shape === 'undefined',
+        )
+      ) {
+        return outside(
+          node,
+          'Protocol registration requires closed tuple keys and an inspectable handler; projectors require separate evidence.',
+        )
+      }
+      this.handlers.push(handler)
+      this.count++
+      return data('undefined')
     }
     const [first, second, third] = args
     if (method.target.kind === 'registration') {
@@ -477,6 +512,8 @@ class Fragment {
         case 'optional':
           return { kind: 'registration', shape: first.shape, owner: this.#owner, optional: true }
         case 'provide':
+          if (typeof first.shape === 'object' && first.shape.hasOperations)
+            return outside(node, 'An operational protocol provider needs implementation evidence.')
           this.count++
           return data('undefined')
       }
@@ -487,6 +524,7 @@ class Fragment {
       first.shape === 'component' &&
       second?.kind === 'data' &&
       second.shape !== 'plain' &&
+      second.shape !== 'tuple' &&
       args.length === 2
     ) {
       this.count++

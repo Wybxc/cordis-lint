@@ -1,8 +1,9 @@
 # cordis-safe
 
-Run TypeScript components directly with `defineComponent`, `defineRegistryService`,
-`defineOperationalService`, and `createLifecycleRuntime`. Activations record owned effects,
-and asynchronous callbacks use generation-scoped capabilities. [Direct effects guide](../../docs/guide/direct-effects.md)
+Run TypeScript components directly with `defineProtocol`, `defineComponent` and
+`createLifecycleRuntime`. A protocol combines business methods, owned callback registrations and
+multicast listeners in one provider generation. Its interfaces are inferred for providers,
+activation and business calls. [Direct effects guide](../../docs/guide/direct-effects.md)
 
 The reference runtime below also exposes the admitted instruction model used in verification.
 

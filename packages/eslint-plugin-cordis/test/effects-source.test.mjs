@@ -13,9 +13,9 @@ import ts from 'typescript'
 const directory = fileURLToPath(new URL('.', import.meta.url))
 const bin = fileURLToPath(new URL('../bin/cordis-lint.mjs', import.meta.url))
 const preamble = `import { setTimeout as pause } from 'node:timers/promises'
-import { defineComponent as component, defineRegistryService, defineOperationalService } from 'cordis-safe'
+import { defineComponent as component, defineRegistryService, defineOperationalService, method } from 'cordis-safe'
 const Registry = defineRegistryService<string, string>('routes')
-const Host = defineOperationalService<{ send(value: string): string }>('host', ['send'])
+const Host = defineOperationalService('host', { send: method<(value: string) => string>() })
 `
 
 function fixture(context, contents) {
@@ -224,6 +224,124 @@ component({ name: 'event handlers', optional: [Events], requires: [Registry] }, 
   const handlers = result.obligations.filter(({ phase }) => phase === 'handler')
   assert.equal(handlers.length, 3)
   assert.equal(handlers.filter(({ verdict }) => verdict === 'refuted').length, 2)
+})
+
+test('strict direct checks count closed tuple registrations and multicast protocol members', (context) => {
+  const item = fixture(
+    context,
+    preamble +
+      `
+import { callback, defineProtocol, multicast, withIdentity } from 'cordis-safe'
+const SiteIdentity = Symbol('site identity')
+const Site = withIdentity(SiteIdentity, defineProtocol('site', {
+  render: callback<[readonly [string, string]], string, string>(),
+  changed: multicast<{ id: number }>(),
+}))
+component({ name: 'site provider', exports: [Site], maxEffects: 1 }, (ctx) => ctx.provide(Site))
+component({ name: 'notebook', requires: [Site], maxEffects: 2 }, (ctx) => {
+  const { render, changed } = ctx.use(Site)
+  const register = render
+  register(['alpha', '/notes'], async () => 'notes')
+  changed(async () => {})
+})
+`,
+  )
+  assert.deepEqual(item.program.getSemanticDiagnostics(item.source), [])
+  const result = analyzeEffectsSource(item.program, item.source)
+  assert.equal(result.verdict, 'admitted', JSON.stringify(result.diagnostics))
+  assert.deepEqual(
+    result.obligations
+      .filter(({ phase, check }) => phase === 'activation' && check === 'bounded-effects')
+      .map(({ evidence }) => evidence.effectUpperBound),
+    [1, 2],
+  )
+  assert.equal(result.obligations.filter(({ phase }) => phase === 'handler').length, 6)
+})
+
+test('strict direct checks preserve service and capability identity across local helper calls', (context) => {
+  const item = fixture(
+    context,
+    preamble +
+      `
+import { callback, defineProtocol, withIdentity } from 'cordis-safe'
+const SiteIdentity = Symbol()
+const Site = withIdentity(SiteIdentity, defineProtocol('site', {
+  render: callback<[string], string, string>(),
+}))
+const ServiceAlias = Site
+const forwardService = (service: typeof Site) => {
+  const alias = service
+  return alias
+}
+component({ name: 'provider', exports: [Site], maxEffects: 1 }, (ctx) => ctx.provide(Site))
+component({ name: 'subscriber', requires: [Site], maxEffects: 1 }, (ctx) => {
+  const getCapability = (service: typeof Site) => ctx.use(service)
+  const register = (facade: ReturnType<typeof getCapability>) => {
+    const render = facade.render
+    render('/notes', async () => 'notes')
+  }
+  const capability = getCapability(forwardService(ServiceAlias))
+  register(capability)
+})
+`,
+  )
+  assert.deepEqual(item.program.getSemanticDiagnostics(item.source), [])
+  const result = analyzeEffectsSource(item.program, item.source)
+  assert.equal(result.verdict, 'admitted', JSON.stringify(result.diagnostics))
+  assert.ok(result.obligations.every(({ verdict }) => verdict === 'verified'))
+  assert.deepEqual(
+    result.obligations
+      .filter(({ phase, check }) => phase === 'activation' && check === 'bounded-effects')
+      .map(({ evidence }) => evidence.effectUpperBound),
+    [1, 1],
+  )
+  assert.equal(result.obligations.filter(({ phase }) => phase === 'handler').length, 3)
+})
+
+test('projected protocol handlers are audited through authentic immutable capability aliases', (context) => {
+  const item = fixture(
+    context,
+    preamble +
+      `
+import { callback, defineProtocol, multicast, operation } from 'cordis-safe'
+const Site = defineProtocol('site', {
+  lookup: operation<(path: string) => string>(),
+  render: callback<[string], string, string>({ key(path) { return ['render', path] } }),
+  changed: multicast<number>(),
+})
+component({ name: 'mixed subscriber', optional: [Site] }, (ctx) => {
+  const facade = ctx.optional(Site)
+  facade?.render('/real', (request) => ctx.has(Site) ? request : '')
+  facade?.changed(async () => {
+    await pause(1)
+    process.on('exit', () => {})
+  })
+  const forged = { render() {} } as unknown as NonNullable<typeof facade>
+  forged.render('/fake', (request) => {
+    process.on('exit', () => {})
+    return request
+  })
+})
+`,
+  )
+  assert.deepEqual(item.program.getSemanticDiagnostics(item.source), [])
+  const result = analyzeEffectsSource(item.program, item.source)
+  assert.equal(result.verdict, 'refused')
+  assert.deepEqual(
+    refused(result)
+      .map(({ stableCode }) => stableCode)
+      .sort(),
+    ['CL6002', 'CL6003'],
+  )
+  const handlers = result.obligations.filter(({ phase }) => phase === 'handler')
+  assert.equal(handlers.length, 6)
+  assert.equal(handlers.filter(({ verdict }) => verdict === 'refuted').length, 2)
+  assert.ok(
+    result.obligations.some(
+      ({ phase, check, verdict }) =>
+        phase === 'activation' && check === 'managed-effects' && verdict === 'unknown',
+    ),
+  )
 })
 
 test('direct analysis distinguishes deferred activation capture, export of authority and ambient effects', (context) => {

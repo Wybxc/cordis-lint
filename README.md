@@ -38,10 +38,10 @@ Define components and service identities in ordinary TypeScript. A component cal
 its dependencies are ready. Registering a callback creates an effect owned by that activation.
 
 ```ts
-import { createLifecycleRuntime, defineCallbackService, defineComponent } from 'cordis-safe'
+import { callback, createLifecycleRuntime, defineComponent, defineProtocol } from 'cordis-safe'
 
-const routes = defineCallbackService<string, string>()('routes', {
-  get: (path: string) => `GET ${path}`,
+const routes = defineProtocol('routes', {
+  get: callback<[path: string], string, string>(),
 })
 const web = defineComponent({ name: 'web', exports: [routes] }, (ctx) => ctx.provide(routes))
 const help = defineComponent(
@@ -56,7 +56,7 @@ const help = defineComponent(
 const runtime = createLifecycleRuntime({ roots: [web, help] })
 runtime.install(web, undefined)
 const plugin = runtime.install(help, { paths: ['/help'] })
-console.log(await runtime.dispatchCallback(routes, 'get', ['/help'], 'the API'))
+console.log(await runtime.bind(routes).get('/help', 'the API'))
 await runtime.dispose(plugin)
 ```
 

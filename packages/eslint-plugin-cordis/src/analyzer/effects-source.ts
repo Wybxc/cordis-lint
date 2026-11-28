@@ -1,5 +1,5 @@
 import ts from 'typescript'
-import { proveActivation, type Callback } from './effects-fragment.js'
+import { proveActivation, type Callback, type ProtocolShape } from './effects-fragment.js'
 import { inInstalledPackage } from './model-origin.js'
 import { constInitializer, NativeProvenance } from './native-provenance.js'
 import {
@@ -132,6 +132,11 @@ function valueSymbol(
   seen.add(symbol)
   const initial = constInitializer(symbol)
   return initial ? valueSymbol(initial, provenance, seen) : symbol
+}
+
+function protocolOrigin(node: ts.Node): boolean {
+  const file = node.getSourceFile().fileName
+  return /(?:^|[/\\])effects[/\\]service-protocol\.(?:d\.)?ts$/.test(file) && inInstalledPackage(file)
 }
 
 function origin(node: ts.Node): boolean {
@@ -469,7 +474,7 @@ function fromActivationCapability(
   input: ts.Expression,
   owner: Owner,
   provenance: NativeProvenance,
-  capability: ts.InterfaceDeclaration | ts.TypeAliasDeclaration,
+  matches: (declaration: ts.Declaration) => boolean,
 ): boolean {
   const { checker } = provenance
   let receiver = registrationMethodReceiver(input, provenance)
@@ -492,7 +497,7 @@ function fromActivationCapability(
       const result = checker.getReturnTypeOfSignature(signature)
       const candidates = result.isUnion() ? result.types : [result]
       return candidates.some((type) =>
-        (type.aliasSymbol ?? type.getSymbol())?.declarations?.includes(capability),
+        (type.aliasSymbol ?? type.getSymbol())?.declarations?.some(matches),
       )
     }
     if (!ts.isIdentifier(value)) return false
@@ -517,7 +522,7 @@ function isDomainRegistration(
     ts.isTypeAliasDeclaration(alias) &&
     alias.name.text === 'CallbackCapabilities' &&
     origin(alias) &&
-    fromActivationCapability(call.expression, owner, provenance, alias)
+    fromActivationCapability(call.expression, owner, provenance, (declaration) => declaration === alias)
   )
 }
 
@@ -531,8 +536,119 @@ function isEventSubscription(
     !!capability &&
     ts.isInterfaceDeclaration(capability) &&
     capability.name.text === 'EventCapability' &&
-    fromActivationCapability(call.expression, owner, provenance, capability)
+    fromActivationCapability(
+      call.expression,
+      owner,
+      provenance,
+      (declaration) => declaration === capability,
+    )
   )
+}
+
+function protocolRegistrationSignature(call: ts.CallExpression, provenance: NativeProvenance): boolean {
+  const declaration = provenance.checker.getResolvedSignature(call)?.declaration
+  if (!declaration || !ts.isFunctionTypeNode(declaration) || !protocolOrigin(declaration)) return false
+  let parent = declaration.parent
+  while (ts.isConditionalTypeNode(parent)) parent = parent.parent
+  return ts.isTypeAliasDeclaration(parent) && parent.name.text === 'RegistrationMember'
+}
+
+function isProtocolRegistration(
+  call: ts.CallExpression,
+  owner: Owner,
+  provenance: NativeProvenance,
+): boolean {
+  return (
+    protocolRegistrationSignature(call, provenance) &&
+    fromActivationCapability(
+      call.expression,
+      owner,
+      provenance,
+      (declaration) =>
+        ts.isTypeAliasDeclaration(declaration) &&
+        declaration.name.text === 'ActivationOf' &&
+        protocolOrigin(declaration),
+    )
+  )
+}
+
+function directFactory(
+  expression: ts.Expression,
+  provenance: NativeProvenance,
+  from: (node: ts.Node) => boolean,
+): string | undefined {
+  const symbol = valueSymbol(expression, provenance)
+  if (symbol?.declarations?.some((node) => ts.isFunctionDeclaration(node) && from(node))) {
+    return symbol.name
+  }
+}
+
+function protocolShape(
+  expression: ts.Expression | undefined,
+  provenance: NativeProvenance,
+): ProtocolShape | undefined {
+  const table = expression && unwrap(expression)
+  if (!table || !ts.isObjectLiteralExpression(table)) return
+  const registrations = new Map<string, 'callback' | 'multicast' | 'projected'>()
+  const names = new Set<string>()
+  let hasOperations = false
+  for (const item of table.properties) {
+    if (
+      !ts.isPropertyAssignment(item) ||
+      !(ts.isIdentifier(item.name) || ts.isStringLiteral(item.name) || ts.isNumericLiteral(item.name))
+    ) {
+      return
+    }
+    const name = item.name.text
+    if (name === '__proto__' || name === 'then' || !name.trim() || names.has(name)) return
+    names.add(name)
+    const descriptor = unwrap(item.initializer)
+    if (!ts.isCallExpression(descriptor)) return
+    const factory = directFactory(descriptor.expression, provenance, protocolOrigin)
+    if (factory === 'multicast' && descriptor.arguments.length === 0) {
+      registrations.set(name, 'multicast')
+    } else if (factory === 'callback') {
+      registrations.set(name, descriptor.arguments.length === 0 ? 'callback' : 'projected')
+    } else if (
+      directFactory(descriptor.expression, provenance, (node) => {
+        const file = node.getSourceFile().fileName
+        return /(?:^|[/\\])effects[/\\]operational\.(?:d\.)?ts$/.test(file) && inInstalledPackage(file)
+      }) === 'method' &&
+      descriptor.arguments.length === 0
+    ) {
+      hasOperations = true
+    } else return
+  }
+  return { registrations, hasOperations }
+}
+
+function constructionReference(
+  input: ts.Expression | undefined,
+  provenance: NativeProvenance,
+  seen = new Set<ts.Symbol>(),
+): 'registry' | 'event' | 'component' | ProtocolShape | undefined {
+  if (!input) return
+  const expression = unwrap(input)
+  if (ts.isIdentifier(expression)) {
+    const symbol = provenance.symbol(expression)
+    if (!symbol || seen.has(symbol) || seen.size >= 128) return
+    seen.add(symbol)
+    return constructionReference(constInitializer(symbol), provenance, seen)
+  }
+  if (!ts.isCallExpression(expression)) return
+  switch (directFactory(expression.expression, provenance, origin)) {
+    case 'defineRegistryService':
+      return 'registry'
+    case 'defineEventService':
+      return 'event'
+    case 'defineComponent':
+      return 'component'
+    case 'withIdentity':
+      return constructionReference(expression.arguments[1], provenance, seen)
+  }
+  if (directFactory(expression.expression, provenance, protocolOrigin) === 'defineProtocol') {
+    return protocolShape(expression.arguments[1], provenance)
+  }
 }
 
 function promiseLike(expression: ts.Expression, checker: ts.TypeChecker): boolean {
@@ -557,14 +673,8 @@ function inspectComponent(
   const proof = proveActivation(call.arguments[0], call.arguments[1], {
     provenance,
     unwrap,
-    factory(expression) {
-      const identity = valueSymbol(expression, provenance)
-      if (!identity?.declarations?.some((node) => ts.isFunctionDeclaration(node) && origin(node)))
-        return
-      if (identity.name === 'defineRegistryService') return 'registry'
-      if (identity.name === 'defineEventService') return 'event'
-      if (identity.name === 'defineComponent') return 'component'
-    },
+    reference: (expression) => constructionReference(expression, provenance),
+    protocolRegistration: (operation) => protocolRegistrationSignature(operation, provenance),
     method: (operation) => officialMethod(operation, provenance),
   })
   const firstObligation = obligations.length
@@ -707,7 +817,11 @@ function inspectComponent(
           'EFFECTS_AMBIENT',
           `Calling ${ambient} directly is an ambient host effect.`,
         )
-      if (phase === 'activation' && isDomainRegistration(node, owner, provenance)) {
+      if (
+        phase === 'activation' &&
+        (isProtocolRegistration(node, owner, provenance) ||
+          isDomainRegistration(node, owner, provenance))
+      ) {
         const handler = callbackOf(node.arguments.at(-1), provenance)
         if (handler) inspect(handler, 'handler', 1, owner)
         return

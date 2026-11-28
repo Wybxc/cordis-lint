@@ -1,27 +1,59 @@
 import { types } from 'node:util'
+import {
+  defineIdentityKey,
+  isCallbackNamespace,
+  type IdentityKey,
+  type RegistryKey,
+} from './key-space.js'
+import {
+  legacyOperationalMethods,
+  operationalMethods,
+  type MethodDescriptorTable,
+  type MethodSignature,
+  type OperationsFromMethods,
+} from './operational.js'
 import type { OperationTable, ResourceDriver } from './invocation.js'
 import type { DispatchResult } from './runtime.js'
+import {
+  protocolMetadata,
+  type ActivationOf,
+  type InvocationOf,
+  type ProviderOf,
+  type ServiceProtocol,
+  type ServiceProtocolMetadata,
+} from './service-protocol.js'
 
 export const DEFAULT_ACTIVATION_EFFECT_LIMIT = 4096
 
 declare const serviceIdentity: unique symbol
+declare const declaredIdentity: unique symbol
 declare const operationTypes: unique symbol
 declare const registryTypes: unique symbol
 declare const eventTypes: unique symbol
+declare const invocationAuthority: unique symbol
 declare const callbackMethods: unique symbol
 declare const componentType: unique symbol
 declare const localType: unique symbol
 
-export interface EffectService {
+export interface EffectService<Identity extends symbol = symbol> {
   readonly [serviceIdentity]: true
+  readonly [declaredIdentity]: Identity
 }
 
 export interface OperationalService<Operations extends object> extends EffectService {
   readonly [operationTypes]: (operations: Operations) => Operations
 }
 
-export interface RegistryService<Request, Response> extends EffectService {
-  readonly [registryTypes]: (request: Request, response: Response) => readonly [Request, Response]
+export interface RegistryService<
+  Request,
+  Response,
+  Key extends RegistryKey = string,
+> extends EffectService {
+  readonly [registryTypes]: (
+    request: Request,
+    response: Response,
+    key: Key,
+  ) => readonly [Request, Response, Key]
 }
 
 export interface EventService<Events extends object> extends EffectService {
@@ -33,11 +65,11 @@ export type EmissionResult =
   | { readonly kind: 'delivered'; readonly fulfilled: number; readonly rejected: readonly unknown[] }
 
 export interface CallbackRegistration {
-  readonly key: string
+  readonly key: RegistryKey
   readonly priority?: number
 }
 
-export type CallbackProjector = (...args: never[]) => string | CallbackRegistration
+export type CallbackProjector = (...args: never[]) => RegistryKey | CallbackRegistration
 export type CallbackProjectors = Readonly<Record<string, CallbackProjector>>
 
 export interface CallbackService<
@@ -73,6 +105,7 @@ export interface LocalServiceDependency<Service extends EffectService = EffectSe
 
 export interface ComponentRef<Config = void> {
   readonly [componentType]: (config: Config) => void
+  readonly [declaredIdentity]: symbol
 }
 
 type AnyComponent = ComponentRef<never>
@@ -89,7 +122,7 @@ export interface EffectComponentDeclaration {
   readonly provides?: readonly EffectService[]
   readonly exports?: readonly (EffectService | ServiceExport)[]
   readonly children?: readonly AnyComponent[]
-  readonly resources?: readonly AnyOperationalService[]
+  readonly resources?: readonly (AnyOperationalService | ServiceProtocol<object>)[]
   readonly maxEffects?: number
 }
 
@@ -97,11 +130,16 @@ export interface CallScope<
   Available extends EffectService = EffectService,
   Resources extends EffectService = EffectService,
 > {
+  readonly [invocationAuthority]: (
+    available: Available,
+    resources: Resources,
+  ) => readonly [Available, Resources]
   readonly signal: AbortSignal
+  use<Protocol extends ServiceProtocol<object> & Available>(service: Protocol): InvocationOf<Protocol>
   use<Operations extends object>(service: OperationalService<Operations> & Available): Operations
-  dispatch<Request, Response>(
-    service: RegistryService<Request, Response> & Available,
-    key: string,
+  dispatch<Request, Response, Key extends RegistryKey>(
+    service: RegistryService<Request, Response, Key> & Available,
+    key: NoInfer<Key>,
     input: NoInfer<Request>,
   ): Promise<DispatchResult<Response>>
   emit<Events extends object, Topic extends keyof Events & string>(
@@ -109,6 +147,10 @@ export interface CallScope<
     topic: Topic,
     input: NoInfer<Events[Topic]>,
   ): Promise<EmissionResult>
+  acquire<Protocol extends ServiceProtocol<object> & Resources>(
+    service: Protocol,
+    driver: ResourceDriver<ProviderOf<Protocol>>,
+  ): Promise<ProviderOf<Protocol>>
   acquire<Operations extends object>(
     service: OperationalService<Operations> & Resources,
     driver: ResourceDriver<Operations>,
@@ -127,9 +169,10 @@ export interface RegistryCapability<
   Response,
   Available extends EffectService = EffectService,
   Resources extends EffectService = EffectService,
+  Key extends RegistryKey = string,
 > {
   register(
-    key: string,
+    key: Key,
     handler: RegistryHandler<Request, Response, Available, Resources>,
     priority?: number,
   ): void
@@ -164,25 +207,37 @@ export interface ActivationScope<
   Resources extends EffectService = EffectService,
 > {
   readonly signal: AbortSignal
+  use<Protocol extends ServiceProtocol<object> & Available>(
+    service: Protocol,
+  ): ActivationOf<Protocol, Available, Resources>
   use<Request, Response, Methods extends CallbackProjectors>(
     service: CallbackService<Request, Response, Methods> & Available,
   ): CallbackCapabilities<Methods, Request, Response, Available, Resources>
-  use<Request, Response>(
-    service: RegistryService<Request, Response> & Available,
-  ): RegistryCapability<Request, Response, Available, Resources>
+  use<Request, Response, Key extends RegistryKey>(
+    service: RegistryService<Request, Response, Key> & Available,
+  ): RegistryCapability<Request, Response, Available, Resources, Key>
   use<Events extends object>(
     service: EventService<Events> & Available,
   ): EventCapability<Events, Available, Resources>
+  optional<Protocol extends ServiceProtocol<object> & Available>(
+    service: Protocol,
+  ): ActivationOf<Protocol, Available, Resources> | undefined
   optional<Request, Response, Methods extends CallbackProjectors>(
     service: CallbackService<Request, Response, Methods> & Available,
   ): CallbackCapabilities<Methods, Request, Response, Available, Resources> | undefined
-  optional<Request, Response>(
-    service: RegistryService<Request, Response> & Available,
-  ): RegistryCapability<Request, Response, Available, Resources> | undefined
+  optional<Request, Response, Key extends RegistryKey>(
+    service: RegistryService<Request, Response, Key> & Available,
+  ): RegistryCapability<Request, Response, Available, Resources, Key> | undefined
   optional<Events extends object>(
     service: EventService<Events> & Available,
   ): EventCapability<Events, Available, Resources> | undefined
   has(service: Available): boolean
+  provide<Protocol extends ServiceProtocol<object> & Provisions>(
+    service: Protocol,
+    ...implementation: keyof ProviderOf<Protocol> extends never
+      ? []
+      : [implementation: NoInfer<ProviderOf<Protocol>>]
+  ): void
   provide(service: (AnyRegistry | AnyEvent) & Provisions): void
   provide<Operations extends object>(
     service: OperationalService<Operations> & Provisions,
@@ -216,9 +271,15 @@ type ScopedActivation<Declaration> = ActivationScope<
 
 interface ServiceMetadata {
   readonly name: string
-  readonly kind: 'registry' | 'event' | 'operational'
+  readonly registration?: 'selection' | 'broadcast'
+  readonly protocol?: ServiceProtocolMetadata
   readonly methods: readonly string[]
-  readonly projectors?: ReadonlyMap<string, CallbackProjector>
+  readonly projectors?: ReadonlyMap<string, CallbackMethodMetadata>
+}
+
+export interface CallbackMethodMetadata {
+  readonly projector: CallbackProjector
+  readonly namespace: IdentityKey
 }
 
 export interface DependencyMetadata {
@@ -234,7 +295,7 @@ export interface ComponentMetadata {
   readonly children: ReadonlySet<AnyComponent>
   readonly resources: ReadonlySet<EffectService>
   readonly maxEffects: number
-  activate(scope: ActivationScope, config: unknown): unknown
+  activate(scope: unknown, config: unknown): unknown
 }
 
 const services = new WeakMap<EffectService, ServiceMetadata>()
@@ -243,6 +304,30 @@ const components = new WeakMap<AnyComponent, ComponentMetadata>()
 
 function identity<Reference extends object>(): Reference {
   return Object.freeze(Object.create(null)) as Reference
+}
+
+const namedIdentities = new Map<symbol, WeakRef<object>>()
+const nominalReferences = new WeakMap<object, symbol>()
+
+/** Associates a stable static symbol with an already-opaque reference. */
+export function withIdentity<
+  const Identity extends symbol,
+  Reference extends EffectService | AnyComponent,
+>(id: Identity, reference: Reference): Reference & { readonly [declaredIdentity]: Identity } {
+  if (
+    typeof id !== 'symbol' ||
+    (!lookupService(reference as EffectService) && !components.has(reference as AnyComponent))
+  ) {
+    throw new TypeError('Expected a symbol and a Cordis service or component reference.')
+  }
+  const previous = nominalReferences.get(reference)
+  const existing = namedIdentities.get(id)?.deref()
+  if ((existing && existing !== reference) || (previous !== undefined && previous !== id)) {
+    throw new TypeError('A nominal identity is already associated with a different reference.')
+  }
+  nominalReferences.set(reference, id)
+  namedIdentities.set(id, new WeakRef(reference))
+  return reference as Reference & { readonly [declaredIdentity]: Identity }
 }
 
 function named(value: string, subject: string): void {
@@ -257,8 +342,22 @@ export function priorityOf(value = 0): number {
   return value
 }
 
+function lookupService(service: EffectService): ServiceMetadata | undefined {
+  const stored = services.get(service)
+  if (stored) return stored
+  const protocol = protocolMetadata(service)
+  if (!protocol) return undefined
+  const methods: string[] = []
+  for (const [name, member] of protocol.members) {
+    if (member.kind === 'operation') methods.push(name)
+  }
+  const metadata = { name: protocol.name, methods, protocol }
+  services.set(service, metadata)
+  return metadata
+}
+
 export function serviceMetadata(service: EffectService): ServiceMetadata {
-  const metadata = services.get(service)
+  const metadata = lookupService(service)
   if (!metadata) throw new TypeError('Expected a service identity from cordis-safe.')
   return metadata
 }
@@ -269,36 +368,72 @@ export function componentMetadata(component: AnyComponent): ComponentMetadata {
   return metadata
 }
 
-export function defineOperationalService<Operations extends object>(
+export type OperationsOf<Service> =
+  Service extends ServiceProtocol<object>
+    ? ProviderOf<Service>
+    : Service extends OperationalService<infer Operations>
+      ? Operations
+      : never
+
+export function defineOperationalService<const Methods extends MethodDescriptorTable<Methods>>(
   name: string,
-  methods: readonly (keyof Operations & string)[],
-): OperationalService<Operations> {
+  methods: Methods,
+): OperationalService<OperationsFromMethods<Methods>>
+export function defineOperationalService<const Names extends readonly string[]>(
+  name: string,
+  methods: Names,
+): OperationalService<Readonly<Record<Names[number], MethodSignature>>>
+export function defineOperationalService(name: string, methods: unknown): EffectService {
   named(name, 'service')
-  const members = [...methods]
-  for (const member of members) {
-    named(member, 'method')
-    if (member === 'then') throw new TypeError('A scope facade cannot expose a then method.')
-  }
-  if (new Set(members).size !== members.length) throw new TypeError('Duplicate service method.')
-  const service = identity<OperationalService<Operations>>()
-  services.set(service, { name, kind: 'operational', methods: Object.freeze(members) })
+  const members = Array.isArray(methods)
+    ? legacyOperationalMethods(methods)
+    : operationalMethods(methods)
+  const service = identity<OperationalService<never>>()
+  services.set(service, { name, methods: members })
   return service
 }
 
 export function defineRegistryService<Request, Response>(
   name: string,
-): RegistryService<Request, Response> {
+): RegistryService<Request, Response>
+export function defineRegistryService<Key extends RegistryKey, Request, Response>(
+  name: string,
+): RegistryService<Request, Response, Key>
+export function defineRegistryService(name: string): EffectService {
   named(name, 'service')
-  const service = identity<RegistryService<Request, Response>>()
-  services.set(service, { name, kind: 'registry', methods: [] })
+  const service = identity<EffectService>()
+  services.set(service, { name, registration: 'selection', methods: [] })
   return service
 }
 
 export function defineEventService<Events extends object>(name: string): EventService<Events> {
   named(name, 'service')
   const service = identity<EventService<Events>>()
-  services.set(service, { name, kind: 'event', methods: [] })
+  services.set(service, { name, registration: 'broadcast', methods: [] })
   return service
+}
+
+const sharedNamespaces = new WeakMap<object, IdentityKey>()
+
+export function inCallbackNamespace<Projector extends CallbackProjector>(
+  namespace: IdentityKey,
+  projector: Projector,
+): (...args: Parameters<Projector>) => ReturnType<Projector> {
+  if (!isCallbackNamespace(namespace)) throw new TypeError('Expected a callback namespace.')
+  if (!validProjector(projector)) throw new TypeError('Expected a synchronous callback projector.')
+  const wrapped = (...args: Parameters<Projector>): ReturnType<Projector> =>
+    projector(...args) as ReturnType<Projector>
+  sharedNamespaces.set(wrapped, namespace)
+  return wrapped
+}
+
+function validProjector(projector: unknown): projector is CallbackProjector {
+  return (
+    typeof projector === 'function' &&
+    !types.isProxy(projector) &&
+    !types.isAsyncFunction(projector) &&
+    !types.isGeneratorFunction(projector)
+  )
 }
 
 /** Defines domain-shaped registration methods over the same owned callback registry. */
@@ -315,23 +450,21 @@ export function defineCallbackService<Request, Response>() {
     if (prototype !== Object.prototype && prototype !== null) {
       throw new TypeError('Callback projectors must be declared as own methods on a plain object.')
     }
-    const projectors = new Map<string, CallbackProjector>()
+    const projectors = new Map<string, CallbackMethodMetadata>()
     for (const [method, descriptor] of Object.entries(Object.getOwnPropertyDescriptors(methods))) {
       named(method, 'method')
       if (method === 'then') throw new TypeError('A callback service cannot expose a then method.')
       const projector: unknown = descriptor.value
-      if (
-        typeof projector !== 'function' ||
-        types.isProxy(projector) ||
-        types.isAsyncFunction(projector) ||
-        types.isGeneratorFunction(projector)
-      ) {
+      if (!validProjector(projector)) {
         throw new TypeError(`Expected a synchronous callback projector for ${name}.${method}.`)
       }
-      projectors.set(method, projector as CallbackProjector)
+      projectors.set(method, {
+        projector,
+        namespace: sharedNamespaces.get(projector) ?? defineIdentityKey(`${name}.${method}`),
+      })
     }
     const service = identity<CallbackService<Request, Response, Methods>>()
-    services.set(service, { name, kind: 'registry', methods: [], projectors })
+    services.set(service, { name, registration: 'selection', methods: [], projectors })
     return service
   }
 }
@@ -346,8 +479,9 @@ export function local<Service extends EffectService>(
 }
 
 export function operationTable(service: EffectService, implementation: unknown): OperationTable {
-  const { kind, methods, name } = serviceMetadata(service)
-  if (kind !== 'operational' || !implementation || typeof implementation !== 'object') {
+  const { methods, name } = serviceMetadata(service)
+  if (implementation === undefined && methods.length === 0) return new Map()
+  if (!implementation || typeof implementation !== 'object' || types.isProxy(implementation)) {
     throw new TypeError(`Expected an operational implementation of ${name}.`)
   }
   const table = new Map<string, (...args: never[]) => unknown>()
@@ -401,7 +535,7 @@ export function defineComponent<const Declaration extends EffectComponentDeclara
   }
   for (const service of declaration.provides ?? []) provide(service, undefined)
   for (const exported of declaration.exports ?? []) {
-    if (services.has(exported as EffectService)) provide(exported as EffectService, 0)
+    if (lookupService(exported as EffectService)) provide(exported as EffectService, 0)
     else {
       const entry = exported as ServiceExport
       provide(entry.service, priorityOf(entry.priority))
@@ -411,7 +545,7 @@ export function defineComponent<const Declaration extends EffectComponentDeclara
   for (const child of children) componentMetadata(child)
   const resources = new Set(declaration.resources ?? [])
   for (const service of resources) {
-    if (serviceMetadata(service).kind !== 'operational') {
+    if (serviceMetadata(service).registration !== undefined) {
       throw new TypeError('An invocation resource requires an operational service identity.')
     }
   }

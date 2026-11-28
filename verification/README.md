@@ -135,6 +135,31 @@ The extracted checker validates each listener's ownership actions, including ref
 before acknowledgment. Batch selection, body execution and callback outcomes are exercised by the
 TypeScript scenario.
 
+[StructuralKeys.v](rocq/StructuralKeys.v) proves that typed atom and array tokens decode a
+full structural key uniquely. Registry lookup matches exactly the corresponding abstract key.
+Selected callback members use a tuple of their opaque namespace and projected key. A multicast
+registration uses the namespace atom as its whole key. The two shapes are disjoint. Legacy
+keys use a reserved boxed namespace, disjoint from each distinct selected namespace. Members
+that intentionally share a selected namespace and project the same key share one callback slot.
+
+Distinct registration tokens are revert-independent even within that slot. Exact withdrawal
+preserves every other token and commutes with another withdrawal. The outcome of a live lookup
+can depend on when a same-key registration occurs. The callback state product agrees up to
+permutation exactly when all member projections agree. Inserting or withdrawing at
+one member preserves the other projections. Business methods can share the provider generation
+and lifetime guards. The product proof covers the managed callback entries and their observations.
+
+The encoding theorem starts with normalized typed atoms. JavaScript's primitive framing,
+finite number representation, negative-zero normalization, and issued reference identity
+supply those atoms. Runtime key validation and the protocol's capability routing enforce the
+implementation side of that representation.
+
+The mixed protocol case in [the invocation scenario](conformance/invocation.mjs) selects a
+callback using a structurally equal tuple, delivers a nested multicast, and calls a business
+operation through the same captured provider generation after it closes. The replay checks
+per-invocation pins and refuses disposal before acknowledgment. The TypeScript scenario checks
+member routing and the business operation's observed value.
+
 The [scoped-key scenarios](conformance/scoped-reference.mjs) give the same declarations to
 `defineScopedPlan` and the extracted upstream `Scoped.kstep`. They compare accepted and refused
 actions, allocator state, enabled rules, fiber scopes, committed views, inverse stacks, scoped

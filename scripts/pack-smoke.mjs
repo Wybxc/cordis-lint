@@ -182,43 +182,65 @@ export const plan = elaboratePlan(
 )
 export const constructed = createRuntime(plan)
 `,
-    'direct.ts': `import { createLifecycleRuntime, defineCallbackService, defineComponent, defineEventService, defineOperationalService } from 'cordis-safe'
-const routes = defineCallbackService<string, string>()('routes', { get: (path: string) => 'GET ' + path })
-const notes = defineEventService<{ created: { path: string } }>('notes')
-const catalog = defineOperationalService<{ read(path: string): string }>('catalog', ['read'])
-const denied = defineOperationalService<{ denied(): never }>('denied', ['denied'])
-const provider = defineComponent({ name: 'provider', exports: [routes, catalog, notes] }, (ctx) => {
-  ctx.provide(routes)
-  ctx.provide(notes)
-  ctx.provide(catalog, { read: path => 'route:' + path })
+    'direct.ts': `import { callback, callbackNamespace, createLifecycleRuntime, defineComponent, defineProtocol, extendProtocol, multicast, operation, withIdentity } from 'cordis-safe'
+import type { ActivationOf, CallScope, EffectService, InvocationOf, OperationsOf, ProviderOf } from 'cordis-safe'
+
+const catalogId = Symbol('catalog')
+const externalId = Symbol('external catalog')
+const members = {
+  get: callback<[route: readonly [string, string]], string, string>(),
+  created: multicast<{ path: string }>(),
+  read: operation<(path: string) => string>(),
+}
+const catalog = withIdentity(catalogId, defineProtocol('catalog', members))
+const external = withIdentity(externalId, defineProtocol('catalog', members))
+const provider = defineComponent({ name: 'provider', exports: [catalog] }, (ctx) => {
+  const implementation: ProviderOf<typeof catalog> = { read: path => 'route:' + path }
+  const operations: OperationsOf<typeof catalog> = implementation
+  ctx.provide(catalog, operations)
 })
 const observed: string[] = []
-const listener = defineComponent({ name: 'listener', requires: [routes, catalog, notes] }, (ctx, config: { slug: string }) => {
-  ctx.use(notes).on('created', ({ path }) => { observed.push(path) })
-  ctx.use(routes).get(config.slug, async (path, scope) => {
+const listener = defineComponent({ name: 'listener', requires: [catalog] }, (ctx, config: { slug: string }) => {
+  const activation: ActivationOf<typeof catalog> = ctx.use(catalog)
+  void (() => {
+    // @ts-expect-error Annotation cannot widen activation authority.
+    const unrestricted: ActivationOf<typeof catalog, EffectService> = activation
+    return unrestricted
+  })
+  activation.created(({ path }) => { observed.push(path) })
+  activation.get(['docs', config.slug], (path, scope) => {
+    const business: InvocationOf<typeof catalog> = scope.use(catalog)
     void (() => {
-      // @ts-expect-error The invocation has no declaration for this interface.
-      scope.use(denied)
+      // @ts-expect-error The separate same-name protocol is outside this invocation's authority.
+      scope.use(external)
+      // @ts-expect-error Annotation cannot widen invocation authority.
+      const unrestricted: CallScope = scope
+      return unrestricted
     })
-    return await scope.use(catalog).read(path)
+    return business.read(path)
   })
 })
 export async function directSmoke() {
   const runtime = createLifecycleRuntime({ roots: [provider, listener] })
   runtime.install(provider, undefined)
   const owned = runtime.install(listener, { slug: 'help' })
-  const answer = await runtime.dispatchCallback(routes, 'get', ['help'], '/help')
+  const host = runtime.bind(catalog)
   void (() => {
-    // @ts-expect-error An event payload must match the topic declaration.
-    void runtime.emit(notes, 'created', { path: 123 })
-    // @ts-expect-error Only declared event topics are accepted.
-    void runtime.emit(notes, 'deleted', { path: '/help' })
+    // @ts-expect-error An event payload must match the member declaration.
+    void host.created({ path: 123 })
+    // @ts-expect-error Host dispatch cannot call direct business methods.
+    host.read('/help')
+    // @ts-expect-error The registered domain key is a tuple.
+    void host.get('docs:help', '/help')
+    // @ts-expect-error Shared callback namespaces require matching request and response types.
+    callback<[string], number, string>({ namespace: callbackNamespace<string, string>('shared') })
+    // @ts-expect-error Extensions cannot replace a declared operation.
+    extendProtocol(catalog, 'invalid', { read: operation<() => void>() })
   })
-  const event = await runtime.emit(notes, 'created', { path: '/help' })
+  const answer = await host.get(['docs', 'help'], '/help')
+  const event = await host.created({ path: '/help' })
   await runtime.dispose(owned)
-  return [answer, await runtime.dispatchCallback(routes, 'get', ['help'], '/help'), event,
-    await runtime.emit(notes, 'created', { path: '/missing' }), observed]
-
+  return [answer, await host.get(['docs', 'help'], '/help'), event, await host.created({ path: '/missing' }), observed]
 }
 `,
     'refused.ts': `import { definePlan } from 'cordis-safe'

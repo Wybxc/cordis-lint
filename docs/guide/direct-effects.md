@@ -1,90 +1,99 @@
 # Run TypeScript lifecycle effects
 
-Build components with `defineComponent` and give the runtime the allowed root references.
-Calling `install` allocates an instance. Its synchronous activation runs when its dependencies
-are ready. Configuration, named services, and component references are ordinary TypeScript values.
+Define services with `defineProtocol` and components with `defineComponent`. A protocol has
+one identity and one provider generation. Its members can have different execution semantics.
 
-| API                                                                 | Responsibility                                                                                                                                        |
-| ------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `defineCallbackService<Request, Response>()`                        | Defines typed domain registration methods whose arguments project to owned callback keys.                                                             |
-| `defineRegistryService<Request, Response>`                          | Defines an identity for a keyed collection of executable callbacks. Activation uses `ctx.use(registry).register(key, handler, priority)`.             |
-| `defineEventService<Events>`                                        | Defines a typed subscription service with one payload type per topic.                                                                                 |
-| `defineOperationalService<Operations>`                              | Defines a service identity with declared method names. An activation provides its implementation and invocation scopes expose checked method facades. |
-| `defineComponent(declaration, activate)`                            | Declares required and optional services, private provisions, public exports, possible children, invocation resources, and an effect bound.            |
-| `createLifecycleRuntime({ roots })`                                 | Admits the dependency and child graph, controls generations, and runs activated components.                                                           |
-| `runtime.install(component, config, options)`                       | Creates an independent configured instance. An optional `instance` sets the orchestrator's root identity.                                             |
-| `runtime.dispatchCallback(service, method, args, request, options)` | Selects a callback using the same domain projector as activation.                                                                                     |
-| `runtime.dispatch(registry, key, request, options)`                 | Dispatches a selected callback, returning `value`, `absent`, or `conflict`. Optional `signal` cancels the call cooperatively.                         |
-| `runtime.emit(events, topic, payload, options)`                     | Delivers to all admitted subscriptions in the selected generation and reports outcomes.                                                               |
-| `runtime.restart(handle)` and `runtime.dispose(handle)`             | Close an activation and drain its children and accepted calls. Restart keeps the configured instance and resolves its dependencies again.             |
-| `runtime.inspect()`                                                 | Shows instance scope, phase, generation, committed dependencies, activation failures and cleanup failures.                                            |
+| Member                                | Provider              | Activation scope            | Invocation scope                           |
+| ------------------------------------- | --------------------- | --------------------------- | ------------------------------------------ |
+| `operation<Signature>()`              | Implements the method |                             | Calls the implementation                   |
+| `callback<Keys, Request, Response>()` |                       | Registers an owned callback | Calls the unique highest-priority callback |
+| `multicast<Payload>()`                |                       | Registers an owned listener | Delivers to all eligible listeners         |
 
-A service lives privately when listed in `provides`. Its descendants can declare `local(Service)`
-and resolve it from the nearest private ancestor. `exports` publishes a service, optionally with
-an explicit priority. Public selection picks the unique highest active provider. A child inherits
-its parent's global service view, restricted to the child's declarations. Declare the child's
-possible global requirements on its parent and include its reference in `children`.
-
-Use `ctx.has(service)` or `ctx.optional(registry)` to branch on the active view. When provider
-identity or optional presence changes, the runtime closes the old activation and reruns the same
-TypeScript function after cleanup. A malformed activation, thrown exception, omitted provision,
-or effect bound violation withdraws its registrations and releases its acquired resources.
-A change of dependency view can make a failed activation eligible again.
-
-## Domain callback services
-
-Use `defineCallbackService` when a service should expose domain operations such as `get` and
-`post`. In the HTTP example, the service defines a projector from each method's arguments to
-one registration key. A projector can return a string or `{ key, priority }`. The last argument
-to the resulting registration method is the business callback.
+`ProviderOf<S>`, `ActivationOf<S>`, `InvocationOf<S>`, and `OperationsOf<S>` expose the
+inferred types. A provider supplies its operational implementations through `ctx.provide`.
+The runtime creates storage for callback and multicast members when the provider activates.
 
 ```ts
-const routes = defineCallbackService<Request, Response>()('routes', {
-  get: (path: string) => `GET ${path}`,
+const Workspace = defineProtocol('workspace', {
+  save: operation<(document: string) => void>(),
+  changed: multicast<string>(),
+  render: callback<[format: string], string, string>(),
 })
 
-const dashboard = defineComponent({ name: 'dashboard', requires: [routes] }, (ctx) => {
-  ctx.use(routes).get('/status', async () => new Response('ready'))
+const provider = defineComponent({ name: 'provider', exports: [Workspace] }, (ctx) => {
+  ctx.provide(Workspace, { save: persistDocument })
 })
+
+const markdown = defineComponent({ name: 'markdown', requires: [Workspace] }, (ctx) => {
+  const workspace = ctx.use(Workspace)
+  workspace.render('markdown', (document) => toMarkdown(document))
+  workspace.changed((document) => updatePreview(document))
+})
+
+const runtime = createLifecycleRuntime({ roots: [provider, markdown] })
+runtime.install(provider, undefined)
+const plugin = runtime.install(markdown, undefined)
+const workspace = runtime.bind(Workspace)
+const result = await workspace.render('markdown', 'An example')
+await runtime.dispose(plugin)
 ```
 
-The host can use `runtime.dispatchCallback(routes, 'get', [path], request)` to share that projector.
-The runtime performs priority selection and ties through the callback registry, and withdraws the
-entry through its exact inverse. Projectors are synchronous key computations and have their own
-static-analysis boundary. The [HTTP example](../../examples/lifecycle-effects) uses both named
-HTTP registrations and a separate multicast service.
+Within a business callback, `scope.use(Workspace).save(document)` calls the implementation in
+its pinned generation. `scope.use(Workspace).changed(document)` and `scope.use(Workspace).render(format, document)`
+also use that generation and participate in the enclosing call's drain. A host can create a
+dispatch facade with `runtime.bind(Workspace, { signal })`. Every call on a bound host facade
+selects the current export. Host dispatch is refused when called from a managed business callback,
+including its ordinary asynchronous continuations.
 
-## Multicast events
+## Identity and keys
 
-Declare a payload type per topic. Each `on` call owns a subscription for the current activation.
+A service or component reference is an opaque object identity. Its diagnostic name has no role
+in binding. Use `const WorkspaceId = Symbol()` and `withIdentity(WorkspaceId, Workspace)` when
+TypeScript must distinguish otherwise identical declarations. The runtime always checks the
+actual reference. Two same-shaped references with no explicit symbol can have the same TypeScript type.
 
-```ts
-const Notes = defineEventService<{ 'note.created': { id: number; body: string } }>('note events')
+Callback members each have their own namespace. The default key is the tuple of domain arguments.
+A projector supplied as `callback({ key: (...args) => ... })` may normalize the domain arguments,
+and can return a key or a `{ key, priority }` registration descriptor. Use one explicit
+`callbackNamespace<Request, Response>(name)` on two members when they should compete in the same
+key space. The namespace requires matching request and response types.
 
-const events = defineComponent({ name: 'events', exports: [Notes] }, (ctx) => {
-  ctx.provide(Notes)
-})
+A third-party module can use `extendProtocol(Base, name, extraMembers)` to add typed operations
+without editing the original declaration. The resulting protocol has its own service identity.
+Its provider and consumers declare it explicitly. Inherited members keep their operation
+definitions, and a duplicate member name is rejected.
 
-const audit = defineComponent({ name: 'audit', requires: [Notes] }, (ctx) => {
-  ctx.use(Notes).on('note.created', async (note, scope) => {
-    await writeAuditEntry(note.id, scope.signal)
-  })
-})
-```
+Structural keys support strings, finite numbers, booleans, bigints, null and dense, nested tuples.
+`-0` and `0` identify the same number. `defineIdentityKey(name)` creates a reference key that
+can also occur inside a tuple. Arrays compare structurally. Registration records the canonical
+key at the time of insertion, so later array mutation leaves the contribution in its original
+position. Cycles, sparse or accessor-bearing arrays, proxies and nonfinite numbers are refused.
+Domain equivalence such as URL normalization belongs in the projector or the application's types.
 
-Use `runtime.emit(Notes, 'note.created', note)` from a host or `scope.emit(Notes, 'note.created', note)`
-from a business callback with the event service in its declared view. An emission reserves each
-eligible listener's invocation before running listener bodies. Closing an activation prevents its
-subscriptions from taking part in later emissions. Pending listeners retain their service generations
-until their calls and cleanup finish, including when the enclosing handler starts an emission without
-awaiting it. Registration of the same function twice produces two independently owned subscriptions.
+A legacy homogeneous registry remains available with `defineRegistryService<Key, Request, Response>`.
+For legacy named callbacks, two methods share a namespace only with `inCallbackNamespace`.
+Raw registry calls have a separate namespace from named callback members.
 
-A delivered emission reports a `fulfilled` count and a `rejected` array. Each rejection belongs to
-one invocation, so an error in a listener leaves the other listeners' deliveries intact. `absent`
-means there was no eligible subscription or no active export. `conflict` means public provider
-selection found multiple highest-priority exports. Treat payloads as shared business data and
-avoid depending on callback order. Order-independent subscription membership places no constraints
-on the external results of arbitrary listener code.
+## Visibility and multicast
+
+A service listed in `provides` is private. Descendants can declare `local(Service)` to resolve the
+nearest private ancestor. `exports` publishes a service, optionally with a priority. Public selection
+picks the unique highest active provider. A child inherits its parent's global service view, restricted
+to its own declarations. Declare the child's possible global requirements on its parent and include its
+reference in `children`.
+
+Use `ctx.has(service)` or `ctx.optional(service)` to branch on the active view. A changed dependency
+view closes the old activation and reruns its TypeScript function after cleanup. A failed or
+over-budget activation withdraws its owned effects.
+
+An emission reserves all eligible listener invocations before running their bodies. Closing an
+activation excludes its subscriptions from later emissions. Accepted listeners hold the necessary
+generations until their calls and cleanup complete. Registering the same function twice creates
+two independently owned effects. Delivery reports a fulfilled count and the rejected invocations;
+one listener's failure leaves the other deliveries intact. `absent` means no eligible listener
+or provider. `conflict` means the public provider selection tied at the highest priority.
+Listeners share the application-supplied payload. Subscription membership has an order-independent
+observation, and arbitrary listener side effects follow the business code's own semantics.
 
 ## Calls and resource ownership
 
@@ -93,8 +102,8 @@ from the handler's pinned view. An accepted invocation can finish against the ol
 that provider stops accepting new calls. The runtime checks the scope each time a method facade is
 used. A facade can be captured in a closure and becomes unusable after the call finishes. A signal
 revokes further method calls while already-started work retains ownership. Disposal waits until the
-callback and tracked host operations finish. A provider that still has a caller remains pinned. Nested `scope.dispatch` uses the registry in the
-committed view, propagates cancellation and counts its work toward the enclosing call's drain.
+callback and tracked operations finish. Nested protocol calls use the committed view, propagate
+cancellation and count their work toward the enclosing call's drain.
 
 `ctx.acquire` owns a synchronous startup resource with a driver-supplied release. Drivers should
 return a resource or task handle and account for read, use and cleanup of that handle. An async
@@ -102,9 +111,8 @@ business handler can declare a service identity under `resources` and call `scop
 its checked temporary facade. The driver is responsible for the external cleanup contract. The
 runtime records cleanup failure and attempts the remaining releases.
 
-Method names supplied to `defineOperationalService` define the callable facade. Provide implementations
-with those own methods. Operations should return ordinary business results and retain private external
-handles behind their interfaces. A database write can persist after unload, while the connection and
+Operational descriptors determine the methods that providers and resource drivers must implement.
+Operations should return ordinary business results and retain private external handles behind their interfaces. A database write can persist after unload, while the connection and
 callback follow their lifetime. The same highest priority for multiple executable entries produces a
 conflict regardless of function reference equality.
 

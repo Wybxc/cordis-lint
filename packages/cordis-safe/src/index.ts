@@ -120,7 +120,9 @@ export {
   defineEventService,
   defineOperationalService,
   defineRegistryService,
+  inCallbackNamespace,
   local,
+  withIdentity,
 } from './effects/definitions.js'
 export type {
   ActivationResourceDriver,
@@ -140,11 +142,33 @@ export type {
   EventService,
   LocalServiceDependency,
   OperationalService,
+  OperationsOf,
   RegistryCapability,
   RegistryHandler,
   RegistryService,
   ServiceExport,
 } from './effects/definitions.js'
+export { callbackNamespace, defineIdentityKey } from './effects/key-space.js'
+export type { CallbackNamespace, IdentityKey, RegistryKey, StructuralKey } from './effects/key-space.js'
+export { method } from './effects/operational.js'
+export type { MethodDescriptor } from './effects/operational.js'
+export {
+  callback,
+  defineProtocol,
+  extendProtocol,
+  multicast,
+  operation,
+} from './effects/service-protocol.js'
+export type {
+  ActivationOf,
+  CallbackDescriptor,
+  CallbackOptions,
+  HostOf,
+  InvocationOf,
+  MulticastDescriptor,
+  ProviderOf,
+  ServiceProtocol,
+} from './effects/service-protocol.js'
 export { createLifecycleRuntime } from './effects/runtime.js'
 export type {
   ComponentHandle,

@@ -13,14 +13,20 @@ curl -s http://127.0.0.1:4174/alpha/notes
 curl -s http://127.0.0.1:4174/beta/notes
 ```
 
-The HTTP adapter dispatches through the same typed projectors with `dispatchCallback`.
+The example declares its services with `defineProtocol`. The HTTP protocol defines
+`get` and `post` with `callback` descriptors. During activation, notebooks register
+ordinary async handlers with `ctx.use(HttpRoutes).get(key, handler)` and
+`ctx.use(HttpRoutes).post(key, handler)`. The adapter binds the same protocol with
+`runtime.bind(HttpRoutes, { signal })` and calls `get(key, request)` or
+`post(key, request)` on the bound service.
 
-The two notebooks instantiate one TypeScript component with different tenant and route
-configurations. The HTTP service declares typed callback methods with
-`defineCallbackService<HttpRequest, HttpResponse>()`. The `get` and `post` methods
-map a path to the registry key for that HTTP method. Notebooks register ordinary
-async callbacks with `routes.get(path, handler)` and `routes.post(path, handler)`.
-The handlers call the SQLite service through the invocation scope. Try `/alpha/notes/tenant` or
+GET and POST have separate registration namespaces and can use the same key.
+Tenant routes use tuple keys such as `['alpha', '/notes']`. The adapter builds a
+fresh tuple for each request. A scalar string and a tuple are separate keys.
+
+The two notebooks instantiate one component with distinct tenant and route settings.
+SQLite declares `generation`, `list`, and `insert` with `operation<Signature>()`.
+The handlers call these methods through `scope.use(Notes)`. Try `/alpha/notes/tenant` or
 `/beta/notes/tenant` to see a child route use the private service of its own notebook.
 The runtime owns each database connection, route, process listener and background
 worker. When requests create notes, the worker batches the corresponding events and
@@ -29,11 +35,11 @@ is absent.
 
 ## Typed note events
 
-`defineEventService<{ 'note.created': Note }>()` declares the event name and payload.
-The POST handler writes the note to SQLite, then awaits
-`scope.emit(NoteEvents, 'note.created', note)`. Each active `on('note.created', handler)`
-listener gets the note. A delivery failure is reported alongside successful deliveries.
-It does not undo the SQLite write.
+The note event protocol declares `created: multicast<Note>()`. Listeners subscribe
+with `ctx.use(NoteEvents).created(handler)`. A POST writes the note to SQLite and
+then awaits `scope.use(NoteEvents).created(note)`. An external host can emit with
+`runtime.bind(NoteEvents).created(note)`. The delivery result reports successful and
+failed listeners. A committed SQLite write survives listener failures.
 
 An application created by `createNotesApplication` can install `NoteAudit` alongside its
 background observer. They own separate listeners, so disposing the audit leaves the

@@ -1,3 +1,5 @@
+import { RegistryKeySpace, type RegistryKey } from './key-space.js'
+
 export type Selection<Value> =
   { readonly kind: 'absent' | 'conflict' } | { readonly kind: 'value'; readonly value: Value }
 
@@ -27,30 +29,37 @@ export interface RegistryEntry<Owner, Handler> {
 }
 
 export class CallbackRegistry<Owner, Handler> {
+  readonly #keys = new RegistryKeySpace()
   readonly #slots = new Map<string, Set<RegistryEntry<Owner, Handler>>>()
 
-  register(key: string, owner: Owner, handler: Handler, priority: number): () => void {
+  register(key: RegistryKey, owner: Owner, handler: Handler, priority: number): () => void {
+    const code = this.#keys.canonical(key)
     const entry = Object.freeze({ owner, handler, priority })
-    let slot = this.#slots.get(key)
+    let slot = this.#slots.get(code)
     if (!slot) {
       slot = new Set()
-      this.#slots.set(key, slot)
+      this.#slots.set(code, slot)
     }
     slot.add(entry)
     return () => {
-      if (slot.delete(entry) && slot.size === 0) this.#slots.delete(key)
+      if (slot.delete(entry) && slot.size === 0) this.#slots.delete(code)
     }
   }
 
   activeEntries(
-    key: string,
+    key: RegistryKey,
     isActive: (owner: Owner) => boolean,
   ): readonly RegistryEntry<Owner, Handler>[] {
-    return [...(this.#slots.get(key) ?? [])].filter(({ owner }) => isActive(owner))
+    return [...(this.#slots.get(this.#keys.canonical(key)) ?? [])].filter(({ owner }) =>
+      isActive(owner),
+    )
   }
 
-  select(key: string, isActive: (owner: Owner) => boolean): Selection<RegistryEntry<Owner, Handler>> {
-    return selectByPriority(this.#slots.get(key) ?? [], ({ owner, priority }) =>
+  select(
+    key: RegistryKey,
+    isActive: (owner: Owner) => boolean,
+  ): Selection<RegistryEntry<Owner, Handler>> {
+    return selectByPriority(this.#slots.get(this.#keys.canonical(key)) ?? [], ({ owner, priority }) =>
       isActive(owner) ? priority : -1,
     )
   }

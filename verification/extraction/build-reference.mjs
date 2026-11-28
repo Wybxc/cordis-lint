@@ -132,6 +132,7 @@ export async function withRocqReference(
       'EffectElaboration.v',
       'InvocationLifetime.v',
       'EventSubscriptions.v',
+      'StructuralKeys.v',
       'ScopedSelection.v',
     ]) {
       copyFileSync(join(verification, 'rocq', proof), join(scratch, proof))

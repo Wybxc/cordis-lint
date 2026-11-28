@@ -1,11 +1,10 @@
 # Package API
 
-- `defineComponent`, `defineCallbackService`, `defineRegistryService`, `defineEventService`,
-  `defineOperationalService`, `local` and `createLifecycleRuntime` define and run direct TypeScript effects. The declared graph
-  constrains typed capabilities and ordinary callback registration. Business calls pin
-  the selected generations until tracked work and resources finish. `EventService` uses
-  `EventCapability.on` for subscriptions and `CallScope.emit` or `runtime.emit` for delivery.
-  `EmissionResult` reports successful and rejected listener invocations.
+- `defineProtocol`, `extendProtocol`, `operation`, `callback`, and `multicast` define direct service protocols.
+  `ProviderOf`, `ActivationOf`, `InvocationOf`, and `OperationsOf` derive phase-specific interfaces.
+  `defineComponent`, `local`, and `createLifecycleRuntime` admit and execute the declared service graph.
+  A bound host facade resolves the current public export for each call. A scope facade uses pinned
+  generations and drains tracked work before release.
   [Direct effects API](../guide/direct-effects.md)
 - `defineService` defines typed contribution methods. `createComponentAuthoring` exposes
   `defineComponent` and `elaboratePlan` for declaring and compiling component functions.

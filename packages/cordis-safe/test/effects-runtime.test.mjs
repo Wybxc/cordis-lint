@@ -1,12 +1,21 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import {
+  callback,
+  callbackNamespace,
   createLifecycleRuntime,
   defineCallbackService,
   defineComponent,
   defineEventService,
   defineOperationalService,
+  defineIdentityKey,
+  defineProtocol,
   defineRegistryService,
+  extendProtocol,
+  inCallbackNamespace,
+  multicast,
+  operation,
+  withIdentity,
 } from '../lib/index.js'
 
 const Router = defineRegistryService('router')
@@ -195,10 +204,11 @@ test('provider restart retires a failed direct activation view and admits the re
   assert.deepEqual(await dispatch(runtime, '/reload'), { kind: 'value', value: 'fresh route' })
 })
 
-test('named callback methods share priorities and exact ownership with registry dispatch', async () => {
+test('named callback methods share priorities only in an explicit namespace', async () => {
+  const namespace = callbackNamespace('http get')
   const Http = defineCallbackService()('http', {
-    get: (path) => 'GET ' + path,
-    prefer: (path, priority) => ({ key: 'GET ' + path, priority }),
+    get: inCallbackNamespace(namespace, (path) => path),
+    prefer: inCallbackNamespace(namespace, (path, priority) => ({ key: path, priority })),
   })
   const host = defineComponent({ name: 'http', exports: [Http] }, (ctx) => ctx.provide(Http))
   const route = defineComponent({ name: 'route', requires: [Http] }, (ctx, priority) => {
@@ -212,6 +222,7 @@ test('named callback methods share priorities and exact ownership with registry 
   const selected = runtime.install(route, 5)
   const dispatch = () => runtime.dispatchCallback(Http, 'get', ['/help'], 'manual')
   assert.deepEqual(await dispatch(), { kind: 'value', value: 'preferred' })
+  assert.deepEqual(await runtime.dispatch(Http, [namespace, '/help'], 'manual'), { kind: 'absent' })
   await runtime.dispose(selected)
   assert.deepEqual(await dispatch(), { kind: 'value', value: 'default:manual' })
   await assert.rejects(
@@ -240,7 +251,7 @@ test('a refused named registration rolls back its earlier entries before publica
   await runtime.settle()
   assert.equal(projected, 1)
   assert.equal(runtime.inspect().instances.at(-1).phase, 'failed')
-  assert.deepEqual(await runtime.dispatch(Http, 'GET /one', undefined), { kind: 'absent' })
+  assert.deepEqual(await runtime.dispatchCallback(Http, 'get', ['/one'], undefined), { kind: 'absent' })
 })
 
 test('event subscriptions preserve duplicate callbacks and withdraw by activation owner', async () => {
@@ -318,4 +329,176 @@ test('detached emission drains inside its caller and cannot be restarted through
   assert.deepEqual(await response, { kind: 'value', value: 'queued' })
   await retirement
   assert.throws(emitAgain, /scope is closed/)
+})
+
+test('a mixed protocol shares a generation while each operation retains its phase and ownership', async () => {
+  const Workspace = withIdentity(
+    Symbol('workspace'),
+    defineProtocol('workspace', {
+      save: operation(),
+      changed: multicast(),
+      render: callback(),
+      preview: callback(),
+    }),
+  )
+  const HostRoutes = defineProtocol('host routes', { run: callback() })
+  let saves = []
+  const received = []
+  const provider = defineComponent(
+    { name: 'workspace provider', exports: [Workspace] },
+    (ctx, generation) => {
+      ctx.provide(Workspace, { save: (document) => saves.push([generation, document]) })
+    },
+  )
+  const routes = defineComponent({ name: 'routes provider', exports: [HostRoutes] }, (ctx) =>
+    ctx.provide(HostRoutes),
+  )
+  let capturedActivation
+  let capturedInvocation
+  const entered = Promise.withResolvers()
+  const release = Promise.withResolvers()
+  const worker = defineComponent(
+    { name: 'workspace worker', requires: [Workspace, HostRoutes] },
+    (ctx) => {
+      const activation = ctx.use(Workspace)
+      capturedActivation = activation
+      assert.equal(activation.save, undefined)
+      activation.render(['a:b', 'c'], (doc) => 'render:' + doc)
+      activation.render(['a', 'b:c'], (doc) => 'distinct:' + doc)
+      activation.preview(['a:b', 'c'], (doc) => 'preview:' + doc)
+      activation.changed((note) => {
+        received.push(note)
+      })
+      ctx.use(HostRoutes).run('write', async (doc, scope) => {
+        const workspace = scope.use(Workspace)
+        capturedInvocation = workspace
+        entered.resolve()
+        await release.promise
+        await assert.rejects(unauthorizedHost().render(['a:b', 'c'], doc), /invocation scope/)
+        workspace.save(doc)
+        await workspace.changed(doc)
+        return doc
+      })
+    },
+  )
+  const runtime = createLifecycleRuntime({ roots: [provider, routes, worker] })
+  const first = runtime.install(provider, 1)
+  runtime.install(routes, undefined)
+  const workerHandle = runtime.install(worker, undefined)
+  const host = runtime.bind(Workspace)
+  const entry = runtime.bind(HostRoutes)
+  const unauthorizedHost = () => host
+  assert.equal(host.save, undefined)
+  assert.deepEqual(await host.render(['a:b', 'c'], 'note'), { kind: 'value', value: 'render:note' })
+  assert.deepEqual(await host.render(['a', 'b:c'], 'note'), { kind: 'value', value: 'distinct:note' })
+  assert.deepEqual(await host.preview(['a:b', 'c'], 'note'), { kind: 'value', value: 'preview:note' })
+  assert.deepEqual(await host.preview(['a', 'b:c'], 'note'), { kind: 'absent' })
+  assert.throws(() => capturedActivation.changed(() => {}), /activation scope is closed/)
+  const request = entry.run('write', 'in flight')
+  await entered.promise
+  const shutdown = runtime.dispose(first)
+  assert.deepEqual(await host.render(['a:b', 'c'], 'note'), { kind: 'absent' })
+  assert.equal(runtime.inspect().instances[0].phase, 'draining')
+  release.resolve()
+  assert.deepEqual(await request, { kind: 'value', value: 'in flight' })
+  assert.deepEqual(saves, [[1, 'in flight']])
+  assert.deepEqual(received, [])
+  await shutdown
+  assert.throws(() => capturedInvocation.save('too late'), /scope is closed/)
+  const next = runtime.install(provider, 2)
+  assert.deepEqual(await host.changed('replacement'), { kind: 'delivered', fulfilled: 1, rejected: [] })
+  assert.deepEqual(received, ['replacement'])
+  await runtime.dispose(workerHandle)
+  assert.deepEqual(await host.render(['a:b', 'c'], 'note'), { kind: 'absent' })
+  await runtime.dispose(next)
+})
+
+test('registry key snapshots are structural and reject exotic or cyclic values without reading getters', async () => {
+  const ServiceIdentity = Symbol()
+  const Registry = withIdentity(ServiceIdentity, defineRegistryService('same diagnostic name'))
+  const Other = defineRegistryService('same diagnostic name')
+  assert.notEqual(Registry, Other)
+  assert.throws(() => withIdentity(ServiceIdentity, Other), /already associated/)
+  const Provider = defineComponent({ name: 'registry', exports: [Registry] }, (ctx) =>
+    ctx.provide(Registry),
+  )
+  const firstIdentity = defineIdentityKey('equal diagnostic name')
+  const otherIdentity = defineIdentityKey('equal diagnostic name')
+  const tuple = ['part', [1n, true, null, firstIdentity]]
+  const One = defineComponent({ name: 'subscriber', requires: [Registry] }, (ctx) => {
+    const registry = ctx.use(Registry)
+    registry.register(tuple, () => 'token')
+    registry.register(-0, () => 'zero')
+  })
+  let getterReads = 0
+  const accessor = Object.defineProperty([], '0', {
+    get() {
+      getterReads++
+      return 'invalid'
+    },
+  })
+  const cyclic = []
+  cyclic.push(cyclic)
+  const Confused = defineComponent({ name: 'unauthorized', requires: [Registry] }, (ctx) =>
+    ctx.use(Other),
+  )
+  const runtime = createLifecycleRuntime({ roots: [Provider, One, Confused] })
+  runtime.install(Provider, undefined)
+  const owner = runtime.install(One, undefined)
+  runtime.install(Confused, undefined)
+  tuple[1][0] = 2n
+  assert.deepEqual(await runtime.dispatch(Registry, ['part', [1n, true, null, firstIdentity]], null), {
+    kind: 'value',
+    value: 'token',
+  })
+  assert.deepEqual(await runtime.dispatch(Registry, tuple, null), { kind: 'absent' })
+  assert.deepEqual(await runtime.dispatch(Registry, ['part', [1n, true, null, otherIdentity]], null), {
+    kind: 'absent',
+  })
+  assert.deepEqual(await runtime.dispatch(Registry, 0, null), { kind: 'value', value: 'zero' })
+  assert.equal(
+    runtime.inspect().instances.find(({ component }) => component === 'unauthorized').phase,
+    'failed',
+  )
+  for (const key of [accessor, cyclic, [undefined], [NaN], [Infinity], new Proxy(['x'], {})]) {
+    await assert.rejects(runtime.dispatch(Registry, key, null), TypeError)
+  }
+  assert.equal(getterReads, 0)
+  await runtime.dispose(owner)
+  assert.deepEqual(await runtime.dispatch(Registry, ['part', [1n, true, null, firstIdentity]], null), {
+    kind: 'absent',
+  })
+})
+
+test('explicit protocol extensions and namespaces isolate base providers and preserve exact withdrawal', async () => {
+  const namespace = callbackNamespace('file reads')
+  const Base = defineProtocol('files', {
+    read: callback({ namespace, key: (name) => name }),
+  })
+  const Extended = extendProtocol(Base, 'indexed files', {
+    override: callback({ namespace, key: (name) => ({ key: name, priority: 1 }) }),
+    changed: multicast(),
+  })
+  assert.notEqual(Extended, Base)
+  assert.throws(() => extendProtocol(Base, 'duplicate', { read: operation() }), /already defined/)
+  const BaseProvider = defineComponent({ name: 'files', exports: [Base] }, (ctx) => ctx.provide(Base))
+  const Provider = defineComponent({ name: 'indexed files', exports: [Extended] }, (ctx) =>
+    ctx.provide(Extended),
+  )
+  const Reader = defineComponent({ name: 'reader', requires: [Extended] }, (ctx) => {
+    ctx.use(Extended).read('report', () => 'base behavior')
+  })
+  const Override = defineComponent({ name: 'override', requires: [Extended] }, (ctx) => {
+    ctx.use(Extended).override('report', () => 'priority behavior')
+  })
+  const runtime = createLifecycleRuntime({ roots: [BaseProvider, Provider, Reader, Override] })
+  runtime.install(BaseProvider, undefined)
+  runtime.install(Provider, undefined)
+  runtime.install(Reader, undefined)
+  const overriding = runtime.install(Override, undefined)
+  const host = runtime.bind(Extended)
+  assert.deepEqual(await runtime.bind(Base).read('report', undefined), { kind: 'absent' })
+  assert.deepEqual(await host.read('report', undefined), { kind: 'value', value: 'priority behavior' })
+  await runtime.dispose(overriding)
+  assert.deepEqual(await host.read('report', undefined), { kind: 'value', value: 'base behavior' })
 })

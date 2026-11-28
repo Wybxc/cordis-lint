@@ -236,6 +236,7 @@ export async function verifyInvocationRuntime(api, replay) {
     `Rocq invocation replay: ${recorded.length} runtime actions, ${commands.length - recorded.length} refused probes.`,
   )
   await verifyMulticastRuntime(api, replay)
+  await verifyMixedProtocolRuntime(api, replay)
 }
 
 async function verifyMulticastRuntime(api, replay) {
@@ -388,4 +389,94 @@ async function verifyMulticastRuntime(api, replay) {
   assert.equal(commands.length - recorded.length, 4)
   assertReplay(replay, commands)
   console.log(`Rocq multicast invocation replay: ${recorded.length} runtime actions, 4 refused probes.`)
+}
+
+async function verifyMixedProtocolRuntime(api, replay) {
+  const Workspace = api.defineProtocol('mixed workspace', {
+    read: api.operation(),
+    changed: api.multicast(),
+    render: api.callback(),
+    preview: api.callback(),
+  })
+  const entered = Promise.withResolvers()
+  const resume = Promise.withResolvers()
+  const observations = []
+  let open = false
+  const provider = api.defineComponent({ name: 'mixed provider', exports: [Workspace] }, (ctx) => {
+    ctx.acquire({
+      acquire: () => {
+        open = true
+      },
+      release: () => {
+        open = false
+      },
+    })
+    ctx.provide(Workspace, {
+      read: () => {
+        assert.ok(open)
+        return 'captured provider'
+      },
+    })
+  })
+  const plugin = api.defineComponent({ name: 'mixed plugin', requires: [Workspace] }, (ctx) => {
+    const registration = ctx.use(Workspace)
+    registration.preview(['doc', [0, 1n]], () => 'preview')
+    registration.changed((payload, scope) => {
+      observations.push([payload, scope.use(Workspace).read()])
+    })
+    registration.render(['doc', [0, 1n]], async (payload, scope) => {
+      const workspace = scope.use(Workspace)
+      assert.deepEqual(await workspace.changed(payload), {
+        kind: 'delivered',
+        fulfilled: 1,
+        rejected: [],
+      })
+      entered.resolve()
+      await resume.promise
+      return workspace.read()
+    })
+  })
+  const runtime = api.createLifecycleRuntime({ roots: [provider, plugin], traceInvocations: true })
+  const providerHandle = runtime.install(provider, undefined)
+  const pluginHandle = runtime.install(plugin, undefined)
+  await runtime.settle()
+  const generation = runtime
+    .inspect()
+    .instances.find(({ component }) => component === 'mixed provider').generation
+  const host = runtime.bind(Workspace)
+  const key = () => ['doc', [-0, 1n]]
+  assert.deepEqual(await host.preview(key(), null), { kind: 'value', value: 'preview' })
+  assert.deepEqual(await host.preview(['doc', [0, '1']], null), { kind: 'absent' })
+  const request = host.render(key(), 'change')
+  assert.equal(await Promise.race([entered.promise, request]), undefined)
+  const retire = runtime.dispose(providerHandle)
+  assert.deepEqual(await host.render(key(), 'closed'), { kind: 'absent' })
+  assert.ok(open)
+  resume.resolve()
+  assert.deepEqual(await request, { kind: 'value', value: 'captured provider' })
+  assert.deepEqual(observations, [['change', 'captured provider']])
+  await retire
+  assert.equal(open, false)
+  await runtime.dispose(pluginHandle)
+
+  const recorded = runtime.takeInvocationTrace()
+  const admissions = recorded.filter(({ kind }) => kind === 'admit')
+  assert.equal(admissions.length, 3)
+  for (const { registry, providers } of admissions) {
+    assert.equal(registry, generation)
+    assert.ok(providers.some(([, pinned]) => pinned === generation))
+  }
+  const close = recorded.findIndex((event) => event.kind === 'close' && event.generation === generation)
+  const outer = admissions[1].invocation
+  const read = recorded.findIndex(
+    ({ kind, invocation, provider }, index) =>
+      index > close && kind === 'call-start' && invocation === outer && provider[1] === generation,
+  )
+  assert.ok(close >= 0 && read > close)
+  const commands = recorded.flatMap((event, index) => [
+    [wire(event), true],
+    ...(index === read ? [[wire({ kind: 'dispose', generation, baseReady: true }), false]] : []),
+  ])
+  assertReplay(replay, commands)
+  console.log(`Rocq mixed protocol replay: ${recorded.length} runtime actions, 1 refused probe.`)
 }

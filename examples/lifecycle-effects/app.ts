@@ -2,28 +2,20 @@ import { createServer, type IncomingMessage, type ServerResponse } from 'node:ht
 import { DatabaseSync } from 'node:sqlite'
 import { setInterval } from 'node:timers/promises'
 import {
+  callback,
   createLifecycleRuntime,
-  defineCallbackService,
   defineComponent,
-  defineEventService,
-  defineOperationalService,
+  defineProtocol,
   local,
+  multicast,
+  operation,
+  withIdentity,
 } from 'cordis-safe'
 
 export interface Note {
   readonly id: number
   readonly tenant: string
   readonly text: string
-}
-
-interface NotesOperations {
-  generation(): number
-  list(tenant: string): Note[]
-  insert(tenant: string, text: string): Note
-}
-
-interface SearchOperations {
-  matches(text: string, query: string): boolean
 }
 
 interface HttpRequest {
@@ -35,18 +27,38 @@ interface HttpResponse {
   readonly body: unknown
 }
 
-export const HttpRoutes = defineCallbackService<HttpRequest, HttpResponse>()('http routes', {
-  get: (path: string) => 'GET ' + path,
-  post: (path: string) => 'POST ' + path,
+type RouteKey = string | readonly [tenant: string, path: string]
+
+function routeKey(path: string): RouteKey {
+  const boundary = path.indexOf('/', 1)
+  return boundary === -1 ? path : [path.slice(1, boundary), path.slice(boundary)]
+}
+
+export const HttpRoutes = defineProtocol('http routes', {
+  get: callback<[route: RouteKey], HttpRequest, HttpResponse>(),
+  post: callback<[route: RouteKey], HttpRequest, HttpResponse>(),
 })
-export const NoteEvents = defineEventService<{ 'note.created': Note }>('note events')
-const Notes = defineOperationalService<NotesOperations>('notes database', [
-  'generation',
-  'list',
-  'insert',
-])
-const Search = defineOperationalService<SearchOperations>('search', ['matches'])
-const Tenant = defineOperationalService<{ name(): string }>('tenant identity', ['name'])
+export const NoteEvents = defineProtocol('note events', { created: multicast<Note>() })
+
+interface NotesOperations {
+  generation(): number
+  list(tenant: string): Note[]
+  insert(tenant: string, text: string): Note
+}
+
+const notesIdentity = Symbol('notes database')
+const Notes = withIdentity(
+  notesIdentity,
+  defineProtocol('notes database', {
+    generation: operation<NotesOperations['generation']>(),
+    list: operation<NotesOperations['list']>(),
+    insert: operation<NotesOperations['insert']>(),
+  }),
+)
+const Search = defineProtocol('search', {
+  matches: operation<(text: string, query: string) => boolean>(),
+})
+const Tenant = defineProtocol('tenant identity', { name: operation<() => string>() })
 
 const Http = defineComponent({ name: 'http routes', exports: [HttpRoutes] }, (ctx) => {
   ctx.provide(HttpRoutes)
@@ -121,7 +133,7 @@ export interface NotebookOptions {
 const TenantBadge = defineComponent(
   { name: 'tenant badge', requires: [HttpRoutes, local(Tenant)] },
   (ctx, config: { readonly path: string }) => {
-    ctx.use(HttpRoutes).get(config.path + '/tenant', (_request, scope) => ({
+    ctx.use(HttpRoutes).get(routeKey(config.path + '/tenant'), (_request, scope) => ({
       status: 200,
       body: { tenant: scope.use(Tenant).name() },
     }))
@@ -138,11 +150,12 @@ const Notebook = defineComponent(
   },
   (ctx, config: NotebookOptions) => {
     const routes = ctx.use(HttpRoutes)
+    const key = routeKey(config.path)
     const searchable = ctx.has(Search)
     ctx.provide(Tenant, { name: () => config.tenant })
     ctx.spawn(TenantBadge, { path: config.path })
 
-    routes.get(config.path, async ({ url }, scope) => {
+    routes.get(key, async ({ url }, scope) => {
       const database = scope.use(Notes)
       const before = database.generation()
       await config.beforeRead?.(database, url, scope.signal)
@@ -156,14 +169,14 @@ const Notebook = defineComponent(
       return { status: 200, body: { before, generation, notes: results, searchable } }
     })
 
-    routes.post(config.path, async ({ payload }, scope) => {
+    routes.post(key, async ({ payload }, scope) => {
       const value =
         typeof payload === 'object' && payload !== null && 'text' in payload ? payload.text : undefined
       if (typeof value !== 'string' || value.trim() === '') {
         return { status: 400, body: { error: 'nonempty text required' } }
       }
       const note = scope.use(Notes).insert(config.tenant, value)
-      await scope.emit(NoteEvents, 'note.created', note)
+      await scope.use(NoteEvents).created(note)
       return { status: 201, body: note }
     })
   },
@@ -230,7 +243,7 @@ const Observer = defineComponent(
         }
       },
     })
-    ctx.use(NoteEvents).on('note.created', (note) => {
+    ctx.use(NoteEvents).created((note) => {
       config.onEvent(note)
       if (config.onFlush) pending.push(note)
     })
@@ -240,14 +253,14 @@ const Observer = defineComponent(
 export const NoteAudit = defineComponent(
   { name: 'note audit', requires: [NoteEvents] },
   (ctx, record: (note: Note) => void | Promise<void>) => {
-    ctx.use(NoteEvents).on('note.created', (note) => record(note))
+    ctx.use(NoteEvents).created((note) => record(note))
   },
 )
 
 export const Preview = defineComponent(
   { name: 'preview plugin', requires: [HttpRoutes] },
   (ctx, config: { readonly path: string; readonly message: string; readonly fail?: boolean }) => {
-    ctx.use(HttpRoutes).get(config.path, () => ({
+    ctx.use(HttpRoutes).get(routeKey(config.path), () => ({
       status: 200,
       body: { message: config.message },
     }))
@@ -318,13 +331,10 @@ export function createNotesApplication(options: ApplicationOptions) {
         send(response, 404, { error: 'route unavailable' })
         return
       }
-      const result = await runtime.dispatchCallback(
-        HttpRoutes,
-        method === 'GET' ? 'get' : 'post',
-        [url.pathname],
-        { payload, url },
-        { signal },
-      )
+      const routes = runtime.bind(HttpRoutes, { signal })
+      const key = routeKey(url.pathname)
+      const input = { payload, url }
+      const result = await (method === 'GET' ? routes.get(key, input) : routes.post(key, input))
       if (result.kind === 'value') send(response, result.value.status, result.value.body)
       else if (result.kind === 'absent') send(response, 404, { error: 'route unavailable' })
       else send(response, 409, { error: 'route conflict' })
