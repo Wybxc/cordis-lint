@@ -475,6 +475,118 @@ component({ name: 'startup', exports: [Store], maxEffects: 2 }, (ctx) => {
   assert.ok(result.diagnostics.some(({ message }) => /startup driver termination/.test(message)))
 })
 
+test('a local named cleanup proves the startup registration count while the driver stays unknown', (context) => {
+  const item = fixture(
+    context,
+    preamble +
+      `
+component({ name: 'named release', maxEffects: 1 }, (ctx) => {
+  function release({ key }: { key: string }) {
+    process.emitWarning(key)
+  }
+  ctx.start({
+    async acquire() {
+      const lease = { key: 'managed' }
+      try { await pause(1); return lease } catch (error) { release(lease); throw error }
+    },
+    release,
+  })
+})
+`,
+  )
+  assert.deepEqual(
+    item.program
+      .getSemanticDiagnostics(item.source)
+      .map(({ messageText }) => ts.flattenDiagnosticMessageText(messageText, '\n')),
+    [],
+  )
+  const result = analyzeEffectsSource(item.program, item.source)
+  assert.equal(result.verdict, 'unknown')
+  assert.deepEqual(refused(result), [])
+  assert.deepEqual(
+    Object.fromEntries(result.obligations.map(({ check, verdict }) => [check, verdict])),
+    {
+      'synchronous-activation': 'verified',
+      'scope-lifetime': 'unknown',
+      'managed-effects': 'unknown',
+      'bounded-effects': 'verified',
+    },
+  )
+  assert.equal(
+    result.obligations.find(({ check }) => check === 'bounded-effects').evidence.effectUpperBound,
+    1,
+  )
+  assert.ok(result.diagnostics.some(({ message }) => /startup driver termination/.test(message)))
+})
+
+test('named startup cleanup with an alias or an assignment remains outside the proof fragment', (context) => {
+  const item = fixture(
+    context,
+    preamble +
+      `
+component({ name: 'alias in deferred body', maxEffects: 1 }, (ctx) => {
+  function release() {}
+  ctx.start({ acquire() { const alias = release; alias(); return 'lease' }, release })
+})
+component({ name: 'mutable release declaration', requires: [Registry], maxEffects: 1 }, (ctx) => {
+  function release() { ctx.has(Registry) }
+  ctx.start({ acquire() { release = () => {}; return 'lease' }, release: release })
+})
+component({ name: 'body executes during activation', maxEffects: 1 }, (ctx) => {
+  function release() {}
+  release()
+  ctx.start({ acquire() { return 'lease' }, release })
+})
+`,
+  )
+  const result = analyzeEffectsSource(item.program, item.source)
+  assert.equal(result.verdict, 'unknown')
+  assert.deepEqual(refused(result), [])
+  assert.deepEqual(
+    result.obligations.filter(({ check }) => check === 'bounded-effects').map(({ verdict }) => verdict),
+    ['unknown', 'unknown', 'unknown'],
+  )
+  assert.equal(
+    result.diagnostics.filter(({ message }) => /named cleanup binding/.test(message)).length,
+    2,
+  )
+})
+
+test('named startup cleanup still reports direct and transitive capture of activation authority', (context) => {
+  const item = fixture(
+    context,
+    preamble +
+      `
+component({ name: 'direct capture', requires: [Registry], maxEffects: 1 }, (ctx) => {
+  function release() { ctx.has(Registry) }
+  ctx.start({ acquire() { return 'lease' }, release })
+})
+component({ name: 'indirect capture', requires: [Registry], maxEffects: 1 }, (ctx) => {
+  const touch = () => ctx.has(Registry)
+  const helper = touch
+  function close() { helper() }
+  ctx.start({ acquire() { return 'lease' }, release: close })
+})
+`,
+  )
+  assert.deepEqual(
+    item.program
+      .getSemanticDiagnostics(item.source)
+      .map(({ messageText }) => ts.flattenDiagnosticMessageText(messageText, '\n')),
+    [],
+  )
+  const result = analyzeEffectsSource(item.program, item.source)
+  assert.equal(result.verdict, 'refused')
+  assert.deepEqual(
+    refused(result).map(({ stableCode }) => stableCode),
+    ['CL6002', 'CL6002'],
+  )
+  assert.deepEqual(
+    result.obligations.filter(({ check }) => check === 'scope-lifetime').map(({ verdict }) => verdict),
+    ['refuted', 'refuted'],
+  )
+})
+
 test('startup acquire, projection and release report detached authority across known helper parameters', (context) => {
   const item = fixture(
     context,

@@ -218,6 +218,7 @@ class Fragment {
   readonly #activation: boolean
   readonly #active = new Set<Callback>()
   readonly #resolving = new Set<ts.Symbol>()
+  readonly #checkedCleanups = new Set<ts.Symbol>()
   #fuel = 4096
   count = 0
 
@@ -331,6 +332,7 @@ class Fragment {
   #statement(node: ts.Statement, environment: Map<ts.Symbol, Value>, returns: Value[]): boolean {
     this.#work(node)
     if (ts.isBlock(node)) return this.#statements(node.statements, new Map(environment), returns)
+    if (ts.isFunctionDeclaration(node) && this.#localFunctionBody(node)) return true
     if (ts.isEmptyStatement(node) || ts.isTypeAliasDeclaration(node) || ts.isInterfaceDeclaration(node))
       return true
     if (ts.isExpressionStatement(node)) {
@@ -365,13 +367,18 @@ class Fragment {
     return outside(node, 'This statement is outside the closed callback fragment.')
   }
 
-  #evaluateIdentifier(node: ts.Identifier, environment: Environment): Value {
+  #valueSymbol(node: ts.Identifier): ts.Symbol | undefined {
     const { checker } = this.#syntax.provenance
-    const binding = ts.isShorthandPropertyAssignment(node.parent)
-      ? checker.getShorthandAssignmentValueSymbol(node.parent)
-      : this.#syntax.provenance.symbol(node)
-    const symbol =
-      binding && binding.flags & ts.SymbolFlags.Alias ? checker.getAliasedSymbol(binding) : binding
+    const parent = node.parent
+    const binding =
+      ts.isShorthandPropertyAssignment(parent) && parent.name === node
+        ? checker.getShorthandAssignmentValueSymbol(parent)
+        : this.#syntax.provenance.symbol(node)
+    return binding && binding.flags & ts.SymbolFlags.Alias ? checker.getAliasedSymbol(binding) : binding
+  }
+
+  #evaluateIdentifier(node: ts.Identifier, environment: Environment): Value {
+    const symbol = this.#valueSymbol(node)
     const local = symbol && environment.get(symbol)
     if (local) {
       const authority = local.kind === 'method' ? local.target : local
@@ -438,6 +445,77 @@ class Fragment {
     return value
   }
 
+  #localFunctionBody(declaration: ts.FunctionDeclaration): ts.Block | undefined {
+    const body = declaration.parent
+    if (
+      declaration.name &&
+      declaration.body &&
+      !generator(declaration) &&
+      ts.isBlock(body) &&
+      [...this.#active].some((callback) => callback.body === body)
+    ) {
+      return body
+    }
+  }
+
+  #cleanupRead(node: ts.Identifier, releaseProperty: ts.Node): boolean {
+    let value: ts.Expression = node
+    while (ts.isExpression(value.parent) && this.#syntax.unwrap(value.parent) === node) {
+      value = value.parent
+    }
+    const parent = value.parent
+    return (
+      (ts.isCallExpression(parent) && parent.expression === value) ||
+      (parent === releaseProperty &&
+        ((ts.isPropertyAssignment(parent) && parent.initializer === value) ||
+          (ts.isShorthandPropertyAssignment(parent) && parent.name === value)))
+    )
+  }
+
+  #localCleanup(input: ts.Expression, environment: Environment): Closure | undefined {
+    const expression = this.#syntax.unwrap(input)
+    if (!ts.isIdentifier(expression)) return
+    const symbol = this.#valueSymbol(expression)
+    const declaration = symbol?.valueDeclaration
+    if (!declaration || !ts.isFunctionDeclaration(declaration)) return
+    const body = this.#localFunctionBody(declaration)
+    if (!body || symbol.declarations?.length !== 1) {
+      return outside(
+        expression,
+        'A named cleanup must resolve to one function in the current callback.',
+      )
+    }
+    if (!this.#checkedCleanups.has(symbol)) {
+      const pending: ts.Node[] = [body]
+      while (pending.length) {
+        const node = pending.pop()!
+        this.#work(node)
+        if (ts.isTypeNode(node)) continue
+        if (ts.isWithStatement(node) || (ts.isCallExpression(node) && this.#directEval(node))) {
+          outside(node, 'Dynamic lexical access can change a named cleanup binding.')
+        }
+        if (
+          ts.isIdentifier(node) &&
+          node !== declaration.name &&
+          this.#valueSymbol(node) === symbol &&
+          !this.#cleanupRead(node, input.parent)
+        ) {
+          outside(node, 'A named cleanup binding may only be called or passed directly as release.')
+        }
+        ts.forEachChild(node, (child) => {
+          pending.push(child)
+        })
+      }
+      this.#checkedCleanups.add(symbol)
+    }
+    return { kind: 'callback', node: declaration, environment: new Map(environment) }
+  }
+
+  #directEval(call: ts.CallExpression): boolean {
+    const target = this.#syntax.unwrap(call.expression)
+    return ts.isIdentifier(target) && target.text === 'eval'
+  }
+
   #startupDriver(
     node: ts.ObjectLiteralExpression,
     environment: Environment,
@@ -453,15 +531,19 @@ class Fragment {
     }
     const callbacks = new Map<string, Closure>()
     for (const [index, item] of node.properties.entries()) {
-      const value: Value | undefined = ts.isMethodDeclaration(item)
-        ? { kind: 'callback', node: item, environment: new Map(environment) }
-        : ts.isPropertyAssignment(item)
-          ? this.#expression(item.initializer, environment)
-          : ts.isShorthandPropertyAssignment(item) && !item.objectAssignmentInitializer
-            ? this.#expression(item.name, environment)
-            : undefined
-      if (value?.kind !== 'callback') return
-      callbacks.set(properties[index]!, value)
+      const name = properties[index]!
+      const initial = ts.isPropertyAssignment(item)
+        ? item.initializer
+        : ts.isShorthandPropertyAssignment(item) && !item.objectAssignmentInitializer
+          ? item.name
+          : undefined
+      const value = ts.isMethodDeclaration(item)
+        ? { kind: 'callback' as const, node: item, environment: new Map(environment) }
+        : initial &&
+          ((name === 'release' && this.#localCleanup(initial, environment)) ||
+            this.#expression(initial, environment))
+      if (!value || value.kind !== 'callback') return
+      callbacks.set(name, value)
     }
     return { kind: 'startup-driver', callbacks }
   }

@@ -22,8 +22,10 @@ phase. The evidence distinguishes the following cases.
 
 Startup analysis recognizes reservations through `start` and `provideAsync`. It counts
 each inspectable reservation as an activation effect and tracks activation authority
-captured in acquire, projection, and release callbacks. Driver termination and external
-effects retain separate Unknown obligations.
+captured in acquire, projection, and release callbacks. An activation can pass a named local
+function directly as `release` when its lexical uses resolve to calls and the driver property.
+A reassigned or unresolved binding leaves the operation outside the verified fragment. Driver
+termination and external effects retain separate Unknown obligations.
 
 Dynamic keys can share a business position. The runtime resolves that position using the declared
 key semantics and reports a tie as a conflict. The analyzer certifies only the obligations it can

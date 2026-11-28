@@ -324,10 +324,43 @@ function directNodes(callback: Callback, visit: (node: ts.Node) => void): void {
   if (callback.body) walk(callback.body)
 }
 
-function captures(callback: Callback, owner: Owner, provenance: NativeProvenance): ts.Node | undefined {
+function constCallbackIn(
+  input: ts.Expression,
+  boundary: Callback,
+  provenance: NativeProvenance,
+): Callback | undefined {
+  let expression: ts.Expression | undefined = input
+  const seen = new Set<ts.Symbol>()
+  while (expression && seen.size < 128) {
+    const value = unwrap(expression)
+    if (ts.isArrowFunction(value) || ts.isFunctionExpression(value)) return value
+    const symbol = ts.isIdentifier(value) ? provenance.symbol(value) : undefined
+    if (!symbol || seen.has(symbol) || !inside(symbol.valueDeclaration, boundary)) return
+    seen.add(symbol)
+    expression = constInitializer(symbol)
+  }
+}
+
+function captures(
+  callback: Callback,
+  owner: Owner,
+  provenance: NativeProvenance,
+  localCalls?: Callback,
+): ts.Node | undefined {
+  const visited = new Set<Callback>()
   let captured: ts.Node | undefined
+  function scan(closure: Callback): void {
+    if (visited.has(closure) || visited.size >= 128) return
+    visited.add(closure)
+    if (localCalls) for (const parameter of closure.parameters) visit(parameter)
+    if (closure.body) visit(closure.body)
+  }
   function visit(node: ts.Node): void {
-    if (captured) return
+    if (captured || ts.isTypeNode(node)) return
+    if (localCalls && ts.isCallExpression(node)) {
+      const target = constCallbackIn(node.expression, localCalls, provenance)
+      if (target) scan(target)
+    }
     if (ts.isPropertyAccessExpression(node) || ts.isElementAccessExpression(node)) {
       const accessed = member(node)
       if (accessed && signalMember(accessed, provenance)) return
@@ -341,7 +374,7 @@ function captures(callback: Callback, owner: Owner, provenance: NativeProvenance
     }
     ts.forEachChild(node, visit)
   }
-  if (callback.body) visit(callback.body)
+  scan(callback)
   return captured
 }
 
@@ -825,7 +858,7 @@ function inspectComponent(
     }
     const startupCaptures = new Set<ts.Node>()
     function startupCapture(driver: Callback, sources: Owner): void {
-      const retained = captures(driver, sources, provenance)
+      const retained = captures(driver, sources, provenance, callback)
       if (!retained || startupCaptures.has(retained)) return
       startupCaptures.add(retained)
       issues.add('scope-lifetime')
@@ -907,7 +940,11 @@ function inspectComponent(
             method.name === 'release' ||
             (name === 'provideAsync' && method.name === 'operations')
           ) {
-            startupCapture(method.callback, owner)
+            // Named declarations can be reassigned in JavaScript. The closed fragment
+            // supplies the release declaration only after checking its lexical uses.
+            if (method.name !== 'release' || !ts.isFunctionDeclaration(method.callback)) {
+              startupCapture(method.callback, owner)
+            }
           }
         }
       }
