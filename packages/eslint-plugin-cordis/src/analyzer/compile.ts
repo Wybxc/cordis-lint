@@ -1,15 +1,18 @@
 import { createHash } from 'node:crypto'
-import { existsSync, realpathSync } from 'node:fs'
+import { existsSync, realpathSync, statSync } from 'node:fs'
 import { dirname, relative, resolve, sep } from 'node:path'
-import { componentsOf, PlanRejected, type PlanDeclaration } from 'cordis-safe'
+import { PlanRejected } from 'cordis-safe'
 import ts from 'typescript'
+import { ConfigurationUnknown, readConfiguration } from './configuration.js'
 import { Evaluator, EvaluationUnknown, type EvaluationLimits } from './evaluation.js'
 import { parseProject, position } from './project.js'
 import { modelIssue, sourceIssue, type AnalysisDiagnostic } from './report.js'
-import { BuiltinFailure, ConstructionBuiltins } from './render-builtins.js'
+import { BuiltinFailure, ConstructionBuiltins, type PlanArtifact } from './render-builtins.js'
 
 export interface SourceCompileOptions {
   readonly exportName?: string
+  /** External JSON file, resolved from the current directory. */
+  readonly config?: string
   readonly limits?: EvaluationLimits
 }
 
@@ -28,16 +31,17 @@ export interface ElaborationEvidence {
   readonly exportName: string
   readonly sourcesSha256: string
   readonly planSha256: string
+  readonly configSha256?: string
+  readonly configFile?: string
 }
 
 export type CompilationResult =
-  | {
+  | (PlanArtifact & {
       readonly formatVersion: 1
       readonly verdict: 'admitted'
       readonly diagnostics: readonly []
-      readonly plan: PlanDeclaration
       readonly evidence: ElaborationEvidence
-    }
+    })
   | {
       readonly formatVersion: 1
       readonly verdict: 'refused' | 'unknown'
@@ -103,6 +107,7 @@ export function compileProject(
   const existingDestination =
     destination && existsSync(destination) ? realpathSync(destination) : undefined
   const readFiles = new Set<string>()
+  if (options.config !== undefined) readFiles.add(resolve(options.config))
   const track = (readFile: typeof ts.sys.readFile): typeof ts.sys.readFile =>
     existingDestination === undefined
       ? readFile
@@ -121,9 +126,19 @@ export function compileProject(
   })
   if (existingDestination !== undefined) {
     for (const source of program.getSourceFiles()) readFiles.add(source.fileName)
-    if ([...readFiles].some((file) => existsSync(file) && realpathSync(file) === existingDestination)) {
+    const destinationIdentity = statSync(existingDestination, { bigint: true })
+    const replacesInput = [...readFiles].some((file) => {
+      if (!existsSync(file)) return false
+      if (realpathSync(file) === existingDestination) return true
+      const identity = statSync(file, { bigint: true })
+      return (
+        identity.ino !== 0n &&
+        identity.dev === destinationIdentity.dev &&
+        identity.ino === destinationIdentity.ino
+      )
+    })
+    if (replacesInput)
       throw new Error('The output cannot replace an input of the TypeScript compilation.')
-    }
   }
   const sources = projectSources(program)
   const defined = sources.find((source) => realpathSync(source.fileName) === filename)
@@ -152,7 +167,7 @@ export function compileSource(
 function interpret(
   program: ts.Program,
   defined: ts.SourceFile,
-  { exportName = 'plan', limits }: SourceCompileOptions,
+  { exportName = 'plan', limits, config }: SourceCompileOptions,
   directory: string,
   sources: readonly ts.SourceFile[],
 ): CompilationResult {
@@ -164,7 +179,10 @@ function interpret(
       verdict: 'refused',
       diagnostics: diagnostics.map((issue) => ({ ...issue, file: issue.file ?? filename })),
     }
-  const builtins: ConstructionBuiltins = new ConstructionBuiltins(program, () => evaluator)
+  const configuration = config === undefined ? undefined : readConfiguration(config)
+  if (configuration?.kind === 'unknown') return unsupported(configuration.message, configuration.file)
+  const snapshot = configuration?.input
+  const builtins: ConstructionBuiltins = new ConstructionBuiltins(program, () => evaluator, snapshot)
   const evaluator: Evaluator = new Evaluator(program, builtins.resolve.bind(builtins), limits)
   try {
     const value = evaluator.evaluateExport(defined, exportName)
@@ -175,7 +193,12 @@ function interpret(
         filename,
       )
     }
-    const plan = { components: componentsOf(compiled) }
+    if (snapshot && !builtins.usedConfiguration) {
+      return unsupported(
+        'The selected export does not read the supplied JSON configuration.',
+        snapshot.file,
+      )
+    }
     // Include all project implementations, not just the entry. Output paths are relative.
     const inputs = sources
       .map((source) => [relativePath(directory, source.fileName), digest(source.text)] as const)
@@ -184,7 +207,7 @@ function interpret(
       formatVersion: 1,
       verdict: 'admitted',
       diagnostics: [],
-      plan,
+      ...compiled,
       evidence: {
         kind: 'interpreted-elaboration',
         semantics: 'cordis-render-v1',
@@ -192,7 +215,13 @@ function interpret(
         entry: relativePath(directory, defined.fileName),
         exportName,
         sourcesSha256: digest(JSON.stringify(inputs)),
-        planSha256: digest(JSON.stringify(plan)),
+        planSha256: digest(JSON.stringify(compiled.plan)),
+        ...(snapshot === undefined
+          ? {}
+          : {
+              configSha256: snapshot.sha256,
+              configFile: relativePath(directory, snapshot.file),
+            }),
       },
     }
   } catch (error) {
@@ -202,7 +231,11 @@ function interpret(
         verdict: 'unknown',
         diagnostics: [
           sourceIssue(
-            { code: 'ELABORATION_UNSUPPORTED', message: error.message, path: [] },
+            {
+              code: 'ELABORATION_UNSUPPORTED',
+              message: error.message,
+              path: error instanceof ConfigurationUnknown ? error.path : [],
+            },
             'unknown',
             at(error.node),
           ),

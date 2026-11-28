@@ -48,12 +48,17 @@ the document's first line and carries the semantic key path in its properties.
 
 `compile` interprets a named export from a TypeScript project and admits the recorded IR.
 The default export name to look up is `plan`. Its JSON report contains the verdict,
-diagnostics, and the IR and elaboration evidence on success. `--output` writes just the IR
+diagnostics, and the IR and elaboration evidence on success. `--config` supplies UTF-8
+JSON to `configurationInput<Settings>()`. Compilation checks the supported TypeScript
+configuration shape, requires the selected graph to read the supplied file, and
+includes its byte digest in the report. Scoped output supplies the permitted roots,
+`liveness`, `controlConfluence` and `spawnConfluence` in the report. The raw IR contains roots and
+components. `--output` writes just the IR
 and replaces the destination only after successful compilation. The destination can
 be a previous artifact and must be outside the compilation inputs. Unknown or refused
 input exits 1 and leaves the destination untouched. JSON diagnostics use the same
 stable `code` and underlying `rule` fields as `check`. The paths supplied to
-`--project`, `--entry` and `--output` resolve from the current directory.
+`--project`, `--entry`, `--config` and `--output` resolve from the current directory.
 
 `explain` prints a diagnostic's meaning and remedy. With no code it lists the catalog. `inspect`
 reports startup bounds, per-component ranks and extension eligibility for an admitted JSON plan. It also lists

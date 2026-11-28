@@ -1,6 +1,14 @@
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import {
+  linkSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs'
 import { createRequire } from 'node:module'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
@@ -265,6 +273,17 @@ test('scoped JSON and typed plans use the same checker and source diagnostic', (
   assert.deepEqual(inspection.bounds, { program: 2, rank: 1 })
   assert.equal(inspection.liveness.eligible, true)
   assert.equal(inspection.liveness.rankBound, 1)
+  assert.deepEqual(inspection.spawnConfluence, { declarationEligible: true, globalChildBlockers: [] })
+  assert.deepEqual(inspection.controlConfluence, {
+    eligible: false,
+    startupSpawnBlockers: [
+      {
+        component: 'parent',
+        target: 'child',
+        path: ['components', 'parent', 'program', 1, 'component'],
+      },
+    ],
+  })
 
   const invalid = { ...valid, roots: ['child'] }
   work.file('bad.json', invalid)
@@ -438,7 +457,8 @@ export const plan = build.elaboratePlan(
 `,
   )
   const command = ['compile', '--project', 'tsconfig.json', '--entry', 'module.ts']
-  for (const file of ['helper.ts', 'tsconfig.base.json', 'package.json']) {
+  linkSync(join(work.cwd, 'helper.ts'), join(work.cwd, 'linked.json'))
+  for (const file of ['helper.ts', 'tsconfig.base.json', 'package.json', 'linked.json']) {
     const path = join(work.cwd, file)
     const before = readFileSync(path, 'utf8')
     const result = work.run(...command, '--output', file)
@@ -452,4 +472,82 @@ export const plan = build.elaboratePlan(
   assert.deepEqual(JSON.parse(readFileSync(join(work.cwd, 'generated.json'), 'utf8')), {
     components: {},
   })
+})
+
+test('typed JSON configuration checks union tags, readonly collections, and excess indexed values', (context) => {
+  const work = fixture(context)
+  project(work)
+  work.file(
+    'module.ts',
+    `import { configurationInput, createComponentAuthoring, defineService } from 'cordis-safe'
+type Config =
+  | { mode: 'single'; labels: readonly [string, string?]; enabled: true; weights?: Record<string, number> }
+  | { mode: 'many'; labels: readonly { name: string }[]; enabled: false }
+const menu = defineService('menu', {
+  add: (name: string) => ({ slot: name, value: name }),
+})
+const build = createComponentAuthoring({ menu })
+const host = build.defineComponent({ provides: ['menu'] }, ctx => ctx.provide('menu'))
+const pages = build.defineComponent({ requires: ['menu'] }, (ctx, config: Config) => {
+  const capability = ctx.use('menu')
+  if (config.mode === 'single') {
+    for (const label of config.labels) {
+      if (label !== undefined) capability.add(label)
+    }
+  } else {
+    for (const entry of config.labels) capability.add(entry.name)
+  }
+})
+const config = configurationInput<Config>()
+export const plan = build.elaboratePlan(
+  { config, components: { host, pages } },
+  { trust: 'execute-render-callbacks' },
+)
+`,
+  )
+  const input = [
+    'compile',
+    '--project',
+    'tsconfig.json',
+    '--entry',
+    'module.ts',
+    '--config',
+    'settings.json',
+  ]
+  const missing = work.run(...input)
+  assert.equal(missing.status, 1)
+  assert.equal(JSON.parse(missing.stdout).diagnostics[0].code, 'CL5101')
+  work.file('settings.json', { mode: 'single', labels: ['host'], enabled: true })
+  const single = JSON.parse(success(work.run(...input)))
+  assert.deepEqual(
+    single.plan.components.pages.program.map(({ slot }) => slot),
+    ['host'],
+  )
+  assert.equal(single.mode, 'core')
+  assert.match(single.evidence.configSha256, /^[a-f0-9]{64}$/)
+
+  const settings = { mode: 'many', labels: [{ name: 'help' }, { name: 'docs' }], enabled: false }
+  work.file('settings.json', settings)
+  const many = JSON.parse(success(work.run(...input)))
+  assert.deepEqual(
+    many.plan.components.pages.program.map(({ slot }) => slot),
+    ['help', 'docs'],
+  )
+  assert.notEqual(many.evidence.configSha256, single.evidence.configSha256)
+
+  work.file('settings.json', {
+    mode: 'single',
+    labels: ['host'],
+    enabled: true,
+    weights: { host: 'heavy' },
+  })
+  const checked = work.run(...input)
+  assert.equal(checked.status, 1)
+  const refused = JSON.parse(checked.stdout)
+  assert.equal(refused.verdict, 'unknown')
+  assert.deepEqual(refused.diagnostics[0].path, ['config', 'weights', 'host'])
+
+  const protectsInput = work.run(...input, '--output', 'settings.json')
+  assert.equal(protectsInput.status, 2)
+  assert.match(protectsInput.stderr, /output cannot replace an input/)
 })

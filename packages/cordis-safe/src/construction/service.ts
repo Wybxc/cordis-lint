@@ -22,6 +22,7 @@ export interface Service<
 }
 
 export type ServiceMenu = Readonly<Record<string, Service>>
+export type ServiceName<Menu extends ServiceMenu> = Extract<keyof Menu, string>
 
 export type ServiceCapability<S extends Service> =
   S extends Service<string, infer Operations>

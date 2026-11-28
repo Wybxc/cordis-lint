@@ -1,0 +1,5 @@
+{
+  "banner": "production ready",
+  "primaryPages": [{ "path": "/deployment", "response": { "status": "production primary" } }],
+  "standbyPages": [{ "path": "/deployment", "response": { "status": "production standby" } }]
+}

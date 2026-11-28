@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
+import { createHash } from 'node:crypto'
 import { once } from 'node:events'
 import {
   mkdirSync,
@@ -15,13 +16,20 @@ import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { test } from 'node:test'
 import { fileURLToPath } from 'node:url'
-import { createCertifiedSite } from '../../examples/basic/serve-certified.mjs'
+import {
+  createCertifiedScopedSite,
+  createCertifiedSite,
+} from '../../examples/basic/serve-certified.mjs'
 
 const fromRoot = createRequire(import.meta.url)
 const cli = fileURLToPath(
   new URL('../../packages/eslint-plugin-cordis/bin/cordis-lint.mjs', import.meta.url),
 )
 const sample = readFileSync(new URL('../../examples/basic/certified.ts', import.meta.url), 'utf8')
+const scopedSample = readFileSync(
+  new URL('../../examples/basic/certified-scoped.ts', import.meta.url),
+  'utf8',
+)
 const sentinel = 'The selected fixture was executed as JavaScript.'
 
 function sourceFixture(context, source = sample) {
@@ -155,4 +163,145 @@ test('an unsupported ambient operation in an optional projection leaves its dest
   assert.equal(preserved.status, 1)
   assert.equal(preserved.report.verdict, 'unknown')
   assert.equal(readFileSync(join(root, 'saved.plan.json'), 'utf8'), existing)
+})
+
+function deploymentFiles(root, mode) {
+  const config = `settings.${mode}.json`
+  const bytes = readFileSync(new URL(`../../examples/basic/${config}`, import.meta.url))
+  writeFileSync(join(root, config), bytes)
+  return { config, bytes, output: `${mode}.plan.json` }
+}
+
+function compileDeployment(root, mode) {
+  const { config, bytes, output } = deploymentFiles(root, mode)
+  const { status, report } = compile(root, '--config', config, '--output', output)
+  assert.equal(status, 0, JSON.stringify(report))
+  assert.equal(report.verdict, 'admitted')
+  assert.equal(report.mode, 'scoped')
+  assert.equal(report.evidence.configFile, config)
+  assert.equal(report.evidence.configSha256, createHash('sha256').update(bytes).digest('hex'))
+  const plan = JSON.parse(readFileSync(join(root, output), 'utf8'))
+  assert.deepEqual(plan, report.plan)
+  return { plan, evidence: report.evidence }
+}
+
+test('two external configurations compile to independent scoped HTTP deployments', async (context) => {
+  const root = sourceFixture(context, scopedSample)
+  const production = compileDeployment(root, 'production')
+  const staging = compileDeployment(root, 'staging')
+  assert.equal(production.evidence.sourcesSha256, staging.evidence.sourcesSha256)
+  assert.notEqual(production.evidence.configSha256, staging.evidence.configSha256)
+  assert.notEqual(production.evidence.planSha256, staging.evidence.planSha256)
+  assert.equal(readdirSync(root).includes('emitted-js'), false)
+  assert.deepEqual(production.plan.roots, ['primary', 'standby', 'client'])
+  writeFileSync(join(root, 'settings.production.json'), 'null')
+
+  const prod = createCertifiedScopedSite(production.plan)
+  const stage = createCertifiedScopedSite(staging.plan)
+  const getProd = await listen(context, prod.server)
+  const getStage = await listen(context, stage.server)
+  assert.deepEqual(await getProd('/deployment'), ok('production primary'))
+  assert.deepEqual(await getProd('/ready'), ok('production ready'))
+  assert.deepEqual(await getStage('/deployment'), ok('staging primary'))
+  assert.deepEqual(await getStage('/ready'), ok('staging ready'))
+
+  const { runtime, provider, extension } = prod
+  const privateMemo = (owner) =>
+    runtime.inspect().bindings.find((item) => item.owner === owner && item.name === 'memo')
+  const routeBinding = (owner) =>
+    runtime.inspect().bindings.find((item) => item.owner === owner && item.name === 'routes')
+  const memoChild = (owner) =>
+    runtime.inspect().fibers.find((item) => item.parent === owner && item.component === 'memoWriter')
+  const initialClient = runtime.inspect().fibers.find((item) => item.id === extension)
+  const primaryRoutes = routeBinding(provider)
+  const priorReady = primaryRoutes.entries.find((item) => item.slot === '/ready')
+  assert.equal(initialClient.view[0].provision, primaryRoutes.provision)
+  assert.ok(priorReady)
+
+  const standby = runtime.install('standby')
+  const tied = runtime.settle()
+  const conflict = { status: 409, body: { error: 'route-conflict' } }
+  const selection = runtime.selectExport('routes')
+  assert.equal(selection.kind, 'conflict')
+  assert.deepEqual(new Set(selection.fibers), new Set([provider, standby]))
+  assert.deepEqual(await getProd('/deployment'), conflict)
+  assert.deepEqual(await getProd('/ready'), conflict)
+  assert.deepEqual(await getStage('/ready'), ok('staging ready'))
+  assert.ok(
+    tied.some(
+      ({ label, event }) =>
+        label.fiber === extension &&
+        event.kind === 'undo' &&
+        event.action.kind === 'put' &&
+        event.action.token === priorReady.token,
+    ),
+  )
+  assert.equal(
+    routeBinding(provider).entries.some((item) => item.token === priorReady.token),
+    false,
+  )
+
+  const primaryMemo = privateMemo(provider)
+  const standbyMemo = privateMemo(standby)
+  const standbyChild = memoChild(standby)
+  assert.notEqual(primaryMemo.key, standbyMemo.key)
+  assert.equal(memoChild(provider).view[0].provision, primaryMemo.provision)
+  assert.equal(standbyChild.view[0].provision, standbyMemo.provision)
+  assert.equal(primaryMemo.entries.find((item) => item.slot === 'deployment').value, 'production ready')
+  assert.equal(standbyMemo.entries.find((item) => item.slot === 'deployment').value, 'production ready')
+  assert.deepEqual(runtime.read('memo', 'deployment'), { kind: 'absent' })
+
+  runtime.dispose(provider)
+  runtime.settle()
+  assert.equal(privateMemo(provider), undefined)
+  assert.equal(privateMemo(standby).provision, standbyMemo.provision)
+  assert.equal(memoChild(standby).id, standbyChild.id)
+  assert.equal(runtime.selectExport('routes').fiber, standby)
+  assert.deepEqual(await getProd('/deployment'), ok('production standby'))
+  assert.deepEqual(await getProd('/ready'), ok('production ready'))
+  assert.equal(
+    runtime.inspect().fibers.find((item) => item.id === extension).view[0].provision,
+    routeBinding(standby).provision,
+  )
+
+  runtime.dispose(extension)
+  runtime.dispose(standby)
+  runtime.settle()
+  assert.deepEqual(await getProd('/deployment'), missing)
+  assert.deepEqual(await getProd('/ready'), missing)
+  assert.deepEqual(await getStage('/deployment'), ok('staging primary'))
+})
+
+test('missing, malformed or mismatched deployment configuration preserves the last admitted file', (context) => {
+  const root = sourceFixture(context, scopedSample)
+  const { output } = deploymentFiles(root, 'production')
+  const valid = compile(root, '--config', 'settings.production.json', '--output', output)
+  assert.equal(valid.status, 0, JSON.stringify(valid.report))
+  const destination = join(root, output)
+  const saved = readFileSync(destination, 'utf8')
+
+  writeFileSync(join(root, 'wrong.json'), '{"banner":17,"primaryPages":[],"standbyPages":[]}')
+  writeFileSync(join(root, 'malformed.json'), '{"banner":')
+  for (const flags of [[], ['--config', 'wrong.json'], ['--config', 'malformed.json']]) {
+    const rejected = compile(root, '--output', output, ...flags)
+    assert.equal(rejected.status, 1, JSON.stringify(rejected.report))
+    assert.equal(rejected.report.verdict, 'unknown')
+    assert.equal(rejected.report.plan, undefined)
+    assert.ok(rejected.report.diagnostics.length > 0)
+    assert.equal(readFileSync(destination, 'utf8'), saved)
+  }
+
+  const rejected = compile(root, '--config', 'wrong.json', '--output', 'missing.plan.json')
+  assert.equal(rejected.status, 1)
+  assert.equal(readdirSync(root).includes('missing.plan.json'), false)
+})
+
+test('an unused configuration is outside the selected deployment declaration', (context) => {
+  const root = sourceFixture(context)
+  const { config, output } = deploymentFiles(root, 'staging')
+  const result = compile(root, '--config', config, '--output', output)
+  assert.equal(result.status, 1, JSON.stringify(result.report))
+  assert.equal(result.report.verdict, 'unknown')
+  assert.equal(result.report.plan, undefined)
+  assert.equal(readdirSync(root).includes(output), false)
 })

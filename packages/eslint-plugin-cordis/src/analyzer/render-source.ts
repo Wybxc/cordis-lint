@@ -42,7 +42,8 @@ function isDefinition(
     ts.isIdentifier(declaration.name) &&
     declaration.name.text === 'defineComponent' &&
     ts.isInterfaceDeclaration(declaration.parent) &&
-    declaration.parent.name.text === 'ComponentAuthoring' &&
+    (declaration.parent.name.text === 'ComponentAuthoring' ||
+      declaration.parent.name.text === 'ScopedComponentAuthoring') &&
     fromModel(declaration.getSourceFile())
   )
 }

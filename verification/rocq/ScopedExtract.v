@@ -1,6 +1,6 @@
 (** A direct executable instance of the original upstream hygienic-key
     transition relation, with the same immutable contribution service. *)
-From Stdlib Require Import List PeanoNat.
+From Stdlib Require Import Bool List PeanoNat.
 From Cordis Require Import Calculus.
 From CordisKeys Require Import Scoped.
 Require Import Extract.
@@ -30,6 +30,49 @@ Definition rkcomponent (deps : list (nat * bool)) privs (exports : list (nat * n
                  | None => 0
                  end)
     body handlers.
+
+(** The finite replay table. Component identifiers are row numbers. All
+    identifiers beyond the table denote an inert component in the proof. *)
+Record RKDeclaration := rkdeclaration {
+  rkdeps : list (nat * bool);
+  rkprivate : list nat;
+  rkpublic : list (nat * nat);
+  rkhandlers : list nat;
+  rkeffects : list RecordedEffect
+}.
+
+Definition rkempty := rkdeclaration [] [] [] [] [].
+Definition rkrow (rows : list RKDeclaration) (component : nat) := nth component rows rkempty.
+Definition rkprovisions (row : RKDeclaration) := rkprivate row ++ map fst (rkpublic row).
+Definition rkcompile row :=
+  rkcomponent (rkdeps row) (rkprivate row) (rkpublic row) (rkhandlers row)
+    (compile_effects (rkeffects row)).
+Definition rktable rows c := rkcompile (rkrow rows c).
+Definition rkrank (ranks : list nat) c := nth c ranks 0.
+Definition rkcertify bound row :=
+  certify_effects bound (map fst (rkdeps row)) (rkprovisions row) (rkeffects row).
+
+Definition rkspawns row :=
+  flat_map (fun effect => match effect with RecordSpawn c => [c] | _ => [] end)
+    (rkeffects row).
+Definition rkname_edge parent child :=
+  existsb (fun key => key_in key (map fst (rkdeps child))) (rkprovisions parent).
+
+Definition rkcertificate rows ranks bound rank_bound :=
+  let universe := seq 0 (length rows) in
+  (length ranks =? length rows) &&
+  forallb (fun c =>
+    let row := rkrow rows c in
+    let rank := rkrank ranks c in
+    rkcertify bound row && (rank <=? rank_bound) &&
+    forallb (fun child => (child <? length rows) && (rank <? rkrank ranks child))
+      (rkspawns row ++ rkhandlers row) &&
+    forallb (fun child =>
+      if rkname_edge row (rkrow rows child) then rank <? rkrank ranks child else true)
+      universe) universe.
+
+Definition rknospawn rows := forallb (fun row =>
+  match rkspawns row with [] => true | _ => false end) rows.
 
 Definition rkscope (scope : Scope) : RKScope :=
   map (fun s => match s with
@@ -95,4 +138,4 @@ Extraction Language OCaml.
 Set Extraction Output Directory ".".
 Extraction "scoped_reference.ml"
   rkinit rkstep rkenabled rkcomponent rkfibers rkbindings rkexports
-  rdone rfail rspawn rput rprovide next.
+  rktable rkcertificate rknospawn next.

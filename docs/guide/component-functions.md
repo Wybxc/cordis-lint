@@ -84,6 +84,22 @@ scope. The compiler checks the generated IR independently of host drivers.
 
 [Standalone HTTP example](../../examples/basic/README.md)
 
+## Supply deployment configuration
+
+Use `configurationInput<Settings>()` in the selected declaration graph and supply
+`--config settings.json`. The compiler validates the finite JSON against the supported
+structural TypeScript shape at the call site. Supported shapes include interfaces,
+unions, readonly arrays, tuples with optional elements and string-indexed records.
+Missing values and field mismatches report source locations and configuration paths. The result records a SHA-256 of the
+exact input bytes. A later change to the settings file requires recompilation.
+
+The deployed program loads the emitted IR. Hosts can also construct plans with trusted
+callbacks by passing configuration directly to `elaboratePlan`.
+
+The compiler supports core plans and [scoped plans](scoped-services.md). Its report gives
+the mode and the scoped theorem prerequisites. The emitted data goes through
+`definePlan` or `defineScopedPlan` for the respective mode.
+
 ## Trusted callbacks and static analysis
 
 Elaboration runs synchronous application callbacks at the explicit trusted boundary.

@@ -97,13 +97,35 @@ extensionality.
 `ScopedTerm.ktermination_reachable` proves termination of lifecycle-only runs from reachable
 states under a common program bound and a bounded rank increasing along the upstream
 `KAbove` edges. Under the rank premise, `ScopedProgress.kquiet_settled_reachable` makes a
-quiet reachable state settled. For a live, non-disposed fiber with no begin target,
+quiet reachable state settled. For a present, non-disposed fiber with no begin target,
 `bt_none_reason` identifies an absent export candidate, a top-priority tie, or an invisible
-dependency key. The upstream
-rank relation includes all same-name private and exported providers paired with local and
-global dependencies, plus spawn and handler edges. This is a stronger condition than
-validating the resolved ancestry of scoped TypeScript plans. Scoped confluence and
-composition with other profiles remain open.
+dependency key. The upstream rank relation includes all same-name private and exported
+providers paired with local and global dependencies, plus spawn and handler edges.
+
+[ScopedAdmission.v](rocq/ScopedAdmission.v) discharges the upstream program bound, provision
+completeness, and whole-name rank conditions on a checked finite replay table. It instantiates
+termination and settledness for the scoped managed reference. With no startup spawn, the
+upstream control confluence theorem compares two lifecycle-only runs from a shared invariant
+state at quiet, failure-free endpoints. It preserves fiber identities, scopes, active
+statuses, binding owners, candidates and selected exports. The replay corollary derives
+selection and tie invariance from an accepted installation prefix, two lifecycle-only
+label lists, empty reported enabled sets and error-free observations. The gate exercises
+an early selection with rebinding and a late selection from the same common start. It also
+checks the reported liveness ranks and lifecycle of the source-compiled production scoped
+deployment.
+
+`ScopedSpawn.kspawn_confluence` extends the upstream theorem to spawning and equivalent
+service states. It assumes a common program bound, a bounded `KAbove` ranking, complete
+provisions, and that every spawned or reaction-handler component declares no global
+dependency. Its service hypotheses require well-behaved operations, uniform inverses,
+token irrelevance, and conditional revert independence and commutativity for operation pairs
+that can meet. Two lifecycle-only runs must start from a common state satisfying `PInv`,
+`SLInv`, and `SI` and end quiet and failure-free. After normalizing stale selections on
+inactive fibers, the endpoints agree up to canonical fiber identity, including binding owners,
+service-state equivalence, export selection and ties. The local scoped rank certificate
+instantiates the no-startup-spawn control theorem. Applying the extended service-state
+conclusion to concrete token-owned runtime contributions requires a scoped erasure refinement.
+Orchestration-interleaved confluence and composition with failure profiles remain open.
 
 [`ScopedSelection.v`](rocq/ScopedSelection.v) proves that the one-pass maximum and top-candidate
 update matches upstream selection and tie detection for every finite sequence of candidates
@@ -146,7 +168,12 @@ models.
 The later scoped-key proof was introduced at
 [upstream `6487e8b`](https://github.com/alpha-beta-eta/cordis-rocq/commit/6487e8bc1af9ede9106d022bf0d3f68b7efe471c).
 [Upstream `18ca757`](https://github.com/alpha-beta-eta/cordis-rocq/commit/18ca7576fd5032e1f04b2a749ece1a9a72e9a5b8)
-adds the scoped safety proof and allocates a distinct scope for each reaction firing. The locked
-[upstream `dbec61e`](https://github.com/alpha-beta-eta/cordis-rocq/commit/dbec61ee35139c4fecaa0dc0c5d93223025beb3e)
-adds scoped progress and termination with the same executable rules. Upstream visualization files
-have no role in the verification build.
+adds the scoped safety proof and allocates a distinct scope for each reaction firing.
+[Upstream `dbec61e`](https://github.com/alpha-beta-eta/cordis-rocq/commit/dbec61ee35139c4fecaa0dc0c5d93223025beb3e)
+adds scoped progress and termination.
+[Upstream `7a970b9`](https://github.com/alpha-beta-eta/cordis-rocq/commit/7a970b9338ca7b2b317aa3f39a31113ecb2f79b5)
+includes control confluence, proves scopes nonempty, and checks freshness by comparing the
+complete stored and current selections. The locked
+[upstream `a280c00`](https://github.com/alpha-beta-eta/cordis-rocq/commit/a280c000a5ae342b568ef6c5e2af26380c11077b)
+adds scoped spawn and service-state confluence. Upstream visualization files have no role
+in the verification build.

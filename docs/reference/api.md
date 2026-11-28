@@ -2,6 +2,8 @@
 
 - `defineService` defines typed contribution methods. `createComponentAuthoring` exposes
   `defineComponent` and `elaboratePlan` for declaring and compiling component functions.
+  Use `createScopedComponentAuthoring` to render scoped effects. `configurationInput`
+  selects a typed JSON value supplied by the compiler.
   [Component functions](../guide/component-functions.md)
 - `cordis-safe` exports `definePlan`, `checkPlan`, `describePlan`, `componentsOf`,
   `createRuntime`, `createQueuedRuntime` and `createResourceRuntime`. For [scoped services](../guide/scoped-services.md),

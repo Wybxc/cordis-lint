@@ -4,7 +4,7 @@ import { verifyPreparedReads } from './conformance/prepared-reads.mjs'
 import { verifyFailureConfluence } from './conformance/failures.mjs'
 import { verifyResourceAccounting } from './conformance/resources.mjs'
 import { verifyRuntime } from './conformance/runtime.mjs'
-import { verifyScopedReference } from './conformance/scoped-reference.mjs'
+import { verifyScopedCompiledEffects, verifyScopedReference } from './conformance/scoped-reference.mjs'
 import { verifyQueuedRuntime } from './conformance/queue.mjs'
 import { kernelProtocol, rocqRevision, withRocqReference } from './extraction/build-reference.mjs'
 
@@ -33,6 +33,7 @@ await withRocqReference(
     await verifyResourceAccounting(api, run)
     verifyQueuedRuntime(api, run, queueReplay)
     verifyScopedReference(api, scopedReplay)
+    verifyScopedCompiledEffects(api, compileProject, scopedReplay)
   },
   { queue: true, scoped: true },
 )

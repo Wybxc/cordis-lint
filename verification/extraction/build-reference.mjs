@@ -137,17 +137,24 @@ export async function withRocqReference(
       'reference.ml',
       'revision.ml',
     ])
-    const extensionReplay = (proof, driver, library, target) => {
-      copyFileSync(join(verification, 'rocq', proof), join(scratch, proof))
-      run('rocq', ['compile', '-Q', '.', '', ...namespaces, proof], { cwd: scratch })
+    const extensionReplay = (proofs, driver, library, target) => {
+      for (const proof of proofs) {
+        copyFileSync(join(verification, 'rocq', proof), join(scratch, proof))
+        run('rocq', ['compile', '-Q', '.', '', ...namespaces, proof], { cwd: scratch })
+      }
       const binary = buildReplay(scratch, target, driver, [`${library}.mli`, `${library}.ml`])
       return (input) => run(binary, [], { input })
     }
     const queueReplay = queue
-      ? extensionReplay('QueueExtract.v', 'queue-replay.ml', 'queue_reference', 'queue_replay')
+      ? extensionReplay(['QueueExtract.v'], 'queue-replay.ml', 'queue_reference', 'queue_replay')
       : undefined
     const scopedReplay = scoped
-      ? extensionReplay('ScopedExtract.v', 'scoped-replay.ml', 'scoped_reference', 'scoped_replay')
+      ? extensionReplay(
+          ['ScopedExtract.v', 'ScopedAdmission.v'],
+          'scoped-replay.ml',
+          'scoped_reference',
+          'scoped_replay',
+        )
       : undefined
     return await verify((input) => run(executable, [], { input }), {
       executable,

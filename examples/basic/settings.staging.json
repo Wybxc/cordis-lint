@@ -1,0 +1,5 @@
+{
+  "banner": "staging ready",
+  "primaryPages": [{ "path": "/deployment", "response": { "status": "staging primary" } }],
+  "standbyPages": [{ "path": "/deployment", "response": { "status": "staging standby" } }]
+}

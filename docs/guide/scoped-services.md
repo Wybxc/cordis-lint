@@ -65,6 +65,17 @@ pnpm --filter @cordis-lint/example-plugin-system start:scoped
 
 [Guarantee matrix](../guarantees/theorem-mapping.md) · [HTTP integration](../../tests/integration/scoped-services.test.mjs)
 
+## Write scoped components in TypeScript
+
+Use `createScopedComponentAuthoring` to give components typed capability methods.
+The scoped authoring instance takes the same service menu as the core authoring
+instance. Its component declaration names private keys, exports and local or global
+dependencies. Its render function uses `ctx.use`, `ctx.provide`, `ctx.spawn` and
+`ctx.fail`, and the plan fixes its permitted roots. Compile it with `cordis-lint
+compile` and admit the resulting scoped IR with `defineScopedPlan`.
+
+[Scoped TypeScript deployment](../../examples/basic/README.md#compile-deployment-settings-into-a-scoped-plan)
+
 ## Check the upstream liveness premise
 
 `describeScopedPlan(plan).liveness` records whether the declaration supplies the rank
@@ -73,3 +84,17 @@ provider and consumer that mention the same name, including unrelated private sc
 as well as every child and handler edge. A legal isolated use of a private name can
 therefore have structural admission and an unmet liveness premise. Inspect the same
 result with `cordis-lint inspect --scoped`.
+
+`describeScopedPlan(plan).controlConfluence` adds the declaration check for the
+upstream control and selection theorem. It requires the liveness rank and a startup
+program without spawn sites. Compare lifecycle-only runs from the same reachable
+state, at quiet and failure-free endpoints. The theorem concerns active fibers,
+binding owners and export selection. Reactions can be part of the common starting
+state.
+
+For the theorem that includes startup spawns, `describeScopedPlan(plan).spawnConfluence`
+checks whether the declaration meets the liveness rank and `NoGlobalChild`. Every
+startup child and reaction target must avoid global dependencies. Local dependencies
+and exports are allowed. The theorem additionally assumes service algebra laws and
+invariants at the common starting state. Scoped service-state refinement of the
+TypeScript engine is still open.

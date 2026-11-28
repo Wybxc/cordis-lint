@@ -93,12 +93,21 @@ export class ScopedServices {
   }
 
   fresh(name: string, scope: ScopedInstance): boolean {
+    const committed = scope.selected.entries()
     for (const [key, kind] of this.#dependencies.get(name)!) {
       if (kind !== 'global') continue
       const selected = this.#top(key)
-      if (selected.length !== 1 || selected[0].key !== scope.selected.get(key)) return false
+      const previous = committed.next()
+      if (
+        previous.done ||
+        previous.value[0] !== key ||
+        selected.length !== 1 ||
+        selected[0].key !== previous.value[1]
+      ) {
+        return false
+      }
     }
-    return true
+    return committed.next().done === true
   }
 
   activate(fiber: FiberId, name: string, scope: ScopedInstance): void {

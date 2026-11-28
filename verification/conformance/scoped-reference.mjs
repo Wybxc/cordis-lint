@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { fileURLToPath } from 'node:url'
 import { compareScopedRuntime, encodeScopedPlan } from './scoped-comparison.mjs'
 
 /** Run a finite schedule directly on the extracted Scoped.kstep executable. */
@@ -287,10 +288,157 @@ function concurrentProvidingReactions(api, run) {
   return trace.length
 }
 
+function certifiedControlConfluence(api, run) {
+  const provider = (priority, name) => ({
+    requires: [],
+    private: [],
+    exports: { catalog: priority },
+    program: [provide('catalog', { name })],
+  })
+  const plan = {
+    roots: ['fallback', 'primary', 'consumer', 'privatePeer'],
+    components: {
+      fallback: provider(1, 'fallback'),
+      primary: provider(2, 'primary'),
+      consumer: {
+        requires: [{ kind: 'global', key: 'catalog' }],
+        private: [],
+        exports: {},
+        program: [put('catalog', 'consumer', true)],
+      },
+      privatePeer: {
+        requires: [],
+        private: ['catalog'],
+        exports: {},
+        program: [provide('catalog', { name: 'separate' })],
+      },
+    },
+  }
+  const observed = ['catalog']
+  const { declarations } = encodeScopedPlan(plan, observed)
+  const certificate = (command) => JSON.parse(run([...declarations, command, ''].join('\n')))
+  assert.deepEqual(certificate('certify 1 1 0,0,1,0'), { liveness: true, noStartupSpawn: true })
+  // A private provider still has an edge to a same-name global consumer.
+  assert.deepEqual(certificate('certify 1 1 0,0,1,1'), { liveness: false, noStartupSpawn: true })
+  assert.deepEqual(certificate('certify 0 1 0,0,1,0'), { liveness: false, noStartupSpawn: true })
+
+  const start = ['install 0', 'install 1', 'install 2', 'install 3']
+  const early = runFixture(api, run, plan, observed, [
+    ...start,
+    ...activate(0),
+    ...activate(2),
+    ...activate(1),
+    'leave 2',
+    'undo 2',
+    'unloaded 2',
+    ...activate(2),
+    ...activate(3),
+  ]).trace
+  const late = runFixture(api, run, plan, observed, [
+    ...start,
+    ...activate(1),
+    ...activate(3),
+    ...activate(0),
+    ...activate(2),
+  ]).trace
+
+  const control = (state) => ({
+    // Provision IDs can vary according to scheduling. Compare the selected physical keys.
+    fibers: state.fibers.map(([id, component, parent, life, disposed, error, scope, view]) => ({
+      id,
+      component,
+      parent,
+      life,
+      disposed,
+      error,
+      scope,
+      view: view.map(([key]) => key),
+    })),
+    bindings: state.bindings.map(([key, owner]) => [key, owner]),
+    exports: state.exports,
+  })
+  const left = early.at(-1)
+  const right = late.at(-1)
+  assert.deepEqual(left.enabled, [])
+  assert.deepEqual(right.enabled, [])
+  assert.ok(left.fibers.every((entry) => entry[5] === 0))
+  assert.ok(right.fibers.every((entry) => entry[5] === 0))
+  assert.deepEqual(control(left), control(right))
+  assert.deepEqual(exportState(left).slice(0, 3), [0, root(1), false])
+  return early.length + late.length
+}
+
 export function verifyScopedReference(api, run) {
   const scenarios = [isolatedPrivateScopes, globalSelection, concurrentProvidingReactions]
   const count = scenarios.reduce((sum, scenario) => sum + scenario(api, run), 0)
+  const confluenceStates = certifiedControlConfluence(api, run)
   console.log(
     `Rocq scoped-key differential: ${count} matching states across ${scenarios.length} traces.`,
   )
+  console.log(
+    'Rocq scoped certificate and control confluence: ' +
+      confluenceStates +
+      ' matching states across 2 traces.',
+  )
+}
+
+export function verifyScopedCompiledEffects(api, compileProject, run) {
+  const example = (name) => fileURLToPath(new URL('../../examples/basic/' + name, import.meta.url))
+  const result = compileProject(example('tsconfig.certified-scoped.json'), {
+    entry: example('certified-scoped.ts'),
+    exportName: 'sitePlan',
+    config: example('settings.production.json'),
+  })
+  assert.equal(result.verdict, 'admitted', JSON.stringify(result.diagnostics))
+  assert.equal(result.mode, 'scoped')
+  const plan = result.plan
+  const names = ['routes', 'memo']
+  const ids = encodeScopedPlan(plan, names)
+  const { liveness, programBound } = api.describeScopedPlan(api.defineScopedPlan(plan))
+  assert.equal(liveness.eligible, true)
+  const ranks = new Map(liveness.ranks.map(({ component, rank }) => [component, rank]))
+  const vector = ids.components.values.map((component) => ranks.get(component)).join(',')
+  const certificate = ['certify', programBound, liveness.rankBound, vector].join(' ')
+  assert.deepEqual(JSON.parse(run([...ids.declarations, certificate, ''].join('\n'))), {
+    liveness: true,
+    noStartupSpawn: false,
+  })
+
+  const start = [
+    'install 0',
+    'begin 0',
+    ...Array(5).fill('step 0'),
+    ...activate(4),
+    'install 2',
+    ...activate(6),
+  ]
+  const tie = [
+    'install 1',
+    'begin 8',
+    ...Array(5).fill('step 8'),
+    ...activate(12),
+    'leave 6',
+    'undo 6',
+    'unloaded 6',
+    ['begin 6', false],
+  ]
+  const replacement = [
+    'dispose 0',
+    'leave 0',
+    'leave 4',
+    'undo 4',
+    'unloaded 4',
+    'retire-child 0',
+    'remove 4',
+    ...Array(4).fill('undo 0'),
+    'unloaded 0',
+    'remove 0',
+    ...activate(6),
+  ]
+  const { trace } = runFixture(api, run, plan, names, [...start, ...tie, ...replacement])
+  assert.deepEqual(exportState(trace[start.length]).slice(0, 3), [0, root(0), false])
+  assert.deepEqual(exportState(trace[start.length + tie.length]).slice(0, 3), [0, null, true])
+  assert.deepEqual(exportState(trace.at(-1)).slice(0, 3), [0, root(8), false])
+  assert.deepEqual(trace.at(-1).enabled, [])
+  console.log('Rocq scoped source-compiled effects: ' + trace.length + ' matching states.')
 }

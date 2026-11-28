@@ -15,11 +15,11 @@ let pair word =
   | _ -> invalid_arg ("invalid pair " ^ word)
 
 let instruction = function
-  | ["provide"; name; initial] -> rprovide (nat name) (fields pair initial)
+  | ["provide"; name; initial] -> RecordProvide (nat name, fields pair initial)
   | ["put"; name; slot; priority; value] ->
-      rput (nat name) (nat slot) (nat priority) (nat value)
-  | ["spawn"; child] -> rspawn (nat child)
-  | ["fail"] -> fun _ -> rfail
+      RecordContribute (nat name, (false, (nat slot, (nat priority, nat value))))
+  | ["spawn"; child] -> RecordSpawn (nat child)
+  | ["fail"] -> RecordFail
   | op -> invalid_arg ("unknown scoped instruction " ^ String.concat " " op)
 
 let parse_label = function
@@ -76,7 +76,9 @@ let export_json (((name, winner), tied), candidates) =
 
 let main () =
   let definitions = Hashtbl.create 16 in
-  let table = Hashtbl.find definitions in
+  let rows () = List.init (Hashtbl.length definitions) (Hashtbl.find definitions) in
+  let loaded = ref [] in
+  let table c = rktable !loaded c in
   let exports = ref [] in
   let started = ref false in
   let state = ref rkinit in
@@ -105,11 +107,19 @@ let main () =
          | ["component"; id; dependencies; private_names; public_names; handlers; count] ->
              declare ();
              let program = List.init (nat count) (fun _ -> instruction (words (input_line stdin))) in
-             let body = List.fold_right (fun build tail -> build tail) program rdone in
              Hashtbl.add definitions (nat id)
-               (rkcomponent (fields dependency dependencies) (fields nat private_names)
-                  (fields pair public_names) (fields nat handlers) body)
-         | ["new"] -> declare (); started := true; reply true
+               { rkdeps = fields dependency dependencies;
+                 rkprivate = fields nat private_names;
+                 rkpublic = fields pair public_names;
+                 rkhandlers = fields nat handlers;
+                 rkeffects = program }
+         | ["certify"; bound; rank_bound; ranks] ->
+             declare ();
+             let declared = rows () in
+             Printf.printf "{\"liveness\":%b,\"noStartupSpawn\":%b}\n%!"
+               (rkcertificate declared (fields nat ranks) (nat bound) (nat rank_bound))
+               (rknospawn declared)
+         | ["new"] -> declare (); loaded := rows (); started := true; reply true
          | ["snapshot"] -> initialized (); reply true
          | "apply" :: label ->
              initialized ();

@@ -1,26 +1,58 @@
 import {
+  componentsOf,
   createComponentAuthoring,
+  createScopedComponentAuthoring,
   defineService,
   PlanRejected,
+  scopedDeclarationOf,
+  describeScopedPlan,
   type AuthoredComponent,
+  type AuthoredScopedComponent,
   type AuthoringLimits,
   type ComponentAuthoring,
   type JsonObject,
   type JsonValue,
-  type Plan,
+  type PlanDeclaration,
+  type ScopedPlanDeclaration,
+  type ScopedLiveness,
+  type ScopedControlConfluence,
+  type ScopedSpawnConfluence,
   type RenderContext,
   type RenderContribution,
   type RenderDeclaration,
+  type ScopedComponentAuthoring,
+  type ScopedRenderContext,
+  type ScopedRenderDeclaration,
   type Service,
   type ServiceMenu,
   type ServiceOperations,
 } from 'cordis-safe'
 import ts from 'typescript'
+import { checkedConfiguration, ConfigurationUnknown, type ConfigurationFile } from './configuration.js'
 import { Callable, EvaluationUnknown, Opaque, type Evaluator, type Value } from './evaluation.js'
 import { inInstalledPackage, PLAN_PACKAGE } from './model-origin.js'
 
 type RecordValue = Record<string, Value>
-type Context = RenderContext<ServiceMenu, string, string, string>
+type Context =
+  RenderContext<ServiceMenu, string, string, string> | ScopedRenderContext<ServiceMenu, string, string>
+
+type Authoring =
+  | { readonly mode: 'core'; readonly api: ComponentAuthoring<ServiceMenu> }
+  | { readonly mode: 'scoped'; readonly api: ScopedComponentAuthoring<ServiceMenu> }
+
+type Component =
+  | { readonly mode: 'core'; readonly value: AuthoredComponent }
+  | { readonly mode: 'scoped'; readonly value: AuthoredScopedComponent }
+
+export type PlanArtifact =
+  | { readonly mode: 'core'; readonly plan: PlanDeclaration }
+  | {
+      readonly mode: 'scoped'
+      readonly plan: ScopedPlanDeclaration
+      readonly liveness: ScopedLiveness
+      readonly controlConfluence: ScopedControlConfluence
+      readonly spawnConfluence: ScopedSpawnConfluence
+    }
 
 export class BuiltinFailure extends Error {
   constructor(
@@ -94,17 +126,27 @@ function facade(methods: Record<string, Callable>): RecordValue {
 /** The bridge exposes only fixed construction operations. All user callbacks are interpreted. */
 export class ConstructionBuiltins {
   readonly #services = new WeakMap<Opaque, Service>()
-  readonly #components = new WeakMap<Opaque, AuthoredComponent>()
-  readonly #plans = new WeakMap<Opaque, Plan>()
+  readonly #components = new WeakMap<Opaque, Component>()
+  readonly #plans = new WeakMap<Opaque, PlanArtifact>()
+  #usedConfiguration = false
   readonly #imports: ReadonlyMap<string, Callable>
 
   constructor(
     readonly program: ts.Program,
     evaluator: () => Evaluator,
+    private readonly configuration?: ConfigurationFile,
   ) {
     this.#imports = new Map([
       ['defineService', new Callable((args, node) => this.define(args, node, evaluator()))],
-      ['createComponentAuthoring', new Callable((args, node) => this.author(args, node, evaluator()))],
+      [
+        'createComponentAuthoring',
+        new Callable((args, node) => this.author('core', args, node, evaluator())),
+      ],
+      [
+        'createScopedComponentAuthoring',
+        new Callable((args, node) => this.author('scoped', args, node, evaluator())),
+      ],
+      ['configurationInput', new Callable((args, node) => this.input(args, node, evaluator()))],
     ])
   }
 
@@ -133,8 +175,34 @@ export class ConstructionBuiltins {
     )
   }
 
-  plan(value: Value): Plan | undefined {
+  plan(value: Value): PlanArtifact | undefined {
     return value instanceof Opaque ? this.#plans.get(value) : undefined
+  }
+
+  get usedConfiguration(): boolean {
+    return this.#usedConfiguration
+  }
+
+  private input(args: readonly Value[], node: ts.Node, evaluator: Evaluator): Value {
+    requireCount(args, node, 0)
+    if (!ts.isCallExpression(node)) {
+      throw new ConfigurationUnknown(
+        node,
+        ['config'],
+        'Call configurationInput directly at a typed source site.',
+      )
+    }
+    if (!this.configuration) {
+      throw new ConfigurationUnknown(node, ['config'], 'Supply a JSON configuration with --config.')
+    }
+    const value = checkedConfiguration(
+      this.configuration,
+      node,
+      this.program.getTypeChecker(),
+      evaluator,
+    )
+    this.#usedConfiguration = true
+    return value
   }
 
   private define(args: readonly Value[], node: ts.Node, evaluator: Evaluator): Opaque {
@@ -158,7 +226,12 @@ export class ConstructionBuiltins {
     return handle
   }
 
-  private author(args: readonly Value[], node: ts.Node, evaluator: Evaluator): Value {
+  private author(
+    mode: Authoring['mode'],
+    args: readonly Value[],
+    node: ts.Node,
+    evaluator: Evaluator,
+  ): Value {
     requireCount(args, node, 1, 2)
     const services: Record<string, Service> = Object.create(null)
     for (const [key, handle] of Object.entries(record(args[0], node, 'service menu'))) {
@@ -169,7 +242,10 @@ export class ConstructionBuiltins {
     }
     const limits =
       args[1] === undefined ? undefined : (data(args[1], node, evaluator) as AuthoringLimits)
-    const authoring = checked(node, () => createComponentAuthoring(services, limits))
+    const authoring: Authoring =
+      mode === 'core'
+        ? { mode, api: checked(node, () => createComponentAuthoring(services, limits)) }
+        : { mode, api: checked(node, () => createScopedComponentAuthoring(services, limits)) }
     return facade({
       defineComponent: new Callable((args, site) => this.component(authoring, args, site, evaluator)),
       elaboratePlan: new Callable((args, site) => this.elaborate(authoring, args, site, evaluator)),
@@ -177,33 +253,55 @@ export class ConstructionBuiltins {
   }
 
   private component(
-    authoring: ComponentAuthoring<ServiceMenu>,
+    authoring: Authoring,
     args: readonly Value[],
     node: ts.Node,
     evaluator: Evaluator,
   ): Opaque {
     requireCount(args, node, 2)
-    const declaration = data(args[0], node, evaluator) as RenderDeclaration<string, string, string>
+    const declaration = data(args[0], node, evaluator)
     const callback = args[1]
     if (!(callback instanceof Callable)) {
       throw new EvaluationUnknown(node, 'A component needs an interpreted render function.')
     }
     evaluator.seal(callback, node)
-    const component = checked(node, () =>
-      authoring.defineComponent(declaration, (ctx, config) => {
-        const result = evaluator.invoke(callback, [contextView(ctx, evaluator), config as Value], node)
-        if (result !== undefined)
-          throw new EvaluationUnknown(node, 'A component render must return undefined.')
-        return undefined
-      }),
-    )
+    const render = (ctx: Context, config: JsonValue): undefined => {
+      const result = evaluator.invoke(callback, [contextView(ctx, evaluator), config as Value], node)
+      if (result !== undefined)
+        throw new EvaluationUnknown(node, 'A component render must return undefined.')
+      return undefined
+    }
+    const component: Component =
+      authoring.mode === 'core'
+        ? {
+            mode: 'core',
+            value: checked(node, () =>
+              authoring.api.defineComponent(
+                declaration as RenderDeclaration<string, string, string>,
+                render,
+              ),
+            ),
+          }
+        : {
+            mode: 'scoped',
+            value: checked(node, () =>
+              authoring.api.defineComponent(
+                declaration as unknown as ScopedRenderDeclaration<
+                  string,
+                  string,
+                  Record<string, number>
+                >,
+                render,
+              ),
+            ),
+          }
     const handle = new Opaque()
     this.#components.set(handle, component)
     return handle
   }
 
   private elaborate(
-    authoring: ComponentAuthoring<ServiceMenu>,
+    authoring: Authoring,
     args: readonly Value[],
     node: ts.Node,
     evaluator: Evaluator,
@@ -214,22 +312,51 @@ export class ConstructionBuiltins {
     if (Object.keys(marker).length !== 1 || marker.trust !== 'execute-render-callbacks') {
       throw new EvaluationUnknown(node, 'Expected the component elaboration marker.')
     }
-    if (Object.keys(input).some((key) => key !== 'config' && key !== 'components')) {
+    const fields =
+      authoring.mode === 'core' ? ['config', 'components'] : ['config', 'components', 'roots']
+    if (Object.keys(input).some((key) => !fields.includes(key))) {
       throw new EvaluationUnknown(node, 'Elaboration input has an unsupported field.')
     }
-    const components: Record<string, AuthoredComponent> = Object.create(null)
+    const members: Record<string, Component> = Object.create(null)
     for (const [key, handle] of Object.entries(record(input.components, node, 'component table'))) {
       const component = handle instanceof Opaque ? this.#components.get(handle) : undefined
-      if (!component)
-        throw new EvaluationUnknown(node, `Component ${JSON.stringify(key)} needs a definition.`)
-      components[key] = component
+      if (!component || component.mode !== authoring.mode)
+        throw new EvaluationUnknown(
+          node,
+          `Component ${JSON.stringify(key)} needs a definition for this authoring mode.`,
+        )
+      members[key] = component
     }
     const config = data(input.config, node, evaluator)
-    const plan = checked(node, () =>
-      authoring.elaboratePlan({ components, config }, { trust: 'execute-render-callbacks' }),
-    )
+    const trust = { trust: 'execute-render-callbacks' } as const
+    let artifact: PlanArtifact
+    if (authoring.mode === 'core') {
+      const components: Record<string, AuthoredComponent> = Object.create(null)
+      for (const [key, member] of Object.entries(members)) {
+        if (member.mode === 'core') components[key] = member.value
+      }
+      const plan = checked(node, () => authoring.api.elaboratePlan({ components, config }, trust))
+      artifact = { mode: 'core', plan: { components: componentsOf(plan) } }
+    } else {
+      const components: Record<string, AuthoredScopedComponent> = Object.create(null)
+      for (const [key, member] of Object.entries(members)) {
+        if (member.mode === 'scoped') components[key] = member.value
+      }
+      const roots = data(input.roots, node, evaluator) as readonly string[]
+      const plan = checked(node, () =>
+        authoring.api.elaboratePlan({ roots, components, config }, trust),
+      )
+      const { liveness, controlConfluence, spawnConfluence } = describeScopedPlan(plan)
+      artifact = {
+        mode: 'scoped',
+        plan: scopedDeclarationOf(plan),
+        liveness,
+        controlConfluence,
+        spawnConfluence,
+      }
+    }
     const handle = new Opaque()
-    this.#plans.set(handle, plan)
+    this.#plans.set(handle, artifact)
     return handle
   }
 }
@@ -249,27 +376,16 @@ function capability(value: object | undefined): Value {
 }
 
 function contextView(ctx: Context, evaluator: Evaluator): RecordValue {
-  return facade({
+  const core = {
     use: new Callable((args, node) => {
       requireCount(args, node, 1)
       return capability(checked(node, () => ctx.use(text(args[0], node, 'service'))))
-    }),
-    optional: new Callable((args, node) => {
-      requireCount(args, node, 1)
-      return capability(checked(node, () => ctx.optional(text(args[0], node, 'optional service'))))
     }),
     provide: new Callable((args, node) => {
       requireCount(args, node, 1, 2)
       const key = text(args[0], node, 'provided service')
       const initial = args[1] === undefined ? undefined : (data(args[1], node, evaluator) as JsonObject)
       return checked(node, () => ctx.provide(key, initial))
-    }),
-    acquire: new Callable((args, node) => {
-      requireCount(args, node, 3)
-      const key = text(args[0], node, 'service')
-      const driver = text(args[1], node, 'driver')
-      const contribution = data(args[2], node, evaluator) as unknown as RenderContribution
-      return checked(node, () => ctx.acquire(key, driver, contribution))
     }),
     spawn: new Callable((args, node) => {
       requireCount(args, node, 1)
@@ -278,6 +394,21 @@ function contextView(ctx: Context, evaluator: Evaluator): RecordValue {
     fail: new Callable((args, node) => {
       requireCount(args, node, 0)
       return checked(node, () => ctx.fail())
+    }),
+  }
+  if (!('optional' in ctx)) return facade(core)
+  return facade({
+    ...core,
+    optional: new Callable((args, node) => {
+      requireCount(args, node, 1)
+      return capability(checked(node, () => ctx.optional(text(args[0], node, 'optional service'))))
+    }),
+    acquire: new Callable((args, node) => {
+      requireCount(args, node, 3)
+      const key = text(args[0], node, 'service')
+      const driver = text(args[1], node, 'driver')
+      const contribution = data(args[2], node, evaluator) as unknown as RenderContribution
+      return checked(node, () => ctx.acquire(key, driver, contribution))
     }),
   })
 }

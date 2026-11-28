@@ -56,13 +56,13 @@ const version = (
   }
 ).version
 const defaultPlan = 'cordis.plan.json'
-const help = `Usage\n  cordis-lint check [<plan.json> ... | --project <tsconfig>] [--native | --scoped] [--strict] [--format terminal|json|sarif]\n  cordis-lint compile --project <tsconfig> --entry <source.ts> [--export <name>] [--output <plan.json>] [--format json|terminal]\n  cordis-lint explain [<CL code>] [--format terminal|json]\n  cordis-lint inspect [<plan.json>] [--scoped] [--format terminal|json]\n  cordis-lint init [<new-plan.json>]\n  cordis-lint --version\n\nWithout an explicit input, check uses tsconfig.json first, then cordis.plan.json.\nRefused checks and native findings exit 1. Unknown checks exit 1 under --strict. Incomplete or refused compilation exits 1. Usage and I/O errors exit 2.\n`
+const help = `Usage\n  cordis-lint check [<plan.json> ... | --project <tsconfig>] [--native | --scoped] [--strict] [--format terminal|json|sarif]\n  cordis-lint compile --project <tsconfig> --entry <source.ts> [--export <name>] [--config <settings.json>] [--output <plan.json>] [--format json|terminal]\n  cordis-lint explain [<CL code>] [--format terminal|json]\n  cordis-lint inspect [<plan.json>] [--scoped] [--format terminal|json]\n  cordis-lint init [<new-plan.json>]\n  cordis-lint --version\n\nWithout an explicit input, check uses tsconfig.json first, then cordis.plan.json.\nRefused checks and native findings exit 1. Unknown checks exit 1 under --strict. Incomplete or refused compilation exits 1. Usage and I/O errors exit 2.\n`
 
 class UsageError extends Error {}
 
 const supportedFlags = {
   check: ['project', 'native', 'scoped', 'strict', 'format'],
-  compile: ['project', 'entry', 'export', 'output', 'format'],
+  compile: ['project', 'entry', 'export', 'config', 'output', 'format'],
   explain: ['format'],
   inspect: ['format', 'scoped'],
   init: [],
@@ -173,6 +173,7 @@ interface CompileArguments {
   readonly project?: string
   readonly entry?: string
   readonly export?: string
+  readonly config?: string
   readonly output?: string
 }
 
@@ -189,13 +190,14 @@ function writeArtifact(target: string, contents: string): void {
 
 function compile(args: CompileArguments, format: Format, io: Io, cwd: string): number {
   if (!args.project || !args.entry) throw new UsageError('Compile requires --project and --entry.')
-  if (args.export === '' || args.output === '') {
-    throw new UsageError('--export and --output require nonempty arguments.')
+  if (args.export === '' || args.output === '' || args.config === '') {
+    throw new UsageError('--export, --config and --output require nonempty arguments.')
   }
   const project = resolve(cwd, args.project)
   const entry = resolve(cwd, args.entry)
   const output = args.output === undefined ? undefined : resolve(cwd, args.output)
-  const result = compileProject(project, { entry, exportName: args.export, output })
+  const config = args.config === undefined ? undefined : resolve(cwd, args.config)
+  const result = compileProject(project, { entry, exportName: args.export, config, output })
   if (result.verdict === 'admitted' && output !== undefined) {
     writeArtifact(output, JSON.stringify(result.plan, null, 2) + '\n')
   }
@@ -279,6 +281,22 @@ function inspect(path: string, scoped: boolean, format: Format, io: Io, cwd: str
           io.out(`  ${JSON.stringify(path)} ${message}\n`)
         }
       }
+      const { controlConfluence } = description
+      io.out(
+        `Upstream control confluence ${controlConfluence.eligible ? 'eligible' : 'premises unmet'}\n`,
+      )
+      for (const { target, path } of controlConfluence.startupSpawnBlockers) {
+        io.out(`  Startup spawn ${JSON.stringify(target)} at ${JSON.stringify(path)}\n`)
+      }
+      const { spawnConfluence } = description
+      io.out(
+        `Upstream spawn confluence declaration ${spawnConfluence.declarationEligible ? 'eligible' : 'premises unmet'}\n`,
+      )
+      for (const { target, path, dependencies } of spawnConfluence.globalChildBlockers) {
+        io.out(
+          `  Global dependencies ${JSON.stringify(dependencies)} on ${JSON.stringify(target)} at ${JSON.stringify(path)}\n`,
+        )
+      }
       for (const { component, rank } of description.ranks) io.out(`${component} rank ${rank}\n`)
       return 0
     }
@@ -326,6 +344,7 @@ export function main(
       allowPositionals: true,
       options: {
         project: { type: 'string' },
+        config: { type: 'string' },
         entry: { type: 'string' },
         export: { type: 'string' },
         output: { type: 'string' },

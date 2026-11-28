@@ -96,10 +96,28 @@ function createConsumer(directory, tarballs) {
     'pnpm-workspace.yaml': JSON.stringify({ overrides: { ...packageFiles, typescript } }),
     'tsconfig.json': JSON.stringify({
       compilerOptions: { module: 'NodeNext', strict: true, target: 'ES2022', outDir: 'out', types: [] },
-      files: ['consumer.ts', 'refused.ts', 'authored.ts'],
+      files: ['consumer.ts', 'refused.ts', 'authored.ts', 'configured.ts'],
     }),
     'tsconfig.cordis.json': JSON.stringify({ extends: './tsconfig.json', files: ['standalone.ts'] }),
     'tsconfig.authored.json': JSON.stringify({ extends: './tsconfig.json', files: ['authored.ts'] }),
+    'tsconfig.configured.json': JSON.stringify({
+      extends: './tsconfig.json',
+      files: ['configured.ts'],
+    }),
+    'settings.json': JSON.stringify({ status: 'standalone' }),
+    'configured.ts': `import { configurationInput, createScopedComponentAuthoring, defineService } from 'cordis-safe'
+interface Settings { status: string }
+const cache = defineService('cache', {})
+const author = createScopedComponentAuthoring({ cache })
+const provider = author.defineComponent({ exports: { cache: 7 } }, (ctx, settings: Settings) => {
+  ctx.provide('cache', { status: settings.status })
+})
+export const plan = author.elaboratePlan({
+  roots: ['provider'],
+  config: configurationInput<Settings>(),
+  components: { provider },
+}, { trust: 'execute-render-callbacks' })
+`,
     'standalone.ts': `import { definePlan } from 'cordis-safe'
 import { analyzePlan } from 'eslint-plugin-cordis/analyzer'
 
@@ -216,14 +234,21 @@ const eslint = new ESLint({
     languageOptions: { parser, parserOptions: { project: './tsconfig.json', tsconfigRootDir: process.cwd() } },
   }, {
     ...compiledPreset, files: ['authored.ts'],
+  }, {
+    ...compiledPreset, files: ['configured.ts'],
+    rules: {
+      'cordis/closed-plan': 'off',
+      'cordis/compiled-plan': ['error', { config: 'settings.json' }],
+    },
   }],
 })
-const [admitted, refused, authored] = await eslint.lintFiles(['consumer.ts', 'refused.ts', 'authored.ts'])
+const [admitted, refused, authored, configured] = await eslint.lintFiles(['consumer.ts', 'refused.ts', 'authored.ts', 'configured.ts'])
 assert.deepEqual(admitted.messages, [])
 assert.equal(refused.errorCount, 1)
 assert.match(refused.messages[0].message, /^CL1013 /)
 assert.equal(authored.errorCount, 2)
 assert.ok(authored.messages.every((message) => /^CL5001 /.test(message.message)))
+assert.deepEqual(configured.messages, [])
 `,
   }
   for (const [path, source] of Object.entries(files)) writeFileSync(join(directory, path), source)
@@ -291,6 +316,26 @@ function smoke(directory) {
     compiled.plan.components.help.program.map(({ slot, value }) => [slot, value]),
     [['help', '/help']],
   )
+
+  const scoped = JSON.parse(
+    invoke(
+      'compile',
+      '--project',
+      'tsconfig.configured.json',
+      '--entry',
+      'configured.ts',
+      '--config',
+      'settings.json',
+    ),
+  )
+  assert.equal(scoped.verdict, 'admitted')
+  assert.equal(scoped.mode, 'scoped')
+  assert.equal(scoped.liveness.eligible, true)
+  assert.equal(scoped.controlConfluence.eligible, true)
+  assert.equal(scoped.spawnConfluence.declarationEligible, true)
+  assert.deepEqual(scoped.plan.roots, ['provider'])
+  assert.deepEqual(scoped.plan.components.provider.program[0].initial, { status: 'standalone' })
+  assert.match(scoped.evidence.configSha256, /^[0-9a-f]{64}$/)
 
   const consumerManifestPath = join(directory, 'package.json')
   const consumer = JSON.parse(readFileSync(consumerManifestPath, 'utf8'))

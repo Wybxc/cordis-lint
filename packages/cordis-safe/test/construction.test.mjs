@@ -1,6 +1,12 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { componentsOf, createComponentAuthoring, defineService } from 'cordis-safe'
+import {
+  componentsOf,
+  createComponentAuthoring,
+  createScopedComponentAuthoring,
+  createScopedRuntime,
+  defineService,
+} from 'cordis-safe'
 
 const trust = { trust: 'execute-render-callbacks' }
 const menu = defineService('menu', {
@@ -56,6 +62,94 @@ test('projection budgets are enforced before rendering and instruction refusal s
   })
   assert.throws(
     () => elaboratePlan({ config: null, components: { overflow } }, trust),
+    /at most 1 instructions/,
+  )
+})
+
+test('scoped authoring records provision, startup and reaction capabilities against one snapshot', () => {
+  const cache = defineService('cache', { set: (slot, value) => ({ slot, value }) })
+  const { defineComponent, elaboratePlan } = createScopedComponentAuthoring({ menu, cache })
+  const declaration = { private: ['cache'], exports: { menu: 7 }, reactions: { opened: 'worker' } }
+  const provider = defineComponent(declaration, (ctx) => {
+    ctx.provide('menu')
+    ctx.provide('cache')
+    ctx.spawn('worker')
+  })
+  declaration.exports.menu = 1
+  let escaped
+  let renders = 0
+  const worker = defineComponent(
+    {
+      requires: [
+        { kind: 'global', key: 'menu' },
+        { kind: 'local', key: 'cache' },
+      ],
+    },
+    (ctx, config) => {
+      renders++
+      assert.ok(Object.isFrozen(config))
+      assert.equal(ctx.optional, undefined)
+      assert.equal(ctx.acquire, undefined)
+      ctx.use('cache').set('private', config.path)
+      escaped = ctx.use('menu')
+      escaped.register('public', config.path)
+    },
+  )
+  const config = { path: '/ready' }
+  const input = { roots: ['provider'], config, components: { provider, worker } }
+  assert.throws(() => elaboratePlan(input), /Explicit trust/)
+  assert.throws(() => elaboratePlan({ ...input, roots: ['missing'] }, trust), /Unknown root/)
+  assert.equal(renders, 0)
+
+  const plan = elaboratePlan(input, trust)
+  assert.equal(renders, 1)
+  assert.throws(() => escaped.register('stale', '/stale'), /closed/)
+  config.path = '/changed'
+  const runtime = createScopedRuntime(plan)
+  const root = runtime.install('provider')
+  runtime.settle()
+  const selection = runtime.selectExport('menu')
+  assert.deepEqual(selection, { kind: 'selected', fiber: root, priority: 7 })
+  assert.deepEqual(runtime.read('menu', 'public'), { kind: 'value', value: '/ready' })
+  const privateBinding = runtime.inspect().bindings.find(({ name }) => name === 'cache')
+  assert.equal(privateBinding.entries[0].value, '/ready')
+  const reaction = runtime.react(root, 'opened')
+  runtime.settle()
+  assert.equal(runtime.inspect().fibers.find(({ id }) => id === reaction).status, 'active')
+  runtime.dispose(root)
+  runtime.settle()
+  assert.deepEqual(runtime.inspect().fibers, [])
+  assert.deepEqual(runtime.inspect().bindings, [])
+})
+
+test('scoped authoring shares render budgets and enforces scoped admission', () => {
+  const { defineComponent, elaboratePlan } = createScopedComponentAuthoring(
+    { menu },
+    { maxProjections: 1, maxInstructions: 1 },
+  )
+  let renders = 0
+  const component = defineComponent({ exports: { menu: 1 } }, () => {
+    renders++
+  })
+  assert.throws(
+    () =>
+      elaboratePlan(
+        { roots: ['first'], config: null, components: { first: component, second: component } },
+        trust,
+      ),
+    /budget of 1 render projections/,
+  )
+  assert.equal(renders, 0)
+  assert.throws(
+    () => elaboratePlan({ roots: ['component'], config: null, components: { component } }, trust),
+    /Successful startup must provide menu/,
+  )
+  const overflows = defineComponent({ exports: { menu: 1 } }, (ctx) => {
+    ctx.provide('menu')
+    assert.throws(() => ctx.use('menu').register('path', '/ready'), /at most 1 instructions/)
+  })
+  assert.throws(
+    () => elaboratePlan({ roots: ['overflows'], config: null, components: { overflows } }, trust),
     /at most 1 instructions/,
   )
 })

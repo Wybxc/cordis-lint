@@ -36,11 +36,38 @@ export type ScopedLiveness =
   | ({ readonly eligible: true } & ScopedRanking)
   | { readonly eligible: false; readonly diagnostics: readonly Diagnostic[] }
 
+export interface ScopedStartupSpawnBlocker {
+  readonly component: string
+  readonly target: string
+  readonly path: Path
+}
+
+export interface ScopedControlConfluence {
+  /** Checks declaration premises. The theorem also requires suitable runs and endpoints. */
+  readonly eligible: boolean
+  readonly startupSpawnBlockers: readonly ScopedStartupSpawnBlocker[]
+}
+
+export interface ScopedGlobalChildBlocker {
+  readonly component: string
+  readonly target: string
+  readonly path: Path
+  readonly dependencies: readonly string[]
+}
+
+export interface ScopedSpawnConfluence {
+  /** Checks declaration premises. The theorem also requires a service algebra and suitable runs. */
+  readonly declarationEligible: boolean
+  readonly globalChildBlockers: readonly ScopedGlobalChildBlocker[]
+}
+
 export interface ScopedPlanDescription extends ScopedRanking {
   readonly roots: readonly string[]
   readonly programBound: number
   /** Checks the name-level rank premise of ScopedTerm, separately from admission. */
   readonly liveness: ScopedLiveness
+  readonly controlConfluence: ScopedControlConfluence
+  readonly spawnConfluence: ScopedSpawnConfluence
 }
 
 interface PreparedScopedPlan {
@@ -243,6 +270,54 @@ function scopedLiveness(
     : Object.freeze({ eligible: true, ...describeRanks(ranks) })
 }
 
+function scopedControlConfluence(
+  liveness: ScopedLiveness,
+  spawns: ReadonlyMap<string, readonly SpawnSite[]>,
+): ScopedControlConfluence {
+  const startupSpawnBlockers: ScopedStartupSpawnBlocker[] = []
+  for (const [component, sites] of spawns) {
+    for (const { target, path } of sites) {
+      startupSpawnBlockers.push(Object.freeze({ component, target, path: Object.freeze([...path]) }))
+    }
+  }
+  return Object.freeze({
+    eligible: liveness.eligible && startupSpawnBlockers.length === 0,
+    startupSpawnBlockers: Object.freeze(startupSpawnBlockers),
+  })
+}
+
+function scopedSpawnConfluence(
+  liveness: ScopedLiveness,
+  components: Readonly<Record<string, ScopedComponentDeclaration>>,
+  spawns: ReadonlyMap<string, readonly SpawnSite[]>,
+): ScopedSpawnConfluence {
+  const globalDependencies = new Map<string, readonly string[]>()
+  for (const [name, component] of Object.entries(components)) {
+    const names = component.requires.filter(({ kind }) => kind === 'global').map(({ key }) => key)
+    if (names.length) globalDependencies.set(name, Object.freeze(names))
+  }
+
+  const globalChildBlockers: ScopedGlobalChildBlocker[] = []
+  const check = (component: string, target: string, path: Path) => {
+    const dependencies = globalDependencies.get(target)
+    if (dependencies) {
+      globalChildBlockers.push(
+        Object.freeze({ component, target, path: Object.freeze([...path]), dependencies }),
+      )
+    }
+  }
+  for (const [name, component] of Object.entries(components)) {
+    for (const { target, path } of spawns.get(name) ?? []) check(name, target, path)
+    for (const [event, target] of Object.entries(component.reactions ?? {})) {
+      check(name, target, ['components', name, 'reactions', event])
+    }
+  }
+  return Object.freeze({
+    declarationEligible: liveness.eligible && globalChildBlockers.length === 0,
+    globalChildBlockers: Object.freeze(globalChildBlockers),
+  })
+}
+
 function validateScoped(
   input: unknown,
   prepare: boolean,
@@ -288,11 +363,14 @@ function validateScoped(
     if (admission.diagnostics.length || !prepare) return { diagnostics: admission.diagnostics }
 
     const rootNames = Object.freeze(roots)
+    const liveness = scopedLiveness(components, spawns)
     const description: ScopedPlanDescription = Object.freeze({
       roots: rootNames,
       programBound: admission.programBound,
       ...describeRanks(rankTable),
-      liveness: scopedLiveness(components, spawns),
+      liveness,
+      controlConfluence: scopedControlConfluence(liveness, spawns),
+      spawnConfluence: scopedSpawnConfluence(liveness, components, spawns),
     })
     return {
       diagnostics: admission.diagnostics,
@@ -331,6 +409,11 @@ function preparedScopedPlan(plan: ScopedPlan): PreparedScopedPlan {
 
 export function describeScopedPlan(plan: ScopedPlan): ScopedPlanDescription {
   return preparedScopedPlan(plan).description
+}
+
+/** Returns the immutable scoped lifecycle IR retained by an admitted plan. */
+export function scopedDeclarationOf(plan: ScopedPlan): ScopedPlanDeclaration {
+  return preparedScopedPlan(plan).declaration
 }
 
 export function scopedComponentsOf(plan: ScopedPlan): ScopedPlanDeclaration['components'] {

@@ -1,3 +1,4 @@
+import { resolve } from 'node:path'
 import {
   analyzeNativeSource,
   analyzeSource,
@@ -28,6 +29,7 @@ function sourceRule(
     program: ts.Program,
     source: ts.SourceFile,
     options: readonly unknown[],
+    cwd: string,
   ) => readonly SourceDiagnostic[],
   schema: Rule.RuleMetaData['schema'] = [],
 ): Rule.RuleModule {
@@ -64,6 +66,7 @@ function sourceRule(
             program,
             source,
             context.options,
+            context.cwd,
           )) {
             const messageId = 'diagnostic'
             const data = { detail }
@@ -107,9 +110,11 @@ const nativeLifecycle = sourceRule(
 const compiledPlan = sourceRule(
   'compiled-plan',
   'Interpret a named component plan and check its generated lifecycle IR.',
-  (program, source, options) => {
-    const settings = options[0] as { readonly exportName?: string } | undefined
-    const result = compileSource(program, source, { exportName: settings?.exportName })
+  (program, source, options, cwd) => {
+    const settings = options[0] as
+      { readonly exportName?: string; readonly config?: string } | undefined
+    const config = settings?.config === undefined ? undefined : resolve(cwd, settings.config)
+    const result = compileSource(program, source, { exportName: settings?.exportName, config })
     return result.diagnostics.map((issue) => {
       const detail = renderDiagnostic(issue)
       if (issue.file === source.fileName) return { ...issue, detail }
@@ -121,7 +126,10 @@ const compiledPlan = sourceRule(
   [
     {
       type: 'object',
-      properties: { exportName: { type: 'string', minLength: 1 } },
+      properties: {
+        exportName: { type: 'string', minLength: 1 },
+        config: { type: 'string', minLength: 1 },
+      },
       additionalProperties: false,
     },
   ],

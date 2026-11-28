@@ -39,7 +39,8 @@ elaboration are separate obligations.
 Use `cordis.configs.compiled` on TypeScript files that export an authored plan. This rule
 uses the same bounded interpreter as `cordis-lint compile` and reports refused or unknown
 elaboration. It looks up the export `plan` by default. Configure the rule with
-`{ exportName: 'sitePlan' }` to select a different export. Supply the TypeScript parser
+`{ exportName: 'sitePlan' }` to select a different export. The optional `config` setting
+supplies a JSON file relative to the ESLint working directory. Supply the TypeScript parser
 services as for `closed-plan`.
 
 ### `native-lifecycle`
