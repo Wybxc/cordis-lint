@@ -1,5 +1,19 @@
 # Migrate an existing Cordis application
 
+Run the migration audit against the TypeScript configuration of the native application.
+
+```sh
+cordis-lint check --project tsconfig.json --native
+cordis-lint explain CL4001
+cordis-lint explain CL4002
+```
+
+For a startup service read, declare the service in the native injection set or move
+the lookup into a managed dependency. For a process listener, pair the exact callback
+with a fiber-scoped cleanup or use an owned [resource driver](lifecycle.md#own-external-resources).
+The [native migration regression](../../tests/integration/native-migration.test.mjs)
+exercises both patterns in typed, runnable Cordis code.
+
 Choose a service with observable configuration, such as a route table, command catalog or
 plugin entry. Move the registrations that currently update shared state into a Cordis Lint
 plan. Declare the provider and every key each component resolves, and express ownership with

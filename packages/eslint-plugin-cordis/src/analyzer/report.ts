@@ -1,4 +1,5 @@
 import { diagnosticCode, type Diagnostic } from 'cordis-safe'
+import type { NativeFinding } from './native.ts'
 
 const sourceCodes = {
   ROCQ_IMPORT: 'CL2001',
@@ -58,29 +59,67 @@ export function sourceDiagnosticCode(rawCode: string): string {
     : 'CL2099'
 }
 
+const nativeRules = {
+  CL4000: {
+    rule: 'native-audit-scope',
+    title: 'Native lifecycle coverage is partial',
+    description:
+      'This audit identifies supported migration cases in native TypeScript. Use closed plan admission for model verification.',
+  },
+  CL4001: {
+    rule: 'native-service-snapshot',
+    title: 'Service read without a declared dependency',
+    description:
+      'A startup service lookup can miss a late provider or keep an obsolete view. Declare the dependency through Cordis injection or a managed plan.',
+  },
+  CL4002: {
+    rule: 'native-listener-ownership',
+    title: 'Process listener without established lifecycle ownership',
+    description:
+      'Give the installing fiber an exact removal for this listener, or acquire it with a managed resource driver.',
+  },
+} as const
+
+export const nativeDiagnosticCatalog: Readonly<Record<string, { title: string; description: string }>> =
+  nativeRules
+
 export type AnalysisVerdict = 'admitted' | 'refused' | 'unknown'
 
 export interface AnalysisLocation {
   readonly file?: string
   readonly line?: number
   readonly column?: number
+  readonly endLine?: number
+  readonly endColumn?: number
 }
 
 export interface AnalysisDiagnostic extends Diagnostic, AnalysisLocation {
   readonly stableCode: string
-  readonly category: 'refusal' | 'unknown'
+  readonly subject?: string
+  readonly category: 'refusal' | 'unknown' | 'finding'
 }
 
-export type AnalysisEvidence =
+type PlanEvidence =
   | { readonly kind: 'model-checker'; readonly checker: 'checkPlan' }
   | { readonly kind: 'front-end-refusal' }
   | { readonly kind: 'unsupported-source' }
 
-export interface AnalysisObligation extends AnalysisLocation {
+type NativeEvidence = { readonly kind: 'native-audit' }
+export type AnalysisEvidence = PlanEvidence | NativeEvidence
+
+interface PlanObligation extends AnalysisLocation {
   readonly kind: 'plan-admission'
   readonly verdict: 'verified' | 'refuted' | 'unknown'
-  readonly evidence: AnalysisEvidence
+  readonly evidence: PlanEvidence
 }
+
+interface NativeObligation extends AnalysisLocation {
+  readonly kind: 'native-lifecycle'
+  readonly verdict: 'unknown'
+  readonly evidence: NativeEvidence
+}
+
+export type AnalysisObligation = PlanObligation | NativeObligation
 
 export interface AnalysisCoverage {
   readonly sources: number
@@ -92,6 +131,7 @@ export interface AnalysisCoverage {
 }
 
 export interface AnalysisReport {
+  readonly mode?: 'native'
   readonly verdict: AnalysisVerdict
   readonly plans: number
   readonly diagnostics: readonly AnalysisDiagnostic[]
@@ -111,12 +151,66 @@ export function modelIssue(raw: Diagnostic, location: AnalysisLocation = {}): An
   return { ...raw, ...location, category: 'refusal', stableCode: diagnosticCode(raw.code) }
 }
 
+export function nativeIssue({
+  code,
+  message,
+  file,
+  line,
+  column,
+  endLine,
+  endColumn,
+  subject,
+}: NativeFinding): AnalysisDiagnostic {
+  return {
+    file,
+    line,
+    column,
+    endLine,
+    endColumn,
+    subject,
+    code: nativeRules[code].rule,
+    stableCode: code,
+    category: 'finding',
+    path: [],
+    message,
+  }
+}
+
+export function nativeScope(file: string): {
+  diagnostic: AnalysisDiagnostic
+  obligation: AnalysisObligation
+} {
+  return {
+    diagnostic: {
+      code: nativeRules.CL4000.rule,
+      stableCode: 'CL4000',
+      category: 'unknown',
+      file,
+      path: [],
+      message: nativeRules.CL4000.description,
+    },
+    obligation: {
+      kind: 'native-lifecycle',
+      verdict: 'unknown',
+      evidence: { kind: 'native-audit' },
+      file,
+    },
+  }
+}
+
 export function planObligation(
-  verdict: AnalysisObligation['verdict'],
-  evidence: AnalysisEvidence,
+  verdict: PlanObligation['verdict'],
+  evidence: PlanEvidence,
   location: AnalysisLocation = {},
 ): AnalysisObligation {
   return { kind: 'plan-admission', verdict, evidence, ...location }
+}
+
+function freezeObligation(item: AnalysisObligation): AnalysisObligation {
+  if (item.kind === 'native-lifecycle') {
+    return Object.freeze({ ...item, evidence: Object.freeze({ ...item.evidence }) })
+  }
+  return Object.freeze({ ...item, evidence: Object.freeze({ ...item.evidence }) })
 }
 
 export function report(
@@ -124,6 +218,7 @@ export function report(
   diagnostics: readonly AnalysisDiagnostic[],
   obligations: readonly AnalysisObligation[],
   sources: number,
+  mode?: AnalysisReport['mode'],
 ): AnalysisReport {
   let verdict: AnalysisVerdict = 'admitted'
   if (diagnostics.some((item) => item.category === 'refusal')) verdict = 'refused'
@@ -142,16 +237,13 @@ export function report(
     if (obligation.evidence.kind === 'model-checker') coverage.checkedDeclarations += 1
   }
   return Object.freeze({
+    ...(mode === undefined ? {} : { mode }),
     verdict,
     plans,
     diagnostics: Object.freeze(
       diagnostics.map((item) => Object.freeze({ ...item, path: Object.freeze([...item.path]) })),
     ),
-    obligations: Object.freeze(
-      obligations.map((item) =>
-        Object.freeze({ ...item, evidence: Object.freeze({ ...item.evidence }) }),
-      ),
-    ),
+    obligations: Object.freeze(obligations.map(freezeObligation)),
     coverage: Object.freeze(coverage),
   })
 }

@@ -43,12 +43,12 @@ const version = (
   }
 ).version
 const defaultPlan = 'cordis.plan.json'
-const help = `Usage\n  cordis-lint check [<plan.json> ... | --project <tsconfig>] [--strict] [--format terminal|json|sarif]\n  cordis-lint explain [<CL code>] [--format terminal|json]\n  cordis-lint inspect [<plan.json>] [--format terminal|json]\n  cordis-lint init [<new-plan.json>]\n  cordis-lint --version\n\nWithout an explicit input, check uses tsconfig.json first, then cordis.plan.json.\nRefused checks exit 1. Unknown checks exit 1 under --strict. Usage and I/O errors exit 2.\n`
+const help = `Usage\n  cordis-lint check [<plan.json> ... | --project <tsconfig>] [--native] [--strict] [--format terminal|json|sarif]\n  cordis-lint explain [<CL code>] [--format terminal|json]\n  cordis-lint inspect [<plan.json>] [--format terminal|json]\n  cordis-lint init [<new-plan.json>]\n  cordis-lint --version\n\nWithout an explicit input, check uses tsconfig.json first, then cordis.plan.json.\nRefused checks and native findings exit 1. Unknown checks exit 1 under --strict. Usage and I/O errors exit 2.\n`
 
 class UsageError extends Error {}
 
 const supportedFlags = {
-  check: ['project', 'strict', 'format'],
+  check: ['project', 'native', 'strict', 'format'],
   explain: ['format'],
   inspect: ['format'],
   init: [],
@@ -117,6 +117,7 @@ function check(
   paths: readonly string[],
   project: string | undefined,
   strict: boolean,
+  native: boolean,
   format: Format,
   io: Io,
   cwd: string,
@@ -128,8 +129,9 @@ function check(
   const config = project ?? defaultProject
   let reports: AnalysisReport[]
   if (config !== undefined) {
-    reports = [analyzeProject(resolve(cwd, config))]
+    reports = [analyzeProject(resolve(cwd, config), { mode: native ? 'native' : 'plan' })]
   } else {
+    if (native) throw new UsageError('--native requires a TypeScript project.')
     const files = paths.length ? paths : existsSync(resolve(cwd, defaultPlan)) ? [defaultPlan] : []
     if (!files.length)
       throw new UsageError(
@@ -226,6 +228,7 @@ export function main(
       options: {
         project: { type: 'string' },
         strict: { type: 'boolean' },
+        native: { type: 'boolean' },
         format: { type: 'string' },
         help: { type: 'boolean', short: 'h' },
         version: { type: 'boolean' },
@@ -251,7 +254,15 @@ export function main(
     const format = formatOf(values.format, command)
     switch (command) {
       case 'check':
-        return check(inputs, values.project, values.strict ?? false, format, io, cwd)
+        return check(
+          inputs,
+          values.project,
+          values.strict ?? false,
+          values.native ?? false,
+          format,
+          io,
+          cwd,
+        )
       case 'explain':
         return explain(inputs[0], format, io)
       case 'inspect':

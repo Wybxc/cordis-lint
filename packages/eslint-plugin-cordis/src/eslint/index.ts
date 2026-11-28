@@ -1,4 +1,9 @@
-import { analyzeSource, renderDiagnostic, sourceDiagnosticCode } from '../analyzer/index.js'
+import {
+  analyzeNativeSource,
+  analyzeSource,
+  renderDiagnostic,
+  sourceDiagnosticCode,
+} from '../analyzer/index.js'
 import type { Linter, Rule } from 'eslint'
 import ts from 'typescript'
 
@@ -7,51 +12,87 @@ interface ParserServices {
   readonly esTreeNodeToTSNodeMap?: { get(node: object): ts.Node | undefined }
 }
 
-const closedPlan: Rule.RuleModule = {
-  meta: {
-    type: 'problem',
-    docs: {
-      description: 'Check a closed Cordis plan using the model admission checker.',
-      url: 'https://github.com/Wybxc/cordis-lint/tree/main/packages/eslint-plugin-cordis#closed-plan',
-    },
-    messages: { diagnostic: '{{detail}}' },
-    schema: [],
-  },
-  create(context) {
-    return {
-      Program(node) {
-        const services = context.sourceCode.parserServices as ParserServices | undefined
-        const program = services?.program
-        const source = services?.esTreeNodeToTSNodeMap?.get(node)
-        if (!program || !source || !ts.isSourceFile(source)) {
-          context.report({
-            node,
-            messageId: 'diagnostic',
-            data: {
-              detail:
-                sourceDiagnosticCode('ROCQ_TYPES') +
-                ' Configure the TypeScript ESLint parser with a project.',
-            },
-          })
-          return
-        }
-
-        for (const issue of analyzeSource(program, source).diagnostics) {
-          const data = { detail: renderDiagnostic(issue) }
-          if (issue.line !== undefined && issue.column !== undefined) {
-            context.report({
-              loc: { line: issue.line, column: issue.column - 1 },
-              messageId: 'diagnostic',
-              data,
-            })
-          } else {
-            context.report({ node, messageId: 'diagnostic', data })
-          }
-        }
-      },
-    }
-  },
+interface SourceDiagnostic {
+  readonly detail: string
+  readonly line?: number
+  readonly column?: number
+  readonly endLine?: number
+  readonly endColumn?: number
 }
+
+function sourceRule(
+  name: string,
+  description: string,
+  analyze: (program: ts.Program, source: ts.SourceFile) => readonly SourceDiagnostic[],
+): Rule.RuleModule {
+  return {
+    meta: {
+      type: 'problem',
+      docs: {
+        description,
+        url: `https://github.com/Wybxc/cordis-lint/tree/main/packages/eslint-plugin-cordis#${name}`,
+      },
+      messages: { diagnostic: '{{detail}}' },
+      schema: [],
+    },
+    create(context) {
+      return {
+        Program(node) {
+          const services = context.sourceCode.parserServices as ParserServices | undefined
+          const program = services?.program
+          const source = services?.esTreeNodeToTSNodeMap?.get(node)
+          if (!program || !source || !ts.isSourceFile(source)) {
+            context.report({
+              node,
+              messageId: 'diagnostic',
+              data: {
+                detail:
+                  sourceDiagnosticCode('ROCQ_TYPES') +
+                  ' Configure the TypeScript ESLint parser with a project.',
+              },
+            })
+            return
+          }
+
+          for (const { detail, line, column, endLine, endColumn } of analyze(program, source)) {
+            const messageId = 'diagnostic'
+            const data = { detail }
+            if (line === undefined || column === undefined) {
+              context.report({ node, messageId, data })
+              continue
+            }
+            const start = { line, column: column - 1 }
+            const loc =
+              endLine === undefined || endColumn === undefined
+                ? start
+                : { start, end: { line: endLine, column: endColumn - 1 } }
+            context.report({ loc, messageId, data })
+          }
+        },
+      }
+    },
+  }
+}
+
+const closedPlan = sourceRule(
+  'closed-plan',
+  'Check a closed Cordis plan using the model admission checker.',
+  (program, source) =>
+    analyzeSource(program, source).diagnostics.map((issue) => ({
+      ...issue,
+      detail: renderDiagnostic(issue),
+    })),
+)
+
+const nativeLifecycle = sourceRule(
+  'native-lifecycle',
+  'Report supported lifecycle migration findings in native Cordis plugins.',
+  (program, source) =>
+    analyzeNativeSource(program, source).map((issue) => ({
+      ...issue,
+      detail: issue.code + ' ' + issue.message,
+    })),
+)
 
 const strict: Linter.Config = {
   name: 'cordis/strict',
@@ -59,8 +100,16 @@ const strict: Linter.Config = {
   rules: { 'cordis/closed-plan': 'error' },
 }
 
-export const rules = { 'closed-plan': closedPlan } as const
-export const configs: { readonly strict: Linter.Config } = { strict }
+const native: Linter.Config = {
+  name: 'cordis/native',
+  rules: { 'cordis/native-lifecycle': 'warn' },
+}
+
+export const rules = { 'closed-plan': closedPlan, 'native-lifecycle': nativeLifecycle } as const
+export const configs: { readonly strict: Linter.Config; readonly native: Linter.Config } = {
+  strict,
+  native,
+}
 
 interface CordisLintPlugin {
   readonly meta: { readonly name: string; readonly version: string }
@@ -74,5 +123,6 @@ const plugin: CordisLintPlugin = {
   configs,
 }
 strict.plugins = { cordis: plugin }
+native.plugins = { cordis: plugin }
 
 export default plugin

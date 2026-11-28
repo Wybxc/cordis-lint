@@ -2,6 +2,8 @@ import { realpathSync } from 'node:fs'
 import { dirname, resolve } from 'node:path'
 import ts from 'typescript'
 import {
+  nativeIssue,
+  nativeScope,
   planObligation,
   report,
   sourceIssue,
@@ -11,6 +13,7 @@ import {
   type AnalysisReport,
 } from './report.ts'
 import { analyzeSource } from './source.ts'
+import { analyzeNativeSource } from './native.ts'
 
 function parseProject(config: string): ts.ParsedCommandLine {
   const input = ts.readConfigFile(config, ts.sys.readFile)
@@ -39,7 +42,14 @@ function unique<T>(items: readonly T[]): T[] {
   return [...new Map(items.map((item) => [JSON.stringify(item), item])).values()]
 }
 
-export function analyzeProject(tsconfigPath: string): AnalysisReport {
+export interface ProjectAnalysisOptions {
+  readonly mode?: 'plan' | 'native'
+}
+
+export function analyzeProject(
+  tsconfigPath: string,
+  { mode = 'plan' }: ProjectAnalysisOptions = {},
+): AnalysisReport {
   const config = resolve(tsconfigPath)
   const visited = new Set<string>()
   const reports = new Map<string, AnalysisReport[]>()
@@ -78,14 +88,21 @@ export function analyzeProject(tsconfigPath: string): AnalysisReport {
     for (const source of program.getSourceFiles()) {
       if (source.isDeclarationFile || program.isSourceFileFromExternalLibrary(source)) continue
       const identity = realpathSync(source.fileName)
-      const result = analyzeSource(program, source)
-      const previous = reports.get(identity)
-      if (previous) previous.push(result)
-      else reports.set(identity, [result])
+      let observations = reports.get(identity)
+      if (!observations) reports.set(identity, (observations = []))
+      if (mode === 'native') {
+        diagnostics.push(...analyzeNativeSource(program, source).map(nativeIssue))
+      } else {
+        observations.push(analyzeSource(program, source))
+      }
     }
   }
 
   analyzeConfig(config)
+  if (mode === 'native') {
+    const { diagnostic, obligation } = nativeScope(config)
+    return report(0, [...unique(diagnostics), diagnostic], [obligation], reports.size, mode)
+  }
   let plans = 0
   for (const observations of reports.values()) {
     plans += Math.max(...observations.map((item) => item.plans))

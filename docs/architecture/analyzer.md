@@ -7,3 +7,8 @@ The public report includes typed obligations, evidence, and coverage. A verified
 is a result about the model checker. A candidate plan outside the closed declaration grammar produces a refusal. Source with
 no analyzable plan receives an unknown result. The report assesses declarations and leaves
 host callbacks to their own contracts. ESLint and the CLI adapt those results.
+
+The native migration audit shares the TypeScript Program and reporter. It authenticates
+resolved Cordis and Node declarations, then locates supported startup operations with
+source ranges. It emits review findings and an unknown native-lifecycle obligation.
+The ESLint rule projects findings to source warnings.

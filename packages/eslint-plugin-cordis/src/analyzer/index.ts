@@ -3,6 +3,7 @@ import { modelIssue, planObligation, report, type AnalysisReport } from './repor
 
 export {
   renderDiagnostic,
+  nativeDiagnosticCatalog,
   sourceDiagnosticCatalog,
   sourceDiagnosticCode,
   type AnalysisCoverage,
@@ -13,8 +14,9 @@ export {
   type AnalysisReport,
   type AnalysisVerdict,
 } from './report.ts'
-export { analyzeProject } from './project.ts'
+export { analyzeProject, type ProjectAnalysisOptions } from './project.ts'
 export { analyzeSource } from './source.ts'
+export { analyzeNativeSource, type NativeFinding } from './native.ts'
 
 export function analyzePlan(input: unknown): AnalysisReport {
   const diagnostics = checkPlan(input).map((issue) => modelIssue(issue))

@@ -72,7 +72,10 @@ node packages/eslint-plugin-cordis/bin/cordis-lint.mjs check --project examples/
 node packages/eslint-plugin-cordis/bin/cordis-lint.mjs explain CL1012
 ```
 
-See the [CLI reference](docs/reference/cli.md) and the [ESLint package](packages/eslint-plugin-cordis).
+For an existing Cordis application, `cordis-lint check --project tsconfig.json --native`
+locates supported migration cases such as undeclared startup service reads and process
+listeners without recognized fiber cleanup. See the [CLI reference](docs/reference/cli.md)
+and the [ESLint package](packages/eslint-plugin-cordis).
 
 ## Guarantees
 

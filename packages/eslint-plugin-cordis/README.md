@@ -31,6 +31,18 @@ unresolved constructor bindings, syntax outside the closed declaration
 grammar, and missing parser services. A selected file without a recognized
 plan reports unknown.
 
+### `native-lifecycle`
+
+For native Cordis plugin files, use `cordis.configs.native` with the same TypeScript
+parser configuration. This migration rule reports source ranges for literal startup
+service reads outside the declared injection set (CL4001) and recognizable Node
+process listener registrations without recognized fiber cleanup (CL4002).
+
+The audit recognizes typed Cordis 4.x setup functions with finite injection declarations,
+as shown in the real-project regression. It follows simple immutable aliases. Nested
+callbacks, dynamic setup and cleanup contracts require separate review. Findings are
+warnings in the native preset and can be promoted to errors by the consumer.
+
 ## Standalone analyzer
 
 ```js
@@ -49,7 +61,9 @@ the project configuration to plan declarations when checking them in CI.
 
 Tools with a compiler program can call `analyzeSource(program, source)`.
 The source must belong to that program. Results cache by program and source
-identity.
+identity. Use `analyzeNativeSource(program, source)` for migration findings or
+`analyzeProject('./tsconfig.json', { mode: 'native' })` for a coverage-aware project audit.
+Native coverage receives an unknown verdict and contributes zero verified obligations.
 
 ## CLI
 
@@ -57,6 +71,7 @@ identity.
 cordis-lint init
 cordis-lint check cordis.plan.json --strict
 cordis-lint check --project tsconfig.plans.json --format sarif
+cordis-lint check --project tsconfig.json --native --format json
 cordis-lint explain CL1012
 ```
 

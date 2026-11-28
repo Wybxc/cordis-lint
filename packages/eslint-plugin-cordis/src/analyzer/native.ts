@@ -1,0 +1,329 @@
+import ts from 'typescript'
+import { constInitializer, NativeProvenance, unwrapNativeExpression } from './native-provenance.js'
+
+export interface NativeFinding {
+  readonly code: 'CL4001' | 'CL4002'
+  readonly message: string
+  readonly subject: string
+  readonly file: string
+  readonly start: number
+  readonly end: number
+  readonly line: number
+  readonly column: number
+  readonly endLine: number
+  readonly endColumn: number
+}
+
+interface Setup {
+  readonly body: ts.ConciseBody
+  readonly context: ts.Symbol
+  readonly injected: ReadonlySet<string>
+}
+
+type SetupFunction =
+  ts.ArrowFunction | ts.FunctionExpression | ts.MethodDeclaration | ts.FunctionDeclaration
+
+function nameOf(property: ts.ObjectLiteralElementLike): string | undefined {
+  const name = property.name
+  if (name && (ts.isIdentifier(name) || ts.isStringLiteralLike(name))) {
+    if (name.text !== '__proto__') return name.text
+  }
+}
+
+function literal(input: ts.Expression | undefined): string | undefined {
+  if (!input) return
+  const expression = unwrapNativeExpression(input)
+  return ts.isStringLiteralLike(expression) && expression.text ? expression.text : undefined
+}
+
+function injectedKeys(input: ts.Expression): ReadonlySet<string> | undefined {
+  let expression = unwrapNativeExpression(input)
+  if (
+    ts.isAsExpression(expression) &&
+    ts.isTypeReferenceNode(expression.type) &&
+    ts.isIdentifier(expression.type.typeName) &&
+    expression.type.typeName.text === 'const'
+  )
+    expression = unwrapNativeExpression(expression.expression)
+
+  const keys = new Set<string>()
+  if (ts.isArrayLiteralExpression(expression)) {
+    for (const entry of expression.elements) {
+      const key = literal(entry)
+      if (!key) return
+      keys.add(key)
+    }
+    return keys
+  }
+  if (ts.isObjectLiteralExpression(expression)) {
+    for (const entry of expression.properties) {
+      if (!ts.isPropertyAssignment(entry) && !ts.isShorthandPropertyAssignment(entry)) return
+      const key = nameOf(entry)
+      if (!key) return
+      keys.add(key)
+    }
+    return keys
+  }
+}
+
+function setupByFunction(
+  node: SetupFunction,
+  injected: ReadonlySet<string>,
+  provenance: NativeProvenance,
+  contextual: boolean,
+): Setup | undefined {
+  const context = node.parameters[0]
+  if (
+    !node.body ||
+    !context ||
+    !ts.isIdentifier(context.name) ||
+    context.dotDotDotToken ||
+    context.initializer ||
+    node.asteriskToken
+  )
+    return
+  // Cordis use uses a generic parameter, so an inline callback can be typed as any
+  // by the compiler. The known native call itself supplies the first Context.
+  if ((!contextual || context.type) && !provenance.contextType(context.name)) return
+  const symbol = provenance.symbol(context.name)
+  if (symbol) return { injected, context: symbol, body: node.body }
+}
+
+function setupByCall(call: ts.CallExpression, provenance: NativeProvenance): Setup | undefined {
+  const callee = provenance.method(call, 'cordis')
+  if (
+    !callee ||
+    (callee.name.text !== 'use' && callee.name.text !== 'plugin') ||
+    !provenance.hostContext(callee.expression)
+  )
+    return
+
+  const arg = call.arguments[0]
+  if (!arg) return
+  const component = unwrapNativeExpression(arg)
+  if (ts.isFunctionExpression(component) || ts.isArrowFunction(component)) {
+    return setupByFunction(component, new Set(), provenance, true)
+  }
+  if (!ts.isObjectLiteralExpression(component)) return
+
+  let apply: SetupFunction | undefined
+  let injected: ReadonlySet<string> = new Set()
+  const seen = new Set<string>()
+  for (const entry of component.properties) {
+    const key = nameOf(entry)
+    if (key === undefined || seen.has(key)) return
+    seen.add(key)
+    if (key === 'inject') {
+      const dependencies = ts.isPropertyAssignment(entry) ? injectedKeys(entry.initializer) : undefined
+      if (!dependencies) return
+      injected = dependencies
+    } else if (key === 'apply') {
+      if (ts.isMethodDeclaration(entry)) apply = entry
+      else if (ts.isPropertyAssignment(entry)) {
+        const initializer = unwrapNativeExpression(entry.initializer)
+        if (ts.isFunctionExpression(initializer) || ts.isArrowFunction(initializer)) apply = initializer
+      }
+    }
+  }
+  if (apply) return setupByFunction(apply, injected, provenance, true)
+}
+
+function directExport(source: ts.SourceFile, provenance: NativeProvenance, name: string) {
+  const module = provenance.checker.getSymbolAtLocation(source)
+  if (!module) return
+  const exported = provenance.checker.getExportsOfModule(module).find((entry) => entry.name === name)
+  return exported && (exported.flags & ts.SymbolFlags.Alias) !== 0
+    ? provenance.checker.getAliasedSymbol(exported)
+    : exported
+}
+
+function metadataIsUsed(
+  source: ts.SourceFile,
+  binding: ts.Symbol,
+  provenance: NativeProvenance,
+): boolean {
+  function used(node: ts.Node): boolean {
+    if (
+      ts.isIdentifier(node) &&
+      !ts.isExportSpecifier(node.parent) &&
+      (!ts.isVariableDeclaration(node.parent) || node.parent.name !== node)
+    ) {
+      const symbol = ts.isShorthandPropertyAssignment(node.parent)
+        ? provenance.checker.getShorthandAssignmentValueSymbol(node.parent)
+        : provenance.symbol(node)
+      if (symbol === binding) return true
+    }
+    return ts.forEachChild(node, used) ?? false
+  }
+  return used(source)
+}
+
+function exportedSetup(source: ts.SourceFile, provenance: NativeProvenance): Setup | undefined {
+  const apply = directExport(source, provenance, 'apply')
+  const declaration = apply?.declarations?.find(
+    (entry): entry is ts.FunctionDeclaration =>
+      entry.getSourceFile() === source && ts.isFunctionDeclaration(entry) && !!entry.body,
+  )
+  if (!declaration) return
+
+  const injection = directExport(source, provenance, 'inject')
+  if (!injection) return setupByFunction(declaration, new Set(), provenance, false)
+  if (
+    injection.valueDeclaration?.getSourceFile() !== source ||
+    metadataIsUsed(source, injection, provenance)
+  )
+    return
+  const initializer = constInitializer(injection)
+  const declared = initializer && injectedKeys(initializer)
+  if (declared) return setupByFunction(declaration, declared, provenance, false)
+}
+
+function usesContext(
+  input: ts.Expression,
+  target: ts.Symbol,
+  provenance: NativeProvenance,
+  seen = new Set<ts.Symbol>(),
+): boolean {
+  const expression = unwrapNativeExpression(input)
+  if (!ts.isIdentifier(expression)) return false
+  const symbol = provenance.symbol(expression)
+  if (!symbol || seen.has(symbol)) return false
+  if (symbol === target) return true
+  seen.add(symbol)
+  const initializer = constInitializer(symbol)
+  return !!initializer && usesContext(initializer, target, provenance, seen)
+}
+
+function auditSetup(
+  setup: Setup,
+  source: ts.SourceFile,
+  provenance: NativeProvenance,
+  emit: (finding: NativeFinding) => void,
+): void {
+  const context = (expression: ts.Expression) => usesContext(expression, setup.context, provenance)
+  const candidates: NativeFinding[] = []
+  let possibleCleanup = false
+  let contextReassigned = false
+
+  function finding(
+    code: NativeFinding['code'],
+    call: ts.CallExpression,
+    subject: string,
+    message: string,
+  ) {
+    const start = call.getStart(source)
+    const end = call.getEnd()
+    const first = source.getLineAndCharacterOfPosition(start)
+    const last = source.getLineAndCharacterOfPosition(end)
+    candidates.push(
+      Object.freeze({
+        code,
+        message,
+        subject,
+        file: source.fileName,
+        start,
+        end,
+        line: first.line + 1,
+        column: first.character + 1,
+        endLine: last.line + 1,
+        endColumn: last.character + 1,
+      }),
+    )
+  }
+
+  function visit(node: ts.Node, nested = false): void {
+    if (
+      ts.isBinaryExpression(node) &&
+      node.operatorToken.kind >= ts.SyntaxKind.FirstAssignment &&
+      node.operatorToken.kind <= ts.SyntaxKind.LastAssignment &&
+      (context(node.left) ||
+        (ts.isPropertyAccessExpression(node.left) && context(node.left.expression)))
+    )
+      contextReassigned = true
+
+    if (ts.isReturnStatement(node) && !nested && node.expression) possibleCleanup = true
+    if (ts.isCallExpression(node)) {
+      const native = provenance.method(node, 'cordis')
+      if (native && context(native.expression)) {
+        const method = native.name.text
+        if (
+          method === 'effect' ||
+          method === 'on' ||
+          method === 'once' ||
+          method === 'inject' ||
+          method === 'use' ||
+          method === 'plugin'
+        )
+          possibleCleanup = true
+        if (method === 'get' && !nested) {
+          const key = literal(node.arguments[0])
+          if (key && !setup.injected.has(key)) {
+            finding(
+              'CL4001',
+              node,
+              key,
+              `Startup reads ${JSON.stringify(key)} without declaring it as an injected dependency. Native Cordis does not use this snapshot read to refresh the plugin when the provider changes.`,
+            )
+          }
+        }
+      }
+      const process = provenance.method(node, '@types/node')
+      if (process && provenance.process(process.expression)) {
+        const method = process.name.text
+        if (method === 'off' || method === 'removeListener' || method === 'removeAllListeners') {
+          possibleCleanup = true
+        }
+        if (method === 'on' && !nested && node.arguments.length >= 2) {
+          const event = literal(node.arguments[0])
+          if (event === 'beforeExit' || event === 'exit') {
+            finding(
+              'CL4002',
+              node,
+              event,
+              `Startup registers a process ${JSON.stringify(event)} listener without recognized fiber cleanup. Own its removal in a Cordis effect.`,
+            )
+          }
+        }
+      }
+    }
+
+    const inside = nested || ts.isFunctionLike(node)
+    ts.forEachChild(node, (child) => visit(child, inside))
+  }
+
+  visit(setup.body)
+  if (contextReassigned) return
+  for (const candidate of candidates) {
+    if (candidate.code !== 'CL4002' || !possibleCleanup) emit(candidate)
+  }
+}
+
+const cache = new WeakMap<ts.Program, WeakMap<ts.SourceFile, readonly NativeFinding[]>>()
+
+export function analyzeNativeSource(
+  program: ts.Program,
+  source: ts.SourceFile,
+): readonly NativeFinding[] {
+  if (source.isDeclarationFile || program.getSourceFile(source.fileName) !== source) return []
+  let sources = cache.get(program)
+  if (!sources) cache.set(program, (sources = new WeakMap()))
+  const cached = sources.get(source)
+  if (cached) return cached
+
+  const provenance = new NativeProvenance(program.getTypeChecker())
+  const findings = new Map<string, NativeFinding>()
+  const emit = (finding: NativeFinding) => findings.set(finding.code + ':' + finding.start, finding)
+  const exported = exportedSetup(source, provenance)
+  if (exported) auditSetup(exported, source, provenance, emit)
+  function visit(node: ts.Node): void {
+    if (ts.isCallExpression(node)) {
+      const setup = setupByCall(node, provenance)
+      if (setup) auditSetup(setup, source, provenance, emit)
+    }
+    ts.forEachChild(node, visit)
+  }
+  visit(source)
+  const result = Object.freeze([...findings.values()].sort((a, b) => a.start - b.start))
+  sources.set(source, result)
+  return result
+}

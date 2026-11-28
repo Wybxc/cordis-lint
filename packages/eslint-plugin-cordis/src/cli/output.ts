@@ -1,6 +1,10 @@
 import { isAbsolute, relative, sep } from 'node:path'
 import { pathToFileURL } from 'node:url'
-import { sourceDiagnosticCatalog, type AnalysisReport } from '../analyzer/index.js'
+import {
+  nativeDiagnosticCatalog,
+  sourceDiagnosticCatalog,
+  type AnalysisReport,
+} from '../analyzer/index.js'
 import { diagnosticCatalog } from 'cordis-safe'
 
 export type Format = 'terminal' | 'json' | 'sarif'
@@ -28,6 +32,7 @@ export const rules: ReadonlyMap<string, Rule> = new Map([
       ] as const,
   ),
   ...Object.entries(sourceDiagnosticCatalog),
+  ...Object.entries(nativeDiagnosticCatalog),
   [
     malformedJsonCode,
     {
@@ -56,10 +61,14 @@ interface Diagnostic {
   readonly uri?: string
   readonly line?: number
   readonly column?: number
+  readonly endLine?: number
+  readonly endColumn?: number
+  readonly subject?: string
 }
 
 export interface Report {
   readonly formatVersion: 1
+  readonly mode?: AnalysisReport['mode']
   readonly verdict: AnalysisReport['verdict']
   readonly strict: boolean
   readonly plans: number
@@ -83,6 +92,7 @@ function fileLocation(cwd: string, file?: string): Pick<Diagnostic, 'file' | 'ur
 }
 
 export function makeReport(reports: readonly AnalysisReport[], strict: boolean, cwd: string): Report {
+  const native = reports.some(({ mode }) => mode === 'native')
   const verdict = reports.some((report) => report.verdict === 'refused')
     ? 'refused'
     : reports.some((report) => report.verdict === 'unknown')
@@ -99,6 +109,9 @@ export function makeReport(reports: readonly AnalysisReport[], strict: boolean, 
         ...fileLocation(cwd, issue.file),
         line: issue.line,
         column: issue.column,
+        endLine: issue.endLine,
+        endColumn: issue.endColumn,
+        subject: issue.subject,
       })),
     )
     .sort(
@@ -138,6 +151,7 @@ export function makeReport(reports: readonly AnalysisReport[], strict: boolean, 
   }
   return {
     formatVersion: 1,
+    ...(native ? { mode: 'native' as const } : {}),
     verdict,
     strict,
     plans: reports.reduce((sum, report) => sum + report.plans, 0),
@@ -148,7 +162,11 @@ export function makeReport(reports: readonly AnalysisReport[], strict: boolean, 
 }
 
 export function exitStatus(report: Report): number {
-  return report.verdict === 'refused' || (report.strict && report.verdict === 'unknown') ? 1 : 0
+  const failed =
+    report.verdict === 'refused' ||
+    (report.strict && report.verdict === 'unknown') ||
+    report.diagnostics.some(({ category }) => category === 'finding')
+  return failed ? 1 : 0
 }
 
 export function printJson(io: Io, value: unknown): void {
@@ -169,7 +187,14 @@ function terminal(report: Report, io: Io): void {
   const suffix = report.plans === 1 ? 'plan' : 'plans'
   const verdict =
     report.verdict === 'unknown' && report.strict ? 'unknown (strict check failed)' : report.verdict
-  io.out(`Cordis admission ${verdict} for ${report.plans} ${suffix}.\n`)
+  if (report.mode === 'native') {
+    const findings = report.diagnostics.filter(({ category }) => category === 'finding').length
+    io.out(
+      `Cordis native lifecycle audit ${verdict}. ${findings} ${findings === 1 ? 'finding' : 'findings'}.\n`,
+    )
+  } else {
+    io.out(`Cordis admission ${verdict} for ${report.plans} ${suffix}.\n`)
+  }
 }
 
 function sarif(report: Report, version: string) {
@@ -194,6 +219,7 @@ function sarif(report: Report, version: string) {
         },
         properties: {
           verdict: report.verdict,
+          ...(report.mode === undefined ? {} : { mode: report.mode }),
           plans: report.plans,
           strict: report.strict,
           coverage: report.coverage,
@@ -203,7 +229,12 @@ function sarif(report: Report, version: string) {
           ruleIndex: ruleIndex.get(issue.code),
           level: issue.category === 'refusal' ? 'error' : 'warning',
           message: { text: issue.message },
-          properties: { rule: issue.rule, category: issue.category, path: issue.path },
+          properties: {
+            rule: issue.rule,
+            category: issue.category,
+            path: issue.path,
+            ...(issue.subject === undefined ? {} : { subject: issue.subject }),
+          },
           ...(issue.uri === undefined
             ? {}
             : {
@@ -214,6 +245,8 @@ function sarif(report: Report, version: string) {
                       region: {
                         startLine: issue.line ?? 1,
                         ...(issue.column === undefined ? {} : { startColumn: issue.column }),
+                        ...(issue.endLine === undefined ? {} : { endLine: issue.endLine }),
+                        ...(issue.endColumn === undefined ? {} : { endColumn: issue.endColumn }),
                       },
                     },
                   },
