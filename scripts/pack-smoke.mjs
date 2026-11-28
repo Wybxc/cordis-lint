@@ -204,10 +204,28 @@ void (() => {
   const mistaken: typeof messages = extended
   return mistaken
 })
+let providerClosed = false
 const provider = defineComponent({ name: 'provider', exports: [catalog] }, (ctx) => {
-  const implementation: ProviderOf<typeof catalog> = { read: path => 'route:' + path }
-  const operations: OperationsOf<typeof catalog> = implementation
-  ctx.provide(catalog, operations)
+  ctx.provideAsync(catalog, {
+    async acquire(signal) {
+      signal.throwIfAborted()
+      return { prefix: 'route:' }
+    },
+    operations(lease) {
+      const implementation: ProviderOf<typeof catalog> = { read: path => lease.prefix + path }
+      const projected: OperationsOf<typeof catalog> = implementation
+      return projected
+    },
+    release(lease) {
+      providerClosed = lease.prefix === 'route:'
+    },
+  })
+  void (() => {
+    // @ts-expect-error A projected operation must return the protocol's declared result.
+    ctx.provideAsync(catalog, { acquire: () => 1, operations: () => ({ read: () => 1 }), release() {} })
+    // @ts-expect-error Startup cannot provision another nominal service.
+    ctx.provideAsync(external, { acquire: () => '', operations: (text: string) => ({ read: () => text }), release() {} })
+  })
 })
 const observed: string[] = []
 const listener = defineComponent({ name: 'listener', requires: [catalog] }, (ctx, config: { slug: string }) => {
@@ -239,8 +257,9 @@ const listener = defineComponent({ name: 'listener', requires: [catalog] }, (ctx
 })
 export async function directSmoke() {
   const runtime = createLifecycleRuntime({ roots: [provider, listener] })
-  runtime.install(provider, undefined)
+  const providerHandle = runtime.install(provider, undefined)
   const owned = runtime.install(listener, { slug: 'help' })
+  await runtime.settle()
   const host = runtime.bind(catalog)
   void (() => {
     // @ts-expect-error An event payload must match the member declaration.
@@ -269,8 +288,10 @@ export async function directSmoke() {
   })
   const tags = await host.tags('docs')
   await runtime.dispose(owned)
-  return [answer, await host.get(['docs', 'help'], '/help'), event, await host.created({ path: '/missing' }),
-    observed, selected.title, tags, await host.setting('docs'), await host.tags('docs')]
+  const after = [await host.get(['docs', 'help'], '/help'), await host.created({ path: '/missing' }),
+    await host.setting('docs'), await host.tags('docs')]
+  await runtime.dispose(providerHandle)
+  return [answer, after[0], event, after[1], observed, selected.title, tags, after[2], after[3], providerClosed]
 
 }
 `,
@@ -288,7 +309,7 @@ assert.deepEqual(await directSmoke(), [
   { kind: 'value', value: 'route:/help' }, { kind: 'absent' },
   { kind: 'delivered', fulfilled: 1, rejected: [] }, { kind: 'absent' }, ['/help'],
   'Help', { kind: 'value', value: [{value: 'reference', count: 2}] },
-  { kind: 'absent' }, { kind: 'value', value: [] },
+  { kind: 'absent' }, { kind: 'value', value: [] }, true,
 ])
 
 constructed.install('host')

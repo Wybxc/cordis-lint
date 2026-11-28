@@ -7,6 +7,7 @@ import { verifyPreparedReads } from './conformance/prepared-reads.mjs'
 import { verifyFailureConfluence } from './conformance/failures.mjs'
 import { verifyResourceAccounting } from './conformance/resources.mjs'
 import { verifyRuntime } from './conformance/runtime.mjs'
+import { verifyStartupRuntime } from './conformance/startup.mjs'
 import { verifyScopedCompiledEffects, verifyScopedReference } from './conformance/scoped-reference.mjs'
 import { verifyQueuedRuntime } from './conformance/queue.mjs'
 import { kernelProtocol, rocqRevision, withRocqReference } from './extraction/build-reference.mjs'
@@ -23,7 +24,7 @@ try {
 }
 
 await withRocqReference(
-  async (run, { queueReplay, scopedReplay, invocationReplay, dataReplay }) => {
+  async (run, { queueReplay, scopedReplay, invocationReplay, dataReplay, startupReplay }) => {
     const version = JSON.parse(run('version\n'))
     if (version.protocol !== kernelProtocol || version.revision !== rocqRevision) {
       throw new Error('The extracted kernel version disagrees with verification/rocq.lock.json.')
@@ -40,9 +41,10 @@ await withRocqReference(
     await verifyDirectEffects(api, scopedReplay)
     await verifyInvocationRuntime(api, invocationReplay)
     await verifyDataMembers(api, dataReplay)
+    await verifyStartupRuntime(api, startupReplay)
     console.log(
       `Rocq scoped token erasure: ${scopedStates + compiledStates} matching concrete and erased observations.`,
     )
   },
-  { queue: true, scoped: true, invocation: true, data: true },
+  { queue: true, scoped: true, invocation: true, data: true, startup: true },
 )

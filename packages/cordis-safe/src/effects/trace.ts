@@ -1,3 +1,5 @@
+import type { StartupTicketAction } from './startup.js'
+
 export type TracedProvider = readonly [service: number, generation: number]
 export type CleanupReason = 'body' | 'signal' | 'projection'
 
@@ -22,6 +24,19 @@ export type InvocationTraceEvent =
       readonly resources: readonly number[]
     }
   | (InvocationAction & { readonly invocation: number })
+
+export type StartupTraceEvent =
+  | {
+      readonly kind: 'begin'
+      readonly generation: number
+      readonly dependencies: readonly number[]
+    }
+  | {
+      readonly kind: 'reserve' | StartupTicketAction
+      readonly generation: number
+      readonly ticket: number
+    }
+  | { readonly kind: 'publish' | 'close' | 'dispose'; readonly generation: number }
 
 export interface InvocationTraceScope {
   emit(action: InvocationAction): void

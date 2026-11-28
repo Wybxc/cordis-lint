@@ -1,8 +1,16 @@
 import assert from 'node:assert/strict'
 import { createRequire } from 'node:module'
 import { test } from 'node:test'
+import { setImmediate as nextTurn } from 'node:timers/promises'
 import { pathToFileURL } from 'node:url'
-import { createResourceRuntime, definePlan } from 'cordis-safe'
+import {
+  callback,
+  createLifecycleRuntime,
+  createResourceRuntime,
+  defineComponent,
+  definePlan,
+  defineProtocol,
+} from 'cordis-safe'
 
 const fromExample = createRequire(
   new URL('../../examples/existing-cordis/package.json', import.meta.url),
@@ -203,4 +211,74 @@ test('a failed external release is logged while managed rollback and later relea
   assert.equal(diagnostic.token, blocked.token)
   assert.equal(diagnostic.fiber, reporter)
   assert.match(diagnostic.message, /fixture denied removal/)
+})
+
+test('P3 async direct startup owns one beforeExit listener across dependency restarts', async (context) => {
+  const listeners = beforeExitListeners(context)
+  const acquired = []
+  const changes = []
+
+  /** @type {import('cordis-safe').CallbackDescriptor<[], undefined, string>} */
+  const report = callback()
+  const Clock = defineProtocol('report clock', { report })
+  const Provider = defineComponent({ name: 'report clock', exports: [Clock] }, (ctx) => {
+    ctx.provide(Clock)
+  })
+  const Reporter = defineComponent({ name: 'async reporter', requires: [Clock] }, (ctx) => {
+    ctx.use(Clock).report(() => 'ready')
+    ctx.start({
+      async acquire(signal) {
+        await nextTurn(undefined, { signal })
+        assert.deepEqual(listeners.live(), [])
+        const listener = listeners.acquire()
+        acquired.push(listener)
+        changes.push({ kind: 'acquired', listener })
+        return listener
+      },
+      async release(listener) {
+        await nextTurn()
+        assert.deepEqual(listeners.live(), [listener])
+        listeners.release(listener)
+        assert.deepEqual(listeners.live(), [])
+        changes.push({ kind: 'released', listener })
+      },
+    })
+  })
+
+  const runtime = createLifecycleRuntime({ roots: [Provider, Reporter] })
+  const clock = runtime.install(Provider, undefined)
+  const reporter = runtime.install(Reporter, undefined)
+  const host = runtime.bind(Clock)
+  try {
+    assert.deepEqual(await host.report(undefined), absent)
+    await runtime.settle()
+    assert.deepEqual(await host.report(undefined), { kind: 'value', value: 'ready' })
+    const counts = [listeners.live().length]
+    for (let reload = 0; reload < 3; reload++) {
+      const restarting = runtime.restart(clock)
+      assert.deepEqual(await host.report(undefined), absent)
+      await restarting
+      await runtime.settle()
+      assert.deepEqual(await host.report(undefined), { kind: 'value', value: 'ready' })
+      assert.deepEqual(listeners.live(), [acquired.at(-1)])
+      counts.push(listeners.live().length)
+    }
+    assert.deepEqual(counts, [1, 1, 1, 1])
+    assert.equal(new Set(acquired).size, 4)
+    assert.deepEqual(runtime.inspect().cleanupFailures, [])
+  } finally {
+    await runtime.dispose(reporter)
+    await runtime.dispose(clock)
+  }
+
+  assert.deepEqual(listeners.live(), [])
+  assert.deepEqual(
+    changes,
+    acquired.flatMap((listener) => [
+      { kind: 'acquired', listener },
+      { kind: 'released', listener },
+    ]),
+  )
+  assert.deepEqual(await host.report(undefined), absent)
+  assert.deepEqual(runtime.inspect().cleanupFailures, [])
 })

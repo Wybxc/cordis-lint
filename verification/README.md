@@ -88,6 +88,22 @@ leaked token ledgers as well as the managed contribution state. Resource acquisi
 has its own runtime tests. The extracted resource scenario covers successful acquisition
 followed by normal or failed cleanup.
 
+[StartupLifetime.v](rocq/StartupLifetime.v) checks the direct runtime's asynchronous activation
+traces. The startup ledger shares invocation resource phases and distinguishes a reserved
+ticket from a driver in flight and an acquired lease from a prepared result. Drivers start in
+reservation order. Publication requires every ticket prepared, and a closed attempt cannot
+publish. An in-flight driver blocks disposal. A late successful lease owns one LIFO cleanup
+claim and must record release or leak before disposal. A tracked dependent blocks cleanup and
+disposal of its captured startup generation. The Rocq checker proves acceptance and refusal
+against these rules. `represented_cleanup_records_upstream_outcome` projects the host outcome
+to `Resource.rstep` when the corresponding acquire is the exact enabled managed undo.
+
+The [startup scenarios](conformance/startup.mjs) replay staged publication, retirement while a
+dependent acquire is pending, a late leak, stale refusal, projection failure and retry.
+They verify exact-view changes and dependency holds through the public runtime. The startup
+trace carries captured dependency IDs for observed attempts. Ordinary generations and the
+actual resolver, host timing and cleanup behavior require separate runtime evidence.
+
 [InvocationLifetime.v](rocq/InvocationLifetime.v) models invocation lifetimes in the direct
 scheduler. Admission checks and pins the handler owner, dispatch registry, captured provider
 generations and their ancestors together. `reachable_pins_present` shows that every held

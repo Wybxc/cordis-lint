@@ -20,6 +20,11 @@ phase. The evidence distinguishes the following cases.
 | Known closed capability used by a deferred handler or a known unmanaged host effect                      | Refused with a source witness.                                                            |
 | Opaque service choice, dynamic projection, explicit protocol extension or unresolved invocation behavior | Unknown when the separate evidence for that operation is unavailable.                     |
 
+Startup analysis recognizes reservations through `start` and `provideAsync`. It counts
+each inspectable reservation as an activation effect and tracks activation authority
+captured in acquire, projection, and release callbacks. Driver termination and external
+effects retain separate Unknown obligations.
+
 Dynamic keys can share a business position. The runtime resolves that position using the declared
 key semantics and reports a tie as a conflict. The analyzer certifies only the obligations it can
 establish for the actual source.

@@ -26,6 +26,12 @@ fresh tuple for each request. A scalar string and a tuple are separate keys.
 
 The two notebooks instantiate one component with distinct tenant and route settings.
 SQLite declares `generation`, `list`, and `insert` with `operation<Signature>()`.
+The provider uses `ctx.provideAsync` to create the database directory and acquire a
+SQLite connection. Its driver builds the operation table from the acquired lease
+and closes that connection on retirement. The dependent routes become available
+once the provider is ready. Cancelling a pending generation signals its driver,
+and the runtime closes any lease that subsequently arrives.
+
 The handlers call these methods through `scope.use(Notes)`. Try `/alpha/notes/tenant` or
 `/beta/notes/tenant` to see a child route use the private service of its own notebook.
 The runtime owns each database connection, route, process listener and background

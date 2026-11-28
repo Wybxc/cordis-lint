@@ -3,6 +3,7 @@ import { once } from 'node:events'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { DatabaseSync } from 'node:sqlite'
 import { test } from 'node:test'
 import {
   createNotesApplication,
@@ -18,10 +19,11 @@ const alpha = '/alpha/notes'
 const beta = '/beta/notes'
 const absent = { status: 404, body: { error: 'route unavailable' } }
 
-async function start(context, options = {}) {
+async function start(context, options = {}, { waitForReady = true } = {}) {
   const scratch = mkdtempSync(join(tmpdir(), 'cordis-live-http-'))
+  const filename = options.filename ?? join(scratch, 'storage', 'notes.sqlite')
   const app = createNotesApplication({
-    filename: join(scratch, 'notes.sqlite'),
+    filename,
     notebooks: [
       { path: alpha, tenant: 'alpha' },
       { path: beta, tenant: 'beta' },
@@ -43,7 +45,7 @@ async function start(context, options = {}) {
       rmSync(scratch, { recursive: true, force: true })
     }
   })
-  await runtime.settle()
+  if (waitForReady) await runtime.settle()
   server.listen(0, '127.0.0.1')
   await once(server, 'listening')
   const origin = `http://127.0.0.1:${server.address().port}`
@@ -72,7 +74,7 @@ async function start(context, options = {}) {
     })
   }
 
-  return { ...app, request, post, install, dispose }
+  return { ...app, filename, request, post, install, dispose }
 }
 
 test(
@@ -583,5 +585,148 @@ test(
     assert.deepEqual((await app.request(beta)).body.notes, [betaNote])
     const unrestricted = { id: 3, tenant: 'alpha', text: 'back to default' }
     assert.deepEqual(await app.post(alpha, unrestricted.text), { status: 201, body: unrestricted })
+  },
+)
+
+function readinessGate(context) {
+  const entered = Promise.withResolvers()
+  const resume = Promise.withResolvers()
+  context.signal.addEventListener('abort', () => resume.resolve(), { once: true })
+  return {
+    entered: entered.promise,
+    resume: resume.resolve,
+    wait(signal) {
+      entered.resolve(signal)
+      return resume.promise
+    },
+  }
+}
+
+test(
+  'async SQLite startup publishes the note routes only after each generation is ready',
+  { timeout: 15_000 },
+  async (context) => {
+    const initial = readinessGate(context)
+    const replacement = readinessGate(context)
+    const opened = []
+    const closed = []
+    const app = await start(
+      context,
+      {
+        onOpen: (generation) => opened.push(generation),
+        beforeReady: (generation, signal) => (generation === 1 ? initial : replacement).wait(signal),
+        onClose: (generation) => closed.push(generation),
+      },
+      { waitForReady: false },
+    )
+    const databasePhase = () =>
+      app.runtime.inspect().instances.find(({ component }) => component === 'SQLite notes')?.phase
+    let changing
+
+    try {
+      assert.equal((await initial.entered).aborted, false)
+      assert.equal(databasePhase(), 'starting')
+      let settled = false
+      const settling = app.runtime.settle().then(() => {
+        settled = true
+      })
+      assert.deepEqual(await app.request(alpha), absent)
+      assert.deepEqual(await app.request(alpha + '/tenant'), absent)
+      assert.deepEqual(await app.post(alpha, 'unpublished'), absent)
+      assert.equal(settled, false)
+      assert.deepEqual(opened, [1])
+      assert.deepEqual(closed, [])
+
+      initial.resume()
+      await settling
+      const note = { id: 1, tenant: 'alpha', text: 'stored before async restart' }
+      assert.deepEqual(await app.post(alpha, note.text), { status: 201, body: note })
+      assert.equal((await app.request(alpha)).body.generation, 1)
+
+      changing = app.runtime.restart(app.database)
+      assert.equal((await replacement.entered).aborted, false)
+      assert.equal(databasePhase(), 'starting')
+      assert.deepEqual(opened, [1, 2])
+      assert.deepEqual(closed, [1])
+      assert.deepEqual(await app.request(alpha), absent)
+      assert.deepEqual(await app.request(alpha + '/features'), absent)
+      assert.deepEqual(await app.request(alpha + '/tenant'), absent)
+
+      replacement.resume()
+      await changing
+      await app.runtime.settle()
+      assert.deepEqual(await app.request(alpha), {
+        status: 200,
+        body: { before: 2, generation: 2, notes: [note], searchable: false },
+      })
+      assert.deepEqual(await app.request(alpha + '/tenant'), { status: 200, body: { tenant: 'alpha' } })
+      await app.dispose(app.database)
+      assert.deepEqual(closed, [1, 2])
+    } finally {
+      initial.resume()
+      replacement.resume()
+      await changing?.catch(() => {})
+    }
+  },
+)
+
+test(
+  'disposing a starting SQLite generation compensates its late lease and preserves stored data',
+  { timeout: 15_000 },
+  async (context) => {
+    const gate = readinessGate(context)
+    const aborted = Promise.withResolvers()
+    const opened = []
+    const closed = []
+    const app = await start(context, {
+      onOpen: (generation) => opened.push(generation),
+      beforeReady(generation, signal) {
+        if (generation !== 2) return
+        signal.addEventListener('abort', () => aborted.resolve(), { once: true })
+        return gate.wait(signal)
+      },
+      onClose: (generation) => closed.push(generation),
+    })
+    const note = { id: 1, tenant: 'alpha', text: 'durable through late compensation' }
+    assert.deepEqual(await app.post(alpha, note.text), { status: 201, body: note })
+    const changing = app.runtime.restart(app.database)
+    let disposing
+
+    try {
+      const signal = await gate.entered
+      assert.equal(signal.aborted, false)
+      assert.deepEqual(opened, [1, 2])
+      assert.deepEqual(closed, [1])
+      let disposed = false
+      disposing = app.dispose(app.database).then(() => {
+        disposed = true
+      })
+      await aborted.promise
+      assert.equal(signal.aborted, true)
+      assert.deepEqual(await app.request(alpha), absent)
+      assert.equal(disposed, false)
+      assert.deepEqual(closed, [1])
+
+      gate.resume()
+      await Promise.all([changing, disposing])
+      assert.deepEqual(opened, [1, 2])
+      assert.deepEqual(closed, [1, 2])
+      assert.deepEqual(await app.request(alpha), absent)
+      assert.ok(!app.runtime.inspect().instances.some(({ component }) => component === 'SQLite notes'))
+      const db = new DatabaseSync(app.filename, { readOnly: true })
+      try {
+        const rows = db.prepare('SELECT id, tenant, text FROM notes ORDER BY id').all()
+        assert.deepEqual(
+          rows.map((row) => ({ ...row })),
+          [note],
+        )
+      } finally {
+        db.close()
+      }
+    } finally {
+      gate.resume()
+      await changing.catch(() => {})
+      await disposing?.catch(() => {})
+    }
   },
 )

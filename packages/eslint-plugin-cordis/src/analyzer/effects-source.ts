@@ -664,7 +664,7 @@ function constructionReference(
   input: ts.Expression | undefined,
   provenance: NativeProvenance,
   seen = new Set<ts.Symbol>(),
-): 'registry' | 'event' | 'component' | ProtocolShape | undefined {
+): 'registry' | 'event' | 'component' | 'operational' | ProtocolShape | undefined {
   if (!input) return
   const expression = unwrap(input)
   if (ts.isIdentifier(expression)) {
@@ -679,6 +679,8 @@ function constructionReference(
       return 'registry'
     case 'defineEventService':
       return 'event'
+    case 'defineOperationalService':
+      return 'operational'
     case 'defineComponent':
       return 'component'
     case 'withIdentity':
@@ -730,7 +732,13 @@ function inspectComponent(
       if (phase === 'activation' && obligation === 'synchronous-activation')
         verified = proof.synchronous
       if (phase === 'activation' && obligation === 'scope-lifetime') {
-        verified = complete && [...proof.handlers.values()].every((handler) => handler.complete)
+        verified =
+          complete &&
+          proof.startup.length === 0 &&
+          [...proof.handlers.values()].every((handler) => handler.complete)
+      }
+      if (phase === 'activation' && obligation === 'managed-effects' && proof.startup.length !== 0) {
+        verified = false
       }
       if (phase === 'activation' && obligation === 'bounded-effects') {
         verified =
@@ -814,6 +822,17 @@ function inspectComponent(
         )
       }
     }
+    const startupCaptures = new Set<ts.Node>()
+    function startupCapture(driver: Callback, sources: Owner): void {
+      const retained = captures(driver, sources, provenance)
+      if (!retained || startupCaptures.has(retained)) return
+      startupCaptures.add(retained)
+      issues.add('scope-lifetime')
+      scopeIssue(
+        retained,
+        'A startup driver captures activation authority, which closes before the driver runs.',
+      )
+    }
     function returns(expression: ts.Expression): void {
       if (phase === 'activation' && promiseLike(expression, provenance.checker)) synchronous(expression)
       if (containsAuthority(expression, owner, provenance)) {
@@ -880,6 +899,17 @@ function inspectComponent(
           inspect(method.callback, 'handler', undefined, owner)
         }
       }
+      if (phase === 'activation' && (name === 'start' || name === 'provideAsync')) {
+        for (const method of methodsOf(node.arguments[name === 'start' ? 0 : 1], provenance)) {
+          if (
+            method.name === 'acquire' ||
+            method.name === 'release' ||
+            (name === 'provideAsync' && method.name === 'operations')
+          ) {
+            startupCapture(method.callback, owner)
+          }
+        }
+      }
       if (name === 'acquire') {
         for (const method of methodsOf(node.arguments[phase === 'activation' ? 0 : 1], provenance)) {
           if (method.name !== 'release') continue
@@ -891,6 +921,11 @@ function inspectComponent(
         }
       }
     })
+    if (phase === 'activation') {
+      for (const driver of proof.startup) {
+        startupCapture(driver.node, { symbols: new Set([...owner.symbols, ...driver.authority]) })
+      }
+    }
     check(phase, callback, issues, callback)
   }
 
@@ -903,6 +938,7 @@ function inspectComponent(
     const incomplete =
       proof.obstruction ??
       [...proof.handlers.values()].find((handler) => !handler.complete)?.obstruction
+    const driver = proof.startup[0]
     diagnostics.push(
       sourceIssue(
         {
@@ -910,12 +946,14 @@ function inspectComponent(
           path: [],
           message:
             incomplete?.reason ??
-            (activation
-              ? 'Some direct effect obligations need evidence beyond the closed callback fragment.'
-              : 'The activation callback could not be resolved for direct effect auditing.'),
+            (driver
+              ? 'Managed startup driver termination and host effects require independent evidence.'
+              : activation
+                ? 'Some direct effect obligations need evidence beyond the closed callback fragment.'
+                : 'The activation callback could not be resolved for direct effect auditing.'),
         },
         'unknown',
-        range(incomplete?.node ?? activation ?? call),
+        range(incomplete?.node ?? driver?.node ?? activation ?? call),
       ),
     )
   }

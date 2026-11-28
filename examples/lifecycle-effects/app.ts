@@ -1,4 +1,6 @@
+import { mkdir } from 'node:fs/promises'
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http'
+import { dirname } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { setInterval } from 'node:timers/promises'
 import {
@@ -79,44 +81,59 @@ interface DatabaseConfig {
   readonly filename: string
   readonly nextGeneration: () => number
   readonly onOpen?: (generation: number) => void
+  readonly beforeReady?: (generation: number, signal: AbortSignal) => void | Promise<void>
   readonly onClose?: (generation: number) => void
+}
+
+interface DatabaseLease {
+  readonly connection: DatabaseSync
+  readonly generation: number
 }
 
 const Database = defineComponent(
   { name: 'SQLite notes', exports: [Notes] },
   (ctx, config: DatabaseConfig) => {
-    const generation = config.nextGeneration()
-    const connection = ctx.acquire({
-      acquire: () => {
-        const database = new DatabaseSync(config.filename)
+    function release({ connection, generation }: DatabaseLease): void {
+      connection.close()
+      config.onClose?.(generation)
+    }
+
+    ctx.provideAsync(Notes, {
+      async acquire(signal) {
+        const generation = config.nextGeneration()
+        if (config.filename !== ':memory:' && config.filename !== '') {
+          await mkdir(dirname(config.filename), { recursive: true })
+        }
+        signal.throwIfAborted()
+        const connection = new DatabaseSync(config.filename)
+        const lease = { connection, generation }
         try {
-          database.exec(
+          connection.exec(
             'CREATE TABLE IF NOT EXISTS notes (id INTEGER PRIMARY KEY, tenant TEXT NOT NULL, text TEXT NOT NULL)',
           )
           config.onOpen?.(generation)
-          return database
+          await config.beforeReady?.(generation, signal)
+          return lease
         } catch (error) {
-          database.close()
+          release(lease)
           throw error
         }
       },
-      release: (database) => {
-        database.close()
-        config.onClose?.(generation)
+      operations({ connection, generation }) {
+        const select = connection.prepare('SELECT id, text FROM notes WHERE tenant = ? ORDER BY id')
+        const insert = connection.prepare('INSERT INTO notes (tenant, text) VALUES (?, ?)')
+        return {
+          generation: () => generation,
+          list: (tenant: string) =>
+            select.all(tenant).map((row) => ({ id: Number(row.id), tenant, text: String(row.text) })),
+          insert: (tenant: string, text: string) => ({
+            id: Number(insert.run(tenant, text).lastInsertRowid),
+            tenant,
+            text,
+          }),
+        }
       },
-    })
-    const select = connection.prepare('SELECT id, text FROM notes WHERE tenant = ? ORDER BY id')
-    const insert = connection.prepare('INSERT INTO notes (tenant, text) VALUES (?, ?)')
-
-    ctx.provide(Notes, {
-      generation: () => generation,
-      list: (tenant: string) =>
-        select.all(tenant).map((row) => ({ id: Number(row.id), tenant, text: String(row.text) })),
-      insert: (tenant: string, text: string) => ({
-        id: Number(insert.run(tenant, text).lastInsertRowid),
-        tenant,
-        text,
-      }),
+      release,
     })
   },
 )
@@ -345,6 +362,7 @@ export interface ApplicationOptions {
   readonly filename: string
   readonly notebooks: readonly NotebookOptions[]
   readonly onOpen?: DatabaseConfig['onOpen']
+  readonly beforeReady?: DatabaseConfig['beforeReady']
   readonly onClose?: DatabaseConfig['onClose']
   readonly observer?: ObserverOptions
 }
@@ -360,6 +378,7 @@ export function createNotesApplication(options: ApplicationOptions) {
     filename: options.filename,
     nextGeneration: () => ++generation,
     onOpen: options.onOpen,
+    beforeReady: options.beforeReady,
     onClose: options.onClose,
   })
   const notebooks = options.notebooks.map((config) => runtime.install(Notebook, config))

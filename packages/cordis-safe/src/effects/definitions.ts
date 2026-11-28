@@ -22,6 +22,7 @@ import {
   type ProviderOf,
   type ServiceProtocolMetadata,
 } from './service-protocol.js'
+import type { StartupProviderDriver } from './startup.js'
 
 export const DEFAULT_ACTIVATION_EFFECT_LIMIT = 4096
 
@@ -243,6 +244,15 @@ export interface ActivationScope<
     service: OperationalService<Operations> & Provisions,
     implementation: NoInfer<Operations>,
   ): void
+  provideAsync<Protocol extends AnyServiceProtocol & Provisions, Lease>(
+    service: Protocol & (keyof ProviderOf<Protocol> extends never ? never : unknown),
+    driver: StartupProviderDriver<Lease, NoInfer<ProviderOf<Protocol>>>,
+  ): void
+  provideAsync<Service extends AnyOperationalService & Provisions, Lease>(
+    service: Service & (keyof OperationsOf<Service> extends never ? never : unknown),
+    driver: StartupProviderDriver<Lease, NoInfer<OperationsOf<Service>>>,
+  ): void
+  start<Value>(driver: ResourceDriver<Value>): void
   spawn<Config>(component: ComponentRef<Config> & Children, config: NoInfer<Config>): void
   acquire<Value>(driver: ActivationResourceDriver<Value>): Value
 }

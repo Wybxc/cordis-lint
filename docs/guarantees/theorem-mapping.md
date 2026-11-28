@@ -43,6 +43,14 @@ withdrawal, and provider replacement. The comparison supplies lifecycle actions 
 fixture and checks the resulting observations. It provides finite conformance evidence for
 the composition with lifecycle scheduling.
 
+Asynchronous startup reserves resource tickets before calling drivers, retains the captured dependencies
+until compensation finishes, and publishes only after preparation succeeds. [StartupLifetime.v](../../verification/rocq/StartupLifetime.v)
+checks the startup transition relation, including sequential acquisition, late success, and
+retirement before disposal. The executable gate replays runtime startup events and checks
+refused transitions. Driver completion and external cleanup remain host contracts. The trace
+uses the captured dependencies supplied by the runtime, and full dependency selection refinement
+remains an independent obligation.
+
 [Direct effects tests](../../tests/integration/lifecycle-effects.test.mjs) ·
 [Settled Rocq observations for direct effects](../../verification/conformance/direct-effects.mjs)
 

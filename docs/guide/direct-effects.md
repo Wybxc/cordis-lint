@@ -134,6 +134,46 @@ or provider. `conflict` means the public provider selection tied at the highest 
 Listeners share the application-supplied payload. Subscription membership has an order-independent
 observation, and arbitrary listener side effects follow the business code's own semantics.
 
+## Managed startup resources
+
+Activation remains synchronous. Use `ctx.start(driver)` for a startup lease that the
+component owns. Use `ctx.provideAsync(Service, driver)` for a declared provider whose
+operational methods depend on a private lease.
+
+```ts
+const database = defineComponent({ name: 'database', exports: [Database] }, (ctx) => {
+  ctx.provideAsync(Database, {
+    acquire(signal) {
+      return openConnection(signal)
+    },
+    operations(connection) {
+      return { query: (sql) => connection.query(sql) }
+    },
+    release(connection) {
+      return connection.close()
+    },
+  })
+})
+```
+
+Each reservation consumes one effect. Once the activation scope closes, the runtime starts
+the reserved drivers in order. Their promises can overlap work in other components. Callers
+can see `starting` in `runtime.inspect()` and await `runtime.settle()`. The runtime publishes
+the generation only after every driver succeeds and the exact dependency view remains current.
+
+Closing a pending generation prevents publication and signals its drivers. The runtime waits
+for the drivers to settle. It releases any late lease it receives and retains the captured
+dependencies until cleanup finishes. Cleanup follows reverse reservation order. A rejection in
+a current activation records a failure for that view. A changed dependency view can make
+the component eligible again. The caller can also request an explicit restart.
+
+`operations` projects the callable interface synchronously from the private lease. The driver
+owns any internal resources until its `acquire` fulfills with that lease. If it rejects after
+opening a handle, it must clean up the handle itself. Drivers receive a cancellation signal and
+have no activation or invocation scope. Runtime orchestration and host dispatch from the managed
+startup continuation are refused. Settlement requires running drivers and their cleanup to finish.
+[HTTP and SQLite example](../../examples/lifecycle-effects)
+
 ## Calls and resource ownership
 
 A registry entry can hold an ordinary async function. `scope.use(Service)` finds the implementation
@@ -160,6 +200,9 @@ batch with `runtime.takeInvocationTrace()`. Recordings contain numeric generatio
 identities, tickets and transitions. Pulling a batch clears its buffer and preserves IDs across
 subsequent batches. The example verifier consumes a complete concatenated trace from startup.
 [Invocation verification](../../verification/README.md)
+
+Use `traceStartup: true` and `runtime.takeStartupTrace()` for numeric startup ownership events,
+including reservation, acquisition, publication and cleanup. [Startup verification](../../verification/README.md)
 
 The direct runtime enforces ownership and authority at its API boundary. Arbitrary activation
 termination, external effects, capability escape away from guarded facades, driver behavior and

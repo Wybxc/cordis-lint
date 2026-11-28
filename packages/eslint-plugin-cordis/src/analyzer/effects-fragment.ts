@@ -14,11 +14,12 @@ export interface ProtocolShape {
 }
 
 type RegistrationShape = 'registry' | 'event' | ProtocolShape
+type ReferenceShape = RegistrationShape | 'component' | 'operational'
 
 interface Syntax {
   readonly provenance: NativeProvenance
   unwrap(expression: ts.Expression): ts.Expression
-  reference(expression: ts.Expression): RegistrationShape | 'component' | undefined
+  reference(expression: ts.Expression): ReferenceShape | undefined
   method(call: ts.CallExpression): string | undefined
   protocolRegistration(call: ts.CallExpression): ProtocolSignature | undefined
 }
@@ -33,6 +34,12 @@ export interface ActivationProof extends CallbackProof {
   readonly effectUpperBound?: number
   readonly effectLimit?: number
   readonly handlers: ReadonlyMap<Callback, CallbackProof>
+  readonly startup: readonly StartupCallback[]
+}
+
+interface StartupCallback {
+  readonly node: Callback
+  readonly authority: ReadonlySet<ts.Symbol>
 }
 
 type Data = 'undefined' | 'scalar' | 'string' | 'number' | 'plain' | 'tuple'
@@ -50,7 +57,8 @@ interface DataValue {
 type Value =
   | DataValue
   | { readonly kind: 'opaque' }
-  | { readonly kind: 'reference'; readonly shape: RegistrationShape | 'component' }
+  | { readonly kind: 'reference'; readonly shape: ReferenceShape }
+  | { readonly kind: 'startup-driver'; readonly callbacks: ReadonlyMap<string, Closure> }
   | { readonly kind: 'scope'; readonly owner: object }
   | {
       readonly kind: 'registration'
@@ -73,7 +81,16 @@ const data = (shape: Data, allocationOwner?: object): DataValue => ({
   allocationOwner,
   json: shape === 'string' || shape === 'scalar',
 })
-const activationFields = new Set(['use', 'optional', 'has', 'provide', 'spawn', 'acquire'])
+const activationFields = new Set([
+  'use',
+  'optional',
+  'has',
+  'provide',
+  'provideAsync',
+  'spawn',
+  'acquire',
+  'start',
+])
 const handlerFields = new Set(['use', 'dispatch', 'emit', 'acquire'])
 const opaque: Value = { kind: 'opaque' }
 
@@ -195,6 +212,7 @@ function same(left: Value, right: Value): boolean {
  */
 class Fragment {
   readonly handlers: Closure[] = []
+  readonly startup: StartupCallback[] = []
   readonly #syntax: Syntax
   readonly #owner = {}
   readonly #activation: boolean
@@ -420,6 +438,57 @@ class Fragment {
     return value
   }
 
+  #startupDriver(
+    node: ts.ObjectLiteralExpression,
+    environment: Environment,
+  ): Extract<Value, { kind: 'startup-driver' }> | undefined {
+    const properties = node.properties.map((item) => item.name && propertyName(item.name))
+    if (
+      !properties.includes('acquire') ||
+      !properties.includes('release') ||
+      properties.some((name) => name !== 'acquire' && name !== 'release' && name !== 'operations') ||
+      new Set(properties).size !== properties.length
+    ) {
+      return
+    }
+    const callbacks = new Map<string, Closure>()
+    for (const [index, item] of node.properties.entries()) {
+      const value: Value | undefined = ts.isMethodDeclaration(item)
+        ? { kind: 'callback', node: item, environment: new Map(environment) }
+        : ts.isPropertyAssignment(item)
+          ? this.#expression(item.initializer, environment)
+          : ts.isShorthandPropertyAssignment(item) && !item.objectAssignmentInitializer
+            ? this.#expression(item.name, environment)
+            : undefined
+      if (value?.kind !== 'callback') return
+      callbacks.set(properties[index]!, value)
+    }
+    return { kind: 'startup-driver', callbacks }
+  }
+
+  #effectStartup(
+    node: ts.CallExpression,
+    driver: Extract<Value, { kind: 'startup-driver' }>,
+    provision: boolean,
+  ): Value {
+    const projection = driver.callbacks.get('operations')
+    if (provision && (!projection || explicitAsync(projection.node) || generator(projection.node))) {
+      outside(node, 'An async provision needs an inspectable synchronous operations projection.')
+    }
+    for (const [name, callback] of driver.callbacks) {
+      if (name === 'operations' && !provision) continue
+      const authority = new Set<ts.Symbol>()
+      for (const [symbol, value] of callback.environment) {
+        if (value.kind === 'scope' || value.kind === 'registration' || value.kind === 'method') {
+          authority.add(symbol)
+        }
+      }
+      this.startup.push({ node: callback.node, authority })
+    }
+    this.count++
+    return data('undefined')
+  }
+
   #expression(input: ts.Expression, environment: Environment): Value {
     const node = this.#syntax.unwrap(input)
     this.#work(node)
@@ -467,6 +536,8 @@ class Fragment {
       }
     }
     if (ts.isObjectLiteralExpression(node)) {
+      const driver = this.#startupDriver(node, environment)
+      if (driver) return driver
       const properties = new Map<string, DataValue>()
       for (const property of node.properties) {
         if (ts.isPropertyAssignment(property)) {
@@ -573,7 +644,24 @@ class Fragment {
       this.count++
       return data('undefined')
     }
-    if (first?.kind === 'reference' && first.shape !== 'component' && args.length === 1) {
+    if (method.name === 'start' && first?.kind === 'startup-driver' && args.length === 1) {
+      return this.#effectStartup(node, first, false)
+    }
+    if (
+      method.name === 'provideAsync' &&
+      first?.kind === 'reference' &&
+      (first.shape === 'operational' || typeof first.shape === 'object') &&
+      second?.kind === 'startup-driver' &&
+      args.length === 2
+    ) {
+      return this.#effectStartup(node, second, true)
+    }
+    if (
+      first?.kind === 'reference' &&
+      first.shape !== 'component' &&
+      first.shape !== 'operational' &&
+      args.length === 1
+    ) {
       switch (method.name) {
         case 'has':
           return data('scalar')
@@ -611,7 +699,7 @@ export function proveActivation(
 ): ActivationProof {
   const callback = immutableCallback(input, syntax)
   const handlers = new Map<Callback, CallbackProof>()
-  if (!callback) return { complete: false, synchronous: false, handlers }
+  if (!callback) return { complete: false, synchronous: false, handlers, startup: [] }
   const fragment = new Fragment(syntax, true)
   const activation = fragment.check({ kind: 'callback', node: callback, environment: new Map() })
   for (const closure of fragment.handlers) {
@@ -625,5 +713,6 @@ export function proveActivation(
     effectUpperBound: activation.complete ? fragment.count : undefined,
     effectLimit: declaration && declaredLimit(declaration, syntax),
     handlers,
+    startup: fragment.startup,
   }
 }

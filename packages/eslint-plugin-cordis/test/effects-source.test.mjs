@@ -429,6 +429,94 @@ component({ name: 'mixed subscriber', optional: [Site] }, (ctx) => {
   )
 })
 
+test('startup driver registration proves its activation bound and leaves driver contracts unknown', (context) => {
+  const item = fixture(
+    context,
+    preamble +
+      `
+import { defineProtocol, operation } from 'cordis-safe'
+const Store = defineProtocol('store', { lookup: operation<(key: string) => string>() })
+component({ name: 'startup', exports: [Store], maxEffects: 2 }, (ctx) => {
+  const reserve = ctx.start
+  const driver = {
+    async acquire() { await pause(1); return 'lease' },
+    release(_lease: string) {},
+  }
+  const enqueue = (candidate: typeof driver) => reserve(candidate)
+  enqueue(driver)
+  ctx.provideAsync(Store, {
+    async acquire() { await pause(1); return { prefix: 'value' } },
+    operations(lease) { return { lookup: (key: string) => lease.prefix + key } },
+    release() {},
+  })
+})
+`,
+  )
+  const diagnostics = item.program
+    .getSemanticDiagnostics(item.source)
+    .map(({ messageText }) => ts.flattenDiagnosticMessageText(messageText, '\n'))
+  assert.deepEqual(diagnostics, [])
+  const result = analyzeEffectsSource(item.program, item.source)
+  assert.equal(result.verdict, 'unknown', JSON.stringify(result.diagnostics))
+  assert.deepEqual(refused(result), [])
+  assert.deepEqual(
+    result.obligations.map(({ check, verdict }) => [check, verdict]),
+    [
+      ['synchronous-activation', 'verified'],
+      ['scope-lifetime', 'unknown'],
+      ['managed-effects', 'unknown'],
+      ['bounded-effects', 'verified'],
+    ],
+  )
+  assert.equal(
+    result.obligations.find(({ check }) => check === 'bounded-effects').evidence.effectUpperBound,
+    2,
+  )
+  assert.ok(result.diagnostics.some(({ message }) => /startup driver termination/.test(message)))
+})
+
+test('startup acquire, projection and release report detached authority across known helper parameters', (context) => {
+  const item = fixture(
+    context,
+    preamble +
+      `
+import { defineProtocol, operation } from 'cordis-safe'
+const Store = defineProtocol('store', { lookup: operation<(key: string) => string>() })
+component({ name: 'forwarded drivers', exports: [Store] }, (ctx) => {
+  const makeDriver = (detached: typeof ctx) => ({
+    async acquire() { detached.has(Store); return 'lease' },
+    release() { ctx.has(Store) },
+  })
+  const queue = ctx.start
+  queue(makeDriver(ctx))
+  const aliased = ctx
+  ctx.provideAsync(Store, {
+    async acquire() { return 'lease' },
+    operations() { aliased.has(Store); return { lookup: (key: string) => key } },
+    release() {},
+  })
+})
+`,
+  )
+  const diagnostics = item.program
+    .getSemanticDiagnostics(item.source)
+    .map(({ messageText }) => ts.flattenDiagnosticMessageText(messageText, '\n'))
+  assert.deepEqual(diagnostics, [])
+  const result = analyzeEffectsSource(item.program, item.source)
+  assert.equal(result.verdict, 'refused')
+  const captures = refused(result)
+  assert.deepEqual(
+    captures.map(({ stableCode }) => stableCode),
+    ['CL6002', 'CL6002', 'CL6002'],
+  )
+  assert.ok(
+    captures.every(({ message }) => /startup driver captures activation authority/.test(message)),
+  )
+  assert.ok(captures.every(({ file, endLine }) => file === item.file && endLine))
+  assert.equal(result.obligations.find(({ check }) => check === 'scope-lifetime').verdict, 'refuted')
+  assert.equal(result.obligations.find(({ check }) => check === 'bounded-effects').verdict, 'verified')
+})
+
 test('direct analysis distinguishes deferred activation capture, export of authority and ambient effects', (context) => {
   const item = fixture(
     context,

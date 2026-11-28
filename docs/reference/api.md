@@ -6,6 +6,9 @@
   `defineComponent`, `local`, and `createLifecycleRuntime` admit and execute the declared service graph.
   A bound host facade resolves the current public export for each call. A scope facade uses pinned
   generations and drains tracked work before release.
+  `ActivationScope.start` and `ActivationScope.provideAsync` reserve async startup leases.
+  `StartupProviderDriver` projects the named operations from a private lease.
+  `LifecycleRuntime.takeStartupTrace` exposes enabled startup ownership tracing.
   [Direct effects API](../guide/direct-effects.md)
 - `defineService` defines typed contribution methods. `createComponentAuthoring` exposes
   `defineComponent` and `elaboratePlan` for declaring and compiling component functions.

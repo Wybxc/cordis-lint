@@ -78,6 +78,7 @@ export async function withRocqReference(
     scoped = false,
     invocation = false,
     data = false,
+    startup = false,
   } = {},
 ) {
   const checkoutRoot = resolve(checkout)
@@ -132,6 +133,7 @@ export async function withRocqReference(
       'FailureConfluence.v',
       'EffectElaboration.v',
       'InvocationLifetime.v',
+      'StartupLifetime.v',
       'EventSubscriptions.v',
       'StructuralKeys.v',
       'ScopedSelection.v',
@@ -187,12 +189,16 @@ export async function withRocqReference(
     const dataReplay = data
       ? extensionReplay([], 'data-replay.ml', 'data_reference', 'data_replay')
       : undefined
+    const startupReplay = startup
+      ? extensionReplay([], 'startup-replay.ml', 'startup_reference', 'startup_replay')
+      : undefined
     return await verify((input) => run(executable, [], { input }), {
       executable,
       queueReplay,
       scopedReplay,
       invocationReplay,
       dataReplay,
+      startupReplay,
     })
   } finally {
     rmSync(scratch, { recursive: true, force: true })
