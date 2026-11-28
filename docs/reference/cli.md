@@ -6,6 +6,7 @@ Its TypeScript mode reads compiler bindings and inline declarations without exec
 ```sh
 cordis-lint init
 cordis-lint check --effects --project tsconfig.json --format json
+cordis-lint inspect --effects --project tsconfig.json --entry src/assembly.ts --format json
 cordis-lint compile --project tsconfig.json --entry src/plan.ts --export plan --output plan.json
 cordis-lint check cordis.plan.json --strict
 cordis-lint check a.plan.json b.plan.json --strict --format json
@@ -48,6 +49,20 @@ arbitrary inputs, captured mutable objects, resource drivers, and recursive or u
 code can leave obligations unknown. Registered business callbacks can use ordinary async I/O
 in the runtime. Their external effects require their own evidence. `--strict` accepts an effect
 audit when every source obligation is verified, and rejects refusals or remaining unknowns.
+
+The JSON effect report includes `structuralWords` for the ordered `provide`, `provideAsync`,
+and `spawn` projection of normally returning activations. A word is exact when the analyzed paths
+agree on order and immutable reference origins. Disagreeing paths and unresolved operations
+report an unknown word with its source location.
+
+`inspect --effects` takes a TypeScript project and an entry relative to its configuration file.
+Export the root references with `export const roots = Object.freeze([Root, ...])`, or select a
+different export with `--export`. The report gives each declaration a project-relative source
+location and checks the structural bound, total provision, rank, and inherited dependency
+requirements on the finite selected graph. The required-only check matches the current scoped
+endpoint profile. A `candidate` exits 0. A refused or unknown candidate exits 1. The candidate
+describes a consistent module instantiation and normally returning activation paths. Runtime
+admission and the Rocq endpoint comparison require their own evidence.
 
 With `--native`, run a migration audit on a TypeScript project. The audit uses its
 own scope and reports exact ranges for supported service and resource findings. Its

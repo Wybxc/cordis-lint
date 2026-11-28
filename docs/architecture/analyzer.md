@@ -30,6 +30,15 @@ function directly as `release` when its lexical uses resolve to calls and the dr
 A reassigned or unresolved binding leaves the operation outside the verified fragment. Driver
 termination and external effects retain separate Unknown obligations.
 
+For a direct activation, the analyzer also joins the ordered structural words of normally
+returning paths. Two branches can share one word even when they call the API at different
+locations. They must preserve the same constructor occurrences and effect order. The
+opt-in `inspectEffectsAssembly` API follows immutable exported roots and declared children,
+checks finite source premises, and assigns references by project-local module and source offset.
+The resulting candidate assumes a consistent module instantiation and normal return. Connecting
+those source identities to runtime references and Rocq trace identities requires additional
+evidence. [CLI reference](../reference/cli.md)
+
 Dynamic keys can share a business position. The runtime resolves that position using the declared
 key semantics and reports a tie as a conflict. The analyzer certifies only the obligations it can
 establish for the actual source.

@@ -11,6 +11,7 @@ import {
   type AnalysisLocation,
   type AnalysisObligation,
   type AnalysisReport,
+  type StructuralWordReceipt,
 } from './report.ts'
 import { analyzeSource } from './source.ts'
 import { analyzeNativeSource } from './native.ts'
@@ -56,6 +57,7 @@ export function analyzeProject(
   const reports = new Map<string, AnalysisReport[]>()
   const diagnostics: AnalysisDiagnostic[] = []
   const obligations: AnalysisObligation[] = []
+  const structuralWords: StructuralWordReceipt[] = []
 
   function analyzeConfig(path: string): void {
     const canonical = realpathSync(path)
@@ -112,6 +114,7 @@ export function analyzeProject(
     for (const observation of observations) {
       diagnostics.push(...observation.diagnostics)
       obligations.push(...observation.obligations)
+      structuralWords.push(...(observation.structuralWords ?? []))
     }
   }
   if (mode === 'effects') {
@@ -128,7 +131,14 @@ export function analyzeProject(
         ),
       )
     }
-    return report(declarations, unique(diagnostics), unique(obligations), reports.size, 'effects')
+    return report(
+      declarations,
+      unique(diagnostics),
+      unique(obligations),
+      reports.size,
+      'effects',
+      unique(structuralWords),
+    )
   }
   if (!declarations && !diagnostics.length) {
     diagnostics.push(

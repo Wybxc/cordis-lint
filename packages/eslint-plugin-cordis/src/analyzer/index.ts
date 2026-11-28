@@ -15,6 +15,9 @@ export {
   type AnalysisReport,
   type AnalysisVerdict,
   type PlanChecker,
+  type SourceOccurrence,
+  type StructuralEffectStep,
+  type StructuralWordReceipt,
 } from './report.ts'
 export { analyzeProject, type ProjectAnalysisOptions } from './project.ts'
 export { analyzeSource } from './source.ts'
@@ -49,3 +52,9 @@ export {
   type ElaborationEvidence,
 } from './compile.js'
 export type { EvaluationLimits } from './evaluation.js'
+
+export {
+  inspectEffectsAssembly,
+  type EffectsAssembly,
+  type EffectsAssemblyOptions,
+} from './effects-assembly.js'

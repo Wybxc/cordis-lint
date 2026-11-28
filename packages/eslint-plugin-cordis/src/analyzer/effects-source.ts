@@ -1,6 +1,7 @@
 import ts from 'typescript'
 import {
   proveActivation,
+  type ActivationProof,
   type Callback,
   type ProtocolRegistration,
   type ProtocolShape,
@@ -15,6 +16,8 @@ import {
   type AnalysisLocation,
   type AnalysisReport,
   type DirectEffectObligation,
+  type SourceOccurrence,
+  type StructuralWordReceipt,
 } from './report.js'
 
 type Phase = DirectEffectObligation['phase']
@@ -806,6 +809,77 @@ function constructionReference(
   }
 }
 
+/** Follow immutable top-level references to their allocation site, rather than comparing names or types. */
+function singletonReference(
+  input: ts.Expression,
+  provenance: NativeProvenance,
+): ts.CallExpression | undefined {
+  let value: ts.Expression | undefined = input
+  const seen = new Set<ts.Symbol>()
+  let anchored = false
+  while (value) {
+    const expression = unwrap(value)
+    if (ts.isCallExpression(expression)) {
+      if (!anchored || ts.isOptionalChain(expression)) return
+      if (directFactory(expression.expression, provenance, origin) === 'withIdentity') {
+        value = expression.arguments[1]
+        continue
+      }
+      return constructionReference(expression, provenance) ? expression : undefined
+    }
+    const symbol = provenSymbol(expression, provenance)
+    const declaration = symbol?.valueDeclaration
+    if (
+      !symbol ||
+      !declaration ||
+      seen.has(symbol) ||
+      seen.size >= 128 ||
+      !ts.isVariableDeclaration(declaration) ||
+      !ts.isVariableDeclarationList(declaration.parent) ||
+      !ts.isVariableStatement(declaration.parent.parent) ||
+      !ts.isSourceFile(declaration.parent.parent.parent) ||
+      declaration.getSourceFile().isDeclarationFile ||
+      !ts.isExternalModule(declaration.getSourceFile())
+    )
+      return
+    seen.add(symbol)
+    value = constInitializer(symbol)
+    anchored = true
+  }
+}
+
+function occurrence(node: ts.Node): SourceOccurrence {
+  const source = node.getSourceFile()
+  const offset = node.getStart(source)
+  const point = source.getLineAndCharacterOfPosition(offset)
+  return Object.freeze({
+    file: source.fileName,
+    offset,
+    line: point.line + 1,
+    column: point.character + 1,
+  })
+}
+
+function structuralReceipt(call: ts.CallExpression, proof: ActivationProof): StructuralWordReceipt {
+  const component = occurrence(call)
+  const scope = 'normally-returning-activation'
+  const word = proof.structural
+  if (word?.kind === 'word') {
+    const steps = word.steps.map(({ op, identity, site }) =>
+      Object.freeze({ op, target: occurrence(identity), at: occurrence(site) }),
+    )
+    return Object.freeze({ component, scope, status: 'exact', steps: Object.freeze(steps) })
+  }
+  const obstruction = word?.kind === 'unknown' ? word : proof.obstruction
+  return Object.freeze({
+    component,
+    scope,
+    status: 'unknown',
+    at: occurrence(obstruction?.node ?? call),
+    reason: obstruction?.reason ?? 'The activation has no inspectable closed structural body.',
+  })
+}
+
 function promiseLike(expression: ts.Expression, checker: ts.TypeChecker): boolean {
   const type = checker.getTypeAtLocation(expression)
   if (type.isUnion())
@@ -817,22 +891,38 @@ function promiseLike(expression: ts.Expression, checker: ts.TypeChecker): boolea
   return awaited !== undefined && awaited !== type && !!checker.getPropertyOfType(type, 'then')
 }
 
+function activationProof(call: ts.CallExpression, provenance: NativeProvenance) {
+  return proveActivation(call.arguments[0], call.arguments[1], {
+    provenance,
+    unwrap,
+    reference: (expression) => constructionReference(expression, provenance),
+    singleton: (expression) => singletonReference(expression, provenance),
+    protocolRegistration: (operation) =>
+      protocolRegistrationSignature(provenance.checker.getResolvedSignature(operation)?.declaration),
+    method: (operation) => officialMethod(operation, provenance),
+  })
+}
+
+export function effectDeclarations(program: ts.Program) {
+  const provenance = new NativeProvenance(program.getTypeChecker())
+  return {
+    singleton: (input: ts.Expression) => singletonReference(input, provenance),
+    kind: (call: ts.CallExpression) => constructionReference(call, provenance),
+    local: (call: ts.CallExpression) =>
+      !ts.isOptionalChain(call) && directFactory(call.expression, provenance, origin) === 'local',
+    activation: (call: ts.CallExpression) => activationProof(call, provenance),
+  }
+}
+
 function inspectComponent(
   call: ts.CallExpression,
   program: ts.Program,
   provenance: NativeProvenance,
   diagnostics: AnalysisDiagnostic[],
   obligations: DirectEffectObligation[],
-): void {
+): StructuralWordReceipt {
   const activation = callbackOf(call.arguments[1], provenance)
-  const proof = proveActivation(call.arguments[0], call.arguments[1], {
-    provenance,
-    unwrap,
-    reference: (expression) => constructionReference(expression, provenance),
-    protocolRegistration: (operation) =>
-      protocolRegistrationSignature(provenance.checker.getResolvedSignature(operation)?.declaration),
-    method: (operation) => officialMethod(operation, provenance),
-  })
+  const proof = activationProof(call, provenance)
   const firstObligation = obligations.length
   const tested = new Map<Callback, Set<Phase>>()
   function check(phase: Phase, target: ts.Node, issues: ReadonlySet<Check>, callback?: Callback): void {
@@ -1117,6 +1207,7 @@ function inspectComponent(
       ),
     )
   }
+  return structuralReceipt(call, proof)
 }
 
 /** Audit direct execution callbacks without running the application or generating lifecycle IR. */
@@ -1147,11 +1238,12 @@ export function analyzeEffectsSource(program: ts.Program, source: ts.SourceFile)
   const provenance = new NativeProvenance(program.getTypeChecker())
   const diagnostics: AnalysisDiagnostic[] = []
   const obligations: DirectEffectObligation[] = []
+  const structuralWords: StructuralWordReceipt[] = []
   let components = 0
   function visit(node: ts.Node): void {
     if (ts.isCallExpression(node) && isComponentFactory(node.expression, provenance)) {
       components++
-      inspectComponent(node, program, provenance, diagnostics, obligations)
+      structuralWords.push(inspectComponent(node, program, provenance, diagnostics, obligations))
     }
     if (
       (ts.isIdentifier(node) ||
@@ -1186,7 +1278,7 @@ export function analyzeEffectsSource(program: ts.Program, source: ts.SourceFile)
     ts.forEachChild(node, visit)
   }
   visit(source)
-  const result = report(components, diagnostics, obligations, 1, 'effects')
+  const result = report(components, diagnostics, obligations, 1, 'effects', structuralWords)
   reports.set(source, result)
   return result
 }

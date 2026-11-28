@@ -6,6 +6,7 @@ import {
   analyzeProject,
   analyzeScopedPlan,
   compileProject,
+  inspectEffectsAssembly,
   type AnalysisReport,
 } from '../analyzer/index.js'
 import {
@@ -56,7 +57,7 @@ const version = (
   }
 ).version
 const defaultPlan = 'cordis.plan.json'
-const help = `Usage\n  cordis-lint check [<plan.json> ... | --project <tsconfig>] [--effects | --native | --scoped] [--strict] [--format terminal|json|sarif]\n  cordis-lint compile --project <tsconfig> --entry <source.ts> [--export <name>] [--config <settings.json>] [--output <plan.json>] [--format json|terminal]\n  cordis-lint explain [<CL code>] [--format terminal|json]\n  cordis-lint inspect [<plan.json>] [--scoped] [--format terminal|json]\n  cordis-lint init [<new-plan.json>]\n  cordis-lint --version\n\nWithout an explicit input, check uses tsconfig.json first, then cordis.plan.json.\nRefused checks and native findings exit 1. Unknown checks exit 1 under --strict. Incomplete or refused compilation exits 1. Usage and I/O errors exit 2.\n`
+const help = `Usage\n  cordis-lint check [<plan.json> ... | --project <tsconfig>] [--effects | --native | --scoped] [--strict] [--format terminal|json|sarif]\n  cordis-lint compile --project <tsconfig> --entry <source.ts> [--export <name>] [--config <settings.json>] [--output <plan.json>] [--format json|terminal]\n  cordis-lint explain [<CL code>] [--format terminal|json]\n  cordis-lint inspect [<plan.json>] [--scoped] [--format terminal|json]\n  cordis-lint inspect --effects --project <tsconfig> --entry <project-relative source.ts> [--export <name>] [--format terminal|json]\n  cordis-lint init [<new-plan.json>]\n  cordis-lint --version\n\nWithout an explicit input, check uses tsconfig.json first, then cordis.plan.json.\nRefused checks and native findings exit 1. Unknown checks exit 1 under --strict. Incomplete or refused compilation exits 1. Usage and I/O errors exit 2.\n`
 
 class UsageError extends Error {}
 
@@ -64,7 +65,7 @@ const supportedFlags = {
   check: ['project', 'native', 'scoped', 'effects', 'strict', 'format'],
   compile: ['project', 'entry', 'export', 'config', 'output', 'format'],
   explain: ['format'],
-  inspect: ['format', 'scoped'],
+  inspect: ['format', 'scoped', 'effects', 'project', 'entry', 'export'],
   init: [],
 } as const
 
@@ -252,6 +253,32 @@ function explain(code: string | undefined, format: Format, io: Io): number {
   return 0
 }
 
+function inspectEffectSource(
+  project: string,
+  entry: string,
+  exportName: string | undefined,
+  format: Format,
+  io: Io,
+  cwd: string,
+): number {
+  const assembly = inspectEffectsAssembly(resolve(cwd, project), { entry, exportName })
+  if (format === 'json') {
+    printJson(io, assembly)
+  } else {
+    io.out(
+      `Cordis conditional source assembly ${assembly.status} for ${assembly.entry} export ${assembly.exportName}.\n`,
+    )
+    for (const [check, verdict] of Object.entries(assembly.checks)) io.out(`  ${check} ${verdict}\n`)
+    if (assembly.programBound !== undefined)
+      io.out(`Structural program bound ${assembly.programBound}\n`)
+    for (const issue of assembly.issues) {
+      const at = issue.at ? `${issue.at.file}:${issue.at.line}:${issue.at.column} ` : ''
+      io.err(at + issue.message + '\n')
+    }
+  }
+  return assembly.status === 'candidate' ? 0 : 1
+}
+
 function inspect(path: string, scoped: boolean, format: Format, io: Io, cwd: string): number {
   const file = resolve(cwd, path)
   const { input, report } = parsePlan(file, scoped)
@@ -397,6 +424,19 @@ export function main(
       case 'explain':
         return explain(inputs[0], format, io)
       case 'inspect':
+        if (values.effects) {
+          if (inputs.length || values.scoped || !values.project || !values.entry) {
+            throw new UsageError(
+              'Effect assembly inspection requires --project and --entry without a plan or --scoped.',
+            )
+          }
+          return inspectEffectSource(values.project, values.entry, values.export, format, io, cwd)
+        }
+        if (values.project || values.entry || values.export) {
+          throw new UsageError(
+            'Project, entry and export options are available with inspect --effects.',
+          )
+        }
         return inspect(inputs[0] ?? defaultPlan, values.scoped ?? false, format, io, cwd)
       case 'init':
         return init(inputs[0] ?? defaultPlan, io, cwd)

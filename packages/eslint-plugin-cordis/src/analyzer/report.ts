@@ -214,6 +214,28 @@ export interface AnalysisCoverage {
   readonly unknown: number
 }
 
+export interface SourceOccurrence {
+  readonly file: string
+  readonly offset: number
+  readonly line: number
+  readonly column: number
+}
+
+export interface StructuralEffectStep {
+  readonly op: 'provide' | 'provideAsync' | 'spawn'
+  readonly target: SourceOccurrence
+  /** A representative call site when equivalent branches use different sites. */
+  readonly at: SourceOccurrence
+}
+
+export type StructuralWordReceipt = {
+  readonly component: SourceOccurrence
+  readonly scope: 'normally-returning-activation'
+} & (
+  | { readonly status: 'exact'; readonly steps: readonly StructuralEffectStep[] }
+  | { readonly status: 'unknown'; readonly at: SourceOccurrence; readonly reason: string }
+)
+
 export interface AnalysisReport {
   readonly mode?: 'native' | 'effects'
   readonly components?: number
@@ -221,6 +243,7 @@ export interface AnalysisReport {
   readonly plans: number
   readonly diagnostics: readonly AnalysisDiagnostic[]
   readonly obligations: readonly AnalysisObligation[]
+  readonly structuralWords?: readonly StructuralWordReceipt[]
   readonly coverage: AnalysisCoverage
 }
 
@@ -310,6 +333,7 @@ export function report(
   obligations: readonly AnalysisObligation[],
   sources: number,
   mode?: AnalysisReport['mode'],
+  structuralWords?: readonly StructuralWordReceipt[],
 ): AnalysisReport {
   let verdict: AnalysisVerdict = 'admitted'
   if (diagnostics.some((item) => item.category === 'refusal')) verdict = 'refused'
@@ -342,6 +366,7 @@ export function report(
       diagnostics.map((item) => Object.freeze({ ...item, path: Object.freeze([...item.path]) })),
     ),
     obligations: Object.freeze(obligations.map(freezeObligation)),
+    ...(structuralWords && { structuralWords: Object.freeze([...structuralWords]) }),
     coverage: Object.freeze(coverage),
   })
 }

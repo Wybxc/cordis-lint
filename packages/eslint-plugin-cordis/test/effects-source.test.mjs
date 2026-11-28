@@ -1,13 +1,18 @@
 import assert from 'node:assert/strict'
 import { execFileSync, spawnSync } from 'node:child_process'
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { test } from 'node:test'
-import { fileURLToPath } from 'node:url'
+import { fileURLToPath, pathToFileURL } from 'node:url'
 import parser from '@typescript-eslint/parser'
+import { createLifecycleRuntime } from 'cordis-safe'
 import { Linter } from 'eslint'
 import plugin from 'eslint-plugin-cordis'
-import { analyzeEffectsSource, analyzeProject } from 'eslint-plugin-cordis/analyzer'
+import {
+  analyzeEffectsSource,
+  analyzeProject,
+  inspectEffectsAssembly,
+} from 'eslint-plugin-cordis/analyzer'
 import ts from 'typescript'
 
 const directory = fileURLToPath(new URL('.', import.meta.url))
@@ -642,6 +647,325 @@ component({ name: 'mixed subscriber', optional: [Site] }, (ctx) => {
         phase === 'activation' && check === 'managed-effects' && verdict === 'unknown',
     ),
   )
+})
+
+test('structural receipts join equal order across branches and retain distinct construction occurrences', (context) => {
+  const item = fixture(
+    context,
+    preamble +
+      `
+import { defineService, operation, withIdentity } from 'cordis-safe'
+import { Base, SameName } from './tokens.js'
+const Name = Symbol()
+const alias = withIdentity(Name, Base)
+const Child = component({ name: 'child' }, () => {})
+const Another = component({ name: 'child' }, () => {})
+const Clock = defineService('clock', { read: operation<() => number>() })
+
+component({ name: 'stable', exports: [Base], children: [Child] }, (ctx, flag: boolean) => {
+  const select = (a: typeof Base, b: typeof Base) => {
+    if (flag) return a
+    return b
+  }
+  const stage = (ref: typeof Base) => ctx.provide(ref)
+  if (flag) {
+    stage(select(Base, alias))
+    ctx.spawn(Child, undefined)
+    return
+  }
+  stage(alias)
+  ctx.spawn(Child, undefined)
+})
+component({ name: 'different order', exports: [Base, SameName] }, (ctx, flag: boolean) => {
+  if (flag) {
+    ctx.provide(Base)
+    ctx.provide(SameName)
+  } else {
+    ctx.provide(SameName)
+    ctx.provide(Base)
+  }
+})
+component({ name: 'different child', children: [Child, Another] }, (ctx, flag: boolean) => {
+  if (flag) ctx.spawn(Child, undefined)
+  else ctx.spawn(Another, undefined)
+})
+component({ name: 'single evaluation', exports: [Base], children: [Child] }, (ctx) => {
+  const ordinaryData = { acquire: ctx.provide(Base), release: undefined }
+  ctx.spawn(Child, undefined)
+})
+component({ name: 'async startup', exports: [Clock] }, (ctx) => {
+  ctx.provideAsync(Clock, {
+    acquire() { return 1 },
+    release() {},
+    operations(lease) { return { read() { return lease } } },
+  })
+})
+component({ name: 'opaque activation' }, () => { throw new Error('application failure') })
+component({ name: 'deferred', requires: [Registry] }, (ctx) => {
+  ctx.use(Registry).register('/notes', () => { throw new Error('handler failure') })
+})
+export function fresh() {
+  const Key = defineService('fresh', {})
+  return component({ name: 'fresh target', exports: [Key] }, (ctx) => ctx.provide(Key))
+}
+`,
+    {
+      'tokens.ts': `
+import { defineService } from 'cordis-safe'
+export const Base = defineService('same', {})
+export const SameName = defineService('same', {})
+`,
+    },
+  )
+  assert.deepEqual(ts.getPreEmitDiagnostics(item.program), [])
+  const report = analyzeEffectsSource(item.program, item.source)
+  const byName = (name) => {
+    const start = item.contents.indexOf("component({ name: '" + name + "'")
+    assert.notEqual(start, -1)
+    return report.structuralWords.find(({ component }) => component.offset === start)
+  }
+  const stable = byName('stable')
+  assert.equal(stable.status, 'exact')
+  assert.equal(stable.scope, 'normally-returning-activation')
+  assert.deepEqual(
+    stable.steps.map(({ op }) => op),
+    ['provide', 'spawn'],
+  )
+  assert.equal(stable.steps[0].target.file, join(item.root, 'tokens.ts'))
+  assert.equal(stable.steps[0].target.line, 3)
+  assert.equal(stable.steps[1].target.offset, item.contents.indexOf("component({ name: 'child'"))
+  assert.ok(Object.isFrozen(stable) && Object.isFrozen(stable.steps[0].target))
+  for (const name of ['different order', 'different child']) {
+    const mismatch = byName(name)
+    assert.equal(mismatch.status, 'unknown')
+    assert.match(mismatch.reason, /disagree on structural effect order or reference identity/)
+  }
+  assert.deepEqual(
+    byName('single evaluation').steps.map(({ op }) => op),
+    ['provide', 'spawn'],
+  )
+  assert.deepEqual(
+    byName('async startup').steps.map(({ op }) => op),
+    ['provideAsync'],
+  )
+  assert.equal(byName('opaque activation').status, 'unknown')
+  assert.deepEqual(byName('deferred').steps, [])
+  assert.match(byName('fresh target').reason, /singleton constructor identity/)
+  const cli = spawnSync(
+    process.execPath,
+    [bin, 'check', '--effects', '--project', item.config, '--format', 'json'],
+    { cwd: item.root, encoding: 'utf8' },
+  )
+  assert.equal(cli.status, 0, cli.stderr)
+  const fromCli = JSON.parse(cli.stdout).structuralWords.find(
+    ({ component }) => component.offset === stable.component.offset,
+  )
+  assert.equal(fromCli.component.file, 'effects.ts')
+  assert.equal(fromCli.steps[0].target.file, 'tokens.ts')
+})
+
+test('explicit module roots produce a conditional source assembly and diagnose exact profile premises', async (context) => {
+  const item = fixture(
+    context,
+    `
+export {
+  roots,
+  missingGlobal,
+  missingLocal,
+  omittedProvision,
+  privateCycle,
+  optional,
+  dynamic,
+  mutableArray,
+} from './assembly.js'
+`,
+    {
+      'tokens.ts': `
+import { defineService } from 'cordis-safe'
+export const Public = defineService('public', {})
+export const First = defineService('same name', {})
+export const Second = defineService('same name', {})
+`,
+      'assembly.ts': `
+import { defineComponent, local, withIdentity } from 'cordis-safe'
+import { Public, First, Second } from './tokens.js'
+import * as Tokens from './tokens.js'
+const Identity = Symbol()
+const FirstAlias = withIdentity(Identity, First)
+const Provider = defineComponent({ name: 'provider', exports: [Public] }, (ctx) => ctx.provide(Public))
+const Child = defineComponent({
+  name: 'branch',
+  requires: [Public, local(First)],
+  exports: [{ service: Second, priority: 2 }],
+}, (ctx) => ctx.provide(Tokens.Second))
+const Parent = defineComponent({
+  name: 'branch',
+  requires: [Public],
+  provides: [First],
+  children: [Child],
+}, (ctx, flag: boolean) => {
+  if (flag) ctx.provide(First)
+  else ctx.provide(FirstAlias)
+  ctx.spawn(Child, undefined)
+})
+const chosen = Object.freeze([Provider, Parent])
+export { chosen as roots }
+
+const NoGlobal = defineComponent({
+  name: 'no global',
+  provides: [First],
+  children: [Child],
+}, (ctx) => {
+  ctx.provide(First)
+  ctx.spawn(Child, undefined)
+})
+export const missingGlobal = Object.freeze([Provider, NoGlobal])
+const NoLocal = defineComponent({
+  name: 'no local',
+  requires: [Public],
+  children: [Child],
+}, (ctx) => ctx.spawn(Child, undefined))
+export const missingLocal = Object.freeze([Provider, NoLocal])
+const Incomplete = defineComponent({ name: 'missing provide', exports: [Public] }, () => {})
+export const omittedProvision = Object.freeze([Incomplete])
+const PrivateSelf = defineComponent({ name: 'private KAbove cycle', requires: [First], provides: [First] }, (ctx) => ctx.provide(First))
+export const privateCycle = Object.freeze([PrivateSelf])
+const Optional = defineComponent({ name: 'optional profile', optional: [First] }, () => {})
+export const optional = Object.freeze([Optional])
+let Mutable = Provider
+export function replace() { Mutable = Incomplete }
+export const dynamic = Object.freeze([Mutable])
+export const mutableArray = [Provider, Parent] as const
+const Unselected = defineComponent({ name: 'not a root' }, () => { throw new Error('unselected') })
+`,
+    },
+  )
+  assert.deepEqual(ts.getPreEmitDiagnostics(item.program), [])
+  const inspect = (exportName) =>
+    inspectEffectsAssembly(item.config, { entry: 'effects.ts', exportName })
+  const result = inspect()
+  assert.equal(result.kind, 'conditional-source-assembly')
+  assert.equal(result.status, 'candidate', JSON.stringify(result.issues))
+  assert.equal(result.programBound, 2)
+  assert.deepEqual(
+    result.rows.map(({ name }) => name),
+    ['provider', 'branch', 'branch'],
+  )
+  assert.equal(result.roots.length, 2)
+  assert.ok(Object.values(result.checks).every((status) => status === 'verified'))
+  const [provider, parent, child] = result.rows
+  assert.notEqual(parent.component.id, child.component.id)
+  assert.notEqual(parent.provisions[0].service.id, child.provisions[0].service.id)
+  assert.equal(parent.provisions[0].service.file, 'tokens.ts')
+  assert.equal(parent.provisions[0].priority, null)
+  assert.equal(child.provisions[0].priority, 2)
+  assert.equal(
+    child.requirements.find(({ local }) => local).service.id,
+    parent.provisions[0].service.id,
+  )
+  assert.deepEqual(result.ranks, [
+    [provider.component.id, 0],
+    [parent.component.id, 1],
+    [child.component.id, 2],
+  ])
+  for (const [name, check] of Object.entries({
+    missingGlobal: 'globalInheritance',
+    missingLocal: 'localCapture',
+    omittedProvision: 'totalProvision',
+    privateCycle: 'kAbove',
+    optional: 'requiredOnly',
+  })) {
+    const invalid = inspect(name)
+    assert.equal(invalid.status, 'refused')
+    assert.equal(invalid.checks[check], 'refused')
+    assert.ok(invalid.issues.some((issue) => issue.check === check && issue.at.file === 'assembly.ts'))
+  }
+  assert.equal(inspect('optional').checks.kAbove, 'verified')
+  for (const name of ['dynamic', 'mutableArray', 'missing']) {
+    const opaque = inspect(name)
+    assert.equal(opaque.status, 'unknown')
+    assert.equal(opaque.checks.source, 'unknown')
+  }
+  const cli = spawnSync(
+    process.execPath,
+    [
+      bin,
+      'inspect',
+      '--effects',
+      '--project',
+      item.config,
+      '--entry',
+      'effects.ts',
+      '--format',
+      'json',
+    ],
+    { cwd: item.root, encoding: 'utf8' },
+  )
+  assert.equal(cli.status, 0, cli.stderr)
+  assert.deepEqual(JSON.parse(cli.stdout), JSON.parse(JSON.stringify(result)))
+
+  // Explicitly load this controlled fixture outside the analyzer and compare both runtime branches.
+  for (const input of ['effects', 'assembly', 'tokens']) {
+    const source = readFileSync(join(item.root, input + '.ts'), 'utf8')
+    const { outputText } = ts.transpileModule(source, {
+      compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2022 },
+    })
+    writeFileSync(join(item.root, input + '.js'), outputText)
+  }
+  const { roots } = await import(pathToFileURL(join(item.root, 'effects.js')).href)
+  for (const flag of [false, true]) {
+    const runtime = createLifecycleRuntime({ roots, traceLifecycle: true })
+    const supplied = runtime.install(roots[0], undefined)
+    const nested = runtime.install(roots[1], flag)
+    try {
+      await runtime.settle()
+      const trace = runtime.takeLifecycleTrace()
+      const realizedRoots = trace.filter(({ kind }) => kind === 'root')
+      const spawned = trace.filter(({ kind }) => kind === 'spawn')
+      assert.equal(realizedRoots.length, 2)
+      assert.equal(spawned.length, 1)
+      const byComponent = new Map([
+        [realizedRoots[0].component, provider],
+        [realizedRoots[1].component, parent],
+        [spawned[0].component, child],
+      ])
+      const services = new Map()
+      for (const declared of trace.filter(({ kind }) => kind === 'declare')) {
+        const expected = byComponent.get(declared.component).provisions
+        assert.deepEqual(
+          declared.provisions.map(([, priority]) => priority),
+          expected.map(({ priority }) => priority),
+        )
+        declared.provisions.forEach(([id], index) => services.set(expected[index].service.id, id))
+      }
+      assert.equal(new Set(services.values()).size, 3)
+      const byInstance = new Map(
+        [...realizedRoots, ...spawned].map((item) => [item.instance, byComponent.get(item.component)]),
+      )
+      for (const begin of trace.filter(({ kind }) => kind === 'begin')) {
+        const expected = byInstance
+          .get(begin.instance)
+          .word.map((step) =>
+            step.op === 'spawn'
+              ? ['spawn', spawned[0].component]
+              : [step.op, services.get(step.service.id)],
+          )
+        const actual = trace
+          .filter((item) => item.generation === begin.generation)
+          .filter(({ kind }) => kind === 'provide' || kind === 'spawn')
+          .map((item) =>
+            item.kind === 'spawn'
+              ? ['spawn', item.component]
+              : [item.asynchronous ? 'provideAsync' : 'provide', item.service],
+          )
+        assert.deepEqual(actual, expected)
+      }
+      assert.equal(trace.filter(({ kind }) => kind === 'publish').length, 3)
+    } finally {
+      await runtime.dispose(nested)
+      await runtime.dispose(supplied)
+    }
+  }
 })
 
 test('startup driver registration proves its activation bound and leaves driver contracts unknown', (context) => {

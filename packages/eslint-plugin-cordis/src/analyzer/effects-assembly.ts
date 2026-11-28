@@ -1,0 +1,572 @@
+import { realpathSync } from 'node:fs'
+import { dirname, isAbsolute, relative, resolve, sep } from 'node:path'
+import { DEFAULT_ACTIVATION_EFFECT_LIMIT } from 'cordis-safe'
+import ts from 'typescript'
+import { effectDeclarations } from './effects-source.js'
+import { constInitializer } from './native-provenance.js'
+import { parseProject } from './project.js'
+import type { SourceOccurrence } from './report.js'
+
+type Check =
+  | 'source'
+  | 'bounds'
+  | 'totalProvision'
+  | 'kAbove'
+  | 'globalInheritance'
+  | 'localCapture'
+  | 'requiredOnly'
+type Judgment = 'verified' | 'refused' | 'unknown'
+
+interface Reference extends SourceOccurrence {
+  readonly id: string
+}
+
+type Step =
+  | {
+      readonly op: 'provide' | 'provideAsync'
+      readonly service: Reference
+      readonly at: SourceOccurrence
+    }
+  | { readonly op: 'spawn'; readonly component: Reference; readonly at: SourceOccurrence }
+
+interface Row {
+  readonly component: Reference
+  readonly name: string
+  readonly budget: number
+  readonly requirements: readonly {
+    readonly service: Reference
+    readonly local: boolean
+    readonly optional: boolean
+  }[]
+  readonly provisions: readonly { readonly service: Reference; readonly priority: number | null }[]
+  readonly declaredChildren: readonly Reference[]
+  readonly resources: readonly Reference[]
+  readonly word?: readonly Step[]
+}
+
+interface Issue {
+  readonly check: Check
+  readonly verdict: 'refused' | 'unknown'
+  readonly message: string
+  readonly at?: SourceOccurrence
+}
+
+export interface EffectsAssemblyOptions {
+  /** Authored TypeScript entry path, relative to its configuration file. */
+  readonly entry: string
+  readonly exportName?: string
+}
+
+export interface EffectsAssembly {
+  readonly kind: 'conditional-source-assembly'
+  readonly schemaVersion: 1
+  readonly status: 'candidate' | 'refused' | 'unknown'
+  readonly entry: string
+  readonly exportName: string
+  readonly roots: readonly Reference[]
+  readonly rows: readonly Row[]
+  readonly programBound?: number
+  readonly ranks?: readonly (readonly [component: string, rank: number])[]
+  readonly checks: Readonly<Record<Check, Judgment>>
+  readonly issues: readonly Issue[]
+}
+
+class Unknown extends Error {
+  constructor(
+    readonly at: ts.Node | undefined,
+    message: string,
+  ) {
+    super(message)
+  }
+}
+
+function unwrap(input: ts.Expression): ts.Expression {
+  while (
+    ts.isParenthesizedExpression(input) ||
+    ts.isAsExpression(input) ||
+    ts.isTypeAssertionExpression(input) ||
+    ts.isNonNullExpression(input) ||
+    ts.isSatisfiesExpression(input)
+  )
+    input = input.expression
+  return input
+}
+
+function fields(input: ts.Expression, names: readonly string[]): ReadonlyMap<string, ts.Expression> {
+  const expression = unwrap(input)
+  if (!ts.isObjectLiteralExpression(expression))
+    throw new Unknown(input, 'Expected an inline declaration record.')
+  const result = new Map<string, ts.Expression>()
+  for (const property of expression.properties) {
+    if (
+      !ts.isPropertyAssignment(property) ||
+      !(ts.isIdentifier(property.name) || ts.isStringLiteral(property.name)) ||
+      !names.includes(property.name.text) ||
+      result.has(property.name.text)
+    ) {
+      throw new Unknown(property, 'Expected unique, explicit, known declaration fields.')
+    }
+    result.set(property.name.text, property.initializer)
+  }
+  return result
+}
+
+function elements(input: ts.Expression | undefined): readonly ts.Expression[] {
+  if (!input) return []
+  const array = unwrap(input)
+  if (
+    !ts.isArrayLiteralExpression(array) ||
+    array.elements.some((item) => ts.isSpreadElement(item) || ts.isOmittedExpression(item))
+  ) {
+    throw new Unknown(input, 'Expected an inline array with explicit entries.')
+  }
+  return array.elements
+}
+
+function natural(input: ts.Expression | undefined, defaultValue: number): number {
+  if (!input) return defaultValue
+  const value = unwrap(input)
+  const parsed = ts.isNumericLiteral(value) ? Number(value.text) : NaN
+  if (!Number.isSafeInteger(parsed) || parsed < 0)
+    throw new Unknown(input, 'Expected a nonnegative safe integer literal.')
+  return parsed
+}
+
+function selectRoots(program: ts.Program, source: ts.SourceFile, exportName: string) {
+  const checker = program.getTypeChecker()
+  const module = checker.getSymbolAtLocation(source)
+  let symbol = module && checker.getExportsOfModule(module).find((item) => item.name === exportName)
+  const visited = new Set<ts.Symbol>()
+  while (symbol && visited.size < 128) {
+    if (symbol.flags & ts.SymbolFlags.Alias) symbol = checker.getAliasedSymbol(symbol)
+    if (visited.has(symbol)) break
+    visited.add(symbol)
+    const declaration = symbol.valueDeclaration
+    if (
+      !declaration ||
+      !ts.isVariableDeclaration(declaration) ||
+      !ts.isVariableDeclarationList(declaration.parent) ||
+      !ts.isVariableStatement(declaration.parent.parent) ||
+      !ts.isSourceFile(declaration.parent.parent.parent) ||
+      !ts.isExternalModule(declaration.getSourceFile())
+    )
+      break
+    const input = constInitializer(symbol)
+    const value = input && unwrap(input)
+    if (value && ts.isIdentifier(value)) {
+      symbol = checker.getSymbolAtLocation(value)
+      continue
+    }
+    if (
+      value &&
+      ts.isCallExpression(value) &&
+      !ts.isOptionalChain(value) &&
+      value.arguments.length === 1 &&
+      ts.isPropertyAccessExpression(value.expression) &&
+      value.expression.name.text === 'freeze' &&
+      ts.isIdentifier(value.expression.expression) &&
+      value.expression.expression.text === 'Object'
+    ) {
+      const object = checker.getSymbolAtLocation(value.expression.expression)
+      const signature = checker.getResolvedSignature(value)?.declaration
+      if (
+        signature &&
+        program.isSourceFileDefaultLibrary(signature.getSourceFile()) &&
+        object?.declarations?.every((item) => program.isSourceFileDefaultLibrary(item.getSourceFile()))
+      ) {
+        return elements(value.arguments[0])
+      }
+    }
+    throw new Unknown(value, 'Select roots through an exported Object.freeze([Root, ...]) declaration.')
+  }
+  throw new Unknown(source, 'No inspectable immutable module export named ' + exportName + '.')
+}
+
+const userRows = [
+  'name',
+  'maxEffects',
+  'requires',
+  'optional',
+  'provides',
+  'exports',
+  'children',
+  'resources',
+]
+
+function rowChecks(
+  roots: readonly Reference[],
+  rows: readonly Row[],
+  complete: boolean,
+  issues: Issue[],
+): readonly (readonly [component: string, rank: number])[] | undefined {
+  const byId = new Map(rows.map((row) => [row.component.id, row]))
+  const consumers = new Map<string, Set<string>>()
+  const edges = new Map(rows.map((row) => [row.component.id, new Set<string>()]))
+  const capture = new Map(roots.map(({ id }) => [id, new Set<string>()]))
+  const globals = new Map<string, Set<string>>()
+  for (const row of rows) {
+    const global = new Set<string>()
+    for (const item of row.requirements) {
+      if (item.optional) continue
+      let owners = consumers.get(item.service.id)
+      if (!owners) consumers.set(item.service.id, (owners = new Set()))
+      owners.add(row.component.id)
+      if (!item.local) global.add(item.service.id)
+    }
+    globals.set(row.component.id, global)
+  }
+  const refuse = (check: Check, at: SourceOccurrence, message: string) =>
+    issues.push({ check, at, message, verdict: 'refused' })
+  for (const row of rows) {
+    const outgoing = edges.get(row.component.id)!
+    for (const { service } of row.provisions) {
+      for (const consumer of consumers.get(service.id) ?? []) outgoing.add(consumer)
+    }
+    for (const step of row.word ?? []) {
+      if (step.op !== 'spawn' || !byId.has(step.component.id)) continue
+      outgoing.add(step.component.id)
+      for (const required of globals.get(step.component.id)!) {
+        if (!globals.get(row.component.id)!.has(required)) {
+          refuse(
+            'globalInheritance',
+            step.at,
+            'Spawn target needs a global service the parent does not require: ' + required,
+          )
+        }
+      }
+    }
+  }
+  const incoming = new Map(rows.map((row) => [row.component.id, 0]))
+  for (const targets of edges.values())
+    for (const target of targets) {
+      incoming.set(target, incoming.get(target)! + 1)
+    }
+  const order = [...incoming].flatMap(([id, count]) => (count === 0 ? [id] : []))
+  const ranks = new Map(rows.map((row) => [row.component.id, 0]))
+  for (let i = 0; i < order.length; i++) {
+    const id = order[i]!
+    const row = byId.get(id)!
+    for (const target of edges.get(id)!) {
+      ranks.set(target, Math.max(ranks.get(target)!, ranks.get(id)! + 1))
+      incoming.set(target, incoming.get(target)! - 1)
+      if (incoming.get(target) === 0) order.push(target)
+    }
+    const inherited = capture.get(id)
+    if (!complete || !inherited) continue
+    for (const dep of row.requirements) {
+      if (dep.local && !dep.optional && !inherited.has(dep.service.id)) {
+        refuse(
+          'localCapture',
+          row.component,
+          'Required local service is missing on a selected ancestry: ' + dep.service.id,
+        )
+      }
+    }
+    const visible = new Set(inherited)
+    for (const { service, priority } of row.provisions) if (priority === null) visible.add(service.id)
+    for (const step of row.word ?? []) {
+      if (step.op !== 'spawn' || !byId.has(step.component.id)) continue
+      const other = capture.get(step.component.id)
+      capture.set(
+        step.component.id,
+        other ? new Set([...visible].filter((id) => other.has(id))) : visible,
+      )
+    }
+  }
+  if (order.length < rows.length) {
+    const blocked = rows.find(({ component }) => incoming.get(component.id)! > 0)!
+    refuse(
+      'kAbove',
+      blocked.component,
+      'The required-name provider and startup-spawn edges contain a cycle.',
+    )
+  }
+  return complete && order.length === rows.length ? [...ranks] : undefined
+}
+
+/** Inspect a finite source candidate; execution and Rocq replay are independent evidence. */
+export function inspectEffectsAssembly(
+  tsconfigPath: string,
+  { entry, exportName = 'roots' }: EffectsAssemblyOptions,
+): EffectsAssembly {
+  const config = realpathSync(resolve(tsconfigPath))
+  const directory = dirname(config)
+  const requested = resolve(directory, entry)
+  const parsed = parseProject(config)
+  const program = ts.createProgram({
+    rootNames: parsed.fileNames,
+    options: parsed.options,
+    projectReferences: parsed.projectReferences,
+  })
+  const declarations = effectDeclarations(program)
+  const issues: Issue[] = []
+  const roots: Reference[] = []
+  const rows: Row[] = []
+  const pending = new Map<ts.CallExpression, Reference>()
+  const paths = new Map<ts.SourceFile, string>()
+  const sources = new Map<string, number>()
+  const relativePath = (file: string) => relative(directory, file).split(sep).join('/')
+  for (const source of program.getSourceFiles()) {
+    if (source.isDeclarationFile || program.isSourceFileFromExternalLibrary(source)) continue
+    let canonical: string
+    try {
+      canonical = realpathSync(source.fileName)
+    } catch {
+      continue
+    }
+    paths.set(source, canonical)
+    sources.set(canonical, (sources.get(canonical) ?? 0) + 1)
+  }
+  function site(node: ts.Node): SourceOccurrence {
+    const source = node.getSourceFile()
+    const canonical = paths.get(source)
+    const file = canonical && relativePath(canonical)
+    if (
+      !canonical ||
+      !file ||
+      file === '..' ||
+      file.startsWith('../') ||
+      isAbsolute(file) ||
+      sources.get(canonical) !== 1
+    ) {
+      throw new Unknown(undefined, 'The source occurrence has no unique project-local module path.')
+    }
+    const offset = node.getStart(source)
+    const { line, character } = source.getLineAndCharacterOfPosition(offset)
+    return { file, offset, line: line + 1, column: character + 1 }
+  }
+  function reference(call: ts.CallExpression, role: 'component' | 'service'): Reference {
+    const kind = declarations.kind(call)
+    if (!kind || (kind === 'component') !== (role === 'component')) {
+      throw new Unknown(call, 'Expected an authenticated ' + role + ' constructor.')
+    }
+    const at = site(call)
+    return { ...at, id: role + ':' + JSON.stringify([at.file, at.offset]) }
+  }
+  function token(input: ts.Expression, role: 'component' | 'service'): Reference {
+    const call = declarations.singleton(input)
+    if (!call)
+      throw new Unknown(input, 'Expected an immutable module-singleton ' + role + ' reference.')
+    const ref = reference(call, role)
+    if (role === 'component') pending.set(call, ref)
+    return ref
+  }
+  function addUnknown(check: Check, error: Unknown): void {
+    let at: SourceOccurrence | undefined
+    try {
+      if (error.at) at = site(error.at)
+    } catch (failure) {
+      if (!(failure instanceof Unknown)) throw failure
+    }
+    issues.push({ check, at, verdict: 'unknown', message: error.message })
+  }
+  function row(call: ts.CallExpression, component: Reference): Row {
+    if (call.arguments.length !== 2)
+      throw new Unknown(call, 'Expected a two-argument component definition.')
+    const data = fields(call.arguments[0], userRows)
+    const title = data.get('name')
+    const name = title && unwrap(title)
+    if (!name || !ts.isStringLiteralLike(name) || !name.text.trim()) {
+      throw new Unknown(title ?? call, 'Expected a nonempty literal component name for this profile.')
+    }
+    const budget = natural(data.get('maxEffects'), DEFAULT_ACTIVATION_EFFECT_LIMIT)
+    const requirements: Row['requirements'][number][] = []
+    const provisions: Row['provisions'][number][] = []
+    const declaredChildren = elements(data.get('children')).map((item) => token(item, 'component'))
+    const resources = elements(data.get('resources')).map((item) => token(item, 'service'))
+    const needs = new Set<string>()
+    const offers = new Set<string>()
+    for (const mode of ['requires', 'optional'] as const) {
+      for (const item of elements(data.get(mode))) {
+        const ref = unwrap(item)
+        const local = ts.isCallExpression(ref) && declarations.local(ref)
+        if (local && ref.arguments.length !== 1) throw new Unknown(item, 'Expected local(Service).')
+        const service = token(local ? ref.arguments[0] : ref, 'service')
+        if (needs.has(service.id))
+          issues.push({
+            check: 'source',
+            verdict: 'refused',
+            at: site(item),
+            message: 'Duplicate dependency identity.',
+          })
+        needs.add(service.id)
+        const optional = mode === 'optional'
+        requirements.push({ service, local, optional })
+        if (optional)
+          issues.push({
+            check: 'requiredOnly',
+            at: site(item),
+            verdict: 'refused',
+            message: 'Scoped endpoint agreement requires a manifest with no optional dependencies.',
+          })
+      }
+    }
+    for (const mode of ['provides', 'exports'] as const) {
+      for (const item of elements(data.get(mode))) {
+        const ref = unwrap(item)
+        const record =
+          mode === 'exports' && ts.isObjectLiteralExpression(ref)
+            ? fields(ref, ['service', 'priority'])
+            : undefined
+        const input = record ? record.get('service') : ref
+        if (!input) throw new Unknown(item, 'Expected an exported service reference.')
+        const service = token(input, 'service')
+        if (offers.has(service.id))
+          issues.push({
+            check: 'source',
+            verdict: 'refused',
+            at: site(item),
+            message: 'Duplicate provision identity.',
+          })
+        offers.add(service.id)
+        provisions.push({
+          service,
+          priority: mode === 'provides' ? null : natural(record?.get('priority'), 0),
+        })
+      }
+    }
+    const proof = declarations.activation(call)
+    const structural = proof.structural
+    const obstruction = structural?.kind === 'unknown' ? structural : proof.obstruction
+    let word: Step[] | undefined
+    if (structural?.kind === 'word') {
+      word = structural.steps.map(({ op, identity, site: at }) =>
+        op === 'spawn'
+          ? { op, component: reference(identity, 'component'), at: site(at) }
+          : { op, service: reference(identity, 'service'), at: site(at) },
+      )
+    } else {
+      addUnknown(
+        'source',
+        new Unknown(
+          obstruction?.node ?? call,
+          obstruction?.reason ?? 'No exact structural word was established.',
+        ),
+      )
+    }
+    const stages = new Set<string>()
+    for (const step of word ?? []) {
+      if (step.op === 'spawn') {
+        if (!declaredChildren.some(({ id }) => id === step.component.id)) {
+          issues.push({
+            check: 'source',
+            verdict: 'refused',
+            at: step.at,
+            message: 'Spawn target is outside the component declaration.',
+          })
+        }
+      } else {
+        if (!offers.has(step.service.id) || stages.has(step.service.id)) {
+          issues.push({
+            check: 'source',
+            verdict: 'refused',
+            at: step.at,
+            message: 'Provision is undeclared or repeated in the structural word.',
+          })
+        }
+        stages.add(step.service.id)
+      }
+    }
+    if (word) {
+      if (word.length > budget)
+        issues.push({
+          check: 'bounds',
+          verdict: 'refused',
+          at: component,
+          message: 'The word is longer than the activation effect limit.',
+        })
+      for (const { service } of provisions)
+        if (!stages.has(service.id)) {
+          issues.push({
+            check: 'totalProvision',
+            verdict: 'refused',
+            at: component,
+            message: 'No provision for declared service ' + service.id + '.',
+          })
+        }
+    }
+    return {
+      component,
+      name: name.text,
+      budget,
+      requirements,
+      provisions,
+      declaredChildren,
+      resources,
+      word,
+    }
+  }
+  try {
+    const source = program.getSourceFile(requested)
+    if (!source) throw new Unknown(undefined, 'The selected entry is outside this TypeScript program.')
+    site(source)
+    const error = ts
+      .getPreEmitDiagnostics(program)
+      .find(({ category }) => category === ts.DiagnosticCategory.Error)
+    if (error)
+      throw new Unknown(
+        error.file ?? source,
+        'TypeScript error TS' +
+          error.code +
+          ': ' +
+          ts.flattenDiagnosticMessageText(error.messageText, ' '),
+      )
+    for (const input of selectRoots(program, source, exportName)) {
+      const root = token(input, 'component')
+      if (!roots.some(({ id }) => id === root.id)) roots.push(root)
+    }
+    if (!roots.length) throw new Unknown(source, 'Select at least one root.')
+  } catch (error) {
+    if (!(error instanceof Unknown)) throw error
+    addUnknown('source', error)
+    roots.length = 0
+    pending.clear()
+  }
+  for (const [call, component] of pending) {
+    try {
+      rows.push(row(call, component))
+    } catch (error) {
+      if (!(error instanceof Unknown)) throw error
+      addUnknown('source', error)
+    }
+  }
+  const allRows = roots.length > 0 && rows.length === pending.size
+  const complete = allRows && rows.every((item) => item.word !== undefined)
+  const ranks = rowChecks(roots, rows, complete, issues)
+  const judge = (check: Check, eligible: boolean): Judgment =>
+    issues.some((issue) => issue.check === check && issue.verdict === 'refused')
+      ? 'refused'
+      : eligible && !issues.some((issue) => issue.check === check)
+        ? 'verified'
+        : 'unknown'
+  const checks = {
+    source: judge('source', complete),
+    bounds: judge('bounds', complete),
+    totalProvision: judge('totalProvision', complete),
+    kAbove: judge('kAbove', complete),
+    globalInheritance: judge('globalInheritance', complete),
+    localCapture: judge('localCapture', ranks !== undefined),
+    requiredOnly: judge('requiredOnly', allRows),
+  }
+  const status = Object.values(checks).includes('refused')
+    ? 'refused'
+    : Object.values(checks).includes('unknown')
+      ? 'unknown'
+      : 'candidate'
+  const programBound = complete
+    ? rows.reduce((max, item) => Math.max(max, item.word!.length), 0)
+    : undefined
+  return {
+    kind: 'conditional-source-assembly',
+    schemaVersion: 1,
+    status,
+    entry: relativePath(requested),
+    exportName,
+    roots,
+    rows,
+    programBound,
+    ranks,
+    checks,
+    issues,
+  }
+}

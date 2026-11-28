@@ -76,6 +76,7 @@ export interface Report {
   readonly diagnostics: readonly Diagnostic[]
   readonly coverage: AnalysisReport['coverage']
   readonly obligations: AnalysisReport['obligations']
+  readonly structuralWords?: AnalysisReport['structuralWords']
 }
 
 function comparable(a: string, b: string): number {
@@ -138,6 +139,25 @@ export function makeReport(reports: readonly AnalysisReport[], strict: boolean, 
         (a.column ?? 0) - (b.column ?? 0) ||
         comparable(a.verdict, b.verdict),
     )
+  const relativeOccurrence = <Occurrence extends { file: string }>(occurrence: Occurrence) => ({
+    ...occurrence,
+    file: fileLocation(cwd, occurrence.file).file!,
+  })
+  const structuralWords = reports
+    .flatMap((entry) => entry.structuralWords ?? [])
+    .map((receipt) => ({
+      ...receipt,
+      component: relativeOccurrence(receipt.component),
+      ...(receipt.status === 'exact'
+        ? {
+            steps: receipt.steps.map((step) => ({
+              ...step,
+              at: relativeOccurrence(step.at),
+              target: relativeOccurrence(step.target),
+            })),
+          }
+        : { at: relativeOccurrence(receipt.at) }),
+    }))
   const coverage = {
     sources: 0,
     declarations: 0,
@@ -161,6 +181,7 @@ export function makeReport(reports: readonly AnalysisReport[], strict: boolean, 
     plans: reports.reduce((sum, report) => sum + report.plans, 0),
     coverage,
     obligations,
+    ...(mode === 'effects' && { structuralWords }),
     diagnostics,
   }
 }
