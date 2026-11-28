@@ -1,95 +1,179 @@
+import { Admission } from '../model/admission/validate.js'
+import { componentMetadata, isComponent, serviceMetadata, type ComponentRef } from './definitions.js'
+import { physicalService } from './projection.js'
 import {
-  componentMetadata,
-  serviceMetadata,
-  type ComponentRef,
-  type EffectService,
-} from './definitions.js'
+  assertRealm,
+  defaultRealm,
+  exportLane,
+  ownLane,
+  resolveLane,
+  type Lane,
+  type Realm,
+} from './realm.js'
 
 type Component = ComponentRef<never>
 
-/** Checks a finite envelope of possible components, dependencies and children.
- * The accepted graph is metadata. Activation executes the source callback. */
-export function admitRoots(roots: readonly Component[]): ReadonlySet<Component> {
-  const permitted = new Set(roots)
-  const definitions = new Map<Component, ReturnType<typeof componentMetadata>>()
-  const queue = [...permitted]
-  for (const component of queue) {
-    if (definitions.has(component)) continue
+export interface RealmPlacement {
+  readonly realm: Realm
+  readonly component: Component
+}
+
+export function initialPlacements(input: unknown): readonly RealmPlacement[] {
+  const admission = new Admission()
+  const rows = admission.array(input, ['roots']) ?? []
+  const placements: RealmPlacement[] = []
+  for (const [index, reference] of rows.entries()) {
+    if (isComponent(reference)) {
+      placements.push({ component: reference, realm: defaultRealm })
+      continue
+    }
+    const path = ['roots', index] as const
+    const entry = admission.record(reference, path, ['component', 'realm'])
+    if (!entry) continue
+    if (!isComponent(entry.component)) {
+      admission.report(
+        'shape',
+        [...path, 'component'],
+        'Expected a component identity from defineComponent.',
+      )
+      continue
+    }
+    placements.push({ component: entry.component, realm: entry.realm as Realm })
+  }
+  if (admission.diagnostics.length) throw new TypeError(admission.diagnostics[0].message)
+  return placements
+}
+
+interface Placement extends RealmPlacement {
+  readonly definition: ReturnType<typeof componentMetadata>
+  readonly dependencies: readonly { lane: Lane; local: boolean; optional: boolean }[]
+  readonly exports: readonly Lane[]
+  readonly privateProvisions: readonly Lane[]
+}
+
+interface Catalog {
+  readonly roots: ReadonlyMap<Realm, ReadonlyMap<Component, RealmPlacement>>
+  readonly ranks: ReadonlyMap<RealmPlacement, number>
+}
+
+/** Builds and validates a complete candidate catalog without changing live state. */
+export function admitRealms(roots: Iterable<RealmPlacement>): Catalog {
+  const placements = new Map<Realm, Map<Component, Placement>>()
+  const queue: Placement[] = []
+  function place({ realm, component }: RealmPlacement): Placement {
+    assertRealm(realm)
+    let bindings = placements.get(realm)
+    if (!bindings) placements.set(realm, (bindings = new Map()))
+    const known = bindings.get(component)
+    if (known) return known
     const definition = componentMetadata(component)
-    definitions.set(component, definition)
-    queue.push(...definition.children)
+    const local = new Set(definition.dependencies.filter((d) => d.local).map((d) => d.service))
+    const resolved = new Map(
+      [...definition.grants].map((reference) => {
+        const service = physicalService(reference)
+        return [
+          service,
+          local.has(service) ? ownLane(realm, service) : resolveLane(realm, reference),
+        ] as const
+      }),
+    )
+    const dependencies = definition.dependencies.map((d) => ({
+      lane: resolved.get(d.service)!,
+      local: d.local,
+      optional: d.optional,
+    }))
+    const exports: Lane[] = []
+    const privateProvisions: Lane[] = []
+    for (const [service, priority] of definition.provisions) {
+      if (priority === undefined) {
+        privateProvisions.push(ownLane(realm, service))
+      } else {
+        exports.push(exportLane(realm, service))
+      }
+    }
+    const placement = { realm, component, definition, dependencies, exports, privateProvisions }
+    bindings.set(component, placement)
+    queue.push(placement)
+    return placement
   }
 
-  const providers = new Map<EffectService, Component[]>()
-  const edges = new Map<Component, Set<Component>>()
-  const incoming = new Map<Component, number>()
-  for (const [component, definition] of definitions) {
-    edges.set(component, new Set(definition.children))
-    incoming.set(component, 0)
-    for (const [service, priority] of definition.provisions) {
-      if (priority === undefined) continue
-      let entries = providers.get(service)
-      if (!entries) providers.set(service, (entries = []))
-      entries.push(component)
+  const permitted = new Map<Realm, Map<Component, RealmPlacement>>()
+  const rootPlacements = new Set<Placement>()
+  for (const root of roots) {
+    const placement = place(root)
+    let realmRoots = permitted.get(root.realm)
+    if (!realmRoots) permitted.set(root.realm, (realmRoots = new Map()))
+    realmRoots.set(root.component, placement)
+    rootPlacements.add(placement)
+  }
+  const children = new Map<Placement, readonly Placement[]>()
+  for (const parent of queue) {
+    children.set(
+      parent,
+      [...parent.definition.children].map((component) => place({ realm: parent.realm, component })),
+    )
+  }
+  const possibleProviders = new Map<Lane, Placement[]>()
+  for (const placement of queue) {
+    for (const lane of placement.exports) {
+      let providers = possibleProviders.get(lane)
+      if (!providers) possibleProviders.set(lane, (providers = []))
+      providers.push(placement)
     }
   }
-  for (const [component, definition] of definitions) {
-    const globals = new Set<EffectService>()
-    for (const { local, service } of definition.dependencies) {
+
+  const successors = new Map(queue.map((p) => [p, new Set(children.get(p))]))
+  for (const placement of queue) {
+    const inherited = new Set<Lane>()
+    for (const { lane, local } of placement.dependencies) {
       if (local) continue
-      globals.add(service)
-      for (const provider of providers.get(service) ?? []) edges.get(provider)!.add(component)
+      inherited.add(lane)
+      for (const provider of possibleProviders.get(lane) ?? []) successors.get(provider)!.add(placement)
     }
-    for (const child of definition.children) {
-      const target = definitions.get(child)!
-      for (const { local, service } of target.dependencies) {
-        if (!local && !globals.has(service)) {
+    for (const child of children.get(placement)!) {
+      for (const { lane, local } of child.dependencies) {
+        if (!local && !inherited.has(lane)) {
           throw new TypeError(
-            `${target.name} requires ${serviceMetadata(service).name} from its parent ${definition.name}. ` +
-              'Declare the service as a global dependency on the parent.',
+            `${child.definition.name} cannot inherit ${serviceMetadata(lane.service).name} from ${placement.definition.name}.`,
           )
         }
       }
     }
   }
-  for (const targets of edges.values()) {
+
+  const incoming = new Map(queue.map((p) => [p, 0]))
+  for (const targets of successors.values()) {
     for (const target of targets) incoming.set(target, incoming.get(target)! + 1)
   }
-  const ordered = [...incoming].filter(([, count]) => count === 0).map(([component]) => component)
-  for (const component of ordered) {
-    for (const target of edges.get(component)!) {
+  const ordered = queue.filter((p) => incoming.get(p) === 0)
+  const ranks = new Map<RealmPlacement, number>(ordered.map((p) => [p, 0]))
+  for (const predecessor of ordered) {
+    for (const target of successors.get(predecessor)!) {
+      ranks.set(target, Math.max(ranks.get(target) ?? 0, ranks.get(predecessor)! + 1))
       const count = incoming.get(target)! - 1
       incoming.set(target, count)
       if (count === 0) ordered.push(target)
     }
   }
-  if (ordered.length !== definitions.size) {
-    const blocked = [...incoming]
-      .filter(([, count]) => count !== 0)
-      .map(([ref]) => definitions.get(ref)!.name)
-    throw new TypeError(`Lifecycle dependency cycle prevents ranking: ${blocked.join(', ')}.`)
-  }
+  if (ordered.length !== queue.length)
+    throw new TypeError('Realm lifecycle dependency cycle prevents ranking.')
 
-  const ancestry = new Map([...permitted].map((component) => [component, new Set<EffectService>()]))
-  for (const component of ordered) {
-    const definition = definitions.get(component)!
-    const available = ancestry.get(component)!
-    for (const { local, service, optional } of definition.dependencies) {
-      if (local && !optional && !available.has(service)) {
+  const ancestry = new Map([...rootPlacements].map((p) => [p, new Set<Lane>()]))
+  for (const placement of ordered) {
+    const available = ancestry.get(placement)!
+    for (const { lane, local, optional } of placement.dependencies) {
+      if (local && !optional && !available.has(lane)) {
         throw new TypeError(
-          `${definition.name} has an ancestry without a private ${serviceMetadata(service).name}.`,
+          `${placement.definition.name} has an ancestry without a private ${serviceMetadata(lane.service).name}.`,
         )
       }
     }
-    const outgoing = new Set(available)
-    for (const [service, priority] of definition.provisions) {
-      if (priority === undefined) outgoing.add(service)
-    }
-    for (const child of definition.children) {
+    const outgoing = new Set([...available, ...placement.privateProvisions])
+    for (const child of children.get(placement)!) {
       const existing = ancestry.get(child)
       if (!existing) ancestry.set(child, new Set(outgoing))
-      else for (const service of existing) if (!outgoing.has(service)) existing.delete(service)
+      else for (const lane of existing) if (!outgoing.has(lane)) existing.delete(lane)
     }
   }
-  return permitted
+  return { roots: permitted, ranks }
 }

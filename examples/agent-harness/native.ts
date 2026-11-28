@@ -44,8 +44,8 @@ function addNative<T>(destination: Set<T>, entry: T) {
   }
 }
 
-export async function createNativeHarness(config: AgentConfig) {
-  const host = new Context()
+export async function createNativeHarness(config: AgentConfig, borrowedContext?: Context) {
+  const host = borrowedContext ?? new Context()
   const environment: NativeEnvironment = {
     callbacks: new Set(),
     catalog: new Set(),
@@ -54,7 +54,9 @@ export async function createNativeHarness(config: AgentConfig) {
     notices: new Set(),
   }
   const toolbox = host.use((ctx) => ctx.provide('harnessToolbox', environment))
-  const model = host.use((ctx) => ctx.provide('harnessModel', { infer: choose }))
+  const model = borrowedContext
+    ? []
+    : [host.use((ctx) => ctx.provide('harnessModel', { infer: choose }))]
   const store = host.use((ctx) => {
     const journal = createConversation(config.database)
     ctx.effect(() => journal.close)
@@ -208,7 +210,7 @@ export async function createNativeHarness(config: AgentConfig) {
       }
     },
   })
-  const roots = [toolbox, model, store, terminal, audit, authorize, observer, driver]
+  const roots = [toolbox, ...model, store, terminal, audit, authorize, observer, driver]
   await Promise.all(roots)
 
   const agent: Agent = {
@@ -242,21 +244,30 @@ export async function createNativeHarness(config: AgentConfig) {
           })
         },
       }
+      let withdrawCatalog = () => {}
+      let withdrawTool = () => {}
       const fiber = host.use({
         inject: ['harnessToolbox'],
         apply(ctx) {
           const env = ctx.get('harnessToolbox') as NativeEnvironment
-          ctx.effect(() =>
-            addNative(env.catalog, {
+          ctx.effect(() => {
+            withdrawCatalog = addNative(env.catalog, {
               name: tool.name,
               description: tool.description,
-            }),
-          )
-          ctx.effect(() => addNative(env.callbacks, entry))
+            })
+            return withdrawCatalog
+          })
+          ctx.effect(() => {
+            withdrawTool = addNative(env.callbacks, entry)
+            return withdrawTool
+          })
         },
       })
       await fiber
       return async () => {
+        // Retire visible entries before joining already accepted work.
+        withdrawCatalog()
+        withdrawTool()
         await fiber.dispose()
         // Ordinary Cordis effects own the two registrations. Explicitly join
         // this plugin's accepted work to reproduce the same stop contract.

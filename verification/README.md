@@ -159,6 +159,32 @@ uses SQLite and actual file leases to check revision capture, superseded startup
 and drain. The joint gate rejects forged payloads, mismatched providers and
 authorities, reads outside the scoped job, and a publication with its seal removed.
 
+Realm replay records immutable import choices, an injective correspondence
+between physical lanes and their Realm/protocol pairs, component placements,
+and successful root admission batches. [RealmReplay.v](rocq/RealmReplay.v)
+checks prospective global-provider and spawn edges, private capture, exact
+imported grant stamps, and host routing against these records. The same
+service and priority may have independent winners on two lanes.
+[RealmLaneWitness.v](rocq/RealmLaneWitness.v) exercises this case in the
+direct checker and the pinned upstream Scoped selector.
+
+[RealmFlatten.v](rocq/RealmFlatten.v) shows that imports resolve to an owned
+origin and that additional import hops preserve the lane while attenuating
+the grant. [RealmRankBoundary.v](rocq/RealmRankBoundary.v) gives executable
+upstream traces where private lexical branches resolve safely, but using
+one unsplit name creates a cycle in the stronger `KAbove` relation. The
+witness also checks a lexical key split preserving exact captures and
+recovering an upstream rank. General endpoint agreement across changing
+catalogs needs that connection to the upstream premises.
+
+The [paired Realm Agent Harness](../examples/agent-harness/realm-evidence.ts)
+replays explicit metadata, accepted placements and actual calls in two
+tenants. The [provider fixture](conformance/realm-dual-evidence.mjs) uses a
+private provision and an imported dependency of the same protocol in one
+call, from their distinct captured and owned lanes. The structural shadow
+replays their physical names. The joint trace checker separately validates
+the Realm associations.
+
 Ordered executable members use that same atomic admission batch. The checker
 selects every eligible layer, rejects duplicate priority and key coordinates,
 and derives the exact order and pins before any body entry. Keys are transmitted

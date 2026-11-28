@@ -52,7 +52,7 @@ export interface InvocationTraceScope {
 
 export interface InvocationTraceTarget {
   readonly legacy?: boolean
-  service(reference: object): number
+  service(reference: object, resource: boolean): number
   emit(action: InvocationAction, authority?: LifecycleProjectionAuthority): void
 }
 
@@ -68,7 +68,7 @@ export function invocationTraceScope(
       const generation = generationOf(service)
       return generation === undefined
         ? undefined
-        : targets.map((target) => [target.service(service), generation])
+        : targets.map((target) => [target.service(service, false), generation])
     },
     startWork(ticket, providers, authority) {
       for (const [index, target] of targets.entries()) {
@@ -88,7 +88,7 @@ export function invocationTraceScope(
     },
     reserve(ticket, resource) {
       for (const target of targets) {
-        target.emit({ kind: 'reserve', ticket, resource: target.service(resource) })
+        target.emit({ kind: 'reserve', ticket, resource: target.service(resource, true) })
       }
     },
   }

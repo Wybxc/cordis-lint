@@ -58,6 +58,8 @@ export function projectionProbes(
   const hostEntry = entries.find(({ event }) => event.kind === 'projection-observe')
   assert.ok(hostEntry && hostEntry.event.kind === 'projection-observe')
   const hostedTwin = hostEntry.event
+  const hostAuthority = hostedTwin.authority
+  assert.ok(hostAuthority)
   assert.equal(hostedTwin.result, 'value')
   const otherProvider = trace.find(
     (event) =>
@@ -70,14 +72,14 @@ export function projectionProbes(
     ({ event }) =>
       event.kind === 'invocation' &&
       event.action.kind === 'call-start' &&
-      event.action.authority?.member === hostedTwin.authority.member &&
-      event.action.authority.projection !== hostedTwin.authority.projection,
+      event.action.authority?.member === hostAuthority.member &&
+      event.action.authority.projection !== hostAuthority.projection,
   )
   assert.ok(otherCalls.length > 0, 'Expected the declared catalog read authorization.')
   const catalog = otherCalls[0].event as CallStart
   assert.ok(catalog.action.authority)
   const twin = trace.find(
-    (event) => event.kind === 'projection' && event.projection === hostedTwin.authority.projection,
+    (event) => event.kind === 'projection' && event.projection === hostAuthority.projection,
   )
   const allowed = trace.find(
     (event) => event.kind === 'projection' && event.projection === catalog.action.authority?.projection,
@@ -173,7 +175,7 @@ export function projectionProbes(
     },
     {
       index: otherCalls[0].index,
-      event: { ...catalog, action: { ...catalog.action, authority: hostedTwin.authority } },
+      event: { ...catalog, action: { ...catalog.action, authority: hostAuthority } },
       reason: 'substitute an authentic equal-mask alias that the caller was not granted',
     },
     {
@@ -194,7 +196,7 @@ export function projectionProbes(
     },
     {
       index: routed.index,
-      event: { ...routed.event, authority: hostedTwin.authority },
+      event: { ...routed.event, authority: hostAuthority },
       reason: 'replace the tracked route’s member and alias while preserving its base binding',
     },
   ]

@@ -10,6 +10,12 @@ const list = (items) => (items.length ? items.join(',') : '-')
 const pair = ([left, right]) => `${left}:${right}`
 const optional = (item) => item ?? '-'
 const authorityWire = ({ projection, member }) => `${projection} ${member}`
+const authorityPair = (authority) => (authority ? pair([authority.projection, authority.member]) : '-')
+const importWire = ({ protocol, from, allow }) => {
+  const grant =
+    allow === undefined ? '~' : allow.length === 0 ? '-' : allow.map((entry) => entry ?? 'b').join('/')
+  return `${protocol}:${from}:${grant}`
+}
 const textUnits = (key) => list(Array.from({ length: key.length }, (_, index) => key.charCodeAt(index)))
 const resourceCodes = { registry: 0, data: 1, 'sync-resource': 2, startup: 3 }
 
@@ -33,6 +39,14 @@ function invocationWire(action) {
 export function wireDirectLifecycle(event) {
   const { kind, component, instance, generation, token } = event
   switch (kind) {
+    case 'realm':
+      return `realm ${event.realm} ${list(event.imports.map(importWire))}`
+    case 'lane':
+      return `lane ${event.lane} ${event.realm} ${event.protocol}`
+    case 'realm-placement':
+      return `realm-placement ${component} ${event.realm} ${event.definition}`
+    case 'realm-admit':
+      return `realm-admit ${list(event.roots)}`
     case 'declare': {
       const declaration = `${component} ${event.budget} ${list(event.dependencies.map(([service, local, optional]) => `${service}:${Number(local)}:${Number(optional)}`))} ${list(event.provisions.map(([service, priority]) => `${service}:${priority ?? -1}`))} ${list(event.children)} ${list(event.resources)}`
       const grants = event.projectionGrants
@@ -55,15 +69,18 @@ export function wireDirectLifecycle(event) {
     case 'snapshot-seal':
       return `snapshot-seal ${generation} ${event.service} ${event.member} ${textUnits(event.value)}`
     case 'snapshot-read': {
-      const authority = event.authority
-        ? pair([event.authority.projection, event.authority.member])
-        : '-'
+      const authority = authorityPair(event.authority)
       return `snapshot-read ${generation} ${event.job} ${event.provider} ${event.service} ${event.member} ${textUnits(event.value)} ${authority}`
     }
     case 'projection-observe':
+      if (event.realm !== undefined) {
+        return `realm-observe ${event.realm} ${event.service} ${event.result} ${optional(event.generation)} ${authorityPair(event.authority)}`
+      }
       return `projection-observe ${event.service} ${event.result} ${optional(event.generation)} ${authorityWire(event.authority)}`
     case 'root':
-      return `root ${instance} ${component} ${event.root}`
+      return event.realm === undefined
+        ? `root ${instance} ${component} ${event.root}`
+        : `realm-root ${instance} ${component} ${event.root} ${event.realm}`
     case 'request':
       return `request ${instance} ${event.action}`
     case 'begin':
@@ -87,6 +104,11 @@ export function wireDirectLifecycle(event) {
     case 'close':
       return `close ${generation} ${list(event.generations)}`
     case 'route': {
+      if (event.realm !== undefined) {
+        assert.equal(optional(event.caller), '-')
+        assert.equal(optional(event.work), '-')
+        return `realm-route ${event.realm} ${event.request} ${event.service} ${event.mode} ${event.result} ${optional(event.generation)} ${authorityPair(event.authority)}`
+      }
       const request = `${event.request} ${optional(event.caller)} ${optional(event.work)} ${event.service} ${event.mode} ${event.result} ${optional(event.generation)}`
       return event.authority
         ? `projection-route ${request} ${authorityWire(event.authority)}`

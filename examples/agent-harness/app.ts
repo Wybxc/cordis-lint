@@ -3,6 +3,7 @@ import {
   callback,
   createLifecycleRuntime,
   defineComponent,
+  defineRealm,
   defineService,
   executable,
   multicast,
@@ -12,6 +13,8 @@ import {
   priorityRegister,
   select,
   type ComponentRef,
+  type LifecycleRuntime,
+  type Realm,
 } from 'cordis-safe'
 import {
   choose,
@@ -74,9 +77,12 @@ export const SessionSubscribe = select(Tools, { activate: ['completed'] })
 const Toolbox = defineComponent({ name: 'tool environment', exports: [Tools] }, (ctx) => {
   ctx.provide(Tools)
 })
-const LocalModel = defineComponent({ name: 'local model', exports: [Model] }, (ctx) => {
-  ctx.provide(Model, { infer: choose })
-})
+const SharedModel = defineComponent(
+  { name: 'local model', exports: [Model] },
+  (ctx, infer: typeof choose) => {
+    ctx.provide(Model, { infer })
+  },
+)
 const SQLite = defineComponent(
   { name: 'session journal', exports: [Conversation] },
   (ctx, file: string) => {
@@ -142,29 +148,40 @@ const Invoke = defineComponent(
       })
   },
 )
-const Plugin = defineComponent(
-  { name: 'workspace tool plugin', requires: [ToolRegister], resources: [InputFile] },
-  (ctx, { tool, config }: { tool: Tool; config: AgentConfig }) => {
-    const toolbox = ctx.use(ToolRegister)
-    toolbox.directory('tools', {
-      name: tool.name,
-      description: tool.description,
-    })
-    toolbox.tool(tool.name, tool.priority, (job, scope) =>
-      withWorkspaceOutcome(async () => {
-        let lease: FileLease
-        const file = await scope.acquire(InputFile, {
-          async acquire(signal) {
-            lease = await fileLease(config, tool, job, signal)
-            return { read: lease.read }
-          },
-          release: () => lease.close(),
-        })
-        return executeTool(tool, job, file.read)
-      }),
-    )
-  },
+function defineTool(name: string) {
+  return defineComponent(
+    { name, requires: [ToolRegister], resources: [InputFile] },
+    (ctx, { tool, config }: { tool: Tool; config: AgentConfig }) => {
+      const toolbox = ctx.use(ToolRegister)
+      toolbox.directory('tools', {
+        name: tool.name,
+        description: tool.description,
+      })
+      toolbox.tool(tool.name, tool.priority, (job, scope) =>
+        withWorkspaceOutcome(async () => {
+          let lease: FileLease
+          const file = await scope.acquire(InputFile, {
+            async acquire(signal) {
+              lease = await fileLease(config, tool, job, signal)
+              return { read: lease.read }
+            },
+            release: () => lease.close(),
+          })
+          return executeTool(tool, job, file.read)
+        }),
+      )
+    },
+  )
+}
+
+const Plugin = defineTool('workspace tool plugin')
+const LatePlugin = defineTool('late-mounted workspace tool plugin')
+const LookalikeModelRead = select(Model, { invoke: ['infer'] })
+const UnauthorizedModelPlugin = defineComponent(
+  { name: 'plugin with ungranted model view', requires: [LookalikeModelRead] },
+  () => {},
 )
+
 const JournalObserver = defineComponent(
   { name: 'session completion observer', requires: [SessionSubscribe] },
   (ctx, notices?: Transcript[]) => {
@@ -208,56 +225,43 @@ function unwrap<T>(selection: { kind: 'value'; value: T } | { kind: 'absent' | '
   return selection.value
 }
 
-export async function createManagedHarness(
+const harnessRoots = [Toolbox, SQLite, Authorize, Audit, Invoke, Rules, Plugin, JournalObserver, Driver]
+
+function installHarness(
+  runtime: LifecycleRuntime,
   config: AgentConfig,
-  options: { traceLifecycle?: boolean; extensions?: readonly ComponentRef<never>[] } = {},
-) {
-  const runtime = createLifecycleRuntime({
-    roots: [
-      Toolbox,
-      LocalModel,
-      SQLite,
-      Authorize,
-      Audit,
-      Invoke,
-      Rules,
-      Plugin,
-      JournalObserver,
-      Driver,
-      ...(options.extensions ?? []),
-    ],
-    traceLifecycle: options.traceLifecycle,
-  })
+  options: { realm?: Realm; installModel?: boolean } = {},
+): Agent {
+  const placement = { realm: options.realm }
   const base = [
-    runtime.install(Toolbox, undefined),
-    runtime.install(LocalModel, undefined),
-    runtime.install(SQLite, config.database),
-    runtime.install(Invoke, undefined),
-    runtime.install(Audit, config.actions),
-    runtime.install(Authorize, undefined),
-    runtime.install(JournalObserver, config.notices),
-    runtime.install(Driver, undefined),
+    runtime.install(Toolbox, undefined, placement),
+    ...(options.installModel ? [runtime.install(SharedModel, choose, placement)] : []),
+    runtime.install(SQLite, config.database, placement),
+    runtime.install(Invoke, undefined, placement),
+    runtime.install(Audit, config.actions, placement),
+    runtime.install(Authorize, undefined, placement),
+    runtime.install(JournalObserver, config.notices, placement),
+    runtime.install(Driver, undefined, placement),
   ]
-  await runtime.settle()
-  const agent: Agent = {
+  return {
     async mount(tool) {
-      const handle = runtime.install(Plugin, { tool, config })
+      const handle = runtime.install(Plugin, { tool, config }, placement)
       await runtime.settle()
       return () => runtime.dispose(handle)
     },
     async rule(name, policy, priority) {
-      const handle = runtime.install(Rules, { name, policy, priority })
+      const handle = runtime.install(Rules, { name, policy, priority }, placement)
       await runtime.settle()
       return () => runtime.dispose(handle)
     },
     async catalog() {
-      return unwrap(await runtime.bind(CatalogRead).directory('tools'))
+      return unwrap(await runtime.bind(CatalogRead, placement).directory('tools'))
     },
     async run(session, prompt, hold) {
-      return unwrap(await runtime.bind(Client).run({ session, prompt, hold }))
+      return unwrap(await runtime.bind(Client, placement).run({ session, prompt, hold }))
     },
     async history(session) {
-      return unwrap(await runtime.bind(Client).history(session))
+      return unwrap(await runtime.bind(Client, placement).history(session))
     },
     async close() {
       for (const handle of base.reverse()) await runtime.dispose(handle)
@@ -265,5 +269,98 @@ export async function createManagedHarness(
     },
     trace: () => runtime.takeLifecycleTrace(),
   }
+}
+
+export async function createManagedHarness(
+  config: AgentConfig,
+  options: { traceLifecycle?: boolean; extensions?: readonly ComponentRef<never>[] } = {},
+) {
+  const runtime = createLifecycleRuntime({
+    roots: [SharedModel, ...harnessRoots, ...(options.extensions ?? [])],
+    traceLifecycle: options.traceLifecycle,
+  })
+  const agent = installHarness(runtime, config, { installModel: true })
+  await runtime.settle()
   return { ...agent, runtime }
+}
+
+export async function createManagedTenantHarnesses(
+  configs: Readonly<Record<'alpha' | 'beta', AgentConfig>>,
+  infer: typeof choose,
+) {
+  const shared = defineRealm('shared model')
+  const modelImport = { service: Model, from: shared, allow: [ModelRead] }
+  const realms = {
+    alpha: defineRealm('alpha workspace', { imports: [modelImport] }),
+    beta: defineRealm('beta workspace', { imports: [modelImport] }),
+  }
+  const runtime = createLifecycleRuntime({
+    roots: [
+      { realm: shared, component: SharedModel },
+      ...Object.values(realms).flatMap((realm) =>
+        harnessRoots.map((component) => ({ realm, component })),
+      ),
+    ],
+    traceLifecycle: true,
+  })
+  const model = runtime.install(SharedModel, infer, { realm: shared })
+  const alpha = installHarness(runtime, configs.alpha, { realm: realms.alpha })
+  const initialAlpha = runtime.takeLifecycleTrace()
+  const beta = installHarness(runtime, configs.beta, { realm: realms.beta })
+  await runtime.settle()
+  const initialBeta = runtime.takeLifecycleTrace()
+  const betaRoot = initialBeta.find((event) => event.kind === 'root')
+  assert.ok(betaRoot && betaRoot.kind === 'root' && betaRoot.realm !== undefined)
+  const betaRealm = betaRoot.realm
+  const trace = [...initialAlpha, ...initialBeta]
+  function takeTrace() {
+    trace.push(...runtime.takeLifecycleTrace())
+    return trace
+  }
+  return {
+    alpha,
+    beta,
+    discardInvalidAlphaBatch() {
+      assert.throws(() =>
+        runtime.admit({
+          realm: realms.alpha,
+          roots: [LatePlugin, UnauthorizedModelPlugin],
+        }),
+      )
+    },
+    admitAlpha() {
+      runtime.admit({ realm: realms.alpha, roots: [LatePlugin] })
+    },
+    async mountLate(tenant: 'alpha' | 'beta', tool: Tool) {
+      const handle = runtime.install(
+        LatePlugin,
+        { tool, config: configs[tenant] },
+        { realm: realms[tenant] },
+      )
+      await runtime.settle()
+      return () => runtime.dispose(handle)
+    },
+    assertBetaStable() {
+      const events = takeTrace()
+      const instances = new Set(
+        events.flatMap((event) =>
+          event.kind === 'root' && event.realm === betaRealm ? [event.instance] : [],
+        ),
+      )
+      const generations = new Set(
+        events.flatMap((event) =>
+          event.kind === 'begin' && instances.has(event.instance) ? [event.generation] : [],
+        ),
+      )
+      assert.equal(generations.size, instances.size)
+      assert.ok(!events.some((event) => event.kind === 'close' && generations.has(event.generation)))
+    },
+    trace: takeTrace,
+    async close() {
+      await alpha.close()
+      await beta.close()
+      await runtime.dispose(model)
+      assert.deepEqual(runtime.inspect().cleanupFailures, [])
+    },
+  }
 }

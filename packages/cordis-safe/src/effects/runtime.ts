@@ -1,9 +1,19 @@
 import { AsyncLocalStorage } from 'node:async_hooks'
 import { types } from 'node:util'
 import type { JsonValue } from '../model/program.js'
+import { Admission } from '../model/admission/validate.js'
 import { canonicalJson } from './json-data.js'
 import type { ScopePath, ScopeSegment } from '../runtime/scoped/keys.js'
-import { admitRoots } from './admission.js'
+import { admitRealms, initialPlacements, type RealmPlacement } from './admission.js'
+import {
+  assertRealm,
+  defaultRealm,
+  dependencyLane,
+  ownLane,
+  resolveLane,
+  type Lane,
+  type Realm,
+} from './realm.js'
 import {
   callbackPosition,
   eventCapability,
@@ -95,12 +105,13 @@ type Component = ComponentRef<never>
 type UndoAction = () => void | PromiseLike<void>
 type Undo = UndoAction | { readonly run: UndoAction; readonly token: number }
 type View = ReadonlyMap<EffectService, Binding>
+type InvocationView = Map<Lane, Binding>
 type Phase = 'activating' | 'starting' | 'active' | 'draining'
 
 export type DispatchResult<Response> = Selection<Response>
 
 export interface LifecycleOptions {
-  readonly roots: readonly Component[]
+  readonly roots: readonly (Component | RealmPlacement)[]
   readonly traceInvocations?: boolean
   readonly traceStartup?: boolean
   readonly traceLifecycle?: boolean
@@ -108,16 +119,24 @@ export interface LifecycleOptions {
 
 export interface InstallOptions {
   readonly instance?: number
+  readonly realm?: Realm
 }
 
 export interface DispatchOptions {
   readonly signal?: AbortSignal
+  readonly realm?: Realm
+}
+
+export interface RealmAdmission {
+  readonly realm: Realm
+  readonly roots: readonly Component[]
 }
 
 type Callback = RegisteredHandler
 
 interface Binding {
   readonly service: EffectService
+  readonly lane: Lane
   readonly episode: Episode
   readonly priority: number | undefined
   operations: ProviderOperationTable
@@ -129,7 +148,7 @@ interface Binding {
 interface InvocationEnvironment {
   readonly owner: Episode
   readonly registry: Binding
-  readonly view: Map<EffectService, Binding>
+  readonly view: InvocationView
   readonly path?: ProviderPath
   readonly own?: number
 }
@@ -157,6 +176,7 @@ interface Instance {
   readonly id: number
   readonly scope: ScopePath
   readonly definition: ComponentMetadata
+  readonly realm: Realm
   readonly config: unknown
   readonly parent: Episode | undefined
   readonly retired: Promise<void>
@@ -218,6 +238,7 @@ export interface LifecycleInspection {
 }
 
 export interface LifecycleRuntime {
+  admit(admission: RealmAdmission): void
   install<Config>(
     component: ComponentRef<Config>,
     config: NoInfer<Config>,
@@ -278,14 +299,14 @@ function thenable(value: unknown): value is PromiseLike<unknown> {
 }
 
 class DirectRuntime implements LifecycleRuntime {
-  readonly #roots: ReadonlySet<Component>
+  #admissions: ReturnType<typeof admitRealms>
   readonly #trace?: InvocationTrace
   readonly #lifecycle?: LifecycleTrace
   #startupTrace?: StartupTraceEvent[]
   readonly #instances = new Set<Instance>()
   readonly #handles = new WeakMap<ComponentHandle, Instance>()
   readonly #rootIds = new Set<number>()
-  readonly #exports = new Map<EffectService, Set<Binding>>()
+  readonly #exports = new Map<Lane, Set<Binding>>()
   readonly #waiters = new Set<() => void>()
   readonly #cleanupFailures: LifecycleInspection['cleanupFailures'][number][] = []
   #nextInstance = 0
@@ -312,10 +333,14 @@ class DirectRuntime implements LifecycleRuntime {
   }
 
   constructor({ roots, traceInvocations, traceStartup, traceLifecycle }: LifecycleOptions) {
-    this.#roots = admitRoots(roots)
+    const placements = initialPlacements(roots)
+    this.#admissions = admitRealms(placements)
     if (traceInvocations) this.#trace = new InvocationTrace()
     if (traceStartup) this.#startupTrace = []
-    if (traceLifecycle) this.#lifecycle = new LifecycleTrace()
+    if (traceLifecycle) {
+      this.#lifecycle = new LifecycleTrace()
+      this.#lifecycle.admit(placements)
+    }
   }
 
   takeInvocationTrace(): readonly InvocationTraceEvent[] {
@@ -333,13 +358,35 @@ class DirectRuntime implements LifecycleRuntime {
     return trace
   }
 
+  admit(proposal: RealmAdmission): void {
+    this.#assertHostDispatch()
+    const admission = new Admission()
+    const raw = admission.record(proposal, [], ['realm', 'roots'])
+    const roots = admission.array(raw?.roots, ['roots'])
+    if (!roots || admission.diagnostics.length) {
+      throw new TypeError(admission.diagnostics[0]?.message ?? 'Expected a realm admission request.')
+    }
+    const realm = raw?.realm as Realm
+    assertRealm(realm)
+    const already = this.#admissions.roots.get(realm)
+    const proposed = [...new Set(roots as Component[])]
+      .filter((component) => !already?.has(component))
+      .map((component) => ({ realm, component }))
+    if (!proposed.length) return
+    const previous = [...this.#admissions.roots.values()].flatMap((entries) => [...entries.values()])
+    this.#admissions = admitRealms([...previous, ...proposed])
+    this.#lifecycle?.admit(proposed)
+  }
+
   install<Config>(
     component: ComponentRef<Config>,
     config: NoInfer<Config>,
-    { instance }: InstallOptions = {},
+    { instance, realm = defaultRealm }: InstallOptions = {},
   ): ComponentHandle {
-    this.#assertOrchestration()
-    if (!this.#roots.has(component)) throw new TypeError('The component was not admitted as a root.')
+    if (realm === defaultRealm) this.#assertOrchestration()
+    else this.#assertHostDispatch()
+    if (!this.#admissions.roots.get(realm)?.has(component))
+      throw new TypeError('The component was not admitted as a root in this realm.')
     if (instance === undefined) {
       while (this.#rootIds.has(this.#nextRoot)) this.#nextRoot++
       instance = this.#nextRoot++
@@ -348,7 +395,7 @@ class DirectRuntime implements LifecycleRuntime {
       throw new TypeError('Expected a nonnegative safe integer instance identifier.')
     }
     if (this.#rootIds.has(instance)) throw new TypeError(`Root instance ${instance} is already live.`)
-    const root = this.#allocate(component, config, ['root', instance])
+    const root = this.#allocate(component, config, ['root', instance], realm)
     this.#rootIds.add(instance)
     const handle = Object.freeze(Object.create(null)) as ComponentHandle
     this.#handles.set(handle, root)
@@ -393,9 +440,10 @@ class DirectRuntime implements LifecycleRuntime {
     this.#assertHostDispatch()
     if (serviceMetadata(service).registration !== 'selection')
       throw new TypeError('Expected a registry service.')
-    const { signal } = options
-    const selected = this.#selectExport(service)
-    const request = this.#traceHostRoute(service, 'selection', selected)
+    const { signal, realm = defaultRealm } = options
+    const lane = resolveLane(realm, service)
+    const selected = this.#selectExport(lane)
+    const request = this.#traceHostRoute(lane, 'selection', selected, realm)
     if (selected.kind !== 'value') return selected
     return this.#dispatch(selected.value, rawRegistryPosition(key), input, signal, request) as Promise<
       DispatchResult<Response>
@@ -417,8 +465,10 @@ class DirectRuntime implements LifecycleRuntime {
     this.#assertHostDispatch()
     const member = serviceMetadata(service).projectors?.get(method)
     if (!member) throw new TypeError(`Unknown callback method ${method}.`)
-    const selected = this.#selectExport(service)
-    const request = this.#traceHostRoute(service, 'selection', selected)
+    const realm = options?.realm ?? defaultRealm
+    const lane = resolveLane(realm, service)
+    const selected = this.#selectExport(lane)
+    const request = this.#traceHostRoute(lane, 'selection', selected, realm)
     if (selected.kind !== 'value') return selected
     try {
       return this.#dispatch(
@@ -438,13 +488,14 @@ class DirectRuntime implements LifecycleRuntime {
     service: EventService<Events>,
     topic: Topic,
     input: NoInfer<Events[Topic]>,
-    { signal }: DispatchOptions = {},
+    { signal, realm = defaultRealm }: DispatchOptions = {},
   ): Promise<EmissionResult> {
     this.#assertHostDispatch()
     if (serviceMetadata(service).registration !== 'broadcast')
       throw new TypeError('Expected an event service.')
-    const selected = this.#selectExport(service)
-    const request = this.#traceHostRoute(service, 'broadcast', selected)
+    const lane = resolveLane(realm, service)
+    const selected = this.#selectExport(lane)
+    const request = this.#traceHostRoute(lane, 'broadcast', selected, realm)
     return selected.kind === 'value'
       ? this.#emit(selected.value, topic, input, signal, request)
       : selected
@@ -460,28 +511,31 @@ class DirectRuntime implements LifecycleRuntime {
   ): HostOf<Protocol>
   bind(
     reference: AnyServiceProtocol | AnyCapabilityProjection,
-    { signal }: DispatchOptions = {},
+    { signal, realm = defaultRealm }: DispatchOptions = {},
   ): object {
     this.#assertHostDispatch()
     const projection = projectionMetadata(reference)
     const service = projection?.service ?? (reference as AnyServiceProtocol)
     const protocol = protocolMetadata(service)
     if (!protocol) throw new TypeError('Expected a service protocol or projection.')
+    const lane = resolveLane(realm, reference)
     const facade: Record<string, (...args: unknown[]) => unknown> = Object.create(null)
     const trace = this.#lifecycle
     for (const [name, member] of memberAlgebras(protocol)) {
       if (projection && !projection.invoke.has(name)) continue
       facade[name] = async (...args) => {
         this.#assertHostDispatch()
-        const selected = this.#selectExport(service)
-        const authority = projection && trace?.authority(reference, name)
+        const selected = this.#selectExport(lane)
+        const realmId = trace?.realm(realm)
+        const authority = projection && trace?.authority(reference, name, lane)
         const request =
-          member.routing && this.#traceHostRoute(service, member.routing, selected, authority)
-        if (trace && authority && !member.routing) {
+          member.routing && this.#traceHostRoute(lane, member.routing, selected, realm, authority)
+        if (trace && (authority || realmId !== undefined) && !member.routing) {
           trace.emit({
             kind: 'projection-observe',
-            authority,
-            service: trace.service(service),
+            ...(authority && { authority }),
+            ...(realmId !== undefined && { realm: realmId }),
+            service: trace.service(lane),
             result: selected.kind,
             ...(selected.kind === 'value' && { generation: selected.value.episode.id }),
           })
@@ -500,13 +554,13 @@ class DirectRuntime implements LifecycleRuntime {
     caller: number | undefined,
     path?: ProviderPath,
   ): InvocationOperationTable {
-    const { service } = binding
+    const { service, lane } = binding
     const lifecycle = this.#lifecycle
     const projection = projectionMetadata(reference)
     const methods = new Map<string, InvocationOperation>()
     for (const [member, operation] of binding.operations) {
       if (projection && !projection.invoke.has(member)) continue
-      const authority = projection && lifecycle?.authority(reference, member)
+      const authority = projection && lifecycle?.authority(reference, member, lane)
       if (typeof operation !== 'function') {
         methods.set(member, {
           authority,
@@ -525,13 +579,13 @@ class DirectRuntime implements LifecycleRuntime {
     for (const [name, member] of memberAlgebras(protocol)) {
       if (projection && !projection.invoke.has(name)) continue
       const mode = member.routing
-      const authority = projection && lifecycle?.authority(reference, name)
+      const authority = projection && lifecycle?.authority(reference, name, lane)
       if (lifecycle && mode) {
         methods.set(name, {
           authority,
           run: (work, args) => {
             const request = lifecycle.route(
-              service,
+              lane,
               mode,
               'value',
               binding.episode.id,
@@ -572,18 +626,21 @@ class DirectRuntime implements LifecycleRuntime {
   }
 
   #traceHostRoute(
-    service: EffectService,
+    lane: Lane,
     mode: LifecycleTraceDispatchMode,
     selected: Selection<Binding>,
+    realm: Realm,
     authority?: LifecycleProjectionAuthority,
   ): number | undefined {
-    return this.#lifecycle?.route(
-      service,
+    const trace = this.#lifecycle
+    return trace?.route(
+      lane,
       mode,
       selected.kind,
       selected.kind === 'value' ? selected.value.episode.id : undefined,
       undefined,
       authority,
+      trace.realm(realm),
     )
   }
 
@@ -622,7 +679,9 @@ class DirectRuntime implements LifecycleRuntime {
   #activeView(owner: Episode): boolean {
     if (!this.#activeLineage(owner)) return false
     for (const [service, binding] of owner.view) {
-      if (!owner.provided.has(service) && !this.#activeLineage(binding.episode)) return false
+      if (owner.provided.get(service)?.lane !== binding.lane && !this.#activeLineage(binding.episode)) {
+        return false
+      }
     }
     return true
   }
@@ -746,12 +805,12 @@ class DirectRuntime implements LifecycleRuntime {
     binding: Binding,
     path?: ProviderPath,
   ): PreparedInvocation | undefined {
-    const view = new Map([...owner.view, ...owner.provided])
+    const view = this.#captureInvocationView(owner)
     const retention = this.#pinInvocation(owner, binding, view)
     return retention && { ...retention, environment: { owner, registry: binding, view, path } }
   }
 
-  #releaseInvocation(pins: ReadonlySet<Episode>, view: Map<EffectService, Binding>): void {
+  #releaseInvocation(pins: ReadonlySet<Episode>, view: InvocationView): void {
     view.clear()
     for (const episode of pins) episode.calls--
   }
@@ -919,7 +978,28 @@ class DirectRuntime implements LifecycleRuntime {
     }
   }
 
-  #pinInvocation(owner: Episode, binding: Binding, view: View) {
+  #captureInvocationView(owner: Episode): InvocationView {
+    const view: InvocationView = new Map()
+    for (const binding of owner.view.values()) view.set(binding.lane, binding)
+    for (const binding of owner.provided.values()) view.set(binding.lane, binding)
+    return view
+  }
+
+  #lookupInvocation(
+    { owner, view }: InvocationEnvironment,
+    reference: ServiceAccess,
+  ): Binding | undefined {
+    const { definition, realm } = owner.instance
+    const service = physicalService(reference)
+    if (definition.provisions.has(reference as EffectService)) {
+      return view.get(ownLane(realm, service))
+    }
+    if (!definition.grants.has(reference)) return undefined
+    const captured = owner.view.get(service)
+    return captured && view.get(captured.lane)
+  }
+
+  #pinInvocation(owner: Episode, binding: Binding, view: InvocationView) {
     const pins = new Set([owner, binding.episode, ...[...view.values()].map(({ episode }) => episode)])
     const ancestors: number[] = []
     for (const episode of pins) {
@@ -938,16 +1018,13 @@ class DirectRuntime implements LifecycleRuntime {
     environment: InvocationEnvironment,
     { pins, ancestors, call, signal, reportCleanupFailure }: InvocationExecution,
   ): InvocationScope {
-    const { owner, registry, view, path } = environment
-    const { grants, provisions } = owner.instance.definition
-    const trace = this.#traceAdmission(owner, registry, view, pins !== undefined, ancestors, call)
+    const { owner, path } = environment
+    const trace = this.#traceAdmission(environment, pins !== undefined, ancestors, call)
     const invocation: InvocationScope = new InvocationScope(
       (reference) => {
         const access = reference as ServiceAccess
-        if (!grants.has(access) && !provisions.has(access as EffectService)) return undefined
-        const service = physicalService(access)
-        const found = view.get(service)
-        if (!found || serviceMetadata(service).registration) return undefined
+        const found = this.#lookupInvocation(environment, access)
+        if (!found || serviceMetadata(found.service).registration) return undefined
         return this.#invocationOperations(access, found, invocation.signal, call, path)
       },
       {
@@ -996,16 +1073,12 @@ class DirectRuntime implements LifecycleRuntime {
 
   #callFacade(
     scope: InvocationScope,
-    { owner, view, path, own }: InvocationEnvironment,
+    environment: InvocationEnvironment,
     call: number | undefined,
   ): object {
-    const { grants, provisions } = owner.instance.definition
+    const { own, path, owner } = environment
     const available = (reference: ServiceAccess) => {
-      const service = physicalService(reference)
-      const destination =
-        grants.has(reference) || provisions.has(reference as EffectService)
-          ? view.get(service)
-          : undefined
+      const destination = this.#lookupInvocation(environment, reference)
       if (destination && destination.episode.id !== own) return destination
       throw new TypeError('Service is outside this invocation’s pinned bindings.')
     }
@@ -1024,7 +1097,10 @@ class DirectRuntime implements LifecycleRuntime {
       acquire: scope.acquire.bind(scope),
       ...(own !== undefined && {
         self: (service: EffectService) => {
-          if (view.get(service)?.episode.id !== own) {
+          if (
+            !owner.instance.definition.provisions.has(service) ||
+            this.#lookupInvocation(environment, service)?.episode.id !== own
+          ) {
             throw new TypeError('Service is outside this provider’s own provisions.')
           }
           return scope.use(service)
@@ -1037,10 +1113,16 @@ class DirectRuntime implements LifecycleRuntime {
           throw new TypeError('Expected a registry service.')
         }
         return scope.track((work) => {
-          const route = this.#lifecycle?.route(service, 'selection', 'value', destination.episode.id, {
-            caller: call!,
-            work,
-          })
+          const route = this.#lifecycle?.route(
+            destination.lane,
+            'selection',
+            'value',
+            destination.episode.id,
+            {
+              caller: call!,
+              work,
+            },
+          )
           return this.#dispatch(
             destination,
             rawRegistryPosition(target),
@@ -1058,10 +1140,16 @@ class DirectRuntime implements LifecycleRuntime {
           throw new TypeError('Expected an event service.')
         }
         return scope.track((work) => {
-          const route = this.#lifecycle?.route(service, 'broadcast', 'value', destination.episode.id, {
-            caller: call!,
-            work,
-          })
+          const route = this.#lifecycle?.route(
+            destination.lane,
+            'broadcast',
+            'value',
+            destination.episode.id,
+            {
+              caller: call!,
+              work,
+            },
+          )
           return this.#emit(destination, topic, payload, scope.signal, route, path)
         }, service)
       },
@@ -1081,7 +1169,7 @@ class DirectRuntime implements LifecycleRuntime {
       throw new TypeError('A scoped provider operation cannot reenter itself.')
     }
     const owner = binding.episode
-    const view = new Map([...owner.view, ...owner.provided])
+    const view = this.#captureInvocationView(owner)
     const invocationPins = this.#pinInvocation(owner, binding, view)
     if (!invocationPins) throw new TypeError('The provider’s invocation view is closed.')
     const lifecycle = this.#lifecycle
@@ -1091,7 +1179,7 @@ class DirectRuntime implements LifecycleRuntime {
       parent: parent!,
       work,
       call: call!,
-      service: lifecycle.service(binding.service),
+      service: lifecycle.service(binding.lane),
       generation: owner.id,
       pins: [...invocationPins.pins].map(({ id }) => id),
     })
@@ -1110,20 +1198,26 @@ class DirectRuntime implements LifecycleRuntime {
   }
 
   #traceAdmission(
-    owner: Episode,
-    registry: Binding,
-    view: View,
+    environment: InvocationEnvironment,
     recordLegacy: boolean,
     ancestors: readonly number[] | undefined,
     call: number | undefined,
   ): InvocationTraceScope | undefined {
     if (!this.#lifecycle && (!recordLegacy || !this.#trace)) return
+    const { owner, registry, view } = environment
     const targets: InvocationTraceTarget[] = []
+    const { realm } = owner.instance
+    const identity = (reference: object, resource: boolean) => {
+      const service = physicalService(reference as ServiceAccess)
+      return resource
+        ? ownLane(realm, service)
+        : this.#lookupInvocation(environment, reference as ServiceAccess)!.lane
+    }
     // Standalone traces treat a local scope as one held parent work item.
     const legacy = recordLegacy && this.#trace
     if (legacy) {
-      const providers = [...view].map(([service, binding]): TracedProvider => [
-        legacy.service(service),
+      const providers = [...view.values()].map((binding): TracedProvider => [
+        legacy.service(binding.lane),
         binding.episode.id,
       ])
       const invocation = legacy.admit({
@@ -1131,24 +1225,26 @@ class DirectRuntime implements LifecycleRuntime {
         registry: registry.episode.id,
         providers,
         ancestors: ancestors!,
-        resources: [...owner.instance.definition.resources].map((service) => legacy.service(service)),
+        resources: [...owner.instance.definition.resources].map((service) =>
+          legacy.service(ownLane(realm, service)),
+        ),
       })
       targets.push({
         legacy: true,
-        service: (reference) => legacy.service(physicalService(reference as ServiceAccess)),
+        service: (reference, resource) => legacy.service(identity(reference, resource)),
         emit: (action) => legacy.emit({ invocation, ...action }),
       })
     }
     const lifecycle = this.#lifecycle
     if (lifecycle) {
       targets.push({
-        service: (reference) => lifecycle.service(physicalService(reference as ServiceAccess)),
+        service: (reference, resource) => lifecycle.service(identity(reference, resource)),
         emit: (action, authority) => lifecycle.invocation(call!, action, authority),
       })
     }
     return invocationTraceScope(
       targets,
-      (reference) => view.get(physicalService(reference as ServiceAccess))?.episode.id,
+      (reference) => this.#lookupInvocation(environment, reference as ServiceAccess)?.episode.id,
     )
   }
 
@@ -1172,7 +1268,13 @@ class DirectRuntime implements LifecycleRuntime {
     return instance
   }
 
-  #allocate(ref: Component, config: unknown, segment: ScopeSegment, parent?: Episode): Instance {
+  #allocate(
+    ref: Component,
+    config: unknown,
+    segment: ScopeSegment,
+    realm: Realm,
+    parent?: Episode,
+  ): Instance {
     let resolveRetired!: () => void
     const retired = new Promise<void>((resolve) => {
       resolveRetired = resolve
@@ -1181,6 +1283,7 @@ class DirectRuntime implements LifecycleRuntime {
       id: this.#nextInstance++,
       scope: Object.freeze([Object.freeze(segment), ...(parent?.instance.scope ?? [])]),
       definition: componentMetadata(ref),
+      realm,
       config,
       parent,
       retired,
@@ -1191,18 +1294,25 @@ class DirectRuntime implements LifecycleRuntime {
     parent?.children.add(instance)
     const trace = this.#lifecycle
     if (trace) {
-      const component = trace.component(ref)
+      const component = trace.component(ref, realm)
+      const realmId = trace.realm(realm)
       trace.emit(
         parent
           ? { kind: 'spawn', generation: parent.id, instance: instance.id, component, slot: segment[1] }
-          : { kind: 'root', instance: instance.id, component, root: segment[1] },
+          : {
+              kind: 'root',
+              instance: instance.id,
+              component,
+              root: segment[1],
+              ...(realmId !== undefined && { realm: realmId }),
+            },
       )
     }
     return instance
   }
 
-  #selectExport(service: EffectService): Selection<Binding> {
-    return selectByPriority(this.#exports.get(service) ?? [], (binding) =>
+  #selectExport(lane: Lane): Selection<Binding> {
+    return selectByPriority(this.#exports.get(lane) ?? [], (binding) =>
       binding.episode.phase === 'active' ? (binding.priority ?? -1) : -1,
     )
   }
@@ -1216,7 +1326,7 @@ class DirectRuntime implements LifecycleRuntime {
   }
 
   #view(instance: Instance): View | undefined {
-    const { parent, definition } = instance
+    const { parent, definition, realm } = instance
     if (parent && parent.phase !== 'active') return undefined
     const view = new Map<EffectService, Binding>()
     for (const { service, local, optional } of definition.dependencies) {
@@ -1224,7 +1334,7 @@ class DirectRuntime implements LifecycleRuntime {
       if (local) binding = this.#local(instance, service)
       else if (parent) binding = parent.view.get(service)
       else {
-        const selected = this.#selectExport(service)
+        const selected = this.#selectExport(dependencyLane(realm, service))
         if (selected.kind === 'value') binding = selected.value
       }
       if (binding?.episode.phase === 'active') view.set(service, binding)
@@ -1253,13 +1363,13 @@ class DirectRuntime implements LifecycleRuntime {
   #recordPublished(binding: Binding): void {
     const trace = this.#lifecycle
     if (!trace || !binding.published) return
-    const { service, episode } = binding
+    const { lane, episode } = binding
     for (const [name, value] of binding.published) {
       trace.emit({
         kind: 'snapshot-seal',
         generation: episode.id,
-        service: trace.service(service),
-        member: trace.member(service, name),
+        service: trace.service(lane),
+        member: trace.member(lane, name),
         value: canonicalJson(value),
       })
     }
@@ -1292,7 +1402,7 @@ class DirectRuntime implements LifecycleRuntime {
       generation: episode.id,
       token,
       resource,
-      ...(binding && { binding: [trace.service(binding.service), binding.episode.id] }),
+      ...(binding && { binding: [trace.service(binding.lane), binding.episode.id] }),
       ...registration,
       ...(authority && { authority }),
     })
@@ -1301,10 +1411,10 @@ class DirectRuntime implements LifecycleRuntime {
   #publish(episode: Episode): void {
     episode.phase = 'active'
     episode.published = true
-    for (const [service, binding] of episode.provided) {
+    for (const binding of episode.provided.values()) {
       if (binding.priority === undefined) continue
-      let providers = this.#exports.get(service)
-      if (!providers) this.#exports.set(service, (providers = new Set()))
+      let providers = this.#exports.get(binding.lane)
+      if (!providers) this.#exports.set(binding.lane, (providers = new Set()))
       providers.add(binding)
     }
     this.#lifecycle?.emit({ kind: 'publish', generation: episode.id })
@@ -1433,7 +1543,7 @@ class DirectRuntime implements LifecycleRuntime {
         kind: 'begin',
         instance: instance.id,
         generation: episode.id,
-        view: [...view].map(([service, binding]) => [trace.service(service), binding.episode.id]),
+        view: [...view.values()].map((binding) => [trace.service(binding.lane), binding.episode.id]),
       })
     }
     const jobs: StartupJob[] = []
@@ -1474,15 +1584,18 @@ class DirectRuntime implements LifecycleRuntime {
     const bindingOf = (reference: ServiceAccess) => {
       const service = physicalService(reference)
       const meta = serviceMetadata(service)
-      if (!definition.grants.has(reference) && !definition.provisions.has(reference as EffectService)) {
+      const owned = definition.provisions.has(reference as EffectService)
+      const granted = definition.grants.has(reference)
+      if (!owned && !granted)
         throw new TypeError(`${definition.name} has no capability for ${meta.name}.`)
-      }
-      return episode.provided.get(service) ?? view.get(service)
+      const provision = owned ? episode.provided.get(service) : undefined
+      return provision ?? (granted ? view.get(service) : undefined)
     }
     const capability = (reference: ServiceAccess, binding: Binding | undefined) => {
       if (!binding) throw new TypeError('The construction capability is unavailable.')
       const projection = projectionMetadata(reference)
-      const authority = projection && trace && ((member: string) => trace.authority(reference, member))
+      const authority =
+        projection && trace && ((member: string) => trace.authority(reference, member, binding.lane))
       const commit = (
         key: RegistryKey,
         handler: Callback,
@@ -1557,6 +1670,7 @@ class DirectRuntime implements LifecycleRuntime {
       }
       const binding: Binding = {
         service,
+        lane: ownLane(instance.realm, service),
         episode,
         priority: definition.provisions.get(service),
         operations: asynchronous ? new Map() : operationTable(service, implementation, episode),
@@ -1565,7 +1679,7 @@ class DirectRuntime implements LifecycleRuntime {
       }
       episode.provided.set(service, binding)
       if (trace) {
-        const name = trace.service(service)
+        const name = trace.service(binding.lane)
         trace.emit(
           job === undefined
             ? { kind: 'provide', generation: episode.id, service: name, asynchronous }
@@ -1623,16 +1737,16 @@ class DirectRuntime implements LifecycleRuntime {
                 throw new TypeError('The published member is outside this startup’s authority.')
               }
               if (trace) {
-                const { service } = binding
+                const { lane } = binding
                 trace.emit({
                   kind: 'snapshot-read',
                   generation: episode.id,
                   job,
                   provider: binding.episode.id,
-                  service: trace.service(service),
-                  member: trace.member(service, name),
+                  service: trace.service(lane),
+                  member: trace.member(lane, name),
                   value: canonicalJson(value),
-                  ...(projection && { authority: trace.authority(reference, name) }),
+                  ...(projection && { authority: trace.authority(reference, name, lane) }),
                 })
               }
               return value
@@ -1710,7 +1824,7 @@ class DirectRuntime implements LifecycleRuntime {
         effect(() => {
           if (!definition.children.has(component))
             throw new TypeError(`${definition.name} has no declared edge to that child.`)
-          this.#allocate(component, config, ['spawn', episode.children.size], episode)
+          this.#allocate(component, config, ['spawn', episode.children.size], instance.realm, episode)
         }),
       acquire: <Value>(driver: ActivationResourceDriver<Value>) =>
         effect(() => {
@@ -1842,10 +1956,10 @@ class DirectRuntime implements LifecycleRuntime {
         if (token !== undefined) trace?.emit({ kind: 'undo', generation: episode.id, token })
       }
     }
-    for (const [service, binding] of episode.provided) {
-      const providers = this.#exports.get(service)
+    for (const binding of episode.provided.values()) {
+      const providers = this.#exports.get(binding.lane)
       providers?.delete(binding)
-      if (providers?.size === 0) this.#exports.delete(service)
+      if (providers?.size === 0) this.#exports.delete(binding.lane)
     }
     episode.provided.clear()
     for (const provider of episode.holds) provider.dependents--

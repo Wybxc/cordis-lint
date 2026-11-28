@@ -4,7 +4,9 @@ import {
   type ComponentMetadata,
   type ComponentRef,
 } from './definitions.js'
-import { projectionMetadata } from './projection.js'
+import { defaultRealm, dependencyLane, ownLane, realmMetadata, type Lane, type Realm } from './realm.js'
+import type { RealmPlacement } from './admission.js'
+import { physicalService, projectionMetadata } from './projection.js'
 import type { StartupTicketAction } from './startup.js'
 import type { InvocationAction } from './trace.js'
 
@@ -41,6 +43,23 @@ interface RouteOrigin {
 }
 
 export type LifecycleTraceEvent =
+  | {
+      readonly kind: 'realm'
+      readonly realm: number
+      readonly imports: readonly {
+        readonly protocol: number
+        readonly from: number
+        readonly allow?: readonly (number | null)[]
+      }[]
+    }
+  | { readonly kind: 'lane'; readonly lane: number; readonly realm: number; readonly protocol: number }
+  | {
+      readonly kind: 'realm-placement'
+      readonly component: number
+      readonly realm: number
+      readonly definition: number
+    }
+  | { readonly kind: 'realm-admit'; readonly roots: readonly number[] }
   | {
       readonly kind: 'declare'
       readonly component: number
@@ -85,13 +104,15 @@ export type LifecycleTraceEvent =
       readonly service: number
       readonly result: LifecycleTraceSelectionResult
       readonly generation?: number
-      readonly authority: LifecycleProjectionAuthority
+      readonly authority?: LifecycleProjectionAuthority
+      readonly realm?: number
     }
   | {
       readonly kind: 'root'
       readonly instance: number
       readonly component: number
       readonly root: number
+      readonly realm?: number
     }
   | {
       readonly kind: 'request'
@@ -179,6 +200,7 @@ export type LifecycleTraceEvent =
       readonly result: LifecycleTraceSelectionResult
       readonly generation?: number
       readonly authority?: LifecycleProjectionAuthority
+      readonly realm?: number
     }
   | {
       readonly kind: 'select'
@@ -242,27 +264,87 @@ export type LifecycleTraceEvent =
 
 type DeclarationFrame =
   | { readonly reference: Component }
-  | { readonly component: number; readonly metadata: ComponentMetadata }
+  | { readonly component: number; readonly metadata: ComponentMetadata; readonly reference: Component }
 
 /** Captures scheduler facts by identity. Pulling a batch leaves subsequent identities intact. */
 export class LifecycleTrace {
-  readonly #components = new WeakMap<Component, number>()
-  readonly #services = new WeakMap<object, number>()
-  readonly #projections = new WeakMap<object, number>()
+  readonly #components = new WeakMap<Realm, WeakMap<Component, number>>()
+  readonly #services = new WeakMap<Lane, number>()
+  readonly #realms = new WeakMap<Realm, number>()
+  readonly #protocols = new WeakMap<Lane['service'], number>()
+  readonly #definitions = new WeakMap<Component, number>()
+  readonly #projections = new WeakMap<object, WeakMap<Lane, number>>()
   readonly #members = new WeakMap<object, Map<string, number>>()
   readonly #positions = new WeakMap<object, Map<string, number>>()
   #nextRequest = 0
   #nextComponent = 0
   #nextService = 0
+  #nextRealm = 0
+  #nextProtocol = 0
+  #nextDefinition = 0
   #nextProjection = 0
   #events: LifecycleTraceEvent[] = []
 
-  service(reference: object): number {
+  #protocol(reference: Lane['service']): number {
+    const known = this.#protocols.get(reference)
+    if (known !== undefined) return known
+    const id = this.#nextProtocol++
+    this.#protocols.set(reference, id)
+    return id
+  }
+
+  realm(reference: Realm): number | undefined {
+    if (reference === defaultRealm) return undefined
+    const pending: { reference: Realm; upstream: boolean }[] = [{ reference, upstream: false }]
+    while (pending.length > 0) {
+      const frame = pending.pop()!
+      if (this.#realms.has(frame.reference)) continue
+      const { imports } = realmMetadata(frame.reference)
+      if (!frame.upstream) {
+        pending.push({ reference: frame.reference, upstream: true })
+        const sources = [...imports.values()]
+        for (let index = sources.length - 1; index >= 0; index--) {
+          pending.push({ reference: sources[index].from, upstream: false })
+        }
+        continue
+      }
+      const realm = this.#nextRealm++
+      this.#realms.set(frame.reference, realm)
+      this.emit({
+        kind: 'realm',
+        realm,
+        imports: [...imports].map(([protocol, { from, lane, declaredAllow }]) => ({
+          protocol: this.#protocol(protocol),
+          from: this.#realms.get(from)!,
+          ...(declaredAllow && {
+            allow: [...declaredAllow].map((ref) =>
+              projectionMetadata(ref) ? this.#projection(ref, lane) : null,
+            ),
+          }),
+        })),
+      })
+    }
+    return this.#realms.get(reference)
+  }
+
+  service(reference: Lane): number {
     const known = this.#services.get(reference)
     if (known !== undefined) return known
+    const realm = this.realm(reference.realm)
     const service = this.#nextService++
     this.#services.set(reference, service)
+    if (realm !== undefined) {
+      this.emit({ kind: 'lane', lane: service, realm, protocol: this.#protocol(reference.service) })
+    }
     return service
+  }
+
+  admit(placements: readonly RealmPlacement[]): void {
+    const roots = new Set<number>()
+    for (const { component, realm } of placements) {
+      if (realm !== defaultRealm) roots.add(this.component(component, realm))
+    }
+    if (roots.size > 0) this.emit({ kind: 'realm-admit', roots: [...roots] })
   }
 
   member(service: object, name: string): number {
@@ -278,28 +360,29 @@ export class LifecycleTrace {
     return member
   }
 
-  #projection(reference: object): number {
-    const known = this.#projections.get(reference)
+  #projection(reference: object, lane: Lane): number {
+    let projected = this.#projections.get(reference)
+    if (!projected) this.#projections.set(reference, (projected = new WeakMap()))
+    const known = projected.get(lane)
     if (known !== undefined) return known
-    const { service, activate, invoke, startup } = projectionMetadata(reference)!
+    const { activate, invoke, startup } = projectionMetadata(reference)!
     const projection = this.#nextProjection++
-    this.#projections.set(reference, projection)
+    projected.set(lane, projection)
     this.emit({
       kind: 'projection',
       projection,
-      service: this.service(service),
-      activate: [...activate].map((member) => this.member(service, member)),
-      invoke: [...invoke].map((member) => this.member(service, member)),
-      ...(startup.size && { startup: [...startup].map((member) => this.member(service, member)) }),
+      service: this.service(lane),
+      activate: [...activate].map((member) => this.member(lane, member)),
+      invoke: [...invoke].map((member) => this.member(lane, member)),
+      ...(startup.size && { startup: [...startup].map((member) => this.member(lane, member)) }),
     })
     return projection
   }
 
-  authority(reference: object, name: string): LifecycleProjectionAuthority {
-    const { service } = projectionMetadata(reference)!
+  authority(reference: object, name: string, lane: Lane): LifecycleProjectionAuthority {
     return Object.freeze({
-      projection: this.#projection(reference),
-      member: this.member(service, name),
+      projection: this.#projection(reference, lane),
+      member: this.member(lane, name),
     })
   }
 
@@ -317,12 +400,13 @@ export class LifecycleTrace {
   }
 
   route(
-    service: object,
+    service: Lane,
     mode: LifecycleTraceDispatchMode,
     result: LifecycleTraceSelectionResult,
     generation?: number,
     origin?: RouteOrigin,
     authority?: LifecycleProjectionAuthority,
+    realm?: number,
   ): number {
     const request = this.#nextRequest++
     this.emit({
@@ -335,6 +419,7 @@ export class LifecycleTrace {
       result,
       ...(generation !== undefined && { generation }),
       ...(authority && { authority }),
+      ...(realm !== undefined && { realm }),
     })
     return request
   }
@@ -352,8 +437,11 @@ export class LifecycleTrace {
     })
   }
 
-  component(reference: Component): number {
-    const known = this.#components.get(reference)
+  component(reference: Component, realm: Realm): number {
+    const realmId = this.realm(realm)
+    let placed = this.#components.get(realm)
+    if (!placed) this.#components.set(realm, (placed = new WeakMap()))
+    const known = placed.get(reference)
     if (known !== undefined) return known
     // Children are declared before the row that references them. The worklist
     // keeps a deep but admitted declaration graph off the host call stack.
@@ -361,54 +449,73 @@ export class LifecycleTrace {
     while (pending.length) {
       const frame = pending.pop()!
       if ('metadata' in frame) {
-        const { component, metadata } = frame
+        const { component, metadata, reference } = frame
         const projections: number[] = []
         const bases: number[] = []
+        const local = new Set(
+          metadata.dependencies
+            .filter((dependency) => dependency.local)
+            .map((dependency) => dependency.service),
+        )
+        const laneOf = (service: Lane['service']) =>
+          local.has(service) ? ownLane(realm, service) : dependencyLane(realm, service)
         for (const reference of metadata.grants) {
-          if (projectionMetadata(reference)) projections.push(this.#projection(reference))
+          if (projectionMetadata(reference))
+            projections.push(this.#projection(reference, laneOf(physicalService(reference))))
         }
         if (projections.length > 0) {
           for (const reference of metadata.grants) {
-            if (!projectionMetadata(reference)) bases.push(this.service(reference))
+            if (!projectionMetadata(reference))
+              bases.push(this.service(laneOf(physicalService(reference))))
           }
         }
         const published: (readonly [service: number, members: readonly number[]])[] = []
         for (const service of metadata.provisions.keys()) {
           const members = serviceMetadata(service).published
           if (members?.length) {
-            published.push([this.service(service), members.map((name) => this.member(service, name))])
+            const lane = ownLane(realm, service)
+            published.push([this.service(lane), members.map((name) => this.member(lane, name))])
           }
         }
-        this.emit({
+        const declaration: LifecycleTraceEvent = {
           kind: 'declare',
           component,
           budget: metadata.maxEffects,
           dependencies: metadata.dependencies.map(({ service, local, optional }) => [
-            this.service(service),
+            this.service(laneOf(service)),
             local,
             optional,
           ]),
           provisions: [...metadata.provisions].map(([service, priority]) => [
-            this.service(service),
+            this.service(ownLane(realm, service)),
             priority ?? null,
           ]),
-          children: [...metadata.children].map((child) => this.#components.get(child)!),
-          resources: [...metadata.resources].map((service) => this.service(service)),
+          children: [...metadata.children].map((child) => placed.get(child)!),
+          resources: [...metadata.resources].map((service) => this.service(ownLane(realm, service))),
           ...(projections.length > 0 && { projectionGrants: { projections, bases } }),
           ...(published.length > 0 && { published }),
-        })
-      } else if (!this.#components.has(frame.reference)) {
+        }
+        if (realmId !== undefined) {
+          let definition = this.#definitions.get(reference)
+          if (definition === undefined) {
+            definition = this.#nextDefinition++
+            this.#definitions.set(reference, definition)
+          }
+          this.emit({ kind: 'realm-placement', component, realm: realmId, definition })
+        }
+        this.emit(declaration)
+      } else if (!placed.has(frame.reference)) {
         const metadata = componentMetadata(frame.reference)
         const component = this.#nextComponent++
-        this.#components.set(frame.reference, component)
-        pending.push({ component, metadata })
+        placed.set(frame.reference, component)
+        pending.push({ component, metadata, reference: frame.reference })
         const children = [...metadata.children]
         for (let index = children.length - 1; index >= 0; index--) {
           pending.push({ reference: children[index] })
         }
       }
     }
-    return this.#components.get(reference)!
+    return placed.get(reference)!
   }
 
   emit(event: LifecycleTraceEvent): void {

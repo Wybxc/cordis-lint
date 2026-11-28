@@ -1,4 +1,5 @@
 import { runAgentHarnessEvidence } from '../examples/agent-harness/acceptance.ts'
+import { runAgentRealmEvidence } from '../examples/agent-harness/realm-evidence.ts'
 import { runAgentStartupPolicyEvidence } from '../examples/agent-harness/policy-startup-evidence.ts'
 import { compileProject } from '../packages/eslint-plugin-cordis/lib/analyzer/index.js'
 import { verifyCompiledEffects, verifyConstructedEffects } from './conformance/constructed-effects.mjs'
@@ -17,6 +18,7 @@ import {
   verifyScopedOptionalFailure,
   verifyScopedOptionalSupersededFailure,
   verifyScopedPendingFailureRestart,
+  verifyScopedRealmProjection,
   verifyScopedRetirement,
   verifyScopedSupersededFailure,
 } from './conformance/scoped-begin.mjs'
@@ -44,6 +46,7 @@ import { runLocalScopeEvidence, verifyLocalScopeProbes } from './conformance/loc
 import { runOrderedContinuationEvidence } from './conformance/ordered-continuation-evidence.mjs'
 import { runPublicationCutEvidence } from './conformance/publication-cut-evidence.mjs'
 import { verifyPreparedReads } from './conformance/prepared-reads.mjs'
+import { runRealmDualEvidence } from './conformance/realm-dual-evidence.mjs'
 import {
   runProviderScopeEvidence,
   verifyProviderScopeProbes,
@@ -134,6 +137,9 @@ await withRocqReference(
     const ordered = await runOrderedContinuationEvidence(api)
     const agentHarness = await runAgentHarnessEvidence()
     const startupPolicy = await runAgentStartupPolicyEvidence()
+    const realmEvidence = await runAgentRealmEvidence()
+    const dualRealm = await runRealmDualEvidence(api)
+    verifyScopedRealmProjection(directScopedReplay, dualRealm.trace)
     const publicationCuts = await Promise.all(
       [false, true].map(async (throughRelay) => ({
         trace: await runPublicationCutEvidence(api, { throughRelay }),
@@ -144,7 +150,12 @@ await withRocqReference(
     )
     await verifyDirectLifecycle(api, directReplay, [
       ...publicationCuts,
+      dualRealm,
       { ...agentHarness, note: 'Agent Harness projections, tools, session persistence and reload' },
+      {
+        ...realmEvidence,
+        note: 'Agent Harness isolated tenant tools, shared Model and late Realm admission',
+      },
       {
         ...startupPolicy,
         note: 'Agent Harness sealed SQLite policy startup, obsolete draft and cached tool invocation',

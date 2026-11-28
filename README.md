@@ -34,7 +34,9 @@ request handlers, scoped child services, optional search, and an owned event lis
 
 The Agent Harness runs real file tools and persists SQLite session history. Its two backends
 run the same workflow on Cordis Safe and native Cordis, including tool replacement during an
-active session and the completion of work holding the old file lease. [Run the Agent Harness](examples/agent-harness)
+active session and the completion of work holding the old file lease. Its Realm fixture isolates
+two tool catalogs and SQLite sessions on one runtime while sharing a Model generation.
+[Run the Agent Harness](examples/agent-harness)
 
 ## Construction API
 

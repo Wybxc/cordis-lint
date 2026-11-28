@@ -816,16 +816,20 @@ function knownCall(input: ts.Expression, provenance: NativeProvenance): ts.CallE
   }
 }
 
-function knownHostBind(call: ts.CallExpression, provenance: NativeProvenance): boolean {
+function knownRuntimeCall(
+  call: ts.CallExpression,
+  method: 'bind' | 'admit',
+  provenance: NativeProvenance,
+): boolean {
   if (ts.isOptionalChain(call)) return false
   const callee = member(call.expression)
-  if (callee?.name !== 'bind') return false
+  if (callee?.name !== method) return false
   const binder = provenance.checker.getResolvedSignature(call)?.declaration
   if (
     !binder ||
     !ts.isMethodSignature(binder) ||
     !ts.isIdentifier(binder.name) ||
-    binder.name.text !== 'bind' ||
+    binder.name.text !== method ||
     !ts.isInterfaceDeclaration(binder.parent) ||
     binder.parent.name.text !== 'LifecycleRuntime' ||
     !runtimeOrigin(binder)
@@ -840,11 +844,12 @@ function knownHostBind(call: ts.CallExpression, provenance: NativeProvenance): b
 }
 
 function hostProtocolCall(call: ts.CallExpression, provenance: NativeProvenance): string | undefined {
-  if (knownHostBind(call, provenance)) return 'runtime.bind'
+  if (knownRuntimeCall(call, 'bind', provenance)) return 'runtime.bind'
+  if (knownRuntimeCall(call, 'admit', provenance)) return 'runtime.admit'
   if (ts.isOptionalChain(call)) return
   const member = registrationMethod(call.expression, provenance)
   const host = member && knownCall(member.base, provenance)
-  if (!host || !knownHostBind(host, provenance)) return
+  if (!host || !knownRuntimeCall(host, 'bind', provenance)) return
   const protocol = constructionReference(host.arguments[0], provenance)
   if (
     typeof protocol === 'object' &&
@@ -1013,6 +1018,7 @@ function constructionReference(
 function singletonReference(
   input: ts.Expression,
   provenance: NativeProvenance,
+  recognizes = (call: ts.CallExpression) => constructionReference(call, provenance) !== undefined,
 ): ts.CallExpression | undefined {
   let value: ts.Expression | undefined = input
   const seen = new Set<ts.Symbol>()
@@ -1025,7 +1031,7 @@ function singletonReference(
         value = expression.arguments[1]
         continue
       }
-      return constructionReference(expression, provenance) ? expression : undefined
+      return recognizes(expression) ? expression : undefined
     }
     const symbol = provenSymbol(expression, provenance)
     const declaration = symbol?.valueDeclaration
@@ -1140,6 +1146,16 @@ export function effectDeclarations(program: ts.Program) {
   return {
     singleton: (input: ts.Expression) => singletonReference(input, provenance),
     kind: (call: ts.CallExpression) => constructionReference(call, provenance),
+    realm: (input: ts.Expression) =>
+      singletonReference(
+        input,
+        provenance,
+        (call) =>
+          directFactory(call.expression, provenance, (node) => {
+            const file = node.getSourceFile().fileName
+            return /(?:^|[/\\])effects[/\\]realm\.(?:d\.)?ts$/.test(file) && inInstalledPackage(file)
+          }) === 'defineRealm',
+      ),
     projection: (call: ts.CallExpression) => {
       const shape = constructionReference(call, provenance)
       if (typeof shape !== 'object' || !shape.projection) return

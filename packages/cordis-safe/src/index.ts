@@ -199,6 +199,7 @@ export type {
   LifecycleInspection,
   LifecycleOptions,
   LifecycleRuntime,
+  RealmAdmission,
 } from './effects/runtime.js'
 export type { ResourceDriver as InvocationResourceDriver } from './effects/invocation.js'
 
@@ -233,3 +234,7 @@ export type {
   ProjectionStartup,
   ServiceAccess,
 } from './effects/projection.js'
+
+export { defineRealm } from './effects/realm.js'
+export type { Realm, RealmImport, RealmOptions } from './effects/realm.js'
+export type { RealmPlacement } from './effects/admission.js'

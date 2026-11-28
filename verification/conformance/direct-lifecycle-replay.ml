@@ -36,6 +36,16 @@ let pair word =
   | [service; generation] -> (nat service, nat generation)
   | _ -> invalid_arg ("invalid binding " ^ word)
 
+let realm_import word =
+  let access = function "b" -> None | stamp -> Some (nat stamp) in
+  let grant = function
+    | "~" -> None
+    | "-" -> Some []
+    | mask -> Some (List.map access (String.split_on_char '/' mask)) in
+  match String.split_on_char ':' word with
+  | [protocol; from; allow] -> JointReplay.R.make_import (nat protocol) (nat from) (grant allow)
+  | _ -> invalid_arg ("invalid Realm import " ^ word)
+
 let published_members word =
   match String.split_on_char ':' word with
   | [service; "-"] -> (nat service, [])
@@ -159,6 +169,19 @@ let ticket_action = function
   | word -> invalid_arg ("unknown startup ticket action " ^ word)
 
 let command = function
+  | ["realm"; realm; imports] -> JointReplay.RealmDeclare (nat realm, csv realm_import imports)
+  | ["lane"; lane; realm; protocol] -> JointReplay.LaneDeclare (nat lane, nat realm, nat protocol)
+  | ["realm-placement"; component; realm; definition] ->
+      JointReplay.RealmPlacement (nat component, nat realm, nat definition)
+  | ["realm-admit"; roots] -> JointReplay.RealmAdmit (csv nat roots)
+  | ["realm-root"; instance; component; root; realm] ->
+      JointReplay.RealmRoot (nat instance, nat component, nat root, nat realm)
+  | ["realm-route"; realm; request; service; dispatch; observed; provider; authority] ->
+      JointReplay.RealmRoute (nat realm, nat request, nat service, mode dispatch,
+        result observed, optional nat provider, optional pair authority)
+  | ["realm-observe"; realm; service; observed; provider; authority] ->
+      JointReplay.RealmObserve (nat realm, nat service, result observed,
+        optional nat provider, optional pair authority)
   | ["joint-complete"] -> JointReplay.JointComplete
   | ["declare"; component; budget; deps; provisions; children; resources] ->
       JointReplay.Declare
@@ -230,6 +253,9 @@ let body_effect word =
   | _ -> invalid_arg ("invalid observed startup effect " ^ word)
 
 let shadow_command = function
+  | ["realm-root"; instance; component; root; _realm] -> Root (nat instance, nat component, nat root)
+  | ["realm-route"; _realm; request; service; dispatch; observed; provider; _authority] ->
+      Route (nat request, None, nat service, mode dispatch, result observed, optional nat provider)
   | ["declare"; component; budget; deps; provisions; children; _resources]
   | ["declare-published"; component; budget; deps; provisions; children; _resources; _; _; _; _]
   | ["declare-projected"; component; budget; deps; provisions; children; _resources; _; _] ->

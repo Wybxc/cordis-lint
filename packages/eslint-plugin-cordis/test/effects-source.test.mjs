@@ -1166,6 +1166,97 @@ export const ambiguous = Object.freeze([Provider, Ambiguous])
   )
 })
 
+test('source assembly preserves Realm placement identity, exact import grants, and distinct own lanes', (context) => {
+  const item = fixture(
+    context,
+    `
+import { defineComponent, defineRealm, defineService, multiset, select } from 'cordis-safe'
+const Model = defineService('model', { tools: multiset<[], string>() })
+const Tools = defineService('tools', { names: multiset<[], string>() })
+const Reader = select(Model, { invoke: ['tools'] })
+const Another = select(Model, { invoke: ['tools'] })
+const shared = defineRealm('shared')
+const alpha = defineRealm('tenant', { imports: [{ service: Model, from: shared, allow: [Reader] }] })
+const beta = defineRealm('tenant', { imports: [{ service: Model, from: alpha }] })
+const extended = defineRealm('other', { imports: [{ service: Model, from: alpha, allow: [Another] }] })
+const Provider = defineComponent({ name: 'model', exports: [Model] }, ctx => ctx.provide(Model))
+const Worker = defineComponent({
+  name: 'worker', requires: [Reader], provides: [Model], exports: [Tools],
+}, ctx => {
+  ctx.provide(Model)
+  ctx.provide(Tools)
+})
+const Wrong = defineComponent({ name: 'wrong authority', requires: [Another] }, () => {})
+const Writer = defineComponent({ name: 'wrong export', exports: [Model] }, ctx => ctx.provide(Model))
+function environment(): typeof alpha { return alpha }
+const opaqueRealm = environment()
+export const roots = Object.freeze([
+  Object.freeze({ component: Provider, realm: shared }),
+  Object.freeze({ component: Worker, realm: alpha }),
+  Object.freeze({ component: Worker, realm: beta }),
+])
+export const wrong = Object.freeze([Object.freeze({ component: Wrong, realm: beta })])
+export const widen = Object.freeze([Object.freeze({ component: Wrong, realm: extended })])
+export const wrongExport = Object.freeze([Object.freeze({ component: Writer, realm: alpha })])
+export const unknown = Object.freeze([Object.freeze({ component: Worker, realm: opaqueRealm })])
+export const mutable = Object.freeze([{ component: Worker, realm: alpha }])
+`,
+  )
+  assert.deepEqual(ts.getPreEmitDiagnostics(item.program), [])
+  const inspect = (exportName) =>
+    inspectEffectsAssembly(item.config, { entry: 'effects.ts', exportName })
+  const result = inspect()
+  assert.equal(result.status, 'candidate', JSON.stringify(result.issues))
+  assert.deepEqual(
+    result.rows.map((row) => row.name),
+    ['model', 'worker', 'worker'],
+  )
+  const [provider, a, b] = result.rows
+  assert.notEqual(a.component.id, b.component.id)
+  assert.notEqual(a.realm.id, b.realm.id)
+  assert.notEqual(a.provisions[0].service.id, b.provisions[0].service.id)
+  assert.notEqual(a.provisions[1].service.id, b.provisions[1].service.id)
+  assert.equal(a.requirements[0].service.id, b.requirements[0].service.id)
+  assert.equal(a.requirements[0].service.id, provider.provisions[0].service.id)
+  assert.notEqual(a.requirements[0].service.id, a.provisions[0].service.id)
+  assert.equal(result.realms.length, 3)
+  const inherited = result.realms[2].imports[0]
+  assert.equal(inherited.origin.id, provider.realm.id)
+  assert.equal(inherited.from.id, a.realm.id)
+  assert.deepEqual(inherited.allow, result.realms[1].imports[0].allow)
+  assert.equal(new Map(result.ranks).get(a.component.id), 1)
+  assert.equal(new Map(result.ranks).get(b.component.id), 1)
+  assert.ok(inspect('wrong').issues.some(({ message }) => /exact service or projection/.test(message)))
+  assert.ok(inspect('widen').issues.some(({ message }) => /cannot widen/.test(message)))
+  assert.ok(inspect('wrongExport').issues.some(({ message }) => /cannot publicly export/.test(message)))
+  assert.equal(inspect('unknown').status, 'unknown')
+  assert.equal(inspect('mutable').status, 'unknown')
+})
+
+test('invocation analysis locates authentic Realm admission from a handler', (context) => {
+  const item = fixture(
+    context,
+    `
+import { callback, createLifecycleRuntime, defineComponent, defineRealm, defineService } from 'cordis-safe'
+const realm = defineRealm('tenant')
+const Routes = defineService('routes', { get: callback<[], null, null>() })
+const Registry = defineComponent({ name: 'registry', exports: [Routes] }, ctx => ctx.provide(Routes))
+const Handler = defineComponent({ name: 'handler', requires: [Routes] }, ctx => {
+  ctx.use(Routes).get(() => {
+    runtime.admit({ realm, roots: [Registry] })
+    return null
+  })
+})
+const runtime = createLifecycleRuntime({ roots: [{ realm, component: Registry }, { realm, component: Handler }] })
+`,
+  )
+  assert.deepEqual(ts.getPreEmitDiagnostics(item.program), [])
+  const result = analyzeEffectsSource(item.program, item.source)
+  const refusals = result.diagnostics.filter(({ stableCode }) => stableCode === 'CL6003')
+  assert.equal(refusals.length, 1)
+  assert.match(refusals[0].message, /runtime.admit belongs at the host boundary/)
+})
+
 test('known member projections retain distinct activation and invoked host authority', (context) => {
   const item = fixture(
     context,

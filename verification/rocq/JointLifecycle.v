@@ -2,7 +2,7 @@
     Owners, provider generations, and readiness come from the direct checker. *)
 From Stdlib Require Import List Bool PeanoNat Permutation.
 Require Import DirectLifecycle InvocationLifetime InvocationReplay StartupLifetime.
-Require CapabilityProjection PublishedObservation.
+Require CapabilityProjection PublishedObservation RealmReplay.
 Import ListNotations.
 
 Module JointReplay.
@@ -12,6 +12,7 @@ Module C := Checker.
 Module P := Startup.
 Module A := CapabilityProjection.CapabilityProjection.
 Module B := PublishedObservation.SealedReads.
+Module R := RealmReplay.RealmCheck.
 
 Local Notation "'let?' x ':=' value 'in' body" :=
   (D.then_check value (fun x => body))
@@ -62,7 +63,16 @@ Inductive Command :=
 | DeclarePublished (component : nat) (row : D.Declaration) (resources : list nat)
     (grants : option (list nat * list nat)) (published : D.Map (list nat))
 | SnapshotSeal (generation service member : nat) (value : list nat)
-| SnapshotRead (generation job provider service member : nat) (value : list nat) (authority : option (nat * nat)).
+| SnapshotRead (generation job provider service member : nat) (value : list nat) (authority : option (nat * nat))
+| RealmDeclare (realm : nat) (imports : list R.ImportRow)
+| LaneDeclare (lane realm protocol : nat)
+| RealmPlacement (component realm definition : nat)
+| RealmAdmit (roots : list nat)
+| RealmRoot (instance component root realm : nat)
+| RealmRoute (realm request service : nat) (mode : D.RouteMode) (result : D.RouteResult)
+    (provider : option nat) (authority : option (nat * nat))
+| RealmObserve (realm service : nat) (result : D.RouteResult) (provider : option nat)
+    (authority : option (nat * nat)).
 
 Definition authority s g :=
   let? e := (D.episode_at (base s) g) in
@@ -1346,9 +1356,10 @@ Record CombinedState := combined {
   reservation_tokens : D.Map (list nat);
   pending_ordered : OrderedBook;
   projection_book : A.Book;
-  snapshots : B.Ledger
+  snapshots : B.Ledger;
+  realm_book : R.Book
 }.
-Definition initial := combined initial_lifecycle P.initial [] empty_ordered A.empty B.empty.
+Definition initial := combined initial_lifecycle P.initial [] empty_ordered A.empty B.empty R.empty.
 Definition direct s := base (lifecycle s).
 
 Definition startup_dependencies d e :=
@@ -1560,6 +1571,8 @@ Definition plain_command command :=
   | ProjectedStartCall call service provider ticket _ _ => Local call (I.StartCall service provider ticket)
   | ProjectedRoute request caller ticket service mode result provider _ _ =>
       Route request caller ticket service mode result provider
+  | RealmRoot instance component root _ => Lifecycle (D.Root instance component root)
+  | RealmRoute _ request service mode result provider _ => Route request None None service mode result provider
   | _ => command
   end.
 
@@ -1574,7 +1587,8 @@ Definition lifecycle_projection s command :=
   | StartupEvent _ _ _ => Some (lifecycle s)
   | OrderedNext _ _ call ticket => local_next (lifecycle s) call (I.StartTracked ticket)
   | OrderedEnter _ _ _ | OrderedDiscard _ _ _ | Projection _ _ _ _ | ProjectedObserve _ _ _ _ _
-  | ProjectionStartup _ _ _ _ _ | SnapshotSeal _ _ _ _ | SnapshotRead _ _ _ _ _ _ _ =>
+  | ProjectionStartup _ _ _ _ _ | SnapshotSeal _ _ _ _ | SnapshotRead _ _ _ _ _ _ _
+  | RealmDeclare _ _ | LaneDeclare _ _ _ | RealmPlacement _ _ _ | RealmAdmit _ | RealmObserve _ _ _ _ _ =>
       outside_admission_batch s
   | _ => next_lifecycle (lifecycle s) (plain_command command)
   end.
@@ -1640,8 +1654,14 @@ Definition projection_plan s command :=
       let? _ := (direct_route s caller ticket service) in Some book
   | ProjectedRoute _ caller ticket service _ _ _ alias member =>
       let? _ := (stamped_route s caller ticket service (A.stamp alias member)) in Some book
-  | ProjectedObserve service result provider alias member =>
+  | RealmRoute _ _ service _ _ _ (Some (alias, member)) =>
+      let? _ := (A.projected_host_allowed book (A.stamp alias member) service) in Some book
+  | ProjectedObserve service result provider alias member
+  | RealmObserve _ service result provider (Some (alias, member)) =>
       let? _ := (A.projected_host_allowed book (A.stamp alias member) service) in
+      let? expected := (D.route_binding d None service) in
+      D.guarded (if D.binding_result_eq (result, provider) expected then true else false) book
+  | RealmObserve _ service result provider None =>
       let? expected := (D.route_binding d None service) in
       D.guarded (if D.binding_result_eq (result, provider) expected then true else false) book
   | Lifecycle (D.Ack call) => Some (A.drop_call book call)
@@ -1661,6 +1681,34 @@ Definition observation_plan s command :=
   | _ => Some l
   end.
 
+Definition realm_plan s command :=
+  let book := realm_book s in
+  let d := direct s in
+  let grants := projection_book s in
+  match command with
+  | RealmDeclare realm imports => R.declare_realm book grants realm imports
+  | LaneDeclare lane realm protocol =>
+      if R.mentioned_in_declared_legacy_lane book (D.declarations d) (resource_authority (lifecycle s)) lane
+      then None else R.declare_lane book lane realm protocol
+  | RealmPlacement component realm source =>
+      let? _ := (D.guarded (negb (D.has (D.declarations d) component)) tt) in
+      R.declare_placement book component realm source
+  | RealmAdmit roots => R.admit book d roots
+  | Declare component row resources => R.validate_declaration book grants component row resources None
+  | DeclareProjected component row resources aliases bases =>
+      R.validate_declaration book grants component row resources (Some (aliases, bases))
+  | DeclarePublished component row resources authority _ =>
+      R.validate_declaration book grants component row resources authority
+  | RealmRoot _ component _ realm => R.root_allowed book component realm
+  | RealmRoute realm _ service _ _ _ authority | RealmObserve realm service _ _ authority =>
+      R.host_allowed book grants realm service authority
+  | Lifecycle (D.Root _ component _) => D.guarded (negb (D.has (R.placements book) component)) book
+  | ProjectedObserve service _ _ _ _
+  | Route _ None _ service _ _ _ | ProjectedRoute _ None _ service _ _ _ _ _ =>
+      D.guarded (negb (D.has (R.lanes book) service)) book
+  | _ => Some book
+  end.
+
 Fixpoint execute_startup ledger actions :=
   match actions with
   | [] => Some ledger
@@ -1672,10 +1720,11 @@ Definition next s command :=
   let? book := (ordered_plan (lifecycle s) (pending_ordered s) (plain_command command)) in
   let? grants := (projection_plan s command) in
   let? observations := (observation_plan s command) in
+  let? realms := (realm_plan s command) in
   let? plan := (startup_plan s command) in
   let '(tokens, actions) := plan in
   let? ledger := (execute_startup (startup_ledger s) actions) in
-  Some (combined d ledger tokens book grants observations).
+  Some (combined d ledger tokens book grants observations realms).
 
 Definition replay_one s command :=
   match next s command with Some after => (true, after) | None => (false, s) end.
@@ -1691,6 +1740,7 @@ Proof.
   destruct (ordered_plan (lifecycle s) (pending_ordered s) (plain_command command)) as [book|]; [|discriminate].
   cbn [D.then_check]. destruct (projection_plan s command) as [grants|]; [|discriminate].
   cbn [D.then_check]. destruct (observation_plan s command); [|discriminate].
+  cbn [D.then_check]. destruct (realm_plan s command); [|discriminate].
   cbn [D.then_check]. destruct (startup_plan s command) as [[tokens actions]|]; [|discriminate].
   cbn [D.then_check]. destruct (execute_startup (startup_ledger s) actions); [|discriminate].
   cbn [D.then_check]. intros [= <-]. split; reflexivity.
@@ -1704,7 +1754,8 @@ Proof.
   destruct (ordered_plan (lifecycle s) (pending_ordered s) (plain_command command)) as [ordered|];
     [|discriminate]. cbn [D.then_check].
   destruct (projection_plan s command) as [book|]; [|discriminate]. cbn [D.then_check].
-  destruct (observation_plan s command); [|discriminate]. cbn [D.then_check].
+  destruct (observation_plan s command); [|discriminate].
+  cbn [D.then_check]. destruct (realm_plan s command); [|discriminate]. cbn [D.then_check].
 
   destruct (startup_plan s command) as [[tokens actions]|]; [|discriminate]. cbn [D.then_check].
   destruct (execute_startup (startup_ledger s) actions); [|discriminate].
@@ -1719,9 +1770,79 @@ Proof.
   destruct (ordered_plan (lifecycle s) (pending_ordered s) (plain_command command)); [|discriminate].
   cbn [D.then_check]. destruct (projection_plan s command); [|discriminate].
   cbn [D.then_check]. destruct (observation_plan s command); [|discriminate].
+  cbn [D.then_check]. destruct (realm_plan s command); [|discriminate].
   cbn [D.then_check]. destruct (startup_plan s command) as [[tokens actions]|]; [|discriminate].
   cbn [D.then_check]. destruct (execute_startup (startup_ledger s) actions); [|discriminate].
   cbn [D.then_check]. intros [= <-]. reflexivity.
+Qed.
+
+Lemma accepted_realm_plan s command after :
+  next s command = Some after -> realm_plan s command = Some (realm_book after).
+Proof.
+  unfold next. destruct (lifecycle_projection s command); [|discriminate].
+  cbn [D.then_check].
+  destruct (ordered_plan (lifecycle s) (pending_ordered s) (plain_command command)); [|discriminate].
+  cbn [D.then_check]. destruct (projection_plan s command); [|discriminate].
+  cbn [D.then_check]. destruct (observation_plan s command); [|discriminate].
+  cbn [D.then_check]. destruct (realm_plan s command); [|discriminate].
+  cbn [D.then_check]. destruct (startup_plan s command) as [[tokens actions]|]; [|discriminate].
+  cbn [D.then_check]. destruct (execute_startup (startup_ledger s) actions); [|discriminate].
+  cbn [D.then_check]. intros [= <-]. reflexivity.
+Qed.
+
+Theorem accepted_realm_root_retains_exact_admitted_placement s after instance component root realm :
+  next s (RealmRoot instance component root realm) = Some after ->
+  exists placement,
+    D.get (R.placements (realm_book s)) component = Some placement /\ R.placement_realm placement = realm /\
+    In component (R.roots (realm_book s)) /\ D.next (direct s) (D.Root instance component root) = Some (direct after).
+Proof.
+  intros Accepted. pose proof (accepted_realm_plan _ _ _ Accepted) as Registered.
+  apply accepted_ordered_projection in Accepted as [Physical _].
+  apply R.checked_root_requires_same_admitted_realm in Registered as (placement & At & Room & Admitted & _).
+  cbn [lifecycle_projection plain_command next_lifecycle lifecycle_next] in Physical.
+  destruct (D.next (direct s) (D.Root instance component root)) as [written|] eqn:Write;
+    change (base (lifecycle s)) with (direct s) in Physical; rewrite Write in Physical;
+    cbn [D.then_check] in Physical; try discriminate.
+  injection Physical as Same. exists placement. repeat split; try assumption.
+  unfold direct. now rewrite <- Same.
+Qed.
+
+Theorem accepted_realm_host_route_uses_actual_qualified_lane_and_export
+    s after realm request service mode result provider authority :
+  next s (RealmRoute realm request service mode result provider authority) = Some after ->
+  exists origin protocol,
+    D.get (R.lanes (realm_book s)) service = Some (origin, protocol) /\
+    R.F.resolve (R.logical (realm_book s) (projection_book s)) (R.catalog (realm_book s)) realm
+      (R.handle protocol (option_map fst authority)) = Some (origin, protocol) /\
+    D.route_binding (direct s) None service = Some (result, provider).
+Proof.
+  intros Accepted. pose proof (accepted_realm_plan _ _ _ Accepted) as Registered.
+  apply accepted_ordered_projection in Accepted as [Physical _].
+  apply R.checked_host_access_uses_exact_authorized_lane in Registered as (origin & protocol & Key & Allowed & _).
+  cbn [lifecycle_projection plain_command next_lifecycle] in Physical. unfold start_route in Physical.
+  change (base (lifecycle s)) with (direct s) in Physical.
+  destruct (D.next (direct s) (D.Route request None service mode result provider)) as [written|] eqn:Routed;
+    [|discriminate]. apply D.route_checks_exact_origin in Routed as [Exact _].
+  exists origin, protocol. tauto.
+Qed.
+
+Theorem checked_realm_extension_is_atomic_and_validates_prospective_predecessors s after proposed :
+  next s (RealmAdmit proposed) = Some after -> lifecycle after = lifecycle s /\
+  R.catalog (realm_book after) = R.catalog (realm_book s) /\
+  R.lanes (realm_book after) = R.lanes (realm_book s) /\
+  R.placements (realm_book after) = R.placements (realm_book s) /\
+  (forall component, In component (R.roots (realm_book after)) <->
+    In component (R.roots (realm_book s)) \/ In component proposed) /\
+  exists order, R.FeasibleOrder (D.declarations (direct s))
+    (R.catalog_closure (D.declarations (direct s)) (length (D.declarations (direct s)))
+      (R.roots (realm_book after))) order.
+Proof.
+  intros Accepted. pose proof (accepted_realm_plan _ _ _ Accepted) as Registered.
+  apply accepted_ordered_projection in Accepted as [Physical _].
+  cbn [lifecycle_projection] in Physical. unfold outside_admission_batch in Physical.
+  destruct (D.active_batch (D.routing_state (direct s))); [discriminate|].
+  injection Physical as <-. split; [reflexivity|].
+  exact (R.admitted_catalog_keeps_prior_placement_and_checks_prospective_graph _ _ _ _ Registered).
 Qed.
 
 Theorem accepted_snapshot_seal_has_exact_staged_owner_and_unoccupied_member
@@ -2105,6 +2226,7 @@ Proof.
   cbn [D.then_check]. destruct (projection_plan s command) as [grants|]; [|discriminate].
   cbn [D.then_check].
   destruct (observation_plan s command); [|discriminate].
+  cbn [D.then_check]. destruct (realm_plan s command); [|discriminate].
   cbn [D.then_check].
   destruct (startup_plan s command) as [[tokens actions]|] eqn:Planned; [|discriminate].
   cbn [D.then_check].
@@ -2430,7 +2552,7 @@ Lemma startup_plan_recording s command tokens actions :
   (exists g prior token, D.get (reservation_tokens s) g = Some prior /\
     tokens = D.put (reservation_tokens s) g (prior ++ [token])).
 Proof.
-  destruct command as [event | | | | | g ticket action | | | | | | | | | | | | | ]; cbn [startup_plan];
+  destruct command as [event | | | | | g ticket action | | | | | | | | | | | | | | | | | | | | ]; cbn [startup_plan];
     try solve [intros Eq; inversion Eq; now left].
   - destruct event; cbn [lifecycle_plan]; try solve [intros Eq; inversion Eq; now left].
     all: try solve [intros Accepted; apply D.guarded_accept in Accepted as [_ Eq]; inversion Eq; now left].
@@ -2576,7 +2698,7 @@ Require DirectScopedPremises DirectScopedEndpoint DirectScopedAgreement.
 From Stdlib Require Extraction ExtrOcamlBasic ExtrOcamlNatInt.
 Extraction Language OCaml.
 Set Extraction Output Directory ".".
-Extraction "joint_reference.ml" JointReplay.initial JointReplay.replay_one
+Extraction "joint_reference.ml" JointReplay.initial JointReplay.replay_one JointReplay.R.make_import
   DirectScopedBegin.initial DirectScopedBegin.replay_one DirectScopedBegin.observe
   DirectScopedBegin.binding_pid DirectScopedBegin.observed_binding DirectScopedBegin.observe_failure
   DirectScopedBegin.observe_optional_view

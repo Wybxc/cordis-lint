@@ -9,6 +9,10 @@ const jointOnly = ({ kind }) =>
   kind === 'projection-observe' ||
   kind === 'snapshot-seal' ||
   kind === 'snapshot-read' ||
+  kind === 'realm' ||
+  kind === 'lane' ||
+  kind === 'realm-placement' ||
+  kind === 'realm-admit' ||
   kind === 'ordered-enter' ||
   kind === 'ordered-discard' ||
   kind === 'ordered-next'
@@ -291,6 +295,15 @@ function verifyStaleInheritedBegin(replay, { scopedPrefix, initial }) {
       })),
       { command: wireDirectLifecycle(attemptedChild), expected: { accepted: false } },
     ],
+  )
+}
+
+export function verifyScopedRealmProjection(replay, trace) {
+  const rows = [...structuralRows(trace).values()].map(rowWire)
+  const { commands } = shadowSchedule(trace, new Map())
+  checkedReplies(replay, rows, commands)
+  console.log(
+    `Rocq Scoped Realm projection: ${rows.length} physical rows and ${commands.length} checked commands.`,
   )
 }
 

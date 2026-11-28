@@ -186,7 +186,7 @@ export const plan = elaboratePlan(
 )
 export const constructed = createRuntime(plan)
 `,
-    'direct.ts': `import { callback, callbackNamespace, createLifecycleRuntime, defineComponent, defineService, executable, extendProtocol, multicast, multiset, operation, orderedContinuations, priorityRegister, published, select, withIdentity } from 'cordis-safe'
+    'direct.ts': `import { callback, callbackNamespace, createLifecycleRuntime, defineComponent, defineRealm, defineService, executable, extendProtocol, multicast, multiset, operation, orderedContinuations, priorityRegister, published, select, withIdentity } from 'cordis-safe'
 import type { ActivationOf, CallScope, EffectService, LifecycleTraceEvent, OperationsOf, ProviderOf } from 'cordis-safe'
 
 interface Setting { title: string; labels: string[] }
@@ -443,7 +443,23 @@ export async function directSmoke() {
     && trace.some((item) => item.kind === 'invocation' && item.action.kind === 'call-start' && item.action.authority)
     && trace.at(-1)?.kind === 'remove'
     && runtime.takeLifecycleTrace().length === 0
-  return [answer, after[0], event, after[1], observed, selected.title, tags, after[2], after[3], providerClosed, replayFacts]
+  const tenant = defineRealm('isolated consumer')
+  runtime.admit({ realm: tenant, roots: [provider, listener] })
+  const regionalProvider = runtime.install(provider, undefined, { realm: tenant })
+  const regionalListener = runtime.install(listener, { slug: 'help' }, { realm: tenant })
+  await runtime.settle()
+  const scopedHost = runtime.bind(Host, { realm: tenant })
+  const regional = await scopedHost.get(['docs', 'help'], '/help')
+  const defaultView = await host.get(['docs', 'help'], '/help')
+  await runtime.dispose(regionalListener)
+  await runtime.dispose(regionalProvider)
+  const regionTrace = runtime.takeLifecycleTrace()
+  const admittedRegion = regionTrace.find(item => item.kind === 'realm-admit')
+  const realmFacts = regional.kind === 'value' && regional.value === 'route:/help'
+    && defaultView.kind === 'absent'
+    && admittedRegion !== undefined && admittedRegion.roots.length === 2
+    && regionTrace.some(item => item.kind === 'route' && item.realm !== undefined)
+  return [answer, after[0], event, after[1], observed, selected.title, tags, after[2], after[3], providerClosed, replayFacts && realmFacts]
 
 }
 `,

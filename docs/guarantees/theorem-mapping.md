@@ -54,6 +54,15 @@ govern how the provider obtains that input, and source analysis leaves general
 startup termination unknown.
 [Paired SQLite policy fixture](../../examples/agent-harness/policy-startup-evidence.ts)
 
+[RealmReplay.v](../../verification/rocq/RealmReplay.v) checks admitted
+placement, exact host lane selection, imported capability and the prospective
+catalog graph. [RealmFlatten.v](../../verification/rocq/RealmFlatten.v)
+proves stable transitive resolution and attenuation. The paired Agent Harness
+checks that a late Alpha plug-in leaves Beta's instances and bindings intact
+while both use the same Model generation. Upstream endpoint agreement for
+versioned catalogs retains separate rank and lexical-name premises.
+[Lexical rank witness](../../verification/rocq/RealmRankBoundary.v)
+
 [MiddlewareOrder.v](../../verification/rocq/MiddlewareOrder.v) connects the
 priority and UTF-16 coordinate order to upstream `ContribOrder.chain`. It
 establishes permutation-invariant conflicts and exact ordered admissions for

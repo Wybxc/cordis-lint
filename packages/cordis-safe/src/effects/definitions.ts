@@ -464,6 +464,12 @@ export function serviceMetadata(service: EffectService): ServiceMetadata {
   return metadata
 }
 
+export function isComponent(reference: unknown): reference is AnyComponent {
+  return (
+    typeof reference === 'object' && reference !== null && components.has(reference as AnyComponent)
+  )
+}
+
 export function componentMetadata(component: AnyComponent): ComponentMetadata {
   const metadata = components.get(component)
   if (!metadata) throw new TypeError('Expected a component identity from defineComponent.')

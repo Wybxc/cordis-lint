@@ -42,9 +42,21 @@ withdrawal, file-budget refusal, and workspace traversal. The application checks
 and resolved paths. Operating-system isolation and concurrent adversarial filesystem
 mutation are outside that check's scope.
 
-Each harness instance has its own runtime, workspace and SQLite location. This setup models
-instance isolation. Tool modules admitted by the host can be mounted at run time. The
-runtime admits each tool component ahead of installation. Realm and open incremental admission remain separate work.
+The CLI opens one harness with its own workspace and SQLite location. The Realm
+integration also runs two harnesses side by side in a single managed runtime.
+
+## Late plugins in one runtime
+
+`node --test tests/integration/agent-realms.test.mjs` runs Alpha and Beta with separate
+tool directories, policies and SQLite stores. The same shared Model provider serves both
+tenants through an explicit imported projection. The native adapter shares that provider
+between two isolated Cordis contexts.
+
+The host admits a new plugin only in Alpha and mounts its audited reader and digest tool.
+Beta retains its original generations, tool directory and session rows throughout.
+After Alpha withdraws the reader, fresh requests select its original tool while the
+already admitted request finishes using its old file lease. The managed test also checks
+that a rejected batch leaves its valid plugin unadmitted.
 
 ## Versioned policy at startup
 

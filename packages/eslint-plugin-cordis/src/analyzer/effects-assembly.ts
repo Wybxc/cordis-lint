@@ -28,6 +28,18 @@ interface ProjectionGrant {
   readonly startup?: readonly string[]
 }
 
+interface RealmImport {
+  readonly service: Reference
+  readonly from: Reference
+  readonly origin: Reference
+  readonly allow?: readonly Reference[]
+}
+
+interface RealmDefinition {
+  readonly reference: Reference
+  readonly imports: ReadonlyMap<string, RealmImport>
+}
+
 type Step =
   | {
       readonly op: 'provide' | 'provideAsync'
@@ -38,6 +50,7 @@ type Step =
 
 interface Row {
   readonly component: Reference
+  readonly realm?: Reference
   readonly name: string
   readonly budget: number
   readonly requirements: readonly {
@@ -73,6 +86,10 @@ export interface EffectsAssembly {
   readonly entry: string
   readonly exportName: string
   readonly roots: readonly Reference[]
+  readonly realms?: readonly {
+    readonly reference: Reference
+    readonly imports: readonly RealmImport[]
+  }[]
   readonly rows: readonly Row[]
   readonly programBound?: number
   readonly ranks?: readonly (readonly [component: string, rank: number])[]
@@ -107,15 +124,21 @@ function fields(input: ts.Expression, names: readonly string[]): ReadonlyMap<str
     throw new Unknown(input, 'Expected an inline declaration record.')
   const result = new Map<string, ts.Expression>()
   for (const property of expression.properties) {
+    const value = ts.isPropertyAssignment(property)
+      ? property.initializer
+      : ts.isShorthandPropertyAssignment(property) && !property.objectAssignmentInitializer
+        ? property.name
+        : undefined
     if (
-      !ts.isPropertyAssignment(property) ||
+      !value ||
+      !property.name ||
       !(ts.isIdentifier(property.name) || ts.isStringLiteral(property.name)) ||
       !names.includes(property.name.text) ||
       result.has(property.name.text)
     ) {
       throw new Unknown(property, 'Expected unique, explicit, known declaration fields.')
     }
-    result.set(property.name.text, property.initializer)
+    result.set(property.name.text, value)
   }
   return result
 }
@@ -139,6 +162,29 @@ function natural(input: ts.Expression | undefined, defaultValue: number): number
   if (!Number.isSafeInteger(parsed) || parsed < 0)
     throw new Unknown(input, 'Expected a nonnegative safe integer literal.')
   return parsed
+}
+
+function frozenValue(value: ts.Expression | undefined, program: ts.Program): ts.Expression | undefined {
+  if (
+    !value ||
+    !ts.isCallExpression(value) ||
+    ts.isOptionalChain(value) ||
+    value.arguments.length !== 1 ||
+    !ts.isPropertyAccessExpression(value.expression) ||
+    value.expression.name.text !== 'freeze' ||
+    !ts.isIdentifier(value.expression.expression) ||
+    value.expression.expression.text !== 'Object'
+  )
+    return
+  const checker = program.getTypeChecker()
+  const object = checker.getSymbolAtLocation(value.expression.expression)
+  const signature = checker.getResolvedSignature(value)?.declaration
+  if (
+    signature &&
+    program.isSourceFileDefaultLibrary(signature.getSourceFile()) &&
+    object?.declarations?.every((item) => program.isSourceFileDefaultLibrary(item.getSourceFile()))
+  )
+    return value.arguments[0]
 }
 
 function selectRoots(program: ts.Program, source: ts.SourceFile, exportName: string) {
@@ -166,26 +212,8 @@ function selectRoots(program: ts.Program, source: ts.SourceFile, exportName: str
       symbol = checker.getSymbolAtLocation(value)
       continue
     }
-    if (
-      value &&
-      ts.isCallExpression(value) &&
-      !ts.isOptionalChain(value) &&
-      value.arguments.length === 1 &&
-      ts.isPropertyAccessExpression(value.expression) &&
-      value.expression.name.text === 'freeze' &&
-      ts.isIdentifier(value.expression.expression) &&
-      value.expression.expression.text === 'Object'
-    ) {
-      const object = checker.getSymbolAtLocation(value.expression.expression)
-      const signature = checker.getResolvedSignature(value)?.declaration
-      if (
-        signature &&
-        program.isSourceFileDefaultLibrary(signature.getSourceFile()) &&
-        object?.declarations?.every((item) => program.isSourceFileDefaultLibrary(item.getSourceFile()))
-      ) {
-        return elements(value.arguments[0])
-      }
-    }
+    const array = frozenValue(value, program)
+    if (array) return elements(array)
     throw new Unknown(value, 'Select roots through an exported Object.freeze([Root, ...]) declaration.')
   }
   throw new Unknown(source, 'No inspectable immutable module export named ' + exportName + '.')
@@ -311,7 +339,12 @@ export function inspectEffectsAssembly(
   const issues: Issue[] = []
   const roots: Reference[] = []
   const rows: Row[] = []
-  const pending = new Map<ts.CallExpression, Reference>()
+  const pending = new Map<
+    string,
+    { call: ts.CallExpression; component: Reference; realm?: RealmDefinition }
+  >()
+  const realms = new Map<ts.CallExpression, RealmDefinition>()
+  const resolving = new Set<ts.CallExpression>()
   const paths = new Map<ts.SourceFile, string>()
   const sources = new Map<string, number>()
   const relativePath = (file: string) => relative(directory, file).split(sep).join('/')
@@ -344,24 +377,112 @@ export function inspectEffectsAssembly(
     const { line, character } = source.getLineAndCharacterOfPosition(offset)
     return { file, offset, line: line + 1, column: character + 1 }
   }
-  function reference(call: ts.CallExpression, role: 'component' | 'service'): Reference {
+  function reference(
+    call: ts.CallExpression,
+    role: 'component' | 'service',
+    realm?: RealmDefinition,
+  ): Reference {
     const kind = declarations.kind(call)
     if (!kind || (kind === 'component') !== (role === 'component')) {
       throw new Unknown(call, 'Expected an authenticated ' + role + ' constructor.')
     }
     const at = site(call)
-    return { ...at, id: role + ':' + JSON.stringify([at.file, at.offset]) }
+    const id = role + ':' + JSON.stringify([at.file, at.offset])
+    return { ...at, id: realm ? `placement:${JSON.stringify([realm.reference.id, id])}` : id }
   }
-  function token(input: ts.Expression, role: 'component' | 'service'): Reference {
+  function token(
+    input: ts.Expression,
+    role: 'component' | 'service',
+    realm?: RealmDefinition,
+  ): Reference {
     const call = declarations.singleton(input)
     if (!call)
       throw new Unknown(input, 'Expected an immutable module-singleton ' + role + ' reference.')
     if (role === 'service' && declarations.projection(call)) {
       throw new Unknown(input, 'A projection can only be used as a dependency in this profile.')
     }
-    const ref = reference(call, role)
-    if (role === 'component') pending.set(call, ref)
+    const ref = reference(call, role, realm)
+    if (role === 'component' && !pending.has(ref.id)) {
+      pending.set(ref.id, { call, component: ref, realm })
+    }
     return ref
+  }
+  function protocolOf(call: ts.CallExpression): Reference {
+    const projection = declarations.projection(call)
+    if (projection && !projection.base) {
+      throw new Unknown(call, 'Expected a singleton base protocol for this projection.')
+    }
+    return reference(projection?.base ?? call, 'service')
+  }
+  function laneOf(service: Reference, realm?: Reference): Reference {
+    return realm ? { ...service, id: `lane:${JSON.stringify([realm.id, service.id])}` } : service
+  }
+  function refuseSource(node: ts.Node, message: string): void {
+    issues.push({ check: 'source', at: site(node), verdict: 'refused', message })
+  }
+  function realmOf(input: ts.Expression): RealmDefinition {
+    const call = declarations.realm(input)
+    if (!call || resolving.has(call)) {
+      throw new Unknown(
+        input,
+        'Expected an immutable Realm with an acyclic, inspectable import environment.',
+      )
+    }
+    const known = realms.get(call)
+    if (known) return known
+    const name = call.arguments[0] && unwrap(call.arguments[0])
+    if (!name || !ts.isStringLiteralLike(name) || !name.text.trim() || call.arguments.length > 2) {
+      throw new Unknown(call, 'Expected a literal Realm name and optional import declaration.')
+    }
+    const at = site(call)
+    const referenceRealm = { ...at, id: 'realm:' + JSON.stringify([at.file, at.offset]) }
+    const definition = call.arguments[1] && fields(call.arguments[1], ['imports'])
+    const imports = new Map<string, RealmImport>()
+    resolving.add(call)
+    try {
+      for (const inputRow of elements(definition?.get('imports'))) {
+        const row = fields(inputRow, ['service', 'from', 'allow'])
+        const target = row.get('service')
+        const parent = row.get('from')
+        if (!target || !parent)
+          throw new Unknown(inputRow, 'Expected service and from in a Realm import.')
+        const service = token(target, 'service')
+        const from = realmOf(parent)
+        const upstream = from.imports.get(service.id)
+        if (imports.has(service.id)) refuseSource(inputRow, 'Realm imports the same protocol twice.')
+        let allow = upstream?.allow
+        const explicit = row.get('allow')
+        if (explicit) {
+          const entries = new Map<string, Reference>()
+          for (const item of elements(explicit)) {
+            const identity = declarations.singleton(item)
+            if (!identity)
+              throw new Unknown(item, 'Expected an immutable Realm import authority reference.')
+            const grant = reference(identity, 'service')
+            if (
+              protocolOf(identity).id !== service.id ||
+              (upstream?.allow && !upstream.allow.some(({ id }) => id === grant.id))
+            ) {
+              refuseSource(item, 'Realm import cannot widen its source authority or change protocol.')
+            }
+            if (entries.has(grant.id)) refuseSource(item, 'Duplicate Realm import authority.')
+            entries.set(grant.id, grant)
+          }
+          allow = [...entries.values()]
+        }
+        imports.set(service.id, {
+          service,
+          from: from.reference,
+          origin: upstream?.origin ?? from.reference,
+          ...(allow && { allow }),
+        })
+      }
+    } finally {
+      resolving.delete(call)
+    }
+    const realm = { reference: referenceRealm, imports }
+    realms.set(call, realm)
+    return realm
   }
   function addUnknown(check: Check, error: Unknown): void {
     let at: SourceOccurrence | undefined
@@ -372,7 +493,7 @@ export function inspectEffectsAssembly(
     }
     issues.push({ check, at, verdict: 'unknown', message: error.message })
   }
-  function row(call: ts.CallExpression, component: Reference): Row {
+  function row(call: ts.CallExpression, component: Reference, realm?: RealmDefinition): Row {
     if (call.arguments.length !== 2)
       throw new Unknown(call, 'Expected a two-argument component definition.')
     const data = fields(call.arguments[0], userRows)
@@ -383,8 +504,12 @@ export function inspectEffectsAssembly(
     }
     const budget = natural(data.get('maxEffects'), DEFAULT_ACTIVATION_EFFECT_LIMIT)
     const provisions: Row['provisions'][number][] = []
-    const declaredChildren = elements(data.get('children')).map((item) => token(item, 'component'))
-    const resources = elements(data.get('resources')).map((item) => token(item, 'service'))
+    const declaredChildren = elements(data.get('children')).map((item) =>
+      token(item, 'component', realm),
+    )
+    const resources = elements(data.get('resources')).map((item) =>
+      laneOf(token(item, 'service'), realm?.reference),
+    )
     const grants = new Set<string>()
     const offers = new Set<string>()
     const dependencies = new Map<
@@ -409,9 +534,12 @@ export function inspectEffectsAssembly(
           throw new Unknown(input, 'Expected an immutable module-singleton service reference.')
         const access = reference(constructor, 'service')
         const projection = declarations.projection(constructor)
-        if (projection && !projection.base)
-          throw new Unknown(input, 'Expected a singleton base protocol for this projection.')
-        const service = projection?.base ? reference(projection.base, 'service') : access
+        const protocol = protocolOf(constructor)
+        const imported = local ? undefined : realm?.imports.get(protocol.id)
+        if (imported?.allow && !imported.allow.some(({ id }) => id === access.id)) {
+          refuseSource(item, 'Realm does not grant this exact service or projection reference.')
+        }
+        const service = laneOf(protocol, imported?.origin ?? realm?.reference)
         if (grants.has(access.id)) {
           issues.push({
             check: 'source',
@@ -422,7 +550,7 @@ export function inspectEffectsAssembly(
           continue
         }
         grants.add(access.id)
-        let dependency = dependencies.get(service.id)
+        let dependency = dependencies.get(protocol.id)
         if (dependency && dependency.local !== local) {
           issues.push({
             check: 'source',
@@ -441,7 +569,7 @@ export function inspectEffectsAssembly(
             directAccess: false,
             projections: [],
           }
-          dependencies.set(service.id, dependency)
+          dependencies.set(protocol.id, dependency)
         }
         dependency.optional &&= mode === 'optional'
         if (projection) {
@@ -479,7 +607,11 @@ export function inspectEffectsAssembly(
             : undefined
         const input = record ? record.get('service') : ref
         if (!input) throw new Unknown(item, 'Expected an exported service reference.')
-        const service = token(input, 'service')
+        const protocol = token(input, 'service')
+        if (mode === 'exports' && realm?.imports.has(protocol.id)) {
+          refuseSource(item, 'Realm cannot publicly export an imported protocol.')
+        }
+        const service = laneOf(protocol, realm?.reference)
         if (offers.has(service.id))
           issues.push({
             check: 'source',
@@ -501,8 +633,8 @@ export function inspectEffectsAssembly(
     if (structural?.kind === 'word') {
       word = structural.steps.map(({ op, identity, site: at }) =>
         op === 'spawn'
-          ? { op, component: reference(identity, 'component'), at: site(at) }
-          : { op, service: reference(identity, 'service'), at: site(at) },
+          ? { op, component: reference(identity, 'component', realm), at: site(at) }
+          : { op, service: laneOf(reference(identity, 'service'), realm?.reference), at: site(at) },
       )
     } else {
       addUnknown(
@@ -556,6 +688,7 @@ export function inspectEffectsAssembly(
     }
     return {
       component,
+      ...(realm && { realm: realm.reference }),
       name: name.text,
       budget,
       requirements,
@@ -581,7 +714,18 @@ export function inspectEffectsAssembly(
           ts.flattenDiagnosticMessageText(error.messageText, ' '),
       )
     for (const input of selectRoots(program, source, exportName)) {
-      const root = token(input, 'component')
+      const entry = unwrap(input)
+      if (ts.isObjectLiteralExpression(entry)) {
+        throw new Unknown(entry, 'Freeze each Realm placement record for source assembly evidence.')
+      }
+      const frozen = frozenValue(entry, program)
+      const placement = frozen ? fields(frozen, ['component', 'realm']) : undefined
+      const component = placement ? placement.get('component') : entry
+      const realm = placement?.get('realm')
+      if (!component || (placement && !realm)) {
+        throw new Unknown(input, 'Expected component and realm in an explicit root placement.')
+      }
+      const root = token(component, 'component', realm ? realmOf(realm) : undefined)
       if (!roots.some(({ id }) => id === root.id)) roots.push(root)
     }
     if (!roots.length) throw new Unknown(source, 'Select at least one root.')
@@ -590,10 +734,11 @@ export function inspectEffectsAssembly(
     addUnknown('source', error)
     roots.length = 0
     pending.clear()
+    realms.clear()
   }
-  for (const [call, component] of pending) {
+  for (const { call, component, realm } of pending.values()) {
     try {
-      rows.push(row(call, component))
+      rows.push(row(call, component, realm))
     } catch (error) {
       if (!(error instanceof Unknown)) throw error
       addUnknown('source', error)
@@ -632,6 +777,12 @@ export function inspectEffectsAssembly(
     entry: relativePath(requested),
     exportName,
     roots,
+    ...(realms.size && {
+      realms: [...realms.values()].map(({ reference, imports }) => ({
+        reference,
+        imports: [...imports.values()],
+      })),
+    }),
     rows,
     programBound,
     ranks,

@@ -8,6 +8,10 @@
   `ProjectionInvocation`, `ProjectionActivation`, `ProjectionStartup` and `ProjectionHost` expose the narrowed types.
   `ProviderOf`, `ActivationOf`, `InvocationOf`, `StartupOf` and `OperationsOf` derive phase-specific interfaces.
   `defineComponent`, `local`, and `createLifecycleRuntime` admit and execute the declared service graph.
+  `defineRealm` creates an immutable selection domain with exact, attenuable imports.
+  `RealmPlacement` places a root in a Realm. `LifecycleRuntime.admit({ realm, roots })`
+  validates and appends a host batch atomically. `install`, `bind`, `dispatch`, and `emit`
+  accept an explicit Realm in their options.
   A bound host facade resolves the current public export for each call. A scope facade uses pinned
   generations and drains tracked work before release.
   `ActivationScope.implement` supplies a provider-owned `ProviderScope` for an async operation.

@@ -333,6 +333,49 @@ retain their original generation and drain before its resources are closed.
 Live queries retain their ordinary invocation and host contracts.
 [SQLite policy handover](../../examples/agent-harness)
 
+## Realms and incremental admission
+
+Use an immutable Realm to isolate service selection while sharing selected dependencies
+with another Realm. Capabilities retain their exact identity across an import.
+
+```ts
+const shared = defineRealm('shared')
+const alpha = defineRealm('alpha', {
+  imports: [{ service: Model, from: shared, allow: [ModelReader] }],
+})
+
+const runtime = createLifecycleRuntime({
+  roots: [
+    { component: ModelProvider, realm: shared },
+    { component: ToolHost, realm: alpha },
+  ],
+})
+runtime.install(ModelProvider, undefined, { realm: shared })
+runtime.install(ToolHost, undefined, { realm: alpha })
+
+runtime.admit({ realm: alpha, roots: [TenantTool] })
+const tool = runtime.install(TenantTool, options, { realm: alpha })
+const tools = runtime.bind(Tools, { realm: alpha })
+```
+
+One component definition can be placed in multiple Realms. Services with the same
+identity and priority are selected independently in different Realms. An import
+selects the source's physical lane, including through a chain of imports. Omit
+`allow` to inherit the source grant, or pass an exact subset of its allowed
+service and projection references. An equal-looking projection is a separate
+authority. A Realm can have a private provision for an imported protocol. In a
+provider operation, `scope.self(Protocol)` accesses that owned binding and
+`scope.use(ImportedView)` follows the captured import. Both generations are
+retained when the call is admitted.
+
+The host validates every proposed root and its reachable declarations against
+the prospective catalog, including possible providers of optional dependencies.
+A failed batch leaves the catalog and live runtime effects intact. Accepted
+definitions remain in the catalog while their instances can be installed and
+disposed. Child components inherit their parent's Realm and captured global view.
+Installing a provider may change later selection. Admitted calls keep their pins.
+[Agent Harness Realm comparison](../../examples/agent-harness)
+
 ## Calls and resource ownership
 
 A registry entry can hold an ordinary async function. `scope.use(Service)` finds the implementation
