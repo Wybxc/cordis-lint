@@ -25,7 +25,13 @@ import {
   type RegistryHandler,
   type RegistryService,
 } from './definitions.js'
-import { InvocationScope, type OperationTable, type ResourceDriver } from './invocation.js'
+import {
+  InvocationScope,
+  type InvocationOperation,
+  type InvocationOperationTable,
+  type OperationTable,
+  type ResourceDriver,
+} from './invocation.js'
 import type { RegistryKey } from './key-space.js'
 import {
   LifecycleTrace,
@@ -50,8 +56,10 @@ import {
 } from './startup.js'
 import {
   InvocationTrace,
+  invocationTraceScope,
   type InvocationTraceEvent,
   type InvocationTraceScope,
+  type InvocationTraceTarget,
   type StartupTraceEvent,
   type TracedProvider,
 } from './trace.js'
@@ -404,17 +412,26 @@ class DirectRuntime implements LifecycleRuntime {
     binding: Binding,
     signal: AbortSignal,
     caller: number | undefined,
-  ): OperationTable {
+  ): InvocationOperationTable {
     const protocol = protocolMetadata(service)
     if (!protocol) return binding.operations
-    const methods = new Map(binding.operations)
+    const methods = new Map<string, InvocationOperation>(binding.operations)
+    const lifecycle = this.#lifecycle
     for (const [name, member] of memberAlgebras(protocol)) {
-      methods.set(name, (...args: unknown[]) => {
-        const request =
-          member.routing &&
-          this.#lifecycle?.route(service, member.routing, 'value', binding.episode.id, caller)
-        return this.#callMember(member, binding, args, signal, request)
-      })
+      const mode = member.routing
+      if (lifecycle && mode) {
+        methods.set(name, {
+          run: (work, args) => {
+            const request = lifecycle.route(service, mode, 'value', binding.episode.id, {
+              caller: caller!,
+              work,
+            })
+            return this.#callMember(member, binding, args, signal, request)
+          },
+        })
+      } else {
+        methods.set(name, (...args: unknown[]) => this.#callMember(member, binding, args, signal))
+      }
     }
     return methods
   }
@@ -612,7 +629,8 @@ class DirectRuntime implements LifecycleRuntime {
     }
     if (!deferBody) this.#endRoute(request, true)
     try {
-      const invocationTrace = trace && this.#traceAdmission(trace, owner, binding, view, ancestors!)
+      const invocationTrace =
+        (trace || lifecycle) && this.#traceAdmission(owner, binding, view, ancestors, call)
       if (deferBody) await Promise.resolve()
       const invocation: InvocationScope = new InvocationScope(
         (reference) => {
@@ -638,7 +656,7 @@ class DirectRuntime implements LifecycleRuntime {
             use: scope.use.bind(scope),
             acquire: scope.acquire.bind(scope),
             dispatch: (service: EffectService, target: RegistryKey, request: unknown) =>
-              scope.track(() => {
+              scope.track((work) => {
                 const destination = view.get(service)
                 if (!destination || serviceMetadata(service).registration !== 'selection') {
                   throw new TypeError('Registry is outside this invocation’s pinned bindings.')
@@ -648,7 +666,7 @@ class DirectRuntime implements LifecycleRuntime {
                   'selection',
                   'value',
                   destination.episode.id,
-                  call,
+                  { caller: call!, work },
                 )
                 return this.#dispatch(
                   destination,
@@ -659,7 +677,7 @@ class DirectRuntime implements LifecycleRuntime {
                 )
               }, service),
             emit: (service: EffectService, topic: string, payload: unknown) =>
-              scope.track(() => {
+              scope.track((work) => {
                 const destination = view.get(service)
                 if (!destination || serviceMetadata(service).registration !== 'broadcast') {
                   throw new TypeError('Event service is outside this invocation’s pinned bindings.')
@@ -669,7 +687,7 @@ class DirectRuntime implements LifecycleRuntime {
                   'broadcast',
                   'value',
                   destination.episode.id,
-                  call,
+                  { caller: call!, work },
                 )
                 return this.#emit(destination, topic, payload, scope.signal, route)
               }, service),
@@ -687,32 +705,42 @@ class DirectRuntime implements LifecycleRuntime {
   }
 
   #traceAdmission(
-    trace: InvocationTrace,
     owner: Episode,
     registry: Binding,
     view: View,
-    ancestors: readonly number[],
+    ancestors: readonly number[] | undefined,
+    call: number | undefined,
   ): InvocationTraceScope {
-    const generation = (service: EffectService, binding: Binding): TracedProvider => [
-      trace.service(service),
-      binding.episode.id,
-    ]
-    const invocation = trace.admit({
-      owner: owner.id,
-      registry: registry.episode.id,
-      providers: [...view].map(([service, binding]) => generation(service, binding)),
-      ancestors,
-      resources: [...owner.instance.definition.resources].map((service) => trace.service(service)),
-    })
-    return {
-      emit: (action) => trace.emit({ invocation, ...action }),
-      provider: (reference: object) => {
-        const service = reference as EffectService
-        const binding = view.get(service)
-        return binding && generation(service, binding)
-      },
-      resource: (reference: object) => trace.service(reference),
+    const targets: InvocationTraceTarget[] = []
+    const legacy = this.#trace
+    if (legacy) {
+      const providers = [...view].map(([service, binding]): TracedProvider => [
+        legacy.service(service),
+        binding.episode.id,
+      ])
+      const invocation = legacy.admit({
+        owner: owner.id,
+        registry: registry.episode.id,
+        providers,
+        ancestors: ancestors!,
+        resources: [...owner.instance.definition.resources].map((service) => legacy.service(service)),
+      })
+      targets.push({
+        service: (reference) => legacy.service(reference),
+        emit: (action) => legacy.emit({ invocation, ...action }),
+      })
     }
+    const lifecycle = this.#lifecycle
+    if (lifecycle) {
+      targets.push({
+        service: (reference) => lifecycle.service(reference),
+        emit: (action) => lifecycle.invocation(call!, action),
+      })
+    }
+    return invocationTraceScope(
+      targets,
+      (reference) => view.get(reference as EffectService)?.episode.id,
+    )
   }
 
   #assertHostDispatch(): void {

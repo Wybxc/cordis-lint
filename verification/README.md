@@ -113,8 +113,24 @@ Service and operation metadata, canonical position identities, host faults, and 
 completions are inputs to the checker. The trace records positions from the runtime's registry
 encoder, which executes once per operation. Separate obligations cover projector behavior, the
 JavaScript key encoder, arbitrary business results and the general simulation to upstream
-`Scoped.krun`. The startup and invocation checkers still account for resource operations and
-completion in their own transition relations.
+`Scoped.krun`.
+
+[JointLifecycle.v](rocq/JointLifecycle.v) checks the base transitions and invocation effects in
+one event stream. It derives the invocation snapshot from the admitted handler's owner, provider
+view, pin set and declared resources. The scheduler state supplies the disposal guard. The
+checker also links each nested route to the parent work ticket for its captured service. A parent
+ticket remains live until routing has ended and every admitted child has acknowledged release
+to the scheduler. `joint_replay_from_initial_preserves_lifetime` proves the invocation
+pin invariant from the initial state, including replay with refused commands.
+
+The local `scope-closed` action requires the body, work and invocation leases to finish.
+The later scheduler `ack` releases generation holds. The gate accepts the genuine microtask
+prefix in which the scope has closed and the owner has started retiring, and refuses cleanup in
+that gap. The full-trace check requires all routes and scheduler call holds to end. The
+[HTTP and SQLite blue-green replay](conformance/report-blue-green.mjs)
+consumes the trace from the same fixture that asserts old and new HTTP responses and the two
+physical connection closes. Driver outcomes enter the model as observations. Startup lease
+phases have their separate replay below.
 
 [StartupLifetime.v](rocq/StartupLifetime.v) checks the direct runtime's asynchronous activation
 traces. The startup ledger shares invocation resource phases and distinguishes a reserved
@@ -154,7 +170,7 @@ refinement evidence.
 soundness and completeness for that overlay, including unchanged state on refusal. Its
 trace theorem preserves active pins from the initial state. Holder absence, captured provider
 membership, operation completion, resource transitions and acknowledgment are checked by
-Rocq. The TypeScript trace supplies the selected dispatch snapshot and the base teardown guard.
+Rocq. The standalone invocation trace supplies the selected dispatch snapshot and the base teardown guard.
 With these observations justified at each accepted predecessor, `initial_replay_against_supplied_premises`
 derives one `Invocation.execution` under the shared resolver and guard after dropping refused commands.
 

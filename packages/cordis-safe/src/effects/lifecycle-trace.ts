@@ -1,4 +1,5 @@
 import { componentMetadata, type ComponentMetadata, type ComponentRef } from './definitions.js'
+import type { InvocationAction } from './trace.js'
 
 type Component = ComponentRef<never>
 
@@ -15,6 +16,14 @@ export type LifecycleTraceDispatchMode = 'selection' | 'broadcast'
 
 export type LifecycleTraceSelectionResult = 'value' | 'absent' | 'conflict'
 
+export type LifecycleTraceInvocationAction =
+  Exclude<InvocationAction, { kind: 'ack' }> | { readonly kind: 'scope-closed' }
+
+interface RouteOrigin {
+  readonly caller: number
+  readonly work: number
+}
+
 export type LifecycleTraceEvent =
   | {
       readonly kind: 'declare'
@@ -23,6 +32,7 @@ export type LifecycleTraceEvent =
       readonly dependencies: readonly TraceDependency[]
       readonly provisions: readonly TraceProvision[]
       readonly children: readonly number[]
+      readonly resources: readonly number[]
     }
   | {
       readonly kind: 'root'
@@ -82,6 +92,7 @@ export type LifecycleTraceEvent =
       readonly kind: 'route'
       readonly request: number
       readonly caller: number | null
+      readonly work: number | null
       readonly service: number
       readonly mode: LifecycleTraceDispatchMode
       readonly result: LifecycleTraceSelectionResult
@@ -103,6 +114,11 @@ export type LifecycleTraceEvent =
       readonly registry: number
       readonly registration: number
       readonly pins: readonly number[]
+    }
+  | {
+      readonly kind: 'invocation'
+      readonly call: number
+      readonly action: LifecycleTraceInvocationAction
     }
   | { readonly kind: 'ack'; readonly call: number }
   | { readonly kind: 'claim' | 'undo'; readonly generation: number; readonly token: number }
@@ -148,19 +164,28 @@ export class LifecycleTrace {
     mode: LifecycleTraceDispatchMode,
     result: LifecycleTraceSelectionResult,
     generation?: number,
-    caller: number | null = null,
+    origin?: RouteOrigin,
   ): number {
     const request = this.#nextRequest++
     this.emit({
       kind: 'route',
       request,
-      caller,
+      caller: origin?.caller ?? null,
+      work: origin?.work ?? null,
       service: this.service(service),
       mode,
       result,
       ...(generation !== undefined && { generation }),
     })
     return request
+  }
+
+  invocation(call: number, action: InvocationAction): void {
+    this.emit({
+      kind: 'invocation',
+      call,
+      action: action.kind === 'ack' ? { kind: 'scope-closed' } : action,
+    })
   }
 
   component(reference: Component): number {
@@ -187,6 +212,7 @@ export class LifecycleTrace {
             priority ?? null,
           ]),
           children: [...metadata.children].map((child) => this.#components.get(child)!),
+          resources: [...metadata.resources].map((service) => this.service(service)),
         })
       } else if (!this.#components.has(frame.reference)) {
         const metadata = componentMetadata(frame.reference)

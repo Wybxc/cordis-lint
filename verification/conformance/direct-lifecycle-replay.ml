@@ -1,5 +1,6 @@
 (* Decode trusted numeric observations. The extracted checker makes every decision. *)
-open Direct_reference.DirectReplay
+open Joint_reference
+open DirectReplay
 
 let nat word =
   let value = int_of_string word in
@@ -58,14 +59,7 @@ let asynchronous = function
   | "async" -> true
   | word -> invalid_arg ("unknown provision mode " ^ word)
 
-let command = function
-  | ["declare"; component; budget; deps; provisions; children] ->
-      Declare (nat component, {
-        max_effects = nat budget;
-        requirements = csv dependency deps;
-        provisions = csv provision provisions;
-        children = csv nat children;
-      })
+let lifecycle_command = function
   | ["root"; instance; component; root] -> Root (nat instance, nat component, nat root)
   | ["request"; instance; "restart"] -> Request (nat instance, Restart)
   | ["request"; instance; "dispose"] -> Request (nat instance, Dispose)
@@ -88,9 +82,6 @@ let command = function
   | ["startup-done"; generation] -> StartupDone (nat generation)
   | ["publish"; generation] -> Publish (nat generation)
   | ["close"; generation; ids] -> Close (nat generation, csv nat ids)
-  | ["route"; request; caller; service; dispatch; observed; generation] ->
-      Route (nat request, optional nat caller, nat service, mode dispatch,
-        result observed, optional nat generation)
   | ["select"; request; position; observed; registrations] ->
       Select (nat request, nat position, result observed, csv nat registrations)
   | ["call"; request; id; owner; registry; registration; pins] ->
@@ -105,13 +96,50 @@ let command = function
   | ["remove"; instance] -> Remove (nat instance)
   | words -> invalid_arg ("unknown lifecycle command " ^ String.concat " " words)
 
+let reason = function
+  | "body" -> Invocation.BodyEnded
+  | "signal" -> Invocation.SignalRevoked
+  | "projection" -> Invocation.ProjectionRefused
+  | word -> invalid_arg ("unknown cleanup reason " ^ word)
+
+let local_action = function
+  | ["call-start"; ticket; service; generation] ->
+      Invocation.StartCall (nat service, nat generation, nat ticket)
+  | ["operation-start"; ticket] -> Invocation.StartTracked (nat ticket)
+  | ["operation-finish"; ticket] -> Invocation.FinishWork (nat ticket)
+  | ["reserve"; resource; ticket] -> Invocation.ReserveResource (nat resource, nat ticket)
+  | ["acquired"; ticket] -> Invocation.AcquisitionSucceeded (nat ticket)
+  | ["refused"; ticket] -> Invocation.AcquisitionRefused (nat ticket)
+  | ["claim"; ticket; cause] -> Invocation.ClaimCleanup (nat ticket, reason cause)
+  | ["released"; ticket] -> Invocation.FinishCleanup (nat ticket, false)
+  | ["leaked"; ticket] -> Invocation.FinishCleanup (nat ticket, true)
+  | ["signal"] -> Invocation.Signal
+  | ["body-end"] -> Invocation.BodyFinished
+  | ["scope-closed"] -> Invocation.Acknowledge
+  | words -> invalid_arg ("unknown local invocation action " ^ String.concat " " words)
+
+let command = function
+  | ["joint-complete"] -> JointReplay.JointComplete
+  | ["declare"; component; budget; deps; provisions; children; resources] ->
+      JointReplay.Declare (nat component, {
+        max_effects = nat budget;
+        requirements = csv dependency deps;
+        provisions = csv provision provisions;
+        children = csv nat children;
+      }, csv nat resources)
+  | ["route"; request; caller; work; service; dispatch; observed; generation] ->
+      JointReplay.Route (nat request, optional nat caller, optional nat work,
+        nat service, mode dispatch, result observed, optional nat generation)
+  | "invocation" :: id :: action -> JointReplay.Local (nat id, local_action action)
+  | words -> JointReplay.Lifecycle (lifecycle_command words)
+
 let () =
-  let state = ref initial in
+  let state = ref JointReplay.initial in
   try
     while true do
       let line = String.trim (read_line ()) in
       if line <> "" then begin
-        let accepted, next = replay_one !state (command (String.split_on_char ' ' line)) in
+        let accepted, next = JointReplay.replay_one !state (command (String.split_on_char ' ' line)) in
         state := next;
         Printf.printf "{\"accepted\":%b}\n%!" accepted
       end

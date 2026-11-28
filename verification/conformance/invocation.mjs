@@ -237,7 +237,7 @@ export async function verifyInvocationRuntime(api, replay) {
     `Rocq invocation replay: ${recorded.length} runtime actions, ${commands.length - recorded.length} refused probes.`,
   )
   return [
-    { trace: runtime.takeLifecycleTrace(), note: 'legacy scoped registry' },
+    { trace: runtime.takeLifecycleTrace(), note: 'legacy scoped registry', checkLocalActions: true },
     { trace: await verifyMulticastRuntime(api, replay), note: 'legacy multicast' },
     { trace: await verifyMixedProtocolRuntime(api, replay), note: 'mixed protocol call holds' },
   ]

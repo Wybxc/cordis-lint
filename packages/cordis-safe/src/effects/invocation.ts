@@ -1,4 +1,4 @@
-import type { CleanupReason, InvocationTraceScope, TracedProvider } from './trace.js'
+import type { CleanupReason, InvocationTraceScope, TracedProviders } from './trace.js'
 
 export interface ResourceDriver<T> {
   acquire(signal: AbortSignal): T | PromiseLike<T>
@@ -8,6 +8,10 @@ export interface ResourceDriver<T> {
 type Operation = (...args: never[]) => unknown
 
 export type OperationTable = ReadonlyMap<string, Operation>
+
+export type InvocationOperation = Operation | { readonly run: (work: number, args: never[]) => unknown }
+
+export type InvocationOperationTable = ReadonlyMap<string, InvocationOperation>
 export type InvocationOperations = Readonly<Record<string, Operation>>
 
 export interface InvocationOptions {
@@ -49,13 +53,13 @@ function handled<T>(promise: Promise<T>): Promise<T> {
 
 export class InvocationScope {
   readonly #controller = new AbortController()
-  #bindingOf?: (service: object) => OperationTable | undefined
+  #bindingOf?: (service: object) => InvocationOperationTable | undefined
   #resourceOf: InvocationOptions['resourceOf']
   #trace?: InvocationTraceScope
   readonly #external?: AbortSignal
   readonly #forwardAbort = () => this.cancel(this.#external?.reason)
   readonly #capabilities = new WeakMap<object, InvocationOperations>()
-  readonly #operations = new Map<number, Operation>()
+  readonly #operations = new Map<number, InvocationOperation>()
   #nextOperation = 0
   #nextWorkTicket = 0
   readonly #pending = new Set<Promise<void>>()
@@ -64,7 +68,7 @@ export class InvocationScope {
   #state: 'idle' | 'running' | 'draining' | 'closed' = 'idle'
 
   constructor(
-    bindingOf: (service: object) => OperationTable | undefined,
+    bindingOf: (service: object) => InvocationOperationTable | undefined,
     { signal, resourceOf, trace }: InvocationOptions = {},
   ) {
     this.#bindingOf = bindingOf
@@ -90,14 +94,15 @@ export class InvocationScope {
     if (cached) return cached
     const operations = this.#bindingOf?.(service)
     if (!operations) throw new TypeError('Service is outside this invocation’s pinned bindings.')
-    const capability = this.#facade(operations, this.#trace?.provider(service))
+    const capability = this.#facade(operations, this.#trace?.providers(service))
     this.#requireOpen()
     this.#capabilities.set(service, capability)
     return capability
   }
 
-  track<T>(operation: () => T, service?: object): T {
-    return this.#call(operation, [], service && this.#trace?.provider(service)) as T
+  track<T>(operation: (work: number) => T, service?: object): T {
+    const providers = service && this.#trace?.providers(service)
+    return this.#call({ run: operation }, [], providers) as T
   }
 
   acquire<T>(service: object, driver: ResourceDriver<T>): Promise<InvocationOperations> {
@@ -144,30 +149,36 @@ export class InvocationScope {
     }
   }
 
-  #facade(operations: OperationTable, provider?: TracedProvider): InvocationOperations {
+  #facade(operations: InvocationOperationTable, providers?: TracedProviders): InvocationOperations {
     const facade: Record<string, Operation> = Object.create(null)
     for (const [name, operation] of operations) {
-      if (typeof name !== 'string' || name === 'then' || typeof operation !== 'function') {
+      if (
+        typeof name !== 'string' ||
+        name === 'then' ||
+        (typeof operation !== 'function' && typeof operation?.run !== 'function')
+      ) {
         throw new TypeError('Expected a named operation; “then” is reserved by the invocation facade.')
       }
       const reference = this.#nextOperation++
       this.#operations.set(reference, operation)
-      facade[name] = (...args: never[]) => this.#call(this.#operations.get(reference), args, provider)
+      facade[name] = (...args: never[]) => this.#call(this.#operations.get(reference), args, providers)
     }
     return Object.freeze(facade)
   }
 
-  #call(operation: Operation | undefined, args: never[], provider?: TracedProvider): unknown {
+  #call(
+    operation: InvocationOperation | undefined,
+    args: never[],
+    providers?: TracedProviders,
+  ): unknown {
     this.#requireOpen()
     const trace = this.#trace
     const ticket = trace ? this.#nextWorkTicket++ : 0
-    trace?.emit(
-      provider ? { kind: 'call-start', ticket, provider } : { kind: 'operation-start', ticket },
-    )
+    trace?.startWork(ticket, providers)
     const settle = this.#reserve(trace && (() => trace.emit({ kind: 'operation-finish', ticket })))
     let pending = false
     try {
-      const result = operation!(...args)
+      const result = typeof operation === 'function' ? operation(...args) : operation!.run(ticket, args)
       const promise = promiseOf(result)
       if (!promise) {
         this.#requireOpen()
@@ -207,7 +218,7 @@ export class InvocationScope {
     const trace = this.#trace
     const resource: OwnedResource = { ticket }
     this.#resources.push(resource)
-    trace?.emit({ kind: 'reserve', resource: trace.resource(service), ticket })
+    trace?.reserve(ticket, service)
     const settle = this.#reserve()
     try {
       let value: T

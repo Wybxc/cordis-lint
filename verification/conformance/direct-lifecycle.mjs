@@ -1,5 +1,7 @@
 import assert from 'node:assert/strict'
+import { runManagedBlueGreen } from './report-blue-green.mjs'
 import { runDispatchEvidence, runNamedCallbackEvidence } from './dispatch-evidence.mjs'
+import { runInvocationAckGap } from './joint-invocation.mjs'
 
 const absent = { kind: 'absent' }
 const value = (value) => ({ kind: 'value', value })
@@ -8,11 +10,28 @@ const pair = ([left, right]) => `${left}:${right}`
 const optional = (item) => item ?? '-'
 const resourceCodes = { registry: 0, data: 1, 'sync-resource': 2, startup: 3 }
 
+function invocationWire(action) {
+  switch (action.kind) {
+    case 'call-start':
+      return `${action.kind} ${action.ticket} ${action.provider.join(' ')}`
+    case 'reserve':
+      return `${action.kind} ${action.resource} ${action.ticket}`
+    case 'claim':
+      return `${action.kind} ${action.ticket} ${action.reason}`
+    case 'signal':
+    case 'body-end':
+    case 'scope-closed':
+      return action.kind
+    default:
+      return `${action.kind} ${action.ticket}`
+  }
+}
+
 function wire(event) {
   const { kind, component, instance, generation, token } = event
   switch (kind) {
     case 'declare':
-      return `declare ${component} ${event.budget} ${list(event.dependencies.map(([service, local, optional]) => `${service}:${Number(local)}:${Number(optional)}`))} ${list(event.provisions.map(([service, priority]) => `${service}:${priority ?? -1}`))} ${list(event.children)}`
+      return `declare ${component} ${event.budget} ${list(event.dependencies.map(([service, local, optional]) => `${service}:${Number(local)}:${Number(optional)}`))} ${list(event.provisions.map(([service, priority]) => `${service}:${priority ?? -1}`))} ${list(event.children)} ${list(event.resources)}`
     case 'root':
       return `root ${instance} ${component} ${event.root}`
     case 'request':
@@ -33,7 +52,7 @@ function wire(event) {
     case 'close':
       return `close ${generation} ${list(event.generations)}`
     case 'route':
-      return `route ${event.request} ${optional(event.caller)} ${event.service} ${event.mode} ${event.result} ${optional(event.generation)}`
+      return `route ${event.request} ${optional(event.caller)} ${optional(event.work)} ${event.service} ${event.mode} ${event.result} ${optional(event.generation)}`
     case 'select':
       return `select ${event.request} ${event.position} ${event.result} ${list(event.registrations)}`
     case 'call':
@@ -41,7 +60,10 @@ function wire(event) {
     case 'route-end':
       return `route-end ${event.request} ${Number(event.successful)}`
     case 'routing-complete':
+    case 'joint-complete':
       return kind
+    case 'invocation':
+      return `invocation ${event.call} ${invocationWire(event.action)}`
     case 'ack':
       return `ack ${event.call}`
     case 'claim':
@@ -62,7 +84,7 @@ function wire(event) {
   }
 }
 
-function assertReplay(replay, trace, variants, note) {
+function assertReplay(replay, trace, variants, note, complete = true) {
   const check = (commands) => {
     const results = replay(commands.map(({ command }) => command).join('\n') + '\n')
       .trimEnd()
@@ -79,7 +101,7 @@ function assertReplay(replay, trace, variants, note) {
     return results
   }
   const commands = trace.map((event) => ({ command: wire(event) }))
-  commands.push({ command: 'routing-complete' })
+  if (complete) commands.push({ command: 'joint-complete' })
   const expected = check(commands)
   const withProbes = commands.flatMap((command, index) => [...(variants.get(index) ?? []), command])
   const observed = check(withProbes)
@@ -751,6 +773,89 @@ function dispatchProbes({ events, baseGeneration, preferredGeneration, replaceme
   return variants
 }
 
+function ackGapProbes({ trace, call }) {
+  const { variants, before, after } = probesFor(trace)
+  before(
+    (event) =>
+      event.kind === 'invocation' && event.call === call.call && event.action.kind === 'scope-closed',
+    { kind: 'ack', call: call.call },
+    'drop generation holds before the local scope has closed',
+  )
+  const closing = (event) => event.kind === 'close' && event.generations.includes(call.owner)
+  after(
+    closing,
+    { kind: 'clean', generation: call.owner },
+    'start teardown before the scheduler drops the closed scope’s holds',
+  )
+  after(
+    closing,
+    { kind: 'joint-complete' },
+    'claim the trace is complete while a closed scope still has scheduler pins',
+  )
+  return variants
+}
+
+function jointInvocationProbes(trace) {
+  const { variants, find, before } = probesFor(trace)
+  const same = (expected) => (event) => event === expected
+  const local = (action) => (event) => event.kind === 'invocation' && event.action.kind === action
+  const reservation = find(local('reserve'), 'declared resource reservation')
+  before(
+    same(reservation),
+    { ...reservation, action: { ...reservation.action, resource: 1_000_000 } },
+    'reserve a resource absent from the owning declaration',
+  )
+  const cleanup = find(local('claim'), 'local cleanup')
+  before(
+    same(cleanup),
+    { ...cleanup, action: { kind: 'scope-closed' } },
+    'close a scope that still owns a resource',
+  )
+  const nested = find(
+    (event) => event.kind === 'route' && event.caller !== null,
+    'scoped registry request with originating work',
+  )
+  assert.ok(Number.isInteger(nested.work))
+  before(
+    same(nested),
+    { ...nested, work: 1_000_000 },
+    'dispatch without the parent invocation’s work ticket',
+  )
+  const operation = find(
+    (event) =>
+      local('call-start')(event) && event.call === nested.caller && event.action.ticket === nested.work,
+    'provider work opening the nested request',
+  )
+  before(
+    same(operation),
+    { ...operation, action: { ...operation.action, provider: [nested.service, 1_000_000] } },
+    'start scoped work using a substituted provider generation',
+  )
+  const admission = find(
+    (event) => event.kind === 'call' && event.request === nested.request,
+    'nested handler admission',
+  )
+  const childAck = find(
+    (event) => event.kind === 'ack' && event.call === admission.call,
+    'nested handler scheduler acknowledgment',
+  )
+  before(
+    same(childAck),
+    {
+      kind: 'invocation',
+      call: nested.caller,
+      action: { kind: 'operation-finish', ticket: nested.work },
+    },
+    'finish parent work while a child still holds generation pins',
+  )
+  before(
+    same(childAck),
+    { ...nested, request: 1_000_000 },
+    'reuse already routed work for another request',
+  )
+  return variants
+}
+
 export async function verifyDirectLifecycle(api, replay, invocationScenarios = []) {
   const result = await runLifecycle(api)
   const refused = assertReplay(replay, result.trace, lifecycleProbes(result), 'providers and calls')
@@ -771,16 +876,29 @@ export async function verifyDirectLifecycle(api, replay, invocationScenarios = [
     'dispatch admissions',
   )
   const named = await runNamedCallbackEvidence(api)
-  const others = [...invocationScenarios, { trace: named, note: 'legacy named callback' }]
-  for (const { trace, note } of others) assertReplay(replay, trace, new Map(), note)
+  const blueGreen = await runManagedBlueGreen(api)
+  const others = [
+    ...invocationScenarios,
+    { trace: named, note: 'legacy named callback' },
+    { trace: blueGreen, note: 'HTTP and SQLite blue-green handover' },
+  ]
+  let invocationRefusals = 0
+  for (const { trace, note, checkLocalActions } of others) {
+    const variants = checkLocalActions ? jointInvocationProbes(trace) : new Map()
+    invocationRefusals += assertReplay(replay, trace, variants, note)
+  }
+  const gap = await runInvocationAckGap(api)
+  assertReplay(replay, gap.prefix, new Map(), 'scope acknowledgment prefix', false)
+  const gapRefusals = assertReplay(replay, gap.trace, ackGapProbes(gap), 'scope acknowledgment gap')
   const count =
     result.trace.length +
     startup.trace.length +
     nested.trace.length +
     dispatch.events.length +
+    gap.trace.length +
     others.reduce((total, { trace }) => total + trace.length, 0)
   console.log(
-    `Rocq direct lifecycle replay: ${count} runtime actions across ${4 + others.length} traces, ${refused + startupRefusals + nestedRefusals + dispatchRefusals} refused probes.`,
+    `Rocq joint lifecycle and invocation replay: ${count} runtime actions across ${5 + others.length} traces, ${refused + startupRefusals + nestedRefusals + dispatchRefusals + invocationRefusals + gapRefusals} refused probes.`,
   )
   return count
 }

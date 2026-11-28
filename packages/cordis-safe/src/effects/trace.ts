@@ -9,7 +9,8 @@ export type InvocationAction =
   | { readonly kind: 'reserve'; readonly resource: number; readonly ticket: number }
   | { readonly kind: 'acquired' | 'refused' | 'released' | 'leaked'; readonly ticket: number }
   | { readonly kind: 'claim'; readonly ticket: number; readonly reason: CleanupReason }
-  | { readonly kind: 'signal' | 'body-end' | 'ack' }
+  | { readonly kind: 'signal' | 'body-end' }
+  | { readonly kind: 'ack' }
 
 export type InvocationTraceEvent =
   | { readonly kind: 'publish' | 'close'; readonly generation: number }
@@ -38,10 +39,50 @@ export type StartupTraceEvent =
     }
   | { readonly kind: 'publish' | 'close' | 'dispose'; readonly generation: number }
 
+export type TracedProviders = readonly TracedProvider[]
+
 export interface InvocationTraceScope {
+  emit(action: Exclude<InvocationAction, { kind: 'call-start' | 'reserve' }>): void
+  providers(service: object): TracedProviders | undefined
+  startWork(ticket: number, providers?: TracedProviders): void
+  reserve(ticket: number, resource: object): void
+}
+
+export interface InvocationTraceTarget {
+  service(reference: object): number
   emit(action: InvocationAction): void
-  provider(service: object): TracedProvider | undefined
-  resource(service: object): number
+}
+
+export function invocationTraceScope(
+  targets: readonly InvocationTraceTarget[],
+  generationOf: (service: object) => number | undefined,
+): InvocationTraceScope {
+  return {
+    emit(action) {
+      for (const target of targets) target.emit(action)
+    },
+    providers(service) {
+      const generation = generationOf(service)
+      return generation === undefined
+        ? undefined
+        : targets.map((target) => [target.service(service), generation])
+    },
+    startWork(ticket, providers) {
+      for (const [index, target] of targets.entries()) {
+        const provider = providers?.[index]
+        target.emit(
+          provider
+            ? { kind: 'call-start', ticket, provider: [provider[0], provider[1]] }
+            : { kind: 'operation-start', ticket },
+        )
+      }
+    },
+    reserve(ticket, resource) {
+      for (const target of targets) {
+        target.emit({ kind: 'reserve', ticket, resource: target.service(resource) })
+      }
+    },
+  }
 }
 
 /** Records numeric ownership facts only. Delivery is pull-based to avoid reentrancy. */

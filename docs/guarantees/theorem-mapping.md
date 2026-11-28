@@ -17,15 +17,15 @@ that behavior depends only on the managed observation, as the HTTP example's rou
 
 `createLifecycleRuntime` runs the actual TypeScript callback under an admitted declaration graph.
 Its engineering evidence includes HTTP traffic with SQLite and concurrent lifecycle actions.
-[InvocationLifetime.v](../../verification/rocq/InvocationLifetime.v) separately proves that an admitted
-call's generations remain retained in the invocation overlay until acknowledgment. The overlay
-checks drain and cleanup, and its Intersect adapter has an explicit representation premise.
-[InvocationReplay.v](../../verification/rocq/InvocationReplay.v) proves the extracted checker
-implements the invocation transition relation for the supplied dispatch and base teardown facts.
-The verifier replays emitted TypeScript ownership events and tests refusals at their actual
-trace positions. The multicast fixture checks that all admissions precede listener execution,
-that retiring listeners are excluded from later emissions, and that accepted calls defer teardown
-until cleanup finishes. [EventSubscriptions.v](../../verification/rocq/EventSubscriptions.v) proves
+[InvocationLifetime.v](../../verification/rocq/InvocationLifetime.v) proves that an admitted call's
+generations remain retained in the invocation overlay until acknowledgment.
+[JointLifecycle.v](../../verification/rocq/JointLifecycle.v) derives the snapshot and disposal
+premises of [InvocationReplay.v](../../verification/rocq/InvocationReplay.v) from the base
+scheduler. It checks local scope closure before the scheduler releases the pins, and links each
+nested request to the parent ticket until every admitted child has dropped its pins. The
+Intersect adapter has an explicit representation premise. The
+[HTTP and SQLite blue-green fixture](../../verification/conformance/report-blue-green.mjs) checks physical
+connection closure and replays the same managed execution. [EventSubscriptions.v](../../verification/rocq/EventSubscriptions.v) proves
 independent withdrawal of owned registration tokens and permutation equivalence of the active
 audience after successful additions. The audience observation excludes the order and business results
 of arbitrary listener code.
@@ -67,7 +67,7 @@ direct subtree retirement and upstream `Scoped.krun` are separate proof obligati
 | Property                      | Engineering evidence                                                                                                                                                                                                      | Remaining proof boundary                                                                                               |
 | ----------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------- |
 | Authority and well-formedness | Typed declarations, exact runtime identities, generation-bound method facades, and sticky refusal of an illegal activation effect.                                                                                        | General refinement of TypeScript execution and static provenance through arbitrary aliases.                            |
-| Teardown and exact withdrawal | Calls, descendant scopes and dependent episodes hold providers. Closing hides all subtree exports before abort callbacks. The journal reverses owned contributions and cleans resources, including after partial startup. | Link the ownership, rollback and host-resource trace to Rocq for the supported direct fragment.                        |
+| Teardown and exact withdrawal | Calls, descendant scopes and dependent episodes hold providers. Closing hides all subtree exports before abort callbacks. The journal reverses owned contributions and cleans resources, including after partial startup. | Connect asynchronous startup tickets, scheduler undo and actual host cleanup to the joint replay.                      |
 | Progress                      | Ranked child and global dependency graph, an effect budget, and recomputation against the current view. Pending invocations keep their resources.                                                                         | Prove activation termination and eventual drain under stated callback and driver premises.                             |
 | Configuration observation     | Unique top provider and a conservative conflict for multiple eligible top executable registrations. An ineligible registration cannot hide an eligible fallback. Withdrawal restores the surviving exact entry.           | Establish equivalence for closures with an appropriate domain observation and the complete direct transition relation. |
 | Scoped and optional services  | Independent configured instances, inherited global choices, private ancestors, and tests of changing optional dependencies.                                                                                               | Reconcile these combinations and failures with an upstream reference semantics under composition.                      |

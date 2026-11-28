@@ -134,6 +134,7 @@ export async function withRocqReference(
       'FailureConfluence.v',
       'EffectElaboration.v',
       'InvocationLifetime.v',
+      'InvocationReplay.v',
       'StartupLifetime.v',
       'EventSubscriptions.v',
       'StructuralKeys.v',
@@ -181,12 +182,7 @@ export async function withRocqReference(
         )
       : undefined
     const invocationReplay = invocation
-      ? extensionReplay(
-          ['InvocationReplay.v'],
-          'invocation-replay.ml',
-          'invocation_reference',
-          'invocation_replay',
-        )
+      ? extensionReplay([], 'invocation-replay.ml', 'invocation_reference', 'invocation_replay')
       : undefined
     const dataReplay = data
       ? extensionReplay([], 'data-replay.ml', 'data_reference', 'data_replay')
@@ -195,7 +191,12 @@ export async function withRocqReference(
       ? extensionReplay([], 'startup-replay.ml', 'startup_reference', 'startup_replay')
       : undefined
     const directReplay = direct
-      ? extensionReplay([], 'direct-lifecycle-replay.ml', 'direct_reference', 'direct_lifecycle_replay')
+      ? extensionReplay(
+          ['JointLifecycle.v'],
+          'direct-lifecycle-replay.ml',
+          'joint_reference',
+          'direct_lifecycle_replay',
+        )
       : undefined
     return await verify((input) => run(executable, [], { input }), {
       executable,

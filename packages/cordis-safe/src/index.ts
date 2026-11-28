@@ -200,6 +200,7 @@ export type {
   LifecycleTraceBinding,
   LifecycleTraceDispatchMode,
   LifecycleTraceEvent,
+  LifecycleTraceInvocationAction,
   LifecycleTraceResource,
   LifecycleTraceSelectionResult,
   LifecycleTraceView,

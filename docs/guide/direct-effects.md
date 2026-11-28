@@ -209,13 +209,13 @@ subsequent batches. The example verifier consumes a complete concatenated trace 
 Use `traceStartup: true` and `runtime.takeStartupTrace()` for numeric startup ownership events,
 including reservation, acquisition, publication and cleanup. [Startup verification](../../verification/README.md)
 
-Use `traceLifecycle: true` and `runtime.takeLifecycleTrace()` to record declarations,
-dependency bindings, provision and child creation, dispatch requests, canonical positions,
-admission batches, call holds, the ownership journal, and cleanup. Each read returns the
-available events in execution order. Service, position, generation, request and token
-identifiers stay consistent across batches. A position identifier is scoped to its registry
-generation. The trace payload contains no application configuration, raw keys, closure contents
-or driver values.
+Use `traceLifecycle: true` and `runtime.takeLifecycleTrace()` for the ordered scheduler and
+invocation trace. It includes declared resource authority, captured bindings, dispatch requests,
+canonical positions, admission batches, local work, and resource transitions. A nested request
+carries its enclosing call and work ticket. The `scope-closed` action records local drain and
+cleanup. The scheduler's subsequent `ack` records when generation holds actually end. The
+same numeric identities continue across pulled batches. Position identities are local to a
+registry generation, and keys, configurations and driver values stay inside the runtime.
 [Lifecycle verification](../../verification/README.md)
 
 The direct runtime enforces ownership and authority at its API boundary. Arbitrary activation
