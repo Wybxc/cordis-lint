@@ -1,5 +1,11 @@
 import { types } from 'node:util'
 import type {
+  ImmutableData,
+  MultisetObservation,
+  PriorityContribution,
+  PriorityObservation,
+} from './data-catalog.js'
+import type {
   CallbackProjector,
   CallbackRegistration,
   EffectService,
@@ -26,6 +32,7 @@ export { method as operation }
 
 declare const callbackType: unique symbol
 declare const multicastType: unique symbol
+declare const dataType: unique symbol
 declare const protocolType: unique symbol
 declare const activationAuthority: unique symbol
 
@@ -37,10 +44,22 @@ export interface MulticastDescriptor<Payload> {
   readonly [multicastType]: Payload
 }
 
+type DataPolicy = 'priority' | 'multiset'
+
+export interface DataMemberDescriptor<
+  Keys extends readonly RegistryKey[],
+  Value,
+  Policy extends DataPolicy,
+> {
+  readonly [dataType]: readonly [Keys, Value, Policy]
+}
+
 type AnyCallback = CallbackDescriptor<readonly RegistryKey[], unknown, unknown>
 type AnyMulticast = MulticastDescriptor<unknown>
 type AnyOperation = MethodDescriptor<MethodSignature>
-type MemberDescriptor = AnyCallback | AnyMulticast | AnyOperation
+type AnyDataMember = DataMemberDescriptor<readonly RegistryKey[], unknown, DataPolicy>
+type ManagedDescriptor = AnyCallback | AnyMulticast | AnyDataMember
+type MemberDescriptor = ManagedDescriptor | AnyOperation
 
 type MemberName<Name> = Name extends string | number
   ? `${Name}` extends '' | 'then'
@@ -73,7 +92,16 @@ type RegistrationMember<Member, Available extends EffectService, Resources exten
     ? (...args: [...keys: Keys, handler: RegistryHandler<Input, Output, Available, Resources>]) => void
     : Member extends MulticastDescriptor<infer Payload>
       ? (handler: EventHandler<Payload, Available, Resources>) => void
-      : never
+      : Member extends DataMemberDescriptor<infer Keys, infer Value, infer Policy>
+        ? (
+            ...args: [
+              ...keys: Keys,
+              contribution: Policy extends 'priority'
+                ? PriorityContribution<Value>
+                : ImmutableData<Value>,
+            ]
+          ) => void
+        : never
 
 export type ActivationOf<
   Protocol extends AnyServiceProtocol,
@@ -81,7 +109,7 @@ export type ActivationOf<
   Resources extends EffectService = never,
 > = {
   readonly [
-    Name in keyof MembersOf<Protocol> as MembersOf<Protocol>[Name] extends AnyCallback | AnyMulticast
+    Name in keyof MembersOf<Protocol> as MembersOf<Protocol>[Name] extends ManagedDescriptor
       ? MemberName<Name>
       : never
   ]: RegistrationMember<MembersOf<Protocol>[Name], Available, Resources>
@@ -97,11 +125,17 @@ type HostMember<Member> =
     ? (...args: [...keys: Keys, input: Input]) => Promise<DispatchResult<Output>>
     : Member extends MulticastDescriptor<infer Payload>
       ? (payload: Payload) => Promise<EmissionResult>
-      : never
+      : Member extends DataMemberDescriptor<infer Keys, infer Value, infer Policy>
+        ? (
+            ...keys: Keys
+          ) => Promise<
+            Policy extends 'priority' ? PriorityObservation<Value> : MultisetObservation<Value>
+          >
+        : never
 
 export type HostOf<Protocol extends AnyServiceProtocol> = {
   readonly [
-    Name in keyof MembersOf<Protocol> as MembersOf<Protocol>[Name] extends AnyCallback | AnyMulticast
+    Name in keyof MembersOf<Protocol> as MembersOf<Protocol>[Name] extends ManagedDescriptor
       ? MemberName<Name>
       : never
   ]: HostMember<MembersOf<Protocol>[Name]>
@@ -123,6 +157,7 @@ export type ProtocolMember =
   | { readonly kind: 'operation' }
   | ({ readonly kind: 'callback'; readonly namespace: IdentityKey } & CallbackSpec)
   | { readonly kind: 'multicast'; readonly namespace: IdentityKey }
+  | { readonly kind: 'data'; readonly namespace: IdentityKey; readonly policy: DataPolicy }
 
 export interface ServiceProtocolMetadata {
   readonly name: string
@@ -131,6 +166,7 @@ export interface ServiceProtocolMetadata {
 
 const callbackSpecs = new WeakMap<object, CallbackSpec>()
 const multicastDescriptors = new WeakSet<object>()
+const dataDescriptors = new WeakMap<object, DataPolicy>()
 const protocols = new WeakMap<object, ServiceProtocolMetadata>()
 
 function identity<Value extends object>(): Value {
@@ -193,6 +229,30 @@ export function multicast<Payload>(): MulticastDescriptor<Payload> {
   return descriptor
 }
 
+function dataMember<Keys extends readonly RegistryKey[], Value, Policy extends DataPolicy>(
+  policy: Policy,
+): DataMemberDescriptor<Keys, Value, Policy> {
+  const descriptor = identity<DataMemberDescriptor<Keys, Value, Policy>>()
+  dataDescriptors.set(descriptor, policy)
+  return descriptor
+}
+
+export function priorityRegister<Keys extends readonly RegistryKey[], Value>(): DataMemberDescriptor<
+  Keys,
+  Value,
+  'priority'
+> {
+  return dataMember('priority')
+}
+
+export function multiset<Keys extends readonly RegistryKey[], Value>(): DataMemberDescriptor<
+  Keys,
+  Value,
+  'multiset'
+> {
+  return dataMember('multiset')
+}
+
 function buildProtocol<Members>(
   name: string,
   members: unknown,
@@ -207,6 +267,7 @@ function buildProtocol<Members>(
       throw new TypeError(`Expected a protocol descriptor for ${member}.`)
     }
     const spec = callbackSpecs.get(descriptor)
+    const policy = dataDescriptors.get(descriptor)
     if (isMethodDescriptor(descriptor)) {
       definitions.set(member, { kind: 'operation' })
     } else if (spec) {
@@ -214,6 +275,8 @@ function buildProtocol<Members>(
       definitions.set(member, { ...spec, kind: 'callback', namespace })
     } else if (multicastDescriptors.has(descriptor)) {
       definitions.set(member, { kind: 'multicast', namespace: defineIdentityKey(member) })
+    } else if (policy) {
+      definitions.set(member, { kind: 'data', policy, namespace: defineIdentityKey(member) })
     } else {
       throw new TypeError(`Expected a protocol descriptor for ${member}.`)
     }

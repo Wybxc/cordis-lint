@@ -11,6 +11,7 @@ import {
   NoteEvents,
   Preview,
   SearchIndex,
+  TenantProfile,
 } from '../../examples/lifecycle-effects/app.ts'
 
 const alpha = '/alpha/notes'
@@ -473,5 +474,114 @@ test(
 
     const serialized = JSON.stringify(key())
     assert.deepEqual(await routes.get(serialized, input), { kind: 'absent' })
+  },
+)
+
+test(
+  'tenant note policies and tag bags withdraw exactly and survive a SQLite provider restart',
+  { timeout: 15_000 },
+  async (context) => {
+    const app = await start(context)
+    async function checkFeatures(path, maxLength, counts) {
+      const response = await app.request(path + '/features')
+      assert.equal(response.status, 200)
+      assert.equal(response.body.maxLength, maxLength)
+      checkTags(response.body.tags, counts)
+    }
+
+    function checkTags(tags, counts) {
+      assert.deepEqual(
+        tags.toSorted((left, right) => left.value.localeCompare(right.value)),
+        counts.map(([value, count]) => ({ value, count })),
+      )
+    }
+
+    await checkFeatures(alpha, null, [])
+    const baseline = app.install(TenantProfile, {
+      tenant: 'alpha',
+      maxLength: 4,
+      priority: 1,
+      tags: ['indexed', 'team'],
+    })
+    const same = app.install(TenantProfile, {
+      tenant: 'alpha',
+      maxLength: 4,
+      priority: 1,
+      tags: ['indexed'],
+    })
+    await app.runtime.settle()
+    await checkFeatures(alpha, 4, [
+      ['indexed', 2],
+      ['team', 1],
+    ])
+    await checkFeatures(beta, null, [])
+    assert.deepEqual(await app.post(alpha, 'over four'), {
+      status: 422,
+      body: { error: 'text exceeds tenant limit', maxLength: 4 },
+    })
+    const betaNote = { id: 1, tenant: 'beta', text: 'over four' }
+    assert.deepEqual(await app.post(beta, betaNote.text), { status: 201, body: betaNote })
+
+    const stronger = app.install(TenantProfile, {
+      tenant: 'alpha',
+      maxLength: 8,
+      priority: 2,
+      tags: ['indexed'],
+    })
+    await app.runtime.settle()
+    await checkFeatures(alpha, 8, [
+      ['indexed', 3],
+      ['team', 1],
+    ])
+    const existing = { id: 2, tenant: 'alpha', text: 'longer' }
+    assert.deepEqual(await app.post(alpha, existing.text), { status: 201, body: existing })
+
+    const challenger = app.install(TenantProfile, {
+      tenant: 'alpha',
+      maxLength: 3,
+      priority: 2,
+      tags: ['experimental'],
+    })
+    await app.runtime.settle()
+    const conflict = { status: 409, body: { error: 'note policy conflict' } }
+    const conflictingFeatures = await app.request(alpha + '/features')
+    assert.equal(conflictingFeatures.status, 409)
+    assert.equal(conflictingFeatures.body.error, conflict.body.error)
+    checkTags(conflictingFeatures.body.tags, [
+      ['experimental', 1],
+      ['indexed', 3],
+      ['team', 1],
+    ])
+    assert.deepEqual(await app.post(alpha, 'ok'), conflict)
+    assert.deepEqual((await app.request(alpha)).body.notes, [existing])
+
+    await app.dispose(challenger)
+    await checkFeatures(alpha, 8, [
+      ['indexed', 3],
+      ['team', 1],
+    ])
+    await app.runtime.restart(app.database)
+    await app.runtime.settle()
+    await checkFeatures(alpha, 8, [
+      ['indexed', 3],
+      ['team', 1],
+    ])
+    const reloaded = await app.request(alpha)
+    assert.equal(reloaded.body.generation, 2)
+    assert.deepEqual(reloaded.body.notes, [existing])
+
+    await app.dispose(stronger)
+    await checkFeatures(alpha, 4, [
+      ['indexed', 2],
+      ['team', 1],
+    ])
+    await app.dispose(baseline)
+    await checkFeatures(alpha, 4, [['indexed', 1]])
+    await app.dispose(same)
+    await checkFeatures(alpha, null, [])
+    await checkFeatures(beta, null, [])
+    assert.deepEqual((await app.request(beta)).body.notes, [betaNote])
+    const unrestricted = { id: 3, tenant: 'alpha', text: 'back to default' }
+    assert.deepEqual(await app.post(alpha, unrestricted.text), { status: 201, body: unrestricted })
   },
 )

@@ -4,10 +4,10 @@ import { admitRoots } from './admission.js'
 import {
   callbackPosition,
   eventCapability,
-  protocolActivation,
   rawRegistryPosition,
   registryCapability,
 } from './capability.js'
+import { DataCatalog } from './data-catalog.js'
 import {
   componentMetadata,
   operationTable,
@@ -27,12 +27,8 @@ import {
 } from './definitions.js'
 import { InvocationScope, type OperationTable } from './invocation.js'
 import type { RegistryKey } from './key-space.js'
-import {
-  protocolMetadata,
-  type AnyServiceProtocol,
-  type HostOf,
-  type ProtocolMember,
-} from './service-protocol.js'
+import { memberAlgebras, protocolActivation, type MemberCalls } from './member-algebra.js'
+import { protocolMetadata, type AnyServiceProtocol, type HostOf } from './service-protocol.js'
 import { CallbackRegistry, selectByPriority, type RegistryEntry, type Selection } from './registry.js'
 import {
   InvocationTrace,
@@ -73,6 +69,7 @@ interface Binding {
   readonly priority: number | undefined
   readonly operations: OperationTable
   readonly registry: CallbackRegistry<Episode, Callback>
+  data?: DataCatalog<Episode>
 }
 
 const businessInvocation = new AsyncLocalStorage<true>()
@@ -193,6 +190,18 @@ class DirectRuntime implements LifecycleRuntime {
   #nextGeneration = 0
   #pumping = false
   #activating = false
+  readonly #memberCalls: MemberCalls<Binding> = {
+    select: (binding, key, input, signal) => this.#dispatch(binding, key, input, signal),
+    emit: (binding, key, input, signal) => this.#emit(binding, key, input, signal),
+    priority: (binding, key) =>
+      this.#catalog(binding).observePriority(key, (owner) => owner.phase === 'active'),
+    multiset: (binding, key) =>
+      this.#catalog(binding).observeMultiset(key, (owner) => owner.phase === 'active'),
+  }
+
+  #catalog(binding: Binding): DataCatalog<Episode> {
+    return (binding.data ??= new DataCatalog())
+  }
 
   constructor({ roots, traceInvocations }: LifecycleOptions) {
     this.#roots = admitRoots(roots)
@@ -315,13 +324,12 @@ class DirectRuntime implements LifecycleRuntime {
     const protocol = protocolMetadata(service)
     if (!protocol) throw new TypeError('Expected a service protocol.')
     const facade: Record<string, (...args: unknown[]) => unknown> = Object.create(null)
-    for (const [name, member] of protocol.members) {
-      if (member.kind === 'operation') continue
+    for (const [name, member] of memberAlgebras(protocol)) {
       facade[name] = async (...args) => {
         this.#assertHostDispatch()
         const selected = this.#selectExport(service)
         if (selected.kind !== 'value') return selected
-        return this.#callMember(selected.value, member, args, signal)
+        return member.call(this.#memberCalls, selected.value, args, signal)
       }
     }
     return Object.freeze(facade) as HostOf<Protocol>
@@ -331,26 +339,10 @@ class DirectRuntime implements LifecycleRuntime {
     const protocol = protocolMetadata(service)
     if (!protocol) return binding.operations
     const methods = new Map(binding.operations)
-    for (const [name, member] of protocol.members) {
-      if (member.kind === 'operation') continue
-      methods.set(name, (...args: unknown[]) => this.#callMember(binding, member, args, signal))
+    for (const [name, member] of memberAlgebras(protocol)) {
+      methods.set(name, (...args: unknown[]) => member.call(this.#memberCalls, binding, args, signal))
     }
     return methods
-  }
-
-  #callMember(
-    binding: Binding,
-    member: Exclude<ProtocolMember, { kind: 'operation' }>,
-    args: unknown[],
-    signal?: AbortSignal,
-  ): Promise<EmissionResult | DispatchResult<unknown>> {
-    if (member.kind === 'multicast') {
-      if (args.length !== 1) throw new TypeError('Expected one event payload.')
-      return this.#emit(binding, member.namespace, args[0], signal)
-    }
-    if (args.length === 0) throw new TypeError('Expected a callback request.')
-    const input = args.pop()
-    return this.#dispatch(binding, callbackPosition(member, args).key, input, signal)
   }
 
   inspect(): LifecycleInspection {
@@ -632,7 +624,18 @@ class DirectRuntime implements LifecycleRuntime {
         episode.undo.push(binding.registry.register(key, episode, handler, priorityOf(priority)))
       }
       const { protocol, registration, projectors } = serviceMetadata(service)
-      if (protocol) return protocolActivation(protocol.members, commit, effect)
+      if (protocol) {
+        return protocolActivation(
+          protocol,
+          {
+            register: commit,
+            contribute: (key, value, priority) => {
+              episode.undo.push(this.#catalog(binding).add(key, episode, value, priority))
+            },
+          },
+          effect,
+        )
+      }
       if (registration === 'broadcast') return eventCapability(commit, effect)
       if (registration === 'selection') return registryCapability(commit, effect, projectors)
       throw new TypeError('The construction capability is unavailable.')

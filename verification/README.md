@@ -160,6 +160,19 @@ operation through the same captured provider generation after it closes. The rep
 per-invocation pins and refuses disposal before acknowledgment. The TypeScript scenario checks
 member routing and the business operation's observed value.
 
+[ContributionMembers.v](rocq/ContributionMembers.v) uses the structural member paths and
+upstream `Contrib` for managed data. Registration returns the exact token inverse. Erasing a
+live token before or after withdrawal agrees up to permutation. The priority and counted
+multiset observations respect permutation, and an equal-rank pair coalesces exactly when its
+canonical values agree. Member-local changes preserve the other projections.
+
+The [data-member replay](conformance/data-members.mjs) compares public observations with the
+extracted structural decoder, token insertion and inverse, provider selector, and member
+observations. Both contributor orders cover equal and unequal top values, counted duplicates,
+exact withdrawal, and a closing contributor hidden before its pinned invocation drains.
+It also checks an unrelated callback and key, scoped reads, and absent, tied and replaced
+providers. The fixture supplies provider publication and owner visibility at each stage.
+
 The [scoped-key scenarios](conformance/scoped-reference.mjs) give the same declarations to
 `defineScopedPlan` and the extracted upstream `Scoped.kstep`. They compare accepted and refused
 actions, allocator state, enabled rules, fiber scopes, committed views, inverse stacks, scoped

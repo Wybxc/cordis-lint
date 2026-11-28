@@ -5,8 +5,11 @@ import { constInitializer, type NativeProvenance } from './native-provenance.js'
 export type Callback =
   ts.ArrowFunction | ts.FunctionExpression | ts.FunctionDeclaration | ts.MethodDeclaration
 
+export type ProtocolRegistration = 'callback' | 'multicast' | 'projected' | 'priority' | 'multiset'
+export type ProtocolSignature = 'callback' | 'multicast' | 'data'
+
 export interface ProtocolShape {
-  readonly registrations: ReadonlyMap<string, 'callback' | 'multicast' | 'projected'>
+  readonly registrations: ReadonlyMap<string, ProtocolRegistration>
   readonly hasOperations: boolean
 }
 
@@ -17,7 +20,7 @@ interface Syntax {
   unwrap(expression: ts.Expression): ts.Expression
   reference(expression: ts.Expression): RegistrationShape | 'component' | undefined
   method(call: ts.CallExpression): string | undefined
-  protocolRegistration(call: ts.CallExpression): boolean
+  protocolRegistration(call: ts.CallExpression): ProtocolSignature | undefined
 }
 
 export interface CallbackProof {
@@ -34,8 +37,18 @@ export interface ActivationProof extends CallbackProof {
 
 type Data = 'undefined' | 'scalar' | 'string' | 'number' | 'plain' | 'tuple'
 type Environment = ReadonlyMap<ts.Symbol, Value>
+
+interface DataValue {
+  readonly kind: 'data'
+  readonly shape: Data
+  readonly allocationOwner?: object
+  readonly json: boolean
+  readonly safePriority?: boolean
+  readonly properties?: ReadonlyMap<string, DataValue>
+}
+
 type Value =
-  | { readonly kind: 'data'; readonly shape: Data; readonly allocationOwner?: object }
+  | DataValue
   | { readonly kind: 'opaque' }
   | { readonly kind: 'reference'; readonly shape: RegistrationShape | 'component' }
   | { readonly kind: 'scope'; readonly owner: object }
@@ -54,10 +67,11 @@ type Value =
 
 type Closure = Extract<Value, { kind: 'callback' }>
 
-const data = (shape: Data, allocationOwner?: object): Value => ({
+const data = (shape: Data, allocationOwner?: object): DataValue => ({
   kind: 'data',
   shape,
   allocationOwner,
+  json: shape === 'string' || shape === 'scalar',
 })
 const activationFields = new Set(['use', 'optional', 'has', 'provide', 'spawn', 'acquire'])
 const handlerFields = new Set(['use', 'dispatch', 'emit', 'acquire'])
@@ -70,6 +84,17 @@ class Unsupported extends Error {
   ) {
     super(message)
   }
+}
+
+function priorityInput(value: Value | undefined): boolean {
+  if (value?.kind !== 'data' || !value.properties) return false
+  const payload = value.properties.get('value')
+  const priority = value.properties.get('priority')
+  return (
+    !!payload?.json &&
+    (!priority || priority.shape === 'undefined' || !!priority.safePriority) &&
+    [...value.properties.keys()].every((key) => key === 'value' || key === 'priority')
+  )
 }
 
 function outside(node: ts.Node, reason: string): never {
@@ -152,7 +177,13 @@ function declaredLimit(input: ts.Expression, syntax: Syntax): number | undefined
 
 function same(left: Value, right: Value): boolean {
   if (left.kind === 'data' && right.kind === 'data') {
-    return left.shape === right.shape && left.allocationOwner === right.allocationOwner
+    return (
+      left.shape === right.shape &&
+      left.allocationOwner === right.allocationOwner &&
+      left.json === right.json &&
+      left.safePriority === right.safePriority &&
+      left.properties === right.properties
+    )
   }
   if (left.kind === 'opaque' && right.kind === 'opaque') return true
   return left === right
@@ -317,7 +348,12 @@ class Fragment {
   }
 
   #evaluateIdentifier(node: ts.Identifier, environment: Environment): Value {
-    const symbol = this.#syntax.provenance.symbol(node)
+    const { checker } = this.#syntax.provenance
+    const binding = ts.isShorthandPropertyAssignment(node.parent)
+      ? checker.getShorthandAssignmentValueSymbol(node.parent)
+      : this.#syntax.provenance.symbol(node)
+    const symbol =
+      binding && binding.flags & ts.SymbolFlags.Alias ? checker.getAliasedSymbol(binding) : binding
     const local = symbol && environment.get(symbol)
     if (local) {
       const authority = local.kind === 'method' ? local.target : local
@@ -362,7 +398,14 @@ class Fragment {
 
   #literal(node: ts.Expression): Value | undefined {
     if (ts.isStringLiteralLike(node)) return data('string')
-    if (ts.isNumericLiteral(node)) return data('number')
+    if (ts.isNumericLiteral(node)) {
+      const value = Number(node.text)
+      return {
+        ...data('number'),
+        json: Number.isFinite(value),
+        safePriority: Number.isSafeInteger(value) && value >= 0,
+      }
+    }
     if (
       node.kind === ts.SyntaxKind.TrueKeyword ||
       node.kind === ts.SyntaxKind.FalseKeyword ||
@@ -371,7 +414,7 @@ class Fragment {
       return data('scalar')
   }
 
-  #plain(node: ts.Expression, environment: Environment): Extract<Value, { kind: 'data' }> {
+  #plain(node: ts.Expression, environment: Environment): DataValue {
     const value = this.#expression(node, environment)
     if (value.kind !== 'data') outside(node, 'Only closed plain data may cross this boundary.')
     return value
@@ -418,21 +461,31 @@ class Fragment {
       const tuple = elements.every(
         (element) => element.shape !== 'plain' && element.shape !== 'undefined',
       )
-      return data(tuple ? 'tuple' : 'plain', this.#owner)
+      return {
+        ...data(tuple ? 'tuple' : 'plain', this.#owner),
+        json: elements.every((element) => element.json),
+      }
     }
     if (ts.isObjectLiteralExpression(node)) {
+      const properties = new Map<string, DataValue>()
       for (const property of node.properties) {
-        if (
-          ts.isPropertyAssignment(property) &&
-          propertyName(property.name) !== undefined &&
-          propertyName(property.name) !== '__proto__'
-        )
-          this.#plain(property.initializer, environment)
-        else if (ts.isShorthandPropertyAssignment(property) && !property.objectAssignmentInitializer)
-          this.#plain(property.name, environment)
-        else outside(property, 'Objects in this fragment contain only plain data properties.')
+        if (ts.isPropertyAssignment(property)) {
+          const name = propertyName(property.name)
+          if (name === undefined || name === '__proto__')
+            outside(property, 'Objects in this fragment contain only plain data properties.')
+          properties.set(name, this.#plain(property.initializer, environment))
+        } else if (
+          ts.isShorthandPropertyAssignment(property) &&
+          !property.objectAssignmentInitializer
+        ) {
+          properties.set(property.name.text, this.#plain(property.name, environment))
+        } else outside(property, 'Objects in this fragment contain only plain data properties.')
       }
-      return data('plain', this.#owner)
+      return {
+        ...data('plain', this.#owner),
+        json: [...properties.values()].every((value) => value.json),
+        properties,
+      }
     }
     if (ts.isPropertyAccessExpression(node)) {
       return this.#member(this.#expression(node.expression, environment), node.name.text, node)
@@ -455,8 +508,11 @@ class Fragment {
       method.target.kind === 'registration' && typeof method.target.shape === 'object'
         ? method.target.shape
         : undefined
+    const registration = protocol?.registrations.get(method.name)
+    const contributesData = registration === 'priority' || registration === 'multiset'
+    const expected = contributesData ? 'data' : registration === 'projected' ? 'callback' : registration
     const managed = protocol
-      ? this.#syntax.protocolRegistration(node)
+      ? expected !== undefined && this.#syntax.protocolRegistration(node) === expected
       : this.#syntax.method(node) === method.name
     if (!this.#activation || method.target.owner !== this.#owner || !managed) {
       return outside(
@@ -465,11 +521,25 @@ class Fragment {
       )
     }
     if (protocol) {
-      const registration = protocol.registrations.get(method.name)
-      const handler = args.at(-1)
+      const tail = args.at(-1)
       const keys = args.slice(0, -1)
+      if (contributesData) {
+        const matchesPayload =
+          registration === 'priority' ? priorityInput(tail) : tail?.kind === 'data' && tail.json
+        if (
+          !matchesPayload ||
+          keys.some((value) => value.kind !== 'data' || !value.json || value.shape === 'plain')
+        ) {
+          return outside(
+            node,
+            'Data contributions require closed tuple keys and an admissible plain JSON payload.',
+          )
+        }
+        this.count++
+        return data('undefined')
+      }
       if (
-        handler?.kind !== 'callback' ||
+        tail?.kind !== 'callback' ||
         registration === 'projected' ||
         (registration === 'multicast' && keys.length !== 0) ||
         keys.some(
@@ -481,7 +551,7 @@ class Fragment {
           'Protocol registration requires closed tuple keys and an inspectable handler; projectors require separate evidence.',
         )
       }
-      this.handlers.push(handler)
+      this.handlers.push(tail)
       this.count++
       return data('undefined')
     }

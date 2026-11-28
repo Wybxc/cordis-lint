@@ -157,19 +157,28 @@ export {
   defineProtocol,
   extendProtocol,
   multicast,
+  multiset,
   operation,
+  priorityRegister,
 } from './effects/service-protocol.js'
 export type {
   ActivationOf,
   AnyServiceProtocol,
   CallbackDescriptor,
   CallbackOptions,
+  DataMemberDescriptor,
   HostOf,
   InvocationOf,
   MulticastDescriptor,
   ProviderOf,
   ServiceProtocol,
 } from './effects/service-protocol.js'
+export type {
+  ImmutableData,
+  MultisetObservation,
+  PriorityContribution,
+  PriorityObservation,
+} from './effects/data-catalog.js'
 export { createLifecycleRuntime } from './effects/runtime.js'
 export type {
   ComponentHandle,

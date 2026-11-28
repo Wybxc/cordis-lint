@@ -35,6 +35,14 @@ product observation for owned registrations. The mixed protocol replay observes 
 across selection, multicast and direct business methods. The TypeScript primitive encoding and
 correspondence of all host transitions remain separate obligations.
 
+[ContributionMembers.v](../../verification/rocq/ContributionMembers.v) connects owned writes
+to the upstream contribution service. It proves exact inversion, independent member projections,
+and permutation-invariant priority and multiset observations. The extracted reference is compared
+with the actual TypeScript public APIs under both contributor insertion orders, conflict and
+withdrawal, and provider replacement. The comparison supplies lifecycle actions from the
+fixture and checks the resulting observations. It provides finite conformance evidence for
+the composition with lifecycle scheduling.
+
 [Direct effects tests](../../tests/integration/lifecycle-effects.test.mjs) ·
 [Settled Rocq observations for direct effects](../../verification/conformance/direct-effects.mjs)
 

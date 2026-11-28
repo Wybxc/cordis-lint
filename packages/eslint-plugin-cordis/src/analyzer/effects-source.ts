@@ -1,5 +1,11 @@
 import ts from 'typescript'
-import { proveActivation, type Callback, type ProtocolShape } from './effects-fragment.js'
+import {
+  proveActivation,
+  type Callback,
+  type ProtocolRegistration,
+  type ProtocolShape,
+  type ProtocolSignature,
+} from './effects-fragment.js'
 import { inInstalledPackage } from './model-origin.js'
 import { constInitializer, NativeProvenance } from './native-provenance.js'
 import {
@@ -436,20 +442,20 @@ function officialMethod(call: ts.CallExpression, provenance: NativeProvenance): 
   }
 }
 
-function registrationMethodReceiver(
+function registrationMethod(
   input: ts.Expression,
   provenance: NativeProvenance,
   seen = new Set<ts.Symbol>(),
-): ts.Expression | undefined {
+): { base: ts.Expression; name: string } | undefined {
   const value = unwrap(input)
   const accessed = member(value)
-  if (accessed) return accessed.base
+  if (accessed) return accessed
   if (!ts.isIdentifier(value)) return
   const symbol = provenance.symbol(value)
   if (!symbol || seen.has(symbol)) return
   seen.add(symbol)
   const initializer = constInitializer(symbol)
-  if (initializer) return registrationMethodReceiver(initializer, provenance, seen)
+  if (initializer) return registrationMethod(initializer, provenance, seen)
   const declaration = symbol.valueDeclaration
   if (
     !declaration ||
@@ -466,7 +472,10 @@ function registrationMethodReceiver(
     ts.isVariableDeclarationList(binding.parent) &&
     (binding.parent.flags & ts.NodeFlags.Const) !== 0
   ) {
-    return binding.initializer
+    const key = declaration.propertyName ?? declaration.name
+    if (binding.initializer && (ts.isIdentifier(key) || ts.isStringLiteral(key))) {
+      return { base: binding.initializer, name: key.text }
+    }
   }
 }
 
@@ -474,10 +483,13 @@ function fromActivationCapability(
   input: ts.Expression,
   owner: Owner,
   provenance: NativeProvenance,
-  matches: (declaration: ts.Declaration) => boolean,
+  capabilityMatches: (declaration: ts.Declaration) => boolean,
+  signatureMatches?: (signature: ts.Signature) => boolean,
 ): boolean {
   const { checker } = provenance
-  let receiver = registrationMethodReceiver(input, provenance)
+  const methodAccess = registrationMethod(input, provenance)
+  if (!methodAccess) return false
+  let receiver: ts.Expression | undefined = methodAccess.base
   const seen = new Set<ts.Symbol>()
   while (receiver) {
     const value = unwrap(receiver)
@@ -496,9 +508,14 @@ function fromActivationCapability(
       }
       const result = checker.getReturnTypeOfSignature(signature)
       const candidates = result.isUnion() ? result.types : [result]
-      return candidates.some((type) =>
-        (type.aliasSymbol ?? type.getSymbol())?.declarations?.some(matches),
-      )
+      return candidates.some((type) => {
+        if (!(type.aliasSymbol ?? type.getSymbol())?.declarations?.some(capabilityMatches)) return false
+        if (!signatureMatches) return true
+        const member = checker.getPropertyOfType(type, methodAccess.name)
+        if (!member) return false
+        const callable = checker.getTypeOfSymbolAtLocation(member, value)
+        return checker.getSignaturesOfType(callable, ts.SignatureKind.Call).some(signatureMatches)
+      })
     }
     if (!ts.isIdentifier(value)) return false
     const symbol = provenance.symbol(value)
@@ -545,12 +562,25 @@ function isEventSubscription(
   )
 }
 
-function protocolRegistrationSignature(call: ts.CallExpression, provenance: NativeProvenance): boolean {
-  const declaration = provenance.checker.getResolvedSignature(call)?.declaration
-  if (!declaration || !ts.isFunctionTypeNode(declaration) || !protocolOrigin(declaration)) return false
-  let parent = declaration.parent
+function protocolRegistrationSignature(
+  declaration: ts.Node | undefined,
+): ProtocolSignature | undefined {
+  if (!declaration || !ts.isFunctionTypeNode(declaration) || !protocolOrigin(declaration)) return
+  const branch = declaration.parent
+  if (!ts.isConditionalTypeNode(branch) || !ts.isTypeReferenceNode(branch.extendsType)) return
+  const descriptor = branch.extendsType.typeName
+  if (!ts.isIdentifier(descriptor)) return
+  let parent: ts.Node = branch
   while (ts.isConditionalTypeNode(parent)) parent = parent.parent
-  return ts.isTypeAliasDeclaration(parent) && parent.name.text === 'RegistrationMember'
+  if (!ts.isTypeAliasDeclaration(parent) || parent.name.text !== 'RegistrationMember') return
+  switch (descriptor.text) {
+    case 'CallbackDescriptor':
+      return 'callback'
+    case 'MulticastDescriptor':
+      return 'multicast'
+    case 'DataMemberDescriptor':
+      return 'data'
+  }
 }
 
 function isProtocolRegistration(
@@ -558,8 +588,11 @@ function isProtocolRegistration(
   owner: Owner,
   provenance: NativeProvenance,
 ): boolean {
+  const signature = protocolRegistrationSignature(
+    provenance.checker.getResolvedSignature(call)?.declaration,
+  )
   return (
-    protocolRegistrationSignature(call, provenance) &&
+    (signature === 'callback' || signature === 'multicast') &&
     fromActivationCapability(
       call.expression,
       owner,
@@ -568,6 +601,7 @@ function isProtocolRegistration(
         ts.isTypeAliasDeclaration(declaration) &&
         declaration.name.text === 'ActivationOf' &&
         protocolOrigin(declaration),
+      (candidate) => protocolRegistrationSignature(candidate.declaration) === signature,
     )
   )
 }
@@ -589,7 +623,7 @@ function protocolShape(
 ): ProtocolShape | undefined {
   const table = expression && unwrap(expression)
   if (!table || !ts.isObjectLiteralExpression(table)) return
-  const registrations = new Map<string, 'callback' | 'multicast' | 'projected'>()
+  const registrations = new Map<string, ProtocolRegistration>()
   const names = new Set<string>()
   let hasOperations = false
   for (const item of table.properties) {
@@ -609,6 +643,10 @@ function protocolShape(
       registrations.set(name, 'multicast')
     } else if (factory === 'callback') {
       registrations.set(name, descriptor.arguments.length === 0 ? 'callback' : 'projected')
+    } else if (factory === 'priorityRegister' && descriptor.arguments.length === 0) {
+      registrations.set(name, 'priority')
+    } else if (factory === 'multiset' && descriptor.arguments.length === 0) {
+      registrations.set(name, 'multiset')
     } else if (
       directFactory(descriptor.expression, provenance, (node) => {
         const file = node.getSourceFile().fileName
@@ -674,7 +712,8 @@ function inspectComponent(
     provenance,
     unwrap,
     reference: (expression) => constructionReference(expression, provenance),
-    protocolRegistration: (operation) => protocolRegistrationSignature(operation, provenance),
+    protocolRegistration: (operation) =>
+      protocolRegistrationSignature(provenance.checker.getResolvedSignature(operation)?.declaration),
     method: (operation) => officialMethod(operation, provenance),
   })
   const firstObligation = obligations.length

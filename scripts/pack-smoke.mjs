@@ -182,14 +182,17 @@ export const plan = elaboratePlan(
 )
 export const constructed = createRuntime(plan)
 `,
-    'direct.ts': `import { callback, callbackNamespace, createLifecycleRuntime, defineComponent, defineProtocol, extendProtocol, multicast, operation, withIdentity } from 'cordis-safe'
+    'direct.ts': `import { callback, callbackNamespace, createLifecycleRuntime, defineComponent, defineProtocol, extendProtocol, multicast, multiset, operation, priorityRegister, withIdentity } from 'cordis-safe'
 import type { ActivationOf, CallScope, EffectService, InvocationOf, OperationsOf, ProviderOf } from 'cordis-safe'
 
+interface Setting { title: string; labels: string[] }
 const catalogId = Symbol('catalog')
 const externalId = Symbol('external catalog')
 const members = {
   get: callback<[route: readonly [string, string]], string, string>(),
   created: multicast<{ path: string }>(),
+  setting: priorityRegister<[section: string], Setting>(),
+  tags: multiset<[section: string], string>(),
   read: operation<(path: string) => string>(),
 }
 const catalog = withIdentity(catalogId, defineProtocol('catalog', members))
@@ -212,8 +215,15 @@ const listener = defineComponent({ name: 'listener', requires: [catalog] }, (ctx
   void (() => {
     // @ts-expect-error Annotation cannot widen activation authority.
     const unrestricted: ActivationOf<typeof catalog, EffectService> = activation
+    // @ts-expect-error Data member activation requires a contribution, including its payload.
+    activation.setting('docs')
+    // @ts-expect-error Data contribution payloads are typed.
+    activation.tags('docs', { label: 'reference' })
     return unrestricted
   })
+  activation.setting('docs', { value: { title: 'Help', labels: ['reference'] }, priority: 5 })
+  activation.tags('docs', 'reference')
+  activation.tags('docs', 'reference')
   activation.created(({ path }) => { observed.push(path) })
   activation.get(['docs', config.slug], (path, scope) => {
     const business: InvocationOf<typeof catalog> = scope.use(catalog)
@@ -235,6 +245,8 @@ export async function directSmoke() {
   void (() => {
     // @ts-expect-error An event payload must match the member declaration.
     void host.created({ path: 123 })
+    // @ts-expect-error Host data members are read-only observers.
+    void host.setting('docs', { value: { title: 'Wrong', labels: [] } })
     // @ts-expect-error Host dispatch cannot call direct business methods.
     host.read('/help')
     // @ts-expect-error The registered domain key is a tuple.
@@ -248,8 +260,18 @@ export async function directSmoke() {
   })
   const answer = await host.get(['docs', 'help'], '/help')
   const event = await host.created({ path: '/help' })
+  const setting = await host.setting('docs')
+  if (setting.kind !== 'value') throw new Error('Expected the owned setting')
+  const selected = setting.value
+  void (() => {
+    // @ts-expect-error Read observations are deeply readonly.
+    selected.labels.push('unmanaged')
+  })
+  const tags = await host.tags('docs')
   await runtime.dispose(owned)
-  return [answer, await host.get(['docs', 'help'], '/help'), event, await host.created({ path: '/missing' }), observed]
+  return [answer, await host.get(['docs', 'help'], '/help'), event, await host.created({ path: '/missing' }),
+    observed, selected.title, tags, await host.setting('docs'), await host.tags('docs')]
+
 }
 `,
     'refused.ts': `import { definePlan } from 'cordis-safe'
@@ -265,6 +287,8 @@ import { directSmoke } from './out/direct.js'
 assert.deepEqual(await directSmoke(), [
   { kind: 'value', value: 'route:/help' }, { kind: 'absent' },
   { kind: 'delivered', fulfilled: 1, rejected: [] }, { kind: 'absent' }, ['/help'],
+  'Help', { kind: 'value', value: [{value: 'reference', count: 2}] },
+  { kind: 'absent' }, { kind: 'value', value: [] },
 ])
 
 constructed.install('host')

@@ -16,7 +16,7 @@ phase. The evidence distinguishes the following cases.
 
 | Input                                                                                                    | Evidence                                                                                  |
 | -------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------- |
-| Closed descriptor table, default finite tuple keys and inspectable handlers                              | Verified phase, lifetime and effect bounds when the supported fragment covers every path. |
+| Closed descriptor table, default finite tuple keys, inspectable handlers and closed JSON contributions   | Verified phase, lifetime and effect bounds when the supported fragment covers every path. |
 | Known closed capability used by a deferred handler or a known unmanaged host effect                      | Refused with a source witness.                                                            |
 | Opaque service choice, dynamic projection, explicit protocol extension or unresolved invocation behavior | Unknown when the separate evidence for that operation is unavailable.                     |
 

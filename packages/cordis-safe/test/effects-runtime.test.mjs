@@ -14,7 +14,9 @@ import {
   extendProtocol,
   inCallbackNamespace,
   multicast,
+  multiset,
   operation,
+  priorityRegister,
   withIdentity,
 } from '../lib/index.js'
 
@@ -501,4 +503,90 @@ test('explicit protocol extensions and namespaces isolate base providers and pre
   assert.deepEqual(await host.read('report', undefined), { kind: 'value', value: 'priority behavior' })
   await runtime.dispose(overriding)
   assert.deepEqual(await host.read('report', undefined), { kind: 'value', value: 'base behavior' })
+})
+
+test('scoped data reads keep the provider generation and return point-in-time snapshots', async () => {
+  const Settings = defineProtocol('settings', { tags: multiset() })
+  const Routes = defineProtocol('read routes', { get: callback() })
+  const Provide = defineComponent({ name: 'settings', exports: [Settings] }, (ctx, tag) => {
+    ctx.provide(Settings)
+    ctx.use(Settings).tags('tenant', tag)
+  })
+  const Serve = defineComponent({ name: 'serve', exports: [Routes] }, (ctx) => ctx.provide(Routes))
+  const entered = Promise.withResolvers()
+  const resume = Promise.withResolvers()
+  const Reader = defineComponent({ name: 'reader', requires: [Settings, Routes] }, (ctx) => {
+    ctx.use(Routes).get('/read', async (_, scope) => {
+      const settings = scope.use(Settings)
+      const before = await settings.tags('tenant')
+      entered.resolve()
+      await resume.promise
+      return [before, await settings.tags('tenant')]
+    })
+  })
+  const runtime = createLifecycleRuntime({ roots: [Provide, Serve, Reader] })
+  const old = runtime.install(Provide, 'old')
+  const routeProvider = runtime.install(Serve, undefined)
+  const reader = runtime.install(Reader, undefined)
+  const request = runtime.bind(Routes).get('/read', undefined)
+  await entered.promise
+
+  const retired = runtime.dispose(old)
+  const fresh = runtime.install(Provide, 'fresh')
+  assert.deepEqual(await runtime.bind(Settings).tags('tenant'), {
+    kind: 'value',
+    value: [{ value: 'fresh', count: 1 }],
+  })
+  assert.equal(runtime.inspect().instances[0].phase, 'draining')
+  resume.resolve()
+  assert.deepEqual(await request, {
+    kind: 'value',
+    value: [
+      { kind: 'value', value: [{ value: 'old', count: 1 }] },
+      { kind: 'value', value: [] },
+    ],
+  })
+
+  await retired
+  await runtime.dispose(reader)
+  await runtime.dispose(fresh)
+  await runtime.dispose(routeProvider)
+})
+
+test('a refused data contribution rolls back earlier members of the same activation', async () => {
+  const Settings = defineProtocol('settings', { limit: priorityRegister(), tags: multiset() })
+  const Provide = defineComponent({ name: 'settings', exports: [Settings] }, (ctx) => {
+    ctx.provide(Settings)
+    ctx.use(Settings).limit('tenant', { value: 5 })
+  })
+  let reads = 0
+  let leaked
+  const Plugin = defineComponent({ name: 'plugin', requires: [Settings] }, (ctx) => {
+    leaked = ctx.use(Settings)
+    leaked.tags('tenant', 'uncommitted')
+    leaked.limit('tenant', { value: 10, priority: 1 })
+    assert.throws(
+      () =>
+        leaked.limit('tenant', {
+          get value() {
+            reads++
+            return 50
+          },
+        }),
+      /data value/,
+    )
+  })
+  const runtime = createLifecycleRuntime({ roots: [Provide, Plugin] })
+  runtime.install(Provide, undefined)
+  runtime.install(Plugin, undefined)
+  await runtime.settle()
+  assert.equal(reads, 0)
+  assert.equal(
+    runtime.inspect().instances.find(({ component }) => component === 'plugin').phase,
+    'failed',
+  )
+  const settings = runtime.bind(Settings)
+  assert.deepEqual(await settings.limit('tenant'), { kind: 'value', value: 5 })
+  assert.deepEqual(await settings.tags('tenant'), { kind: 'value', value: [] })
+  assert.throws(() => leaked.tags('tenant', 'late'), /activation scope is closed/)
 })

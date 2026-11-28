@@ -8,9 +8,8 @@ import {
   type RegistryHandler,
 } from './definitions.js'
 import { defineIdentityKey, isIdentityKey, type RegistryKey } from './key-space.js'
-import type { ServiceProtocolMetadata } from './service-protocol.js'
 
-type Register = (
+export type Register = (
   key: RegistryKey,
   callback: RegistryHandler<unknown, unknown>,
   priority?: number,
@@ -65,7 +64,7 @@ export function callbackPosition(
   return { key: [member.namespace, key], priority }
 }
 
-function lastHandler(args: unknown[]): RegistryHandler<unknown, unknown> {
+export function lastHandler(args: unknown[]): RegistryHandler<unknown, unknown> {
   const handler = args.pop()
   if (typeof handler !== 'function') throw new TypeError('Expected a callback as the last argument.')
   return handler as RegistryHandler<unknown, unknown>
@@ -101,27 +100,4 @@ export function eventCapability(commit: Register, effect: (operation: () => void
       commit(topic, handler, 0)
     })
   return Object.freeze({ on })
-}
-
-export function protocolActivation(
-  members: ServiceProtocolMetadata['members'],
-  commit: Register,
-  effect: (operation: () => void) => void,
-): object {
-  const activation: Record<string, (...args: unknown[]) => void> = Object.create(null)
-  for (const [name, member] of members) {
-    if (member.kind === 'operation') continue
-    activation[name] = (...args) =>
-      effect(() => {
-        const handler = lastHandler(args)
-        if (member.kind === 'multicast') {
-          if (args.length !== 0) throw new TypeError('Expected one listener.')
-          commit(member.namespace, handler)
-        } else {
-          const { key, priority } = callbackPosition(member, args)
-          commit(key, handler, priority)
-        }
-      })
-  }
-  return Object.freeze(activation)
 }

@@ -33,6 +33,34 @@ worker. When requests create notes, the worker batches the corresponding events 
 prints the indexed note IDs. The observer can receive events when the HTTP registry
 is absent.
 
+## Tenant policies and tags
+
+The SQLite protocol also includes two immutable contribution members. A
+`priorityRegister` selects the tenant's note length limit, and a `multiset` counts
+its tags. `GET /alpha/notes/features` reports the limit and tag counts. By default,
+the limit is `null` and the tag list is empty.
+
+Install a tenant-specific contribution with the `TenantProfile` component.
+
+```ts
+const profile = app.runtime.install(TenantProfile, {
+  tenant: 'alpha',
+  maxLength: 120,
+  priority: 10,
+  tags: ['indexed'],
+})
+await app.runtime.settle()
+// Later, withdraw this profile's contributions.
+await app.runtime.dispose(profile)
+```
+
+Two profiles can contribute the same tag. Each contributes one copy, and disposing
+one profile removes only its copy. Distinct limits at the highest priority produce
+HTTP 409 and the feature response still includes the tag counts. A note that exceeds
+the selected limit receives HTTP 422 before any insert.
+Profiles follow the SQLite provider across restart. Committed notes remain in the
+database when a policy or tag changes.
+
 ## Typed note events
 
 The note event protocol declares `created: multicast<Note>()`. Listeners subscribe

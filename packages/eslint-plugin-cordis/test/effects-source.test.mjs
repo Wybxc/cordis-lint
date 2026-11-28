@@ -298,6 +298,91 @@ component({ name: 'subscriber', requires: [Site], maxEffects: 1 }, (ctx) => {
   assert.equal(result.obligations.filter(({ phase }) => phase === 'handler').length, 3)
 })
 
+test('closed protocol data writes preserve evidence through typed helpers and aliases', (context) => {
+  const item = fixture(
+    context,
+    preamble +
+      `
+import { defineProtocol, multiset, priorityRegister } from 'cordis-safe'
+interface Settings { active: boolean; rules: readonly { label: string }[] }
+const Catalog = defineProtocol('catalog', {
+  settings: priorityRegister<[tenant: string], Settings>(),
+  tags: multiset<[key: readonly [string, string]], string>(),
+})
+component({ name: 'provider', exports: [Catalog], maxEffects: 1 }, (ctx) => ctx.provide(Catalog))
+component({ name: 'contributor', requires: [Catalog], maxEffects: 2 }, (ctx) => {
+  const facade = ctx.use(Catalog)
+  const forward = (member: typeof facade, value: Settings) => {
+    const settings = member.settings
+    const priority = 2
+    settings('alpha', { value, priority })
+    member.tags(['alpha', 'tools'], 'search')
+  }
+  forward(facade, { active: true, rules: [{ label: 'open' }] })
+})
+`,
+  )
+  const diagnostics = item.program
+    .getSemanticDiagnostics(item.source)
+    .map(({ messageText }) => ts.flattenDiagnosticMessageText(messageText, '\n'))
+  assert.deepEqual(diagnostics, [])
+  const result = analyzeEffectsSource(item.program, item.source)
+  assert.equal(result.verdict, 'admitted', JSON.stringify(result.diagnostics))
+  assert.ok(result.obligations.every(({ verdict }) => verdict === 'verified'))
+  assert.deepEqual(
+    result.obligations
+      .filter(({ phase, check }) => phase === 'activation' && check === 'bounded-effects')
+      .map(({ evidence }) => evidence.effectUpperBound),
+    [1, 2],
+  )
+  assert.equal(result.obligations.filter(({ phase }) => phase === 'handler').length, 0)
+})
+
+test('dynamic data writes stay unknown and a function payload is not mistaken for an event handler', (context) => {
+  const item = fixture(
+    context,
+    preamble +
+      `
+import { callback, defineProtocol, multiset, priorityRegister, type JsonValue } from 'cordis-safe'
+const Catalog = defineProtocol('catalog', {
+  settings: priorityRegister<[string], unknown>(),
+  tags: multiset<[string], unknown>(),
+  render: callback<[string], string, string>(),
+})
+declare const dynamic: JsonValue
+component({ name: 'dynamic', requires: [Catalog] }, (ctx) => {
+  ctx.use(Catalog).tags('alpha', dynamic)
+})
+component({ name: 'function payload', requires: [Catalog] }, (ctx) => {
+  const invalidData = (() => { process.on('exit', () => {}) }) as unknown as JsonValue
+  ctx.use(Catalog).tags('alpha', invalidData)
+})
+component({ name: 'forged callback signature', requires: [Catalog] }, (ctx) => {
+  const members = ctx.use(Catalog)
+  const notARenderHandler = members.tags as unknown as typeof members.render
+  notARenderHandler('alpha', () => { process.on('exit', () => {}); return 'false positive' })
+})
+component({ name: 'malformed priority', requires: [Catalog] }, (ctx) => {
+  ctx.use(Catalog).settings('alpha', { value: true, priority: 1.5 })
+})
+`,
+  )
+  const diagnostics = item.program
+    .getSemanticDiagnostics(item.source)
+    .map(({ messageText }) => ts.flattenDiagnosticMessageText(messageText, '\n'))
+  assert.deepEqual(diagnostics, [])
+  const result = analyzeEffectsSource(item.program, item.source)
+  assert.equal(result.verdict, 'unknown')
+  assert.deepEqual(refused(result), [])
+  assert.equal(result.obligations.filter(({ phase }) => phase === 'handler').length, 0)
+  assert.equal(
+    result.obligations.filter(
+      ({ check, verdict }) => check === 'bounded-effects' && verdict === 'unknown',
+    ).length,
+    4,
+  )
+})
+
 test('projected protocol handlers are audited through authentic immutable capability aliases', (context) => {
   const item = fixture(
     context,

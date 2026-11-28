@@ -8,7 +8,9 @@ import {
   defineProtocol,
   local,
   multicast,
+  multiset,
   operation,
+  priorityRegister,
   withIdentity,
 } from 'cordis-safe'
 
@@ -46,6 +48,9 @@ interface NotesOperations {
   insert(tenant: string, text: string): Note
 }
 
+type NotePolicy = { readonly maxLength: number }
+type NoteTag = string
+
 const notesIdentity = Symbol('notes database')
 const Notes = withIdentity(
   notesIdentity,
@@ -53,6 +58,8 @@ const Notes = withIdentity(
     generation: operation<NotesOperations['generation']>(),
     list: operation<NotesOperations['list']>(),
     insert: operation<NotesOperations['insert']>(),
+    policy: priorityRegister<[tenant: string], NotePolicy>(),
+    tags: multiset<[tenant: string], NoteTag>(),
   }),
 )
 const Search = defineProtocol('search', {
@@ -130,6 +137,27 @@ export interface NotebookOptions {
   ) => void | Promise<void>
 }
 
+export interface TenantProfileOptions {
+  readonly tenant: string
+  readonly maxLength?: number
+  readonly priority?: number
+  readonly tags?: readonly NoteTag[]
+}
+
+export const TenantProfile = defineComponent(
+  { name: 'tenant note settings', requires: [Notes] },
+  (ctx, config: TenantProfileOptions) => {
+    const notes = ctx.use(Notes)
+    if (config.maxLength !== undefined) {
+      notes.policy(config.tenant, {
+        value: { maxLength: config.maxLength },
+        priority: config.priority ?? 0,
+      })
+    }
+    for (const tag of config.tags ?? []) notes.tags(config.tenant, tag)
+  },
+)
+
 const TenantBadge = defineComponent(
   { name: 'tenant badge', requires: [HttpRoutes, local(Tenant)] },
   (ctx, config: { readonly path: string }) => {
@@ -169,13 +197,40 @@ const Notebook = defineComponent(
       return { status: 200, body: { before, generation, notes: results, searchable } }
     })
 
+    routes.get(routeKey(config.path + '/features'), async (_request, scope) => {
+      const notes = scope.use(Notes)
+      const [policy, tags] = await Promise.all([notes.policy(config.tenant), notes.tags(config.tenant)])
+      const counts = tags.kind === 'value' ? tags.value : []
+      if (policy.kind === 'conflict') {
+        return { status: 409, body: { error: 'note policy conflict', tags: counts } }
+      }
+      return {
+        status: 200,
+        body: {
+          maxLength: policy.kind === 'value' ? policy.value.maxLength : null,
+          tags: counts,
+        },
+      }
+    })
+
     routes.post(key, async ({ payload }, scope) => {
       const value =
         typeof payload === 'object' && payload !== null && 'text' in payload ? payload.text : undefined
       if (typeof value !== 'string' || value.trim() === '') {
         return { status: 400, body: { error: 'nonempty text required' } }
       }
-      const note = scope.use(Notes).insert(config.tenant, value)
+      const notes = scope.use(Notes)
+      const policy = await notes.policy(config.tenant)
+      if (policy.kind === 'conflict') {
+        return { status: 409, body: { error: 'note policy conflict' } }
+      }
+      if (policy.kind === 'value' && value.length > policy.value.maxLength) {
+        return {
+          status: 422,
+          body: { error: 'text exceeds tenant limit', maxLength: policy.value.maxLength },
+        }
+      }
+      const note = notes.insert(config.tenant, value)
       await scope.use(NoteEvents).created(note)
       return { status: 201, body: note }
     })
@@ -296,7 +351,7 @@ export interface ApplicationOptions {
 
 export function createNotesApplication(options: ApplicationOptions) {
   const runtime = createLifecycleRuntime({
-    roots: [Http, Events, Database, Notebook, Observer, NoteAudit, SearchIndex, Preview],
+    roots: [Http, Events, Database, Notebook, Observer, NoteAudit, SearchIndex, TenantProfile, Preview],
   })
   let generation = 0
   const http = runtime.install(Http, undefined)

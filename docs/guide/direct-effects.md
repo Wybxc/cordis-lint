@@ -3,15 +3,17 @@
 Define services with `defineProtocol` and components with `defineComponent`. A protocol has
 one identity and one provider generation. Its members can have different execution semantics.
 
-| Member                                | Provider              | Activation scope            | Invocation scope                           |
-| ------------------------------------- | --------------------- | --------------------------- | ------------------------------------------ |
-| `operation<Signature>()`              | Implements the method |                             | Calls the implementation                   |
-| `callback<Keys, Request, Response>()` |                       | Registers an owned callback | Calls the unique highest-priority callback |
-| `multicast<Payload>()`                |                       | Registers an owned listener | Delivers to all eligible listeners         |
+| Member                                | Provider              | Activation scope            | Invocation scope                               |
+| ------------------------------------- | --------------------- | --------------------------- | ---------------------------------------------- |
+| `operation<Signature>()`              | Implements the method |                             | Calls the implementation                       |
+| `callback<Keys, Request, Response>()` |                       | Registers an owned callback | Calls the unique highest-priority callback     |
+| `multicast<Payload>()`                |                       | Registers an owned listener | Delivers to all eligible listeners             |
+| `priorityRegister<Keys, Value>()`     |                       | Adds an owned, ranked value | Reads the highest-priority value or a conflict |
+| `multiset<Keys, Value>()`             |                       | Adds an owned value         | Reads value counts in stable order             |
 
 `ProviderOf<S>`, `ActivationOf<S>`, `InvocationOf<S>`, and `OperationsOf<S>` expose the
 inferred types. A provider supplies its operational implementations through `ctx.provide`.
-The runtime creates storage for callback and multicast members when the provider activates.
+The runtime supplies storage for the managed members in each provider generation.
 
 ```ts
 const Workspace = defineProtocol('workspace', {
@@ -73,6 +75,43 @@ Domain equivalence such as URL normalization belongs in the projector or the app
 A legacy homogeneous registry remains available with `defineRegistryService<Key, Request, Response>`.
 For legacy named callbacks, two methods share a namespace only with `inCallbackNamespace`.
 Raw registry calls have a separate namespace from named callback members.
+
+## Owned data members
+
+Use a priority register for an override and a multiset for contributions that should coexist.
+The same protocol can also declare business methods and executable members.
+
+```ts
+const Notes = defineProtocol('notes', {
+  limit: priorityRegister<[tenant: string], number>(),
+  tags: multiset<[tenant: string], string>(),
+})
+
+const features = defineComponent({ name: 'features', requires: [Notes] }, (ctx) => {
+  const notes = ctx.use(Notes)
+  notes.limit('alpha', { value: 120, priority: 2 })
+  notes.tags('alpha', 'audit')
+})
+```
+
+Activate a provider with `ctx.provide(Notes)`. A business handler reads
+`await scope.use(Notes).limit('alpha')`, and a host reads `await runtime.bind(Notes).tags('alpha')`.
+Each read observes the active owners at one point in the selected generation. An invocation keeps
+its provider generation across awaits. It can read an older provider while that generation drains,
+and it will see withdrawals from owners that have already retired. Retain a returned snapshot
+when a business transaction needs the same value for several operations.
+
+Contributions accept finite JSON data. Registration makes a detached, deeply frozen copy.
+Two highest-priority contributions of the same value resolve to one value. Different values tied
+at the highest priority report `conflict`. A priority register with no entries reports `absent`.
+A multiset counts each equal contribution and orders groups by canonical JSON text. A multiset
+with a selected provider and no entries returns an empty array. A missing or tied provider
+returns `absent` or `conflict` before any member lookup.
+
+Each contribution consumes one activation effect. Disposing its owner removes exactly that
+contribution. A failed activation withdraws its prior writes. The activation capability owns
+writes and has no read interface, so startup cannot inspect the live contribution state.
+[HTTP and SQLite example](../../examples/lifecycle-effects)
 
 ## Visibility and multicast
 

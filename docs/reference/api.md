@@ -1,6 +1,7 @@
 # Package API
 
-- `defineProtocol`, `extendProtocol`, `operation`, `callback`, and `multicast` define direct service protocols.
+- `defineProtocol` and `extendProtocol` compose `operation`, `callback`, `multicast`,
+  `priorityRegister` and `multiset` as direct service protocols.
   `ProviderOf`, `ActivationOf`, `InvocationOf`, and `OperationsOf` derive phase-specific interfaces.
   `defineComponent`, `local`, and `createLifecycleRuntime` admit and execute the declared service graph.
   A bound host facade resolves the current public export for each call. A scope facade uses pinned

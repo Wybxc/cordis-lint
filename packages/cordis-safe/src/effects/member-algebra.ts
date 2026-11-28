@@ -1,0 +1,153 @@
+import { types } from 'node:util'
+import { callbackPosition, lastHandler, type Register } from './capability.js'
+import type { EmissionResult } from './definitions.js'
+import type { IdentityKey, RegistryKey } from './key-space.js'
+import type { Selection } from './registry.js'
+import type { ProtocolMember, ServiceProtocolMetadata } from './service-protocol.js'
+
+interface ActivationEffects {
+  readonly register: Register
+  contribute(key: RegistryKey, value: unknown, priority?: number): void
+}
+
+export interface MemberCalls<Binding> {
+  select(
+    binding: Binding,
+    key: RegistryKey,
+    input: unknown,
+    signal?: AbortSignal,
+  ): Promise<Selection<unknown>>
+  emit(
+    binding: Binding,
+    key: RegistryKey,
+    input: unknown,
+    signal?: AbortSignal,
+  ): Promise<EmissionResult>
+  priority(binding: Binding, key: RegistryKey): Selection<unknown>
+  multiset(binding: Binding, key: RegistryKey): Selection<unknown>
+}
+
+interface MemberAlgebra {
+  activate(effects: ActivationEffects, args: unknown[]): void
+  call<Binding>(
+    calls: MemberCalls<Binding>,
+    binding: Binding,
+    args: unknown[],
+    signal?: AbortSignal,
+  ): Promise<Selection<unknown> | EmissionResult>
+}
+
+type ManagedMember = Exclude<ProtocolMember, { kind: 'operation' }>
+
+function dataPosition(namespace: IdentityKey, args: readonly unknown[]): RegistryKey {
+  // RegistryKeySpace validates and snapshots the tuple before it reaches the store.
+  return [namespace, args as readonly RegistryKey[]]
+}
+
+function priorityInput(input: unknown): { value: unknown; priority?: number } {
+  if (typeof input !== 'object' || input === null || types.isProxy(input)) {
+    throw new TypeError('Expected a priority contribution with a value.')
+  }
+  const prototype: unknown = Object.getPrototypeOf(input)
+  if (prototype !== null && prototype !== Object.prototype) {
+    throw new TypeError('Expected a plain priority contribution.')
+  }
+  const keys = Reflect.ownKeys(input)
+  if (keys.some((key) => key !== 'value' && key !== 'priority')) {
+    throw new TypeError('Expected only value and priority fields.')
+  }
+  const value = Object.getOwnPropertyDescriptor(input, 'value')
+  const priority = Object.getOwnPropertyDescriptor(input, 'priority')
+  if (
+    !value?.enumerable ||
+    !Object.hasOwn(value, 'value') ||
+    (priority &&
+      (!priority.enumerable ||
+        !Object.hasOwn(priority, 'value') ||
+        (priority.value !== undefined && typeof priority.value !== 'number')))
+  ) {
+    throw new TypeError('Expected a data value and an optional numeric priority.')
+  }
+  return { value: value.value, priority: priority?.value }
+}
+
+function callbackAlgebra(member: Extract<ManagedMember, { kind: 'callback' }>): MemberAlgebra {
+  return {
+    activate(effects, args) {
+      const handler = lastHandler(args)
+      const { key, priority } = callbackPosition(member, args)
+      effects.register(key, handler, priority)
+    },
+    call(calls, binding, args, signal) {
+      if (args.length === 0) throw new TypeError('Expected a callback request.')
+      const input = args.pop()
+      return calls.select(binding, callbackPosition(member, args).key, input, signal)
+    },
+  }
+}
+
+function multicastAlgebra(namespace: IdentityKey): MemberAlgebra {
+  return {
+    activate(effects, args) {
+      const handler = lastHandler(args)
+      if (args.length !== 0) throw new TypeError('Expected one listener.')
+      effects.register(namespace, handler)
+    },
+    call(calls, binding, args, signal) {
+      if (args.length !== 1) throw new TypeError('Expected one event payload.')
+      return calls.emit(binding, namespace, args[0], signal)
+    },
+  }
+}
+
+function dataAlgebra({ namespace, policy }: Extract<ManagedMember, { kind: 'data' }>): MemberAlgebra {
+  return {
+    activate(effects, args) {
+      if (args.length === 0) throw new TypeError('Expected a data contribution.')
+      const payload = args.pop()
+      const { value, priority } = policy === 'priority' ? priorityInput(payload) : { value: payload }
+      effects.contribute(dataPosition(namespace, args), value, priority)
+    },
+    async call(calls, binding, args, signal) {
+      signal?.throwIfAborted()
+      return calls[policy](binding, dataPosition(namespace, args))
+    },
+  }
+}
+
+const compiled = new WeakMap<ServiceProtocolMetadata, ReadonlyMap<string, MemberAlgebra>>()
+
+export function memberAlgebras(protocol: ServiceProtocolMetadata): ReadonlyMap<string, MemberAlgebra> {
+  const previous = compiled.get(protocol)
+  if (previous) return previous
+  const members = new Map<string, MemberAlgebra>()
+  for (const [name, member] of protocol.members) {
+    switch (member.kind) {
+      case 'operation':
+        break
+      case 'callback':
+        members.set(name, callbackAlgebra(member))
+        break
+      case 'multicast':
+        members.set(name, multicastAlgebra(member.namespace))
+        break
+      case 'data':
+        members.set(name, dataAlgebra(member))
+        break
+    }
+  }
+  compiled.set(protocol, members)
+  return members
+}
+
+export function protocolActivation(
+  protocol: ServiceProtocolMetadata,
+  effects: ActivationEffects,
+  effect: (operation: () => void) => void,
+): object {
+  const activation: Record<string, (...args: unknown[]) => void> = Object.create(null)
+  for (const [name, member] of memberAlgebras(protocol)) {
+    activation[name] = (...args) => effect(() => member.activate(effects, args))
+  }
+  return Object.freeze(activation)
+}

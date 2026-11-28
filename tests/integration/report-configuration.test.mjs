@@ -1,6 +1,14 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { createRuntime, definePlan } from 'cordis-safe'
+import {
+  callback,
+  createLifecycleRuntime,
+  createRuntime,
+  defineComponent,
+  definePlan,
+  defineProtocol,
+  multiset,
+} from 'cordis-safe'
 
 const registry = 'app.tools'
 const groups = {
@@ -105,4 +113,103 @@ test('P5 positive control adds thirteen opt-in tools and removes every generatio
   optedIn.runtime.dispose(optedIn.catalog)
   optedIn.runtime.settle()
   assert.deepEqual(optedIn.tools(), [])
+})
+
+/** @typedef {{ name: string, group: string }} Tool */
+/** @typedef {Tool & { selected: readonly string[] }} ToolExecution */
+
+test('P5 direct opt-in tools keep one inventory entry and live callback through reloads', async () => {
+  /** @type {import('cordis-safe').DataMemberDescriptor<[], Tool, 'multiset'>} */
+  const inventory = multiset()
+  /** @type {import('cordis-safe').CallbackDescriptor<[name: string], readonly string[], ToolExecution>} */
+  const execute = callback()
+  const Tools = defineProtocol('desktop tools', { inventory, execute })
+  const builtin = { name: 'status', group: 'builtin' }
+
+  /** @param {Tool} tool @param {readonly string[]} resources */
+  function executeTool(tool, resources) {
+    return { ...tool, selected: resources.filter((item) => item.startsWith(tool.name + '/')) }
+  }
+
+  const Catalog = defineComponent({ name: 'tool catalog', exports: [Tools] }, (ctx) => {
+    ctx.provide(Tools)
+    const tools = ctx.use(Tools)
+    tools.inventory(builtin)
+    tools.execute(builtin.name, (resources) => executeTool(builtin, resources))
+  })
+  const Extension = defineComponent(
+    { name: 'tool extension', requires: [Tools] },
+    (ctx, /** @type {Readonly<Record<string, boolean | undefined>>} */ configuration) => {
+      const tools = ctx.use(Tools)
+      for (const [group, names] of Object.entries(groups)) {
+        if (configuration[group] !== true) continue
+        for (const name of names) {
+          const tool = { name, group }
+          tools.inventory(tool)
+          tools.execute(name, (resources) => executeTool(tool, resources))
+        }
+      }
+    },
+  )
+  const runtime = createLifecycleRuntime({ roots: [Catalog, Extension] })
+  const catalog = runtime.install(Catalog, undefined)
+  const defaultConfig = runtime.install(Extension, {})
+  await runtime.settle()
+  const host = runtime.bind(Tools)
+  const generation = () =>
+    runtime.inspect().instances.find(({ component }) => component === 'tool catalog')?.generation
+  const initialGeneration = generation()
+  assert.ok(initialGeneration !== undefined)
+
+  /** @param {readonly Tool[]} expected */
+  async function checkTools(expected) {
+    const listing = await host.inventory()
+    assert.equal(listing.kind, 'value')
+    assert.deepEqual(
+      listing.value
+        .map(({ value, count }) => ({ value: { ...value }, count }))
+        .sort((left, right) => byName(left.value, right.value)),
+      expected.map((value) => ({ value, count: 1 })),
+    )
+    for (const { name, group } of expected) {
+      const resource = name + '/work-item'
+      assert.deepEqual(await host.execute(name, ['unrelated/work-item', resource]), {
+        kind: 'value',
+        value: { name, group, selected: [resource] },
+      })
+    }
+  }
+
+  async function checkOptInsAbsent() {
+    for (const { name } of optionalTools) {
+      assert.deepEqual(await host.execute(name, []), { kind: 'absent' })
+    }
+  }
+
+  await checkTools([builtin])
+  await checkOptInsAbsent()
+  await runtime.dispose(defaultConfig)
+
+  assert.equal(optionalTools.length, 13)
+  const extension = runtime.install(Extension, { discovery: true, indexing: true, maintenance: true })
+  const enabled = [...optionalTools, builtin].sort(byName)
+  await runtime.settle()
+  await checkTools(enabled)
+  for (let reload = 0; reload < 3; reload++) {
+    await runtime.restart(extension)
+    await runtime.settle()
+    assert.equal(generation(), initialGeneration)
+    await checkTools(enabled)
+  }
+
+  await runtime.restart(catalog)
+  await runtime.settle()
+  assert.notEqual(generation(), initialGeneration)
+  await checkTools(enabled)
+
+  await runtime.dispose(extension)
+  await checkTools([builtin])
+  await checkOptInsAbsent()
+  await runtime.dispose(catalog)
+  assert.deepEqual(await host.inventory(), { kind: 'absent' })
 })
