@@ -4,7 +4,15 @@ import {
   type ComponentMetadata,
   type ComponentRef,
 } from './definitions.js'
-import { defaultRealm, dependencyLane, ownLane, realmMetadata, type Lane, type Realm } from './realm.js'
+import {
+  defaultRealm,
+  dependencyLane,
+  ownLane,
+  peekOwnLane,
+  realmMetadata,
+  type Lane,
+  type Realm,
+} from './realm.js'
 import type { RealmPlacement } from './admission.js'
 import { physicalService, projectionMetadata } from './projection.js'
 import type { StartupTicketAction } from './startup.js'
@@ -41,6 +49,11 @@ interface RouteOrigin {
   readonly caller: number
   readonly work: number
 }
+
+export type LifecycleTraceIdentityProbe =
+  | { readonly kind: 'realm'; readonly realm: Realm }
+  | { readonly kind: 'placement'; readonly realm: Realm; readonly component: Component }
+  | { readonly kind: 'lane'; readonly realm: Realm; readonly service: Lane['service'] }
 
 export type LifecycleTraceEvent =
   | {
@@ -284,6 +297,19 @@ export class LifecycleTrace {
   #nextDefinition = 0
   #nextProjection = 0
   #events: LifecycleTraceEvent[] = []
+
+  peekIdentity(probe: LifecycleTraceIdentityProbe): number | undefined {
+    switch (probe.kind) {
+      case 'realm':
+        return this.#realms.get(probe.realm)
+      case 'placement':
+        return this.#components.get(probe.realm)?.get(probe.component)
+      case 'lane': {
+        const lane = peekOwnLane(probe.realm, probe.service)
+        return lane && this.#services.get(lane)
+      }
+    }
+  }
 
   #protocol(reference: Lane['service']): number {
     const known = this.#protocols.get(reference)

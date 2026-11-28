@@ -32,7 +32,7 @@
 [运行方式](../examples/agent-harness) · [对照验收](../tests/integration/agent-harness.test.mjs)
 
 使用 `cordis-lint check --effects --project examples/agent-harness/tsconfig.json --format json`
-可复验静态分析覆盖。当前 16 个声明的 104 项义务中，29 项有证据、75 项为 Unknown，0 项被拒绝。
+可复验静态分析覆盖。当前 17 个声明的 111 项义务中，36 项有证据、75 项为 Unknown，0 项被拒绝。
 启动读取站点的声明权限已获得证据。主要缺口包括有序中间件的顺序与回调、子作用域中的异步工作和不透明宿主资源，
 严格认证仍拒绝这些 Unknown。
 
@@ -67,6 +67,16 @@ Agent Harness 在同一个 SQLite 提供者中更新实时策略行后，旧启�
 Reader 引用，Alpha 热替换与反向静态装配得到相同的 HTTP 结果和受检端点。联合回放拒绝更远的 Alpha 祖先和
 Beta 的同名私有提供者。CLI 的 `inspect --effects --lexical` 可独立检查识别到的源代码上下文。
 [一般秩引理](../verification/rocq/LexicalRealmRank.v) · [词法对照](../tests/integration/lexical-assembly.test.mjs)
+
+目录扩展现在有逐步对应定理。只要全部旧声明保持，且旧程序允许创建的子组件也在旧目录中，
+固定最终目录中的旧前缀与旧目录的执行状态相同。仅比较已运行的组件会漏掉尚未创建的子组件，
+Rocq 给出了会改变捕获的反例。HTTP／SQLite 对照使用真实晚准入，在两个目录下检查旧前缀，
+并在最终目录中与反向静态装配比较静止端点。证据覆盖必需依赖的 Scoped 投影。
+[目录扩展定理](../verification/rocq/CatalogRunTransport.v) · [配对实验](../tests/integration/catalog-assembly.test.mjs)
+
+调用确认记录仍先于清理。只有退役代际失去最后一个调用持有时，确认路径才再次推进退役调度。
+Realm Agent Harness 基准分别测量无 I/O 调用、实际文件与 SQLite 工作，以及撤回后排空。
+[工程基准](../benchmarks/README.md)
 
 ## 当前组合问题
 

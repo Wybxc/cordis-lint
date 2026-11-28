@@ -47,6 +47,10 @@ export function assertRealm(realm: Realm): void {
   realmMetadata(realm)
 }
 
+export function peekOwnLane(realm: Realm, service: EffectService): Lane | undefined {
+  return realms.get(realm)?.owned.get(service)
+}
+
 export function ownLane(realm: Realm, service: EffectService): Lane {
   const { owned } = realmMetadata(realm)
   let lane = owned.get(service)

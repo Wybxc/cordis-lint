@@ -80,11 +80,11 @@ const Reader = defineComponent(
   },
 )
 
-function middle(tenant) {
+function middle(tenant, name = tenant + ' middle') {
   const { takes, puts, shadows } = role[tenant]
   return defineComponent(
     {
-      name: tenant + ' middle',
+      name,
       requires: [Routes, local(takes)],
       provides: [puts],
       children: [Reader],
@@ -100,11 +100,10 @@ function middle(tenant) {
   )
 }
 
-function workspace(tenant) {
-  const mid = middle(tenant)
+function workspace(tenant, mid, name = tenant + ' workspace') {
   return defineComponent(
     {
-      name: tenant + ' workspace',
+      name,
       requires: [Routes],
       provides: [Profile, Journal],
       children: [mid],
@@ -125,16 +124,40 @@ function workspace(tenant) {
   )
 }
 
-const roots = { alpha: workspace('alpha'), beta: workspace('beta') }
+const alphaMiddle = middle('alpha')
+const betaMiddle = middle('beta')
+const updatedMiddle = middle('alpha', 'replacement alpha middle')
+const roots = {
+  alpha: workspace('alpha', alphaMiddle),
+  beta: workspace('beta', betaMiddle),
+}
+const Updated = workspace('alpha', updatedMiddle, 'replacement alpha workspace')
 const HostRoutes = defineComponent({ name: 'router', exports: [Routes] }, (ctx) => {
   ctx.provide(Routes)
   ctx.use(Routes).health(() => ({ health: 'ok' }))
 })
 
-async function managed() {
-  const realm = defineRealm('one lexical workspace')
+const catalogRealm = defineRealm('lexical catalog workspace')
+const componentRefs = {
+  router: HostRoutes,
+  'alpha workspace': roots.alpha,
+  'alpha middle': alphaMiddle,
+  'beta workspace': roots.beta,
+  'beta middle': betaMiddle,
+  'replacement alpha workspace': Updated,
+  'replacement alpha middle': updatedMiddle,
+  'shared lexical SQLite reader': Reader,
+}
+const laneRefs = { routes: Routes, profile: Profile, journal: Journal }
+
+async function managed({ changingCatalog, dynamic }) {
+  const realm = changingCatalog ? catalogRealm : defineRealm('one lexical workspace')
+  const admittedRoots =
+    changingCatalog && !dynamic
+      ? [Updated, roots.beta, roots.alpha, HostRoutes]
+      : [HostRoutes, roots.alpha, roots.beta]
   const runtime = createLifecycleRuntime({
-    roots: [HostRoutes, ...Object.values(roots)].map((component) => ({
+    roots: admittedRoots.map((component) => ({
       realm,
       component,
     })),
@@ -151,9 +174,60 @@ async function managed() {
     trace.push(...runtime.takeLifecycleTrace())
     return trace
   }
+  function placement(component) {
+    return runtime.lifecycleTraceIdentity({ kind: 'placement', realm, component })
+  }
+
   return {
+    admitReplacement(config) {
+      const count = capture().length
+      assert.equal(placement(Updated), undefined)
+      assert.equal(placement(updatedMiddle), undefined)
+      assert.equal(capture().length, count)
+      assert.throws(
+        () => runtime.install(Updated, config, { realm, instance: slots.alpha }),
+        /not admitted/,
+      )
+      runtime.admit({ realm, roots: [Updated] })
+      assert.notEqual(placement(Updated), undefined)
+      assert.notEqual(placement(updatedMiddle), undefined)
+    },
+    anchors() {
+      if (!changingCatalog) return undefined
+      const observed = capture()
+      const before = observed.length
+      const realmId = runtime.lifecycleTraceIdentity({ kind: 'realm', realm })
+      assert.notEqual(realmId, undefined)
+      const realms = { [realmId]: 'workspace' }
+      const services = Object.entries(laneRefs).map(([name, service]) => {
+        const lane = runtime.lifecycleTraceIdentity({ kind: 'lane', realm, service })
+        assert.notEqual(lane, undefined)
+        const record = observed.find(
+          (event) => event.kind === 'lane' && event.realm === realmId && event.lane === lane,
+        )
+        assert.ok(record)
+        return [name, record]
+      })
+      const lanes = Object.fromEntries(services.map(([name, { lane }]) => [lane, name]))
+      const protocols = Object.fromEntries(services.map(([name, { protocol }]) => [protocol, name]))
+      const placed = Object.entries(componentRefs).map(([name, reference]) => {
+        const component = placement(reference)
+        const record = observed.find(
+          (event) => event.kind === 'realm-placement' && event.component === component,
+        )
+        assert.ok(record)
+        assert.equal(record.realm, realmId)
+        return [name, record]
+      })
+      const components = Object.fromEntries(placed.map(([name, { component }]) => [component, name]))
+      const definitions = Object.fromEntries(placed.map(([name, { definition }]) => [definition, name]))
+      assert.equal(capture().length, before, 'querying trace anchors cannot allocate a receipt')
+      return { realms, lanes, protocols, components, definitions }
+    },
     async mount(tenant, config) {
-      const handle = runtime.install(roots[tenant], config, {
+      const component =
+        changingCatalog && tenant === 'alpha' && config.version === 2 ? Updated : roots[tenant]
+      const handle = runtime.install(component, config, {
         realm,
         instance: slots[tenant],
       })
@@ -205,8 +279,9 @@ const NativeReader = {
   },
 }
 
-async function native() {
+async function native({ changingCatalog, dynamic }) {
   const main = new Context()
+  let replacementAdmitted = !changingCatalog || !dynamic
   const entries = new Map()
   const mounted = new Map()
   const router = main.use((ctx) => ctx.provide(nativeRouter, { entries }))
@@ -231,7 +306,14 @@ async function native() {
   }
 
   return {
+    admitReplacement() {
+      assert.equal(replacementAdmitted, false)
+      replacementAdmitted = true
+    },
     async mount(tenant, config) {
+      if (tenant === 'alpha' && config.version === 2) {
+        assert.ok(replacementAdmitted)
+      }
       let mid, leaf
       const lexical = main.isolate(profile, Symbol(tenant)).isolate(journal, Symbol(tenant))
       const root = lexical.use({
@@ -324,7 +406,7 @@ const expected = (tenant, version) => ({
   },
 })
 
-async function endpoint(open, dynamic) {
+async function endpoint(open, dynamic, changingCatalog) {
   const directory = await mkdtemp(join(tmpdir(), 'cordis-lexical-rank-'))
   const action = []
   const config = (tenant, version) => ({
@@ -333,9 +415,9 @@ async function endpoint(open, dynamic) {
     directory,
     actions: action,
   })
-  let engine, http, pending, retiring, result
+  let engine, http, pending, retiring, result, beforeExtension, afterExtension
   try {
-    engine = await open()
+    engine = await open({ dynamic, changingCatalog })
     http = await openHttp(engine)
     if (dynamic) {
       await engine.mount('alpha', config('alpha', 1))
@@ -344,6 +426,14 @@ async function endpoint(open, dynamic) {
       pending = http.get('/alpha?hold=1')
       assert.equal(await Promise.race([http.barrier.entered.promise, pending]), 'alpha')
       const betaBefore = engine.inspect().filter((entry) => entry.scope.at(-1)[1] === slots.beta)
+      if (changingCatalog) {
+        beforeExtension = engine.capture().length
+        engine.admitReplacement(config('alpha', 2))
+        afterExtension = engine.capture().length
+        assert.deepEqual(await http.get('/alpha'), expected('alpha', 1))
+        assert.deepEqual(await http.get('/beta'), expected('beta', 1))
+        assert.ok(!action.some(([phase]) => phase === 'close'))
+      }
       retiring = engine.stop('alpha')
       assert.deepEqual(await http.get('/alpha'), {
         status: 404,
@@ -380,6 +470,13 @@ async function endpoint(open, dynamic) {
     assert.deepEqual(observations.beta, expected('beta', 1))
     const settled = engine.capture().length
     result = { observations, settled, active: engine.inspect(), actions: action }
+    if (changingCatalog) {
+      result.anchors = engine.anchors?.()
+      if (dynamic) {
+        result.beforeExtension = beforeExtension
+        result.afterExtension = afterExtension
+      }
+    }
   } finally {
     http?.barrier.resume.resolve()
     await Promise.allSettled([pending, retiring])
@@ -529,16 +626,21 @@ function lexicalProbes(endpoint, journal) {
   ]
 }
 
-export async function runLexicalRankEvidence() {
-  const dynamic = await endpoint(managed, true)
-  const staticAssembly = await endpoint(managed, false)
-  const nativeDynamic = await endpoint(native, true)
-  const nativeAssembly = await endpoint(native, false)
+export async function runLexicalAssemblyPair({ changingCatalog = false } = {}) {
+  const dynamic = await endpoint(managed, true, changingCatalog)
+  const staticAssembly = await endpoint(managed, false, changingCatalog)
+  const nativeDynamic = await endpoint(native, true, changingCatalog)
+  const nativeAssembly = await endpoint(native, false, changingCatalog)
   for (const result of [staticAssembly, nativeDynamic, nativeAssembly]) {
     assert.deepEqual(result.observations, dynamic.observations)
   }
   assert.deepEqual(nativeDynamic.actions, dynamic.actions)
   assert.deepEqual(nativeAssembly.actions, staticAssembly.actions)
+  return { dynamic, staticAssembly, nativeDynamic, nativeAssembly }
+}
+
+export async function runLexicalRankEvidence() {
+  const { dynamic, staticAssembly, nativeDynamic, nativeAssembly } = await runLexicalAssemblyPair()
   const physical = describeEndpoint(dynamic)
   const staticPhysical = describeEndpoint(staticAssembly)
   assert.deepEqual(physical.rootManifest, staticPhysical.rootManifest)

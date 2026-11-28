@@ -188,6 +188,27 @@ catalog, then compares the quiet endpoint after replacing Alpha with one from
 a reversed static assembly. It checks the supplied contextual rank and rejects
 an invalid rank. The fixture uses a fixed catalog in both runs.
 
+[CatalogRunTransport.v](rocq/CatalogRunTransport.v) proves equality of old
+`Scoped.kstep` and `Scoped.krun` outputs in an immutable extension. Old rows
+must agree exactly, every spawn target in an old structural word must already
+belong to the old table, and the old prefix uses old inserts. A live-row-only
+counterexample changes a future child's capture. The extracted extension
+check refuses a modified old row or a missing reachable child.
+[CatalogEndpointAgreement.v](rocq/CatalogEndpointAgreement.v) concatenates the
+transported old prefix with a final-catalog suffix and derives endpoint
+agreement for certified quiet, failure-free final assemblies with matching
+root signatures. The result covers the upstream required-dependency shadow.
+The optional overlay has its own capture checks.
+
+The [late admission fixture](../examples/agent-harness/catalog-assembly-evidence.mjs)
+adds a root and its child definitions while an old HTTP request holds a
+SQLite lease. The raw joint checker authenticates both runs, including
+an attempted install before admission. The Scoped gate aligns their different
+trace ordinals using the actual component, Realm and owned lane references,
+checks the old prefix under both catalogs, and compares the quiet endpoint
+with the reversed static assembly of the same final catalog. The two traces
+supply observed structural words for the whole compared table.
+
 The [paired Realm Agent Harness](../examples/agent-harness/realm-evidence.ts)
 replays explicit metadata, accepted placements and actual calls in two
 tenants. The [provider fixture](conformance/realm-dual-evidence.mjs) uses a

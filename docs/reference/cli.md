@@ -67,8 +67,9 @@ The source assembly inspector accepts placements such as
 `Object.freeze([Object.freeze({ component: Root, realm: Tenant })])`.
 It resolves recognized `defineRealm` declarations to their physical lanes and records
 the exact import authorities. Mutable placement records and opaque Realm identities
-remain Unknown. A typed `runtime.admit` on a recognized runtime is a host operation.
-Calling it from a managed callback produces CL6003.
+remain Unknown. Typed calls to `runtime.admit` and `runtime.lifecycleTraceIdentity`
+on a recognized runtime are host operations. Calling them from a managed callback
+produces CL6003.
 
 Use `cordis-lint inspect --effects --lexical --project tsconfig.json --entry app.ts`
 to inspect a contextual candidate for the fixed source catalog. Private names

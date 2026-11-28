@@ -287,6 +287,7 @@ export async function createManagedHarness(
 export async function createManagedTenantHarnesses(
   configs: Readonly<Record<'alpha' | 'beta', AgentConfig>>,
   infer: typeof choose,
+  options: { traceLifecycle?: boolean } = {},
 ) {
   const shared = defineRealm('shared model')
   const modelImport = { service: Model, from: shared, allow: [ModelRead] }
@@ -301,7 +302,7 @@ export async function createManagedTenantHarnesses(
         harnessRoots.map((component) => ({ realm, component })),
       ),
     ],
-    traceLifecycle: true,
+    traceLifecycle: options.traceLifecycle ?? true,
   })
   const model = runtime.install(SharedModel, infer, { realm: shared })
   const alpha = installHarness(runtime, configs.alpha, { realm: realms.alpha })
@@ -310,8 +311,7 @@ export async function createManagedTenantHarnesses(
   await runtime.settle()
   const initialBeta = runtime.takeLifecycleTrace()
   const betaRoot = initialBeta.find((event) => event.kind === 'root')
-  assert.ok(betaRoot && betaRoot.kind === 'root' && betaRoot.realm !== undefined)
-  const betaRealm = betaRoot.realm
+  const betaRealm = betaRoot?.kind === 'root' ? betaRoot.realm : undefined
   const trace = [...initialAlpha, ...initialBeta]
   function takeTrace() {
     trace.push(...runtime.takeLifecycleTrace())
@@ -320,6 +320,8 @@ export async function createManagedTenantHarnesses(
   return {
     alpha,
     beta,
+    runtime,
+    realms,
     discardInvalidAlphaBatch() {
       assert.throws(() =>
         runtime.admit({
@@ -341,6 +343,7 @@ export async function createManagedTenantHarnesses(
       return () => runtime.dispose(handle)
     },
     assertBetaStable() {
+      assert.notEqual(betaRealm, undefined, 'Realm stability requires tracing')
       const events = takeTrace()
       const instances = new Set(
         events.flatMap((event) =>

@@ -374,6 +374,10 @@ A failed batch leaves the catalog and live runtime effects intact. Accepted
 definitions remain in the catalog while their instances can be installed and
 disposed. Child components inherit their parent's Realm and captured global view.
 Installing a provider may change later selection. Admitted calls keep their pins.
+With lifecycle tracing enabled, `runtime.lifecycleTraceIdentity({ kind: 'lane', realm, service })`
+reads the issued number of the owned lane for those references. Use the physical owning
+Realm for an import. The host can also query a Realm or a component placement. These
+probes return `undefined` when the runtime has yet to record that identity.
 [Agent Harness Realm comparison](../../examples/agent-harness)
 
 ## Calls and resource ownership

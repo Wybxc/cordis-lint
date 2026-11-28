@@ -11,6 +11,7 @@ import {
   defineOperationalService,
   defineIdentityKey,
   defineProtocol,
+  defineService,
   defineRegistryService,
   extendProtocol,
   inCallbackNamespace,
@@ -160,6 +161,64 @@ test('an enclosing call holds its generation until detached nested dispatch drai
       ['worker', 'waiting'],
     ],
   )
+})
+
+test('the final call acknowledgment unblocks retirement after the other pins drain', async () => {
+  const Route = defineService('ack route', { run: callback() })
+  const entered = [Promise.withResolvers(), Promise.withResolvers()]
+  const resume = [Promise.withResolvers(), Promise.withResolvers()]
+  let releases = 0
+  const Owner = defineComponent({ name: 'owner', exports: [Route] }, (ctx) => {
+    ctx.acquire({
+      acquire() {},
+      release() {
+        releases++
+      },
+    })
+    ctx.provide(Route)
+    ctx.use(Route).run(async (index) => {
+      if (index === null) return 'steady'
+      entered[index].resolve()
+      await resume[index].promise
+      return index
+    })
+  })
+  const runtime = createLifecycleRuntime({ roots: [Owner], traceLifecycle: true })
+  const handle = runtime.install(Owner, undefined)
+  const { run } = runtime.bind(Route)
+  assert.deepEqual(await run(null), { kind: 'value', value: 'steady' })
+  const steady = runtime.takeLifecycleTrace()
+  const steadyCall = steady.find(({ kind }) => kind === 'call')
+  assert.ok(steady.some(({ kind, call }) => kind === 'ack' && call === steadyCall.call))
+  assert.equal(runtime.inspect().instances[0].callsAndDependents, 0)
+  const first = run(0)
+  const second = run(1)
+  await Promise.all(entered.map(({ promise }) => promise))
+  const retirement = runtime.dispose(handle)
+  assert.equal(runtime.inspect().instances[0].callsAndDependents, 2)
+  resume[0].resolve()
+  assert.deepEqual(await first, { kind: 'value', value: 0 })
+  assert.equal(runtime.inspect().instances[0].phase, 'draining')
+  assert.equal(runtime.inspect().instances[0].callsAndDependents, 1)
+  assert.equal(releases, 0)
+  const partiallyDrained = runtime.takeLifecycleTrace()
+  assert.equal(
+    partiallyDrained.some(({ kind }) => kind === 'clean'),
+    false,
+  )
+  resume[1].resolve()
+  assert.deepEqual(await second, { kind: 'value', value: 1 })
+  await retirement
+  assert.equal(releases, 1)
+  assert.deepEqual(runtime.inspect().instances, [])
+  const trace = [...partiallyDrained, ...runtime.takeLifecycleTrace()]
+  const calls = trace.filter(({ kind }) => kind === 'call')
+  const acks = trace.filter(({ kind }) => kind === 'ack')
+  assert.deepEqual(
+    acks.map(({ call }) => call),
+    calls.map(({ call }) => call),
+  )
+  assert.ok(trace.indexOf(acks[1]) < trace.findIndex(({ kind }) => kind === 'clean'))
 })
 
 test('closing a subtree hides all descendant exports before abort listeners can reenter', async () => {

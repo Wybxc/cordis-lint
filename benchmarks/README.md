@@ -63,6 +63,45 @@ The same machine and Node 24.22.3 produced these median sample means.
 | Eight-registration lifecycle cycle |                  18.07 µs |             94.34 µs |
 | Sequential two-layer dispatch      |                  3.711 µs |             0.250 µs |
 
+## Realm Agent Harness
+
+Build the workspace and run the paired harness. The first argument sets the number of
+samples per point. The second sets the unrelated Realm counts.
+
+```sh
+pnpm build
+node examples/agent-harness/realm-benchmark.ts 7 0,32,96
+```
+
+Each sample uses one Alpha and one Beta tenant alongside the requested number of live
+unrelated Realms. Each unrelated Realm has one independent status provider and one owned
+callback. The native adapter uses isolated Cordis contexts, exact withdrawal and explicit
+joins for accepted work. Both engines check fresh fallback, independent Beta results,
+and one physical close of the held file. Samples alternate engine order.
+
+The script disables tracing and reports each sample mean, median and range in
+microseconds. Each sample measures 1,500 no-I/O status calls, 28 real file and SQLite
+turns, and five plugin retirement cycles. Install and idle stop are separate intervals.
+Retirement to fresh traffic includes a directory observation and one full fallback
+turn. Each drain clock starts immediately before the old request's gate opens.
+Startup, admission and the time spent holding that gate fall outside the measurements.
+
+On Apple M4 with Node 24.22.3 and native Cordis 4.0.0-rc.13, a seven-sample run compared
+the acknowledgement-path change with commit `588315e` using the same benchmark
+sources. These are medians of batch means.
+
+| Unrelated Realms | No-I/O status before → after | File and SQLite turn before → after |
+| ---------------- | ---------------------------: | ----------------------------------: |
+| 0                |               4.58 → 1.71 µs |                        335 → 291 µs |
+| 32               |               6.85 → 1.83 µs |                        363 → 310 µs |
+| 96               |              11.55 → 2.51 µs |                        411 → 336 µs |
+
+At 96 unrelated Realms the matched native adapter's file and SQLite median moved from
+251 to 231 µs between the two processes. That variation limits comparisons of
+end-to-end I/O costs. The no-I/O result was consistent across runs with reversed Realm
+order. The pilot did not establish a stable improvement in idle retirement or old
+tool drain. These measurements cover the stated workload on one machine.
+
 ## TypeScript effect analysis
 
 Run the analyzer against the same real TypeScript project as the compiler-only

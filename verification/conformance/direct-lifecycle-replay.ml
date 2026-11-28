@@ -297,6 +297,7 @@ let print_observation encode value =
 
 let run_shadow () =
   let rows = ref [] in
+  let old_rows = ref [] in
   let state = ref None in
   let saved = ref None in
   let initial () = DirectScopedBegin.initial (List.rev !rows) in
@@ -309,7 +310,7 @@ let run_shadow () =
         start
   in
   for_lines (function
-    | ["row"; component; budget; deps; provisions; children; body; fails] ->
+    | [("row" | "old-row" as kind); component; budget; deps; provisions; children; body; fails] ->
         (match !state with
          | Some _ -> invalid_arg "reference rows precede the direct trace"
          | None ->
@@ -318,7 +319,10 @@ let run_shadow () =
                body = csv body_effect body;
                fails = boolean fails;
              } in
-             rows := (nat component, row) :: !rows)
+             let table = if kind = "old-row" then old_rows else rows in
+             table := (nat component, row) :: !table)
+    | ["catalog-extension"] ->
+        print_accepted (CatalogTransport.manifest_extension (List.rev !old_rows) (List.rev !rows))
     | ["premises"; ranks] ->
         let manifest = List.rev !rows in
         let ranks = csv pair ranks in

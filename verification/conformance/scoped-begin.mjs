@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { alignPhysicalCatalogs } from './catalog-physical-names.mjs'
 import { wireDirectLifecycle } from './direct-lifecycle.mjs'
 import { lexicalRank, projectLexicalRealm } from './lexical-realm-projection.mjs'
 
@@ -299,41 +300,50 @@ function verifyStaleInheritedBegin(replay, { scopedPrefix, initial }) {
   )
 }
 
-export function verifyScopedLexicalAgreement(replay, dynamic, staticAssembly) {
-  const [left, right] = projectLexicalRealm([dynamic, staticAssembly])
-  const rows = (trace) =>
-    [...structuralRows(trace)].sort(([a], [b]) => a - b).map(([, row]) => rowWire(row))
-  const manifest = rows(left.trace)
-  assert.deepEqual(rows(right.trace), manifest, 'The two endpoints share one contextual source table.')
-  const ranks = lexicalRank(left.trace)
-  const premises = { totalProvision: true, rank: true, inheritedGlobals: true }
+function scopedEndpointCommands(run) {
+  const prefix = run.trace.slice(0, run.settled)
+  const roots = new Map()
+  for (const event of prefix) {
+    if (event.kind === 'root') roots.set(event.instance, [event.root, event.component])
+    else if (event.kind === 'remove') roots.delete(event.instance)
+  }
+  return {
+    commands: shadowSchedule(prefix, new Map()).commands,
+    roots: [...roots.values()].sort(([a], [b]) => a - b),
+  }
+}
 
-  // The actual pinning/load traces succeed before renaming, but the same lexical
-  // protocol names in unrelated branches violate the upstream global rank.
-  const rawManifest = rows(dynamic.trace)
-  const rawRanks = dynamic.trace
-    .filter(({ kind }) => kind === 'declare')
-    .map(({ component }) => `${component}:${component}`)
-    .join(',')
-  checkedReplies(replay, rawManifest, [
-    { command: `premises ${rawRanks}`, expected: { ...premises, rank: false } },
-  ])
-
-  const accepted = { accepted: true }
-  function project(run) {
-    const prefix = run.trace.slice(0, run.settled)
-    const roots = new Map()
-    for (const event of prefix) {
-      if (event.kind === 'root') roots.set(event.instance, [event.root, event.component])
-      else if (event.kind === 'remove') roots.delete(event.instance)
-    }
-    return {
-      commands: shadowSchedule(prefix, new Map()).commands,
-      roots: [...roots.values()].sort(([a], [b]) => a - b),
+function completeLexicalManifest(traces) {
+  const rows = new Map()
+  for (const trace of traces) {
+    for (const [id, row] of structuralRows(trace)) {
+      const previous = rows.get(id)
+      if (previous) {
+        assert.deepEqual(row.declaration, previous.declaration)
+        if (row.body && previous.body) {
+          assert.deepEqual(
+            row.body,
+            previous.body,
+            'Each contextual component has one structural word.',
+          )
+          assert.equal(row.fails, previous.fails)
+        }
+      }
+      if (!previous?.body || row.body) rows.set(id, row)
     }
   }
-  const a = project(left)
-  const b = project(right)
+  const ordered = [...rows].sort(([a], [b]) => a - b)
+  for (const [, row] of ordered) {
+    assert.ok(row.body, 'Each contextual body needs an observed terminal word.')
+  }
+  return ordered
+}
+
+function checkLexicalEndpoints(replay, manifest, ranks, left, right) {
+  const accepted = { accepted: true }
+  const premises = { totalProvision: true, rank: true, inheritedGlobals: true }
+  const a = scopedEndpointCommands(left)
+  const b = scopedEndpointCommands(right)
   assert.deepEqual(a.roots, b.roots)
   const zeroRanks = ranks
     .split(',')
@@ -351,8 +361,85 @@ export function verifyScopedLexicalAgreement(replay, dynamic, staticAssembly) {
     { command: `agree ${ranks}`, expected: accepted },
     { command: `agree ${zeroRanks}`, expected: { accepted: false } },
   ])
+  return { commands: a.commands.length + b.commands.length, roots: a.roots.length }
+}
+
+export function verifyScopedLexicalAgreement(replay, dynamic, staticAssembly) {
+  const [left, right] = projectLexicalRealm([dynamic, staticAssembly])
+  const rows = (trace) =>
+    [...structuralRows(trace)].sort(([a], [b]) => a - b).map(([, row]) => rowWire(row))
+  const manifest = completeLexicalManifest([left.trace, right.trace]).map(([, row]) => rowWire(row))
+  const ranks = lexicalRank(left.trace)
+  const premises = { totalProvision: true, rank: true, inheritedGlobals: true }
+
+  // The actual pinning/load traces succeed before renaming, but the same lexical
+  // protocol names in unrelated branches violate the upstream global rank.
+  const rawManifest = rows(dynamic.trace)
+  const rawRanks = dynamic.trace
+    .filter(({ kind }) => kind === 'declare')
+    .map(({ component }) => `${component}:${component}`)
+    .join(',')
+  checkedReplies(replay, rawManifest, [
+    { command: `premises ${rawRanks}`, expected: { ...premises, rank: false } },
+  ])
+
+  const { commands, roots } = checkLexicalEndpoints(replay, manifest, ranks, left, right)
   console.log(
-    `Rocq Scoped lexical agreement: ${manifest.length} contextual rows, ${a.commands.length + b.commands.length} checked commands and ${a.roots.length} retained roots.`,
+    `Rocq Scoped lexical agreement: ${manifest.length} contextual rows, ${commands} checked commands and ${roots} retained roots.`,
+  )
+}
+
+export function verifyScopedCatalogExtension(replay, dynamic, staticAssembly) {
+  const { trace, beforeExtension, afterExtension } = dynamic
+  assert.ok(beforeExtension > 0 && beforeExtension < afterExtension && afterExtension < dynamic.settled)
+  assert.equal(
+    trace.slice(beforeExtension, afterExtension).filter(({ kind }) => kind === 'realm-admit').length,
+    1,
+  )
+  const [left, right] = projectLexicalRealm(alignPhysicalCatalogs([dynamic, staticAssembly]), {
+    extend: true,
+  })
+  const final = completeLexicalManifest([left.trace, right.trace])
+  const previous = completeLexicalManifest([left.oldTrace])
+  const finalById = new Map(final)
+  assert.equal(previous.length, left.oldComponents.size)
+  for (const [id, row] of previous) {
+    assert.ok(left.oldComponents.has(id))
+    assert.equal(
+      rowWire(row),
+      rowWire(finalById.get(id)),
+      'Catalog extension preserves the old row exactly.',
+    )
+    assert.ok(row.declaration.children.every((target) => left.oldComponents.has(target)))
+    const children = row.body.filter((step) => step.startsWith('s:'))
+    assert.ok(children.every((step) => left.oldComponents.has(Number(step.slice(2)))))
+  }
+  const prior = previous.map(([, row]) => rowWire(row))
+  const manifest = final.map(([, row]) => rowWire(row))
+  const extension = (rows, accepted) =>
+    checkedReplies(
+      replay,
+      [...rows.map((row) => 'old-' + row), ...manifest],
+      [{ command: 'catalog-extension', expected: { accepted } }],
+    )
+  extension(prior, true)
+  const changed = prior[0].split(' ')
+  changed[2] = String(Number(changed[2]) + 1)
+  extension([changed.join(' '), ...prior.slice(1)], false)
+  const stagedChild = previous.flatMap(([, row]) => row.body).find((step) => step.startsWith('s:'))
+  assert.ok(stagedChild, 'The old prefix includes a reachable declared child.')
+  const removed = Number(stagedChild.slice(2))
+  extension(
+    prior.filter((row) => Number(row.split(' ')[1]) !== removed),
+    false,
+  )
+  const { commands: prefix } = shadowSchedule(left.oldTrace, new Map())
+  checkedReplies(replay, prior, prefix)
+  checkedReplies(replay, manifest, prefix)
+  const ranks = lexicalRank(left.trace)
+  const { commands, roots } = checkLexicalEndpoints(replay, manifest, ranks, left, right)
+  console.log(
+    `Rocq Scoped late catalog agreement: ${previous.length} old and ${final.length} final contextual rows, ${prefix.length} commands checked against both catalogs, ${commands} endpoint commands and ${roots} retained roots.`,
   )
 }
 

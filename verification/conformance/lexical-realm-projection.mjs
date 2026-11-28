@@ -4,7 +4,7 @@ const byFirst = ([left], [right]) => left - right
 const isPrivate = (priority) => priority == null
 
 /** Reindex a fixed physical catalog by lexical ancestry for the upstream Scoped witness. */
-export function projectLexicalRealm(runs) {
+export function projectLexicalRealm(runs, { extend = false } = {}) {
   function observedCatalog({ trace }) {
     const declarations = new Map()
     const admitted = new Set()
@@ -12,7 +12,10 @@ export function projectLexicalRealm(runs) {
     for (const event of trace) {
       if (event.kind === 'root') started = true
       if (event.kind === 'realm-admit') {
-        assert.ok(!started, 'Endpoint agreement here uses a fixed catalog before installing roots.')
+        assert.ok(
+          extend || !started,
+          'This endpoint comparison requires a fixed catalog before installing roots.',
+        )
         for (const root of event.roots) admitted.add(root)
       }
       if (event.kind === 'declare') declarations.set(event.component, event)
@@ -95,12 +98,21 @@ export function projectLexicalRealm(runs) {
     published: undefined,
   }))
 
-  function rewrite({ trace, settled }) {
+  function rewrite({ trace, settled, beforeExtension }) {
     assert.ok(Number.isInteger(settled) && settled >= 0 && settled <= trace.length)
+    if (beforeExtension !== undefined) {
+      assert.ok(
+        extend &&
+          Number.isInteger(beforeExtension) &&
+          beforeExtension >= 0 &&
+          beforeExtension < settled,
+      )
+    }
     const instances = new Map()
     const episodes = new Map()
     const events = [...rows]
     let endpoint = rows.length
+    let oldPrefix
     const provision = (name, generation) => {
       const owner = episodes.get(generation)
       assert.ok(owner, 'An observed binding must have a begun physical owner.')
@@ -108,6 +120,7 @@ export function projectLexicalRealm(runs) {
     }
     for (const [index, event] of trace.entries()) {
       if (index === settled) endpoint = events.length
+      if (index === beforeExtension) oldPrefix = events.length
       switch (event.kind) {
         case 'declare':
           break
@@ -163,7 +176,41 @@ export function projectLexicalRealm(runs) {
           events.push(event)
       }
     }
-    return { trace: events, settled: settled === trace.length ? events.length : endpoint }
+    if (oldPrefix === undefined) {
+      return { trace: events, settled: settled === trace.length ? events.length : endpoint }
+    }
+    const old = new Set()
+    function include(clone) {
+      if (old.has(clone.id)) return
+      old.add(clone.id)
+      for (const child of clone.children.values()) include(child)
+    }
+    const observedRows = new Set()
+    for (const event of trace.slice(0, beforeExtension)) {
+      if (event.kind === 'realm-admit') for (const root of event.roots) include(roots.get(root))
+      if (event.kind === 'root') include(roots.get(event.component))
+      if (event.kind === 'declare') observedRows.add(event.component)
+    }
+    for (const { id, declaration } of contexts.values()) {
+      if (old.has(id)) {
+        assert.ok(
+          observedRows.has(declaration.component),
+          'Every old contextual row was already declared.',
+        )
+      }
+    }
+    assert.ok(
+      old.size > 0 && old.size < rows.length,
+      'The late admission must add a new contextual row.',
+    )
+    return {
+      trace: events,
+      settled: settled === trace.length ? events.length : endpoint,
+      oldComponents: old,
+      oldTrace: events
+        .slice(0, oldPrefix)
+        .filter((event) => event.kind !== 'declare' || old.has(event.component)),
+    }
   }
 
   return runs.map(rewrite)

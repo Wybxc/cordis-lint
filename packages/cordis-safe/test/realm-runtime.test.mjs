@@ -299,3 +299,82 @@ test('the public declarations preserve distinct imported and private provider ca
     [],
   )
 })
+
+test('trace identity lookup only reads exact ordinals already issued by the runtime', () => {
+  const Shared = defineRealm('identical')
+  const Other = defineRealm('identical')
+  const Family = defineService('model', {})
+  const LocalFamily = defineService('model', {})
+  const Tenant = defineRealm('tenant', { imports: [{ service: Family, from: Shared }] })
+  const Model = defineComponent({ name: 'model', exports: [Family] }, (ctx) => ctx.provide(Family))
+  const Consumer = defineComponent({ name: 'model', requires: [Family] }, () => {})
+  const Late = defineComponent({ name: 'model', exports: [LocalFamily] }, (ctx) =>
+    ctx.provide(LocalFamily),
+  )
+  const options = {
+    roots: [
+      { realm: Shared, component: Model },
+      { realm: Tenant, component: Consumer },
+    ],
+  }
+  const runtime = createLifecycleRuntime({ ...options, traceLifecycle: true })
+  const lookup = (probe) => runtime.lifecycleTraceIdentity(probe)
+  const placement = (realm, component) => ({ kind: 'placement', realm, component })
+  const lane = (realm, service) => ({ kind: 'lane', realm, service })
+  const trace = runtime.takeLifecycleTrace()
+  const shared = lookup({ kind: 'realm', realm: Shared })
+  const tenant = lookup({ kind: 'realm', realm: Tenant })
+  const dependency = lookup(lane(Shared, Family))
+  assert.ok(Number.isSafeInteger(shared) && Number.isSafeInteger(tenant) && shared !== tenant)
+  assert.ok(
+    trace.some((event) => event.kind === 'lane' && event.realm === shared && event.lane === dependency),
+  )
+  assert.ok(
+    trace.some(
+      (event) =>
+        event.kind === 'realm-placement' &&
+        event.realm === tenant &&
+        event.component === lookup(placement(Tenant, Consumer)),
+    ),
+  )
+  assert.equal(lookup(lane(Tenant, Family)), undefined)
+  assert.equal(lookup(lane(Shared, LocalFamily)), undefined)
+  assert.equal(lookup(placement(Other, Model)), undefined)
+  assert.equal(lookup(placement(Tenant, Late)), undefined)
+  assert.equal(lookup({ kind: 'realm', realm: Other }), undefined)
+  assert.equal(createLifecycleRuntime(options).lifecycleTraceIdentity(lane(Shared, Family)), undefined)
+  assert.throws(
+    () =>
+      lookup({
+        get kind() {
+          assert.fail('executed getter')
+        },
+        realm: Shared,
+      }),
+    /data properties/,
+  )
+  assert.throws(
+    () =>
+      lookup(
+        new Proxy(lane(Shared, Family), {
+          get() {
+            assert.fail('executed trap')
+          },
+        }),
+      ),
+    /plain object/,
+  )
+  assert.throws(() => lookup({ ...lane(Shared, Family), component: Model }), /exact Realm/)
+  assert.deepEqual(runtime.takeLifecycleTrace(), [])
+  runtime.admit({ realm: Tenant, roots: [Late] })
+  const admitted = runtime.takeLifecycleTrace()
+  const late = lookup(placement(Tenant, Late))
+  const localFamily = lookup(lane(Tenant, LocalFamily))
+  assert.ok(admitted.some((event) => event.kind === 'realm-admit' && event.roots.includes(late)))
+  assert.ok(
+    admitted.some(
+      (event) => event.kind === 'lane' && event.realm === tenant && event.lane === localFamily,
+    ),
+  )
+  assert.deepEqual(runtime.takeLifecycleTrace(), [])
+})

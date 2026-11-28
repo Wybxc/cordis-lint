@@ -7,7 +7,7 @@ import {
   operation,
   select,
 } from 'cordis-safe'
-import type { Realm, RealmAdmission, RealmPlacement } from 'cordis-safe'
+import type { LifecycleTraceIdentityProbe, Realm, RealmAdmission, RealmPlacement } from 'cordis-safe'
 
 const Shared = defineRealm('shared')
 const Model = defineService('model', {
@@ -54,3 +54,9 @@ runtime.install(Plugin, 42, { realm: Tenant })
 // @ts-expect-error realm objects are branded and cannot be forged structurally
 runtime.bind(Service, { realm: {} })
 void runtime.bind(Service, { realm: Tenant }).listen('request')
+
+const probe: LifecycleTraceIdentityProbe = { kind: 'placement', realm: Tenant, component: Plugin }
+const emittedPlacement: number | undefined = runtime.lifecycleTraceIdentity(probe)
+void emittedPlacement
+// @ts-expect-error the lane lookup requires the exact service reference
+runtime.lifecycleTraceIdentity({ kind: 'lane', realm: Tenant, service: 'model' })

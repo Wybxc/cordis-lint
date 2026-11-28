@@ -51,6 +51,7 @@ import {
 import type { RegistryKey } from './key-space.js'
 import {
   LifecycleTrace,
+  type LifecycleTraceIdentityProbe,
   type LifecycleProjectionAuthority,
   type LifecycleTraceDispatchMode,
   type LifecycleTraceEvent,
@@ -282,6 +283,8 @@ export interface LifecycleRuntime {
   inspect(): LifecycleInspection
   takeInvocationTrace(): readonly InvocationTraceEvent[]
   takeStartupTrace(): readonly StartupTraceEvent[]
+  /** Reads an already-issued trace ordinal using the original references. */
+  lifecycleTraceIdentity(probe: LifecycleTraceIdentityProbe): number | undefined
   takeLifecycleTrace(): readonly LifecycleTraceEvent[]
 }
 
@@ -345,6 +348,28 @@ class DirectRuntime implements LifecycleRuntime {
 
   takeInvocationTrace(): readonly InvocationTraceEvent[] {
     return this.#trace?.take() ?? []
+  }
+
+  lifecycleTraceIdentity(probe: LifecycleTraceIdentityProbe): number | undefined {
+    this.#assertHostDispatch()
+    const trace = this.#lifecycle
+    if (!trace) return undefined
+    const admission = new Admission()
+    const row = admission.record(probe, [], ['kind', 'realm', 'component', 'service'])
+    if (!row || admission.diagnostics.length) throw new TypeError(admission.diagnostics[0]?.message)
+    const { kind } = row
+    const fields = Object.keys(row).length
+    if (
+      !Object.hasOwn(row, 'realm') ||
+      !(
+        (kind === 'realm' && fields === 2) ||
+        (kind === 'placement' && fields === 3 && Object.hasOwn(row, 'component')) ||
+        (kind === 'lane' && fields === 3 && Object.hasOwn(row, 'service'))
+      )
+    ) {
+      throw new TypeError('Expected an exact Realm, placement or owned lane identity probe.')
+    }
+    return trace.peekIdentity(row as unknown as LifecycleTraceIdentityProbe)
   }
 
   takeLifecycleTrace(): readonly LifecycleTraceEvent[] {
@@ -810,9 +835,14 @@ class DirectRuntime implements LifecycleRuntime {
     return retention && { ...retention, environment: { owner, registry: binding, view, path } }
   }
 
-  #releaseInvocation(pins: ReadonlySet<Episode>, view: InvocationView): void {
+  #releaseInvocation(pins: ReadonlySet<Episode>, view: InvocationView): boolean {
     view.clear()
-    for (const episode of pins) episode.calls--
+    let cleanupMayProgress = false
+    for (const episode of pins) {
+      episode.calls--
+      cleanupMayProgress ||= episode.calls === 0 && episode.phase === 'draining'
+    }
+    return cleanupMayProgress
   }
 
   #recordCall(
@@ -1052,9 +1082,10 @@ class DirectRuntime implements LifecycleRuntime {
   }
 
   #endInvocation({ view }: InvocationEnvironment, { pins, call }: InvocationExecution): void {
-    if (pins) this.#releaseInvocation(pins, view)
+    const cleanupMayProgress = pins && this.#releaseInvocation(pins, view)
     if (call !== undefined) this.#lifecycle?.emit({ kind: 'ack', call })
-    if (pins) this.#pump()
+    // Only the last call on a draining episode can newly enable cleanup.
+    if (cleanupMayProgress) this.#pump()
   }
 
   async #runInvocation<T>(

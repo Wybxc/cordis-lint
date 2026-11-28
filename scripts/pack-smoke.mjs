@@ -445,6 +445,9 @@ export async function directSmoke() {
     && runtime.takeLifecycleTrace().length === 0
   const tenant = defineRealm('isolated consumer')
   runtime.admit({ realm: tenant, roots: [provider, listener] })
+  const region = runtime.lifecycleTraceIdentity({ kind: 'realm', realm: tenant })
+  const placement = runtime.lifecycleTraceIdentity({ kind: 'placement', realm: tenant, component: provider })
+  const physical = runtime.lifecycleTraceIdentity({ kind: 'lane', realm: tenant, service: catalog })
   const regionalProvider = runtime.install(provider, undefined, { realm: tenant })
   const regionalListener = runtime.install(listener, { slug: 'help' }, { realm: tenant })
   await runtime.settle()
@@ -458,7 +461,9 @@ export async function directSmoke() {
   const realmFacts = regional.kind === 'value' && regional.value === 'route:/help'
     && defaultView.kind === 'absent'
     && admittedRegion !== undefined && admittedRegion.roots.length === 2
-    && regionTrace.some(item => item.kind === 'route' && item.realm !== undefined)
+    && placement !== undefined && admittedRegion.roots.includes(placement)
+    && region !== undefined && physical !== undefined
+    && regionTrace.some(item => item.kind === 'route' && item.realm === region && item.service === physical)
   return [answer, after[0], event, after[1], observed, selected.title, tags, after[2], after[3], providerClosed, replayFacts && realmFacts]
 
 }

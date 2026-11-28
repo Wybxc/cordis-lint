@@ -91,3 +91,10 @@ order. The native Cordis adapter produces the same responses and resource action
 The name-only rank graph contains a cycle between the two middle components. The
 fixture's scope-specialized declaration recovers a rank for these branches by distinguishing
 the lexical providers and the reader's two placements.
+
+The changing-catalog regression admits a new Alpha module while the earlier reader
+still holds its SQLite leases. The admitted module becomes available for a later mount
+at the same root slot. The old call finishes with its original dependencies and the
+new mount matches a fresh runtime started with the final catalog and the same surviving
+root slots. The replay inputs identify components, the Realm, and physical services
+through their actual references in each runtime.

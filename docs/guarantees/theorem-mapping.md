@@ -62,9 +62,14 @@ checks that a late Alpha plug-in leaves Beta's instances and bindings intact
 while both use the same Model generation. [LexicalRealmRank.v](../../verification/rocq/LexicalRealmRank.v)
 derives upstream rank for valid contextual clones in a fixed catalog.
 The joint and Scoped checks connect one actual HTTP and SQLite replacement
-run to a fresh assembly in the opposite order. General endpoint agreement
-over different catalogs still needs a table extension theorem.
-[Lexical rank witness](../../verification/rocq/RealmRankBoundary.v)
+run to a fresh assembly in the opposite order. [CatalogRunTransport.v](../../verification/rocq/CatalogRunTransport.v)
+transports old required Scoped transitions through an immutable, spawn-closed
+catalog extension. [CatalogEndpointAgreement.v](../../verification/rocq/CatalogEndpointAgreement.v)
+checks the final table's rank and total provision, matched retained root signatures
+and quiet, failure-free endpoints. It applies to the required Scoped shadow.
+The [late admission fixture](../../examples/agent-harness/catalog-assembly-evidence.mjs)
+uses those premises for an actual held-request catalog change. Direct TypeScript
+refinement and the full optional-state agreement remain separate obligations.
 
 [MiddlewareOrder.v](../../verification/rocq/MiddlewareOrder.v) connects the
 priority and UTF-16 coordinate order to upstream `ContribOrder.chain`. It

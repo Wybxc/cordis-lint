@@ -1,4 +1,6 @@
+import assert from 'node:assert/strict'
 import { runAgentHarnessEvidence } from '../examples/agent-harness/acceptance.ts'
+import { runCatalogAssemblyEvidence } from '../examples/agent-harness/catalog-assembly-evidence.mjs'
 import { runLexicalRankEvidence } from '../examples/agent-harness/lexical-assembly-evidence.mjs'
 import { runAgentRealmEvidence } from '../examples/agent-harness/realm-evidence.ts'
 import { runAgentStartupPolicyEvidence } from '../examples/agent-harness/policy-startup-evidence.ts'
@@ -12,6 +14,7 @@ import {
 } from './conformance/scoped-begin-evidence.mjs'
 import {
   verifyScopedBegin,
+  verifyScopedCatalogExtension,
   verifyScopedEndpointAgreement,
   verifyScopedFailure,
   verifyScopedFailureRecovery,
@@ -144,6 +147,22 @@ await withRocqReference(
     verifyScopedRealmProjection(directScopedReplay, dualRealm.trace)
     const lexical = await runLexicalRankEvidence()
     verifyScopedLexicalAgreement(directScopedReplay, lexical.dynamic, lexical.staticAssembly)
+    const catalog = await runCatalogAssemblyEvidence()
+    verifyScopedCatalogExtension(directScopedReplay, catalog.dynamic, catalog.staticAssembly)
+    const admission = catalog.dynamic.trace[catalog.dynamic.admission]
+    assert.equal(admission.kind, 'realm-admit')
+    const installed = catalog.dynamic.trace
+      .slice(catalog.dynamic.admission + 1)
+      .find((event) => event.kind === 'root' && admission.roots.includes(event.component))
+    assert.ok(installed)
+    const unusedSlot =
+      1 +
+      Math.max(...catalog.dynamic.trace.filter(({ kind }) => kind === 'root').map(({ root }) => root))
+    const earlyInstall = {
+      index: catalog.dynamic.admission,
+      event: { ...installed, root: unusedSlot },
+      reason: 'instantiate a known placement before its successful Realm admission',
+    }
     const publicationCuts = await Promise.all(
       [false, true].map(async (throughRelay) => ({
         trace: await runPublicationCutEvidence(api, { throughRelay }),
@@ -155,6 +174,12 @@ await withRocqReference(
     await verifyDirectLifecycle(api, directReplay, [
       ...publicationCuts,
       dualRealm,
+      {
+        trace: catalog.dynamic.trace,
+        probes: [...(catalog.dynamic.probes ?? []), earlyInstall],
+        note: 'held HTTP work across actual late catalog admission',
+      },
+      { trace: catalog.staticAssembly.trace, note: 'same final catalog with reversed static assembly' },
       {
         trace: lexical.dynamic.trace,
         probes: lexical.dynamic.probes,

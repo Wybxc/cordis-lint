@@ -25,6 +25,9 @@
   `LifecycleRuntime.takeStartupTrace` exposes the standalone driver trace.
   `LifecycleRuntime.takeLifecycleTrace` reads ordered `LifecycleTraceEvent` batches
   when `LifecycleOptions.traceLifecycle` is enabled.
+  `LifecycleRuntime.lifecycleTraceIdentity` reads the recorded number for an exact Realm,
+  component placement or owned service lane. Probes take the original references and leave
+  the trace and allocation counters untouched.
   [Direct effects API](../guide/direct-effects.md)
 - `defineRenderService` defines typed contribution methods for the elaboration API. `createComponentAuthoring` exposes
   `defineComponent` and `elaboratePlan` for declaring and compiling component functions.

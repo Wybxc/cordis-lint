@@ -210,6 +210,7 @@ export type {
   LifecycleTraceBinding,
   LifecycleTraceDispatchMode,
   LifecycleTraceEvent,
+  LifecycleTraceIdentityProbe,
   LifecycleTraceInvocationAction,
   LifecycleTraceResource,
   LifecycleTraceSelectionResult,
