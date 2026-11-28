@@ -45,10 +45,12 @@ export interface InvocationTraceScope {
   emit(action: Exclude<InvocationAction, { kind: 'call-start' | 'reserve' }>): void
   providers(service: object): TracedProviders | undefined
   startWork(ticket: number, providers?: TracedProviders): void
+  startLocalScope(ticket: number): void
   reserve(ticket: number, resource: object): void
 }
 
 export interface InvocationTraceTarget {
+  readonly legacy?: boolean
   service(reference: object): number
   emit(action: InvocationAction): void
 }
@@ -75,6 +77,11 @@ export function invocationTraceScope(
             ? { kind: 'call-start', ticket, provider: [provider[0], provider[1]] }
             : { kind: 'operation-start', ticket },
         )
+      }
+    },
+    startLocalScope(ticket) {
+      for (const target of targets) {
+        if (target.legacy) target.emit({ kind: 'operation-start', ticket })
       }
     },
     reserve(ticket, resource) {

@@ -465,6 +465,7 @@ Inductive Command :=
 | Select (request position : nat) (result : RouteResult) (registrations : list nat)
 | CallEvent (request invocation owner registry registration : nat) (captured : list nat)
 | ProviderCall (caller work child service generation : nat) (reported_pins : list nat)
+| LocalScope (parent work child : nat)
 | RouteEnd (request : nat) (successful : bool)
 | RoutingComplete
 | Ack (invocation : nat)
@@ -578,6 +579,14 @@ Definition admit_provider_call s caller child service generation reported :=
   guard (negb (member child (used_calls s)) && Nat.eqb selected generation &&
     member service (staged e) && forallb (active_id s) expected && equal_set reported expected)
     return add_call s child (call generation generation 0 (merged_view generation e) expected).
+
+(** A local child duplicates the existing holder's capture. The joint
+    checker creates its fresh parent work receipt and checks cancellation. *)
+Definition admit_local_scope s parent child :=
+  let? enclosing := (get (calls s) parent) in
+  guard (negb (member child (used_calls s))) return add_call s child
+    (call (handler_owner enclosing) (registry_generation enclosing) 0
+      (captured_view enclosing) (pins enclosing)).
 
 Definition export_route s name : RouteResult * option nat :=
   match ScopedSelection.top (candidates s name) with
@@ -747,6 +756,7 @@ Definition ordinary_next s command :=
   | Select request slot result reported => select_registrations s request slot result reported
   | RoutingComplete => routing_complete s
   | ProviderCall caller _ child name g reported => admit_provider_call s caller child name g reported
+  | LocalScope parent _ child => admit_local_scope s parent child
   | CallEvent _ _ _ _ _ _ | RouteEnd _ _ => None
   | Ack i => guard (has (calls s) i) return with_calls s (drop (calls s) i)
   | Clean g => let? e := (episode_at s g) in cleanup s g e
@@ -1001,6 +1011,25 @@ Proof.
   exists enclosing, e. repeat split; try reflexivity; try assumption.
   - now apply forallb_forall.
   - cbn [add_call calls]. apply get_put_same.
+Qed.
+
+Theorem local_scope_duplicates_exact_base_holder s after parent ticket child :
+  next s (LocalScope parent ticket child) = Some after ->
+  exists enclosing,
+    get (calls s) parent = Some enclosing /\
+    ~ In child (used_calls s) /\
+    get (calls after) child = Some (call (handler_owner enclosing)
+      (registry_generation enclosing) 0 (captured_view enclosing) (pins enclosing)) /\
+    episodes after = episodes s /\ instances after = instances s.
+Proof.
+  cbn [next]. destruct (active_batch (routing_state s)); [discriminate|].
+  cbn [ordinary_next]. unfold admit_local_scope.
+  destruct (get (calls s) parent) as [enclosing|] eqn:Parent; [|discriminate].
+  cbn [then_check]. intros Accepted.
+  apply guarded_accept in Accepted as [Unused ->].
+  apply negb_true_iff, member_false_spec in Unused.
+  exists enclosing. repeat split; try assumption; try reflexivity.
+  cbn [add_call calls]. apply get_put_same.
 Qed.
 
 Theorem route_checks_exact_origin s after request caller name mode decision provider :

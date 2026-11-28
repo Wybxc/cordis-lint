@@ -27,6 +27,7 @@ interface Owner {
   readonly symbols: ReadonlySet<ts.Symbol>
   readonly scope?: ts.ParameterDeclaration
   readonly providerScope?: boolean
+  readonly localScope?: boolean
 }
 
 const cache = new WeakMap<ts.Program, WeakMap<ts.SourceFile, AnalysisReport>>()
@@ -297,7 +298,7 @@ function owned(
   seen = new Set<ts.Symbol>(),
 ): boolean {
   const value = unwrap(input)
-  if (owner.providerScope && ts.isAwaitExpression(value)) {
+  if ((owner.providerScope || owner.localScope) && ts.isAwaitExpression(value)) {
     return owned(value.expression, owner, provenance, seen)
   }
   if (ts.isIdentifier(value)) {
@@ -331,7 +332,10 @@ function owned(
     return !signalMember(accessed, provenance) && owned(accessed.base, owner, provenance, seen)
   if (ts.isCallExpression(value)) {
     const method = officialMethod(value, provenance)
-    if (owner.providerScope && (method === 'use' || method === 'self' || method === 'acquire')) {
+    if (
+      (owner.providerScope || owner.localScope) &&
+      (method === 'use' || method === 'acquire' || (owner.providerScope && method === 'self'))
+    ) {
       return methodFromParameter(value.expression, method, owner.scope, provenance)
     }
     const called = member(value.expression)
@@ -585,6 +589,13 @@ function implementationCall(
 ): boolean {
   if (officialMethod(node, provenance, 'ActivationScope') !== 'implement') return false
   return methodFromParameter(node.expression, 'implement', owner.scope, provenance)
+}
+
+function localScopeCall(call: ts.CallExpression, owner: Owner, provenance: NativeProvenance): boolean {
+  const authentic =
+    officialMethod(call, provenance, 'CallScope') === 'withScope' ||
+    (owner.providerScope === true && officialMethod(call, provenance, 'ProviderScope') === 'withScope')
+  return authentic && methodFromParameter(call.expression, 'withScope', owner.scope, provenance)
 }
 
 function fromActivationCapability(
@@ -979,7 +990,8 @@ function inspectComponent(
   const activation = callbackOf(call.arguments[1], provenance)
   const proof = activationProof(call, provenance)
   const firstObligation = obligations.length
-  const tested = new Map<Callback, Set<Phase | 'scoped-operation'>>()
+  const tested = new Map<Callback, Set<Phase | 'scoped-operation' | 'provider-local-scope'>>()
+  let localCall: ts.CallExpression | undefined
   function check(
     phase: Phase,
     target: ts.Node,
@@ -995,7 +1007,7 @@ function inspectComponent(
     const complete =
       phase === 'activation'
         ? proof.complete
-        : !providerScope && !!(callback && callbacks.get(callback)?.complete)
+        : phase !== 'local-scope' && !providerScope && !!(callback && callbacks.get(callback)?.complete)
     for (const obligation of tests) {
       let verified = complete
       if (phase === 'activation' && obligation === 'synchronous-activation')
@@ -1064,13 +1076,22 @@ function inspectComponent(
     outer?: Owner,
     providerScope = false,
   ): void {
-    const audit = providerScope ? 'scoped-operation' : phase
+    const audit = providerScope
+      ? phase === 'local-scope'
+        ? 'provider-local-scope'
+        : 'scoped-operation'
+      : phase
     let phases = tested.get(callback)
     if (!phases) tested.set(callback, (phases = new Set()))
     if (phases.has(audit)) return
     phases.add(audit)
     const parameter = scopeIndex === undefined ? undefined : callback.parameters[scopeIndex]
-    const owner = { symbols: scopeSymbols(parameter, provenance), scope: parameter, providerScope }
+    const owner = {
+      symbols: scopeSymbols(parameter, provenance),
+      scope: parameter,
+      providerScope,
+      localScope: phase === 'local-scope',
+    }
     const issues = new Set<Check>()
     const reject = (kind: Check, node: ts.Node, code: string, message: string) => {
       issues.add(kind)
@@ -1169,6 +1190,12 @@ function inspectComponent(
       }
       if (!ts.isCallExpression(node)) return
       if (phase === 'activation') inspectImplementation(node, owner)
+      else if (localScopeCall(node, owner, provenance)) {
+        localCall ??= node
+        const child = callbackOf(node.arguments[0], provenance, undefined, false)
+        if (child) inspect(child, 'local-scope', 0, undefined, owner.providerScope)
+        else check('local-scope', node, new Set())
+      }
       const host = hostProtocolCall(node, provenance)
       if (host) {
         const scope = phase === 'activation' ? 'activation scope' : 'invocation scope'
@@ -1282,6 +1309,8 @@ function inspectComponent(
           code: 'EFFECTS_INCOMPLETE',
           path: [],
           message:
+            (localCall &&
+              'Local scope body work requires separate evidence, including detached promises.') ??
             incomplete?.reason ??
             (driver
               ? 'Managed startup driver termination and host effects require independent evidence.'
@@ -1290,7 +1319,7 @@ function inspectComponent(
                 : 'The activation callback could not be resolved for direct effect auditing.'),
         },
         'unknown',
-        range(incomplete?.node ?? driver?.node ?? activation ?? call),
+        range(localCall ?? incomplete?.node ?? driver?.node ?? activation ?? call),
       ),
     )
   }

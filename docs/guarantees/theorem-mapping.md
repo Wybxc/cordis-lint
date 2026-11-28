@@ -37,6 +37,14 @@ The real HTTP and SQLite fixture tests distinct private bindings, internal emiss
 and cancellation. Its replay verifies the reported lifetimes. Runtime operation identity,
 reentry detection and arbitrary provider logic remain distinct obligations.
 [Provider scope proof](../../verification/rocq/JointLifecycle.v) · [Runtime fixture](../../verification/conformance/provider-scope-evidence.mjs)
+
+A local child scope reuses its parent's published bindings without growing the set of held
+generations. The joint checker requires a live unrevoked ancestor chain for new capability work,
+independent child resource accounting, and a child acknowledgment before parent work finishes.
+The HTTP export regressions exercise the same rules with SQLite and real temporary file handles.
+An existing physical Intersect hold witness survives the fork and still blocks undo and child
+retirement of the pinned provider under the upstream well-formedness and unloading premises.
+[Local scope proof](../../verification/rocq/JointLifecycle.v) · [Intersect transport](../../verification/rocq/LocalScopeIntersect.v) · [HTTP export fixture](../../verification/conformance/local-scope-evidence.mjs)
 [StructuralKeys.v](../../verification/rocq/StructuralKeys.v) proves injective tree-key encoding over
 distinct abstract atoms, namespace disjointness, independent withdrawal at equal keys, and a pointwise
 product observation for owned registrations. The mixed protocol replay observes one provider generation

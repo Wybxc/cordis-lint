@@ -490,7 +490,7 @@ test('provider operations admit nested work and refuse reentry along the same ca
             if (input === 'reenter') {
               return externalContext.runInAsyncScope(scope.self(Store).run, undefined, input)
             }
-            return scope.self(Store).value() + input
+            return scope.withScope((child) => child.self(Store).value() + input)
           }),
           sum: ctx.implement(async (scope, inputs) => {
             const results = await Promise.all(inputs.map(scope.self(Store).run))
@@ -517,6 +517,95 @@ test('provider operations admit nested work and refuse reentry along the same ca
     assert.equal(admissions[2].parent, admissions[0].call)
   } finally {
     externalContext.emitDestroy()
+    await runtime.dispose(root)
+  }
+})
+
+test('local scope cancellation revokes descendants before a parent abort listener can reenter', async () => {
+  const Entry = defineProtocol('scope cancellation', { run: callback() })
+  const controller = new AbortController()
+  const entered = Promise.withResolvers()
+  const resume = Promise.withResolvers()
+  const reason = new Error('request cancelled')
+  let revoked
+  const Component = defineComponent({ name: 'scope owner', exports: [Entry] }, (ctx) => {
+    ctx.provide(Entry)
+    ctx.use(Entry).run(async (_, scope) => {
+      let descendant
+      scope.signal.addEventListener('abort', () => {
+        try {
+          descendant.withScope(() => {})
+        } catch (error) {
+          revoked = error
+        }
+      })
+      return scope.withScope((child) =>
+        child.withScope(async (grandchild) => {
+          descendant = grandchild
+          entered.resolve()
+          await resume.promise
+        }),
+      )
+    })
+  })
+  const runtime = createLifecycleRuntime({ roots: [Component] })
+  const root = runtime.install(Component, undefined)
+  const result = runtime.bind(Entry, { signal: controller.signal }).run(null)
+  try {
+    await entered.promise
+    controller.abort(reason)
+    assert.equal(revoked, reason)
+    resume.resolve()
+    await assert.rejects(result, (error) => error === reason)
+  } finally {
+    resume.resolve()
+    await runtime.dispose(root)
+  }
+})
+
+test('a local release failure belongs to its enclosing call once, including detached scopes', async () => {
+  const Entry = defineProtocol('scope cleanup', { run: callback() })
+  const File = defineProtocol('temporary file', { read: operation() })
+  const defect = new Error('file release failed')
+  const releases = []
+  const Component = defineComponent(
+    { name: 'scope owner', exports: [Entry], resources: [File] },
+    (ctx) => {
+      ctx.provide(Entry)
+      ctx.use(Entry).run(async (awaited, parent) => {
+        await parent.acquire(File, {
+          acquire: () => ({ read: () => '' }),
+          release: () => releases.push('parent'),
+        })
+        const work = parent.withScope((child) =>
+          child.withScope(async (nested) => {
+            await nested.acquire(File, {
+              acquire: () => ({ read: () => '' }),
+              release: () => {
+                releases.push('child')
+                throw defect
+              },
+            })
+          }),
+        )
+        if (awaited) await work
+        return 'returned'
+      })
+    },
+  )
+  const runtime = createLifecycleRuntime({ roots: [Component] })
+  const root = runtime.install(Component, undefined)
+  const host = runtime.bind(Entry)
+  try {
+    for (const awaited of [true, false]) {
+      await assert.rejects(host.run(awaited), (error) => {
+        assert.ok(error instanceof AggregateError)
+        assert.deepEqual(error.errors, [defect])
+        return true
+      })
+    }
+    assert.deepEqual(releases, ['child', 'parent', 'child', 'parent'])
+  } finally {
     await runtime.dispose(root)
   }
 })

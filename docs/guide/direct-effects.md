@@ -247,6 +247,33 @@ explicit scope argument for managed calls. `ProviderImplementation<OperationsOf<
 annotate a table that mixes ordinary functions and scoped descriptors.
 [HTTP and SQLite provider scope fixture](../../verification/conformance/provider-scope-evidence.mjs)
 
+### Local child scopes
+
+Use `withScope` to give a block of work its own temporary resources.
+
+```ts
+const exported = await scope.withScope(async (child) => {
+  const rows = child.use(Notes).list()
+  const file = await child.acquire(ExportFile, temporaryFileDriver)
+  return await file.serialize(rows)
+})
+```
+
+The child inherits the parent's captured bindings and declared resource permissions. It starts
+with its own resource ledger. A provider's child can still use `self`. An open parent may create
+a local child while a captured generation is draining. The parent already holds that generation,
+and the child uses its inherited binding. New routed calls and new provider invocations still
+follow their own admission checks.
+
+The child closes its capabilities and releases its resources before `withScope` settles. The
+parent joins all started local children before releasing resources from its own journal, including
+when its body returns early or throws. The parent signal revokes the child and its descendants.
+If acquisition returns after cancellation, the child's driver compensates before the parent can
+finish. Cleanup failures reach the enclosing call even when the child promise was left unawaited.
+Body failures are available on the returned promise. Use `await` when the parent needs the
+child's result or body failure.
+[HTTP export tests](../../verification/conformance/local-scope-evidence.mjs)
+
 `ctx.acquire` owns a synchronous startup resource with a driver-supplied release. Drivers should
 return a resource or task handle and account for read, use and cleanup of that handle. An async
 business handler can declare a service identity under `resources` and call `scope.acquire` to obtain

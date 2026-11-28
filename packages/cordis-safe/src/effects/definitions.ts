@@ -144,6 +144,9 @@ export interface CallScope<
     resources: Resources,
   ) => readonly [Available, Resources]
   readonly signal: AbortSignal
+  withScope<Result>(
+    body: (child: CallScope<Available, Resources>) => Result | PromiseLike<Result>,
+  ): Promise<Result>
   use<Protocol extends AnyServiceProtocol & Available>(service: Protocol): InvocationOf<Protocol>
   use<Operations extends object>(service: OperationalService<Operations> & Available): Operations
   dispatch<Request, Response, Key extends RegistryKey>(
@@ -172,6 +175,9 @@ export interface ProviderScope<
   Resources extends EffectService = EffectService,
 > extends CallScope<Available, Resources> {
   readonly [providerAuthority]: (provisions: Provisions) => Provisions
+  withScope<Result>(
+    body: (child: ProviderScope<Available, Provisions, Resources>) => Result | PromiseLike<Result>,
+  ): Promise<Result>
   self<Protocol extends AnyServiceProtocol & Provisions>(service: Protocol): InvocationOf<Protocol>
   self<Operations extends object>(service: OperationalService<Operations> & Provisions): Operations
 }

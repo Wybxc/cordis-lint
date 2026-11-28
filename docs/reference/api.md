@@ -9,6 +9,8 @@
   generations and drains tracked work before release.
   `ActivationScope.implement` supplies a provider-owned `ProviderScope` for an async operation.
   `ProviderScope.self` gives access to that generation's own provisions.
+  `CallScope.withScope` and `ProviderScope.withScope` create a child that inherits the captured
+  authority and retains its own temporary resources.
   `ActivationScope.start` and `ActivationScope.provideAsync` reserve async startup leases.
   `StartupProviderDriver` projects the named operations from a private lease.
   `LifecycleRuntime.takeStartupTrace` exposes enabled startup ownership tracing.

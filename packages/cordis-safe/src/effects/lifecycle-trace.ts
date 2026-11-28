@@ -126,6 +126,12 @@ export type LifecycleTraceEvent =
       readonly pins: readonly number[]
     }
   | {
+      readonly kind: 'local-scope'
+      readonly parent: number
+      readonly work: number
+      readonly call: number
+    }
+  | {
       readonly kind: 'invocation'
       readonly call: number
       readonly action: LifecycleTraceInvocationAction

@@ -643,7 +643,8 @@ Definition next s command :=
   | D.Finish g => finish_step s d g
   | D.Remove i => remove_step s d i
   | D.Effect _ | D.EffectEnd _ _ | D.Own _ _ _ | D.StartingEvent _ | D.StartupDone _ |
-    D.Route _ _ _ _ _ _ | D.Select _ _ _ _ | D.CallEvent _ _ _ _ _ _ | D.ProviderCall _ _ _ _ _ _ | D.RouteEnd _ _ |
+    D.Route _ _ _ _ _ _ | D.Select _ _ _ _ | D.CallEvent _ _ _ _ _ _ | D.ProviderCall _ _ _ _ _ _ |
+    D.LocalScope _ _ _ | D.RouteEnd _ _ |
     D.Ack _ | D.Clean _ | D.Claim _ _ | D.Undo _ _ | D.RoutingComplete => Some (with_direct s d)
   | D.Fault g => fault_step s d g
   end.

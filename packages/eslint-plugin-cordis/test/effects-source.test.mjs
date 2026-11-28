@@ -517,6 +517,94 @@ component({ name: 'fake builder', requires: [Registry] }, (activation) => {
   )
 })
 
+test('structured local scopes diagnose exact child escapes through immutable aliases', (context) => {
+  const item = fixture(
+    context,
+    preamble +
+      `
+import { callback, defineService, operation } from 'cordis-safe'
+const Entry = defineService('entry', { run: callback<[key: string], string, unknown>() })
+const LocalOperations = defineService('local operations', {
+  probe: operation<() => Promise<unknown>>(),
+  snapshot: operation<() => string>(),
+})
+const Resource = defineService('resource', { read: operation<() => string>() })
+let external: unknown
+
+component({ name: 'managed local handler', requires: [Entry, Host], resources: [Resource] }, (ctx) => {
+  ctx.use(Entry).run('store', async (_payload, scope) => {
+    const { withScope } = scope
+    const fork = withScope
+    const store = (child: typeof scope) => {
+      const borrowed = child
+      const capability = borrowed.use(Host)
+      const alias = capability
+      external = alias
+      return 'okay'
+    }
+    const work = store
+    return fork(work)
+  })
+  ctx.use(Entry).run('resource', async (_payload, scope) => {
+    return scope.withScope(async (child) => {
+      const lease = await child.acquire(Resource, {
+        acquire: () => ({ read: () => 'lease' }),
+        release: () => {},
+      })
+      return lease
+    })
+  })
+  ctx.use(Entry).run('raw', async (_payload, scope) => {
+    return scope.withScope(async (child) => {
+      void Promise.resolve().then(() => child.use(Host).send('detached'))
+      return 'raw promise remains unknown'
+    })
+  })
+  ctx.use(Entry).run('fake', async (_payload, scope) => {
+    const fake = { withScope(_body: unknown) {} } as unknown as typeof scope
+    return fake.withScope(async (child) => {
+      external = child
+      return 'no authentic local scope'
+    })
+  })
+})
+component({ name: 'managed provider child', exports: [LocalOperations] }, (ctx) => {
+  ctx.provide(LocalOperations, {
+    snapshot: () => 'own',
+    probe: ctx.implement(async (scope) => {
+      return scope.withScope(async (child) => {
+        const own = child.self(LocalOperations)
+        return own.snapshot
+      })
+    }),
+  })
+})
+`,
+  )
+  assert.deepEqual(ts.getPreEmitDiagnostics(item.program), [])
+  const result = analyzeEffectsSource(item.program, item.source)
+  const findings = refused(result)
+  assert.deepEqual(
+    findings.map(({ stableCode }) => stableCode),
+    ['CL6002', 'CL6002', 'CL6002'],
+  )
+  const at = (text) => item.contents.split('\n').findIndex((line) => line.includes(text)) + 1
+  assert.deepEqual(
+    findings.map(({ line }) => line),
+    [at('external = alias'), at('return lease'), at('return own.snapshot')],
+  )
+  assert.equal(findings.filter(({ message }) => /outside this callback/.test(message)).length, 1)
+  assert.equal(
+    findings.filter(({ message }) => /return value carries effect authority/i.test(message)).length,
+    2,
+  )
+  const children = result.obligations.filter(({ phase }) => phase === 'local-scope')
+  assert.equal(children.length, 12)
+  assert.equal(children.filter(({ verdict }) => verdict === 'refuted').length, 3)
+  assert.equal(children.filter(({ verdict }) => verdict === 'unknown').length, 9)
+  assert.ok(result.diagnostics.some(({ message }) => /including detached promises/.test(message)))
+})
+
 test('actual runtime binding and escaped host members are refused in all managed phases', (context) => {
   const item = fixture(
     context,

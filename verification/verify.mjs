@@ -38,6 +38,7 @@ import {
 } from './conformance/scoped-optional-failure-evidence.mjs'
 import { verifyDirectEffects } from './conformance/direct-effects.mjs'
 import { verifyInvocationRuntime } from './conformance/invocation.mjs'
+import { runLocalScopeEvidence, verifyLocalScopeProbes } from './conformance/local-scope-evidence.mjs'
 import { verifyPreparedReads } from './conformance/prepared-reads.mjs'
 import {
   runProviderScopeEvidence,
@@ -116,9 +117,12 @@ await withRocqReference(
     verifyScopedPendingFailureRestart(directScopedReplay, pendingFailureRestart)
     const providerScope = await runProviderScopeEvidence(api)
     verifyProviderScopeProbes(directReplay, providerScope)
+    const localScope = await runLocalScopeEvidence(api)
+    verifyLocalScopeProbes(directReplay, localScope)
     await verifyDirectLifecycle(api, directReplay, [
       ...invocationScenarios,
       ...startupScenarios,
+      { trace: localScope.trace, note: 'structured HTTP export child scopes and file cleanup' },
       { trace: providerScope.trace, note: 'provider scope uses its own SQLite and logger bindings' },
       { trace: scopedBegin.trace, note: 'scoped inheritance and provider handover' },
       { trace: retirement.leaf.trace, note: 'root restart and root slot reuse' },

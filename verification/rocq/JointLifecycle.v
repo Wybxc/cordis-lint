@@ -121,6 +121,32 @@ Definition link_child l request call :=
 Definition drop_child l call :=
   links (provider_work l) (route_parents l) (D.drop (child_parents l) call).
 
+(** Links cover structured and routed children. Check each still-linked
+    ancestor before new capability entry, even if that ancestor's signal
+    has not yet forwarded to the child's local signal event. *)
+Fixpoint ancestors_allow fuel (l : Links) i child : bool :=
+  match D.get (child_parents l) child with
+  | None => true
+  | Some (parent, _) =>
+      match fuel, I.invocations (C.model i) parent with
+      | S remaining, Some (_, status) =>
+          negb (I.revoked status) && ancestors_allow remaining l i parent
+      | _, _ => false
+      end
+  end.
+
+Definition ancestor_authority s i :=
+  ancestors_allow (length (child_parents (linkage s))) (linkage s) (invocation s) i.
+
+Definition opens_authority action :=
+  match action with
+  | I.StartCall _ _ _ | I.StartTracked _ | I.ReserveResource _ _ => true
+  | _ => false
+  end.
+
+Definition local_authority s i action :=
+  if opens_authority action then ancestor_authority s i else true.
+
 Definition child_work l caller ticket :=
   existsb (fun '(_, (parent, work_ticket)) => Nat.eqb parent caller && Nat.eqb work_ticket ticket)
     (child_parents l).
@@ -166,6 +192,7 @@ Definition start_provider_work l caller ticket child job :=
     (D.put (child_parents l) child (caller, ticket)).
 
 Definition authorize_provider_work s caller ticket child name provider :=
+  if ancestor_authority s caller then
   let? job := (work_of (linkage s) caller ticket) in
   let? parent := (I.invocations (C.model (invocation s)) caller) in
   let '(view, status) := parent in
@@ -177,7 +204,8 @@ Definition authorize_provider_work s caller ticket child name provider :=
         C.lookup_matches bool_dec (nth_error (I.running_work status) ticket) true &&
         C.lookup_matches Nat.eq_dec (I.selected_provider view name) provider)
         (start_provider_work (linkage s) caller ticket child job)
-  end.
+  end
+  else None.
 
 Definition scope_closed i call :=
   match I.invocations (C.model i) call with
@@ -208,14 +236,46 @@ Definition admit_provider s d caller ticket child name provider :=
   let? i := (C.next (resolve child view) (base_readyb (base s)) (invocation s) (I.Admit child child)) in
   Some (state d i (resource_authority s) l).
 
+Definition inherited_scope_matches (call : D.Call) (captured : I.Snapshot) :=
+  Nat.eqb (D.handler_owner call) (I.owner_generation captured) &&
+  Nat.eqb (D.registry_generation call) (I.registry_generation captured) &&
+  D.eq_view (D.captured_view call) (I.provider_view captured) &&
+  D.equal_set (D.pins call) (I.pins captured).
+
+Definition fork_invocation (before : C.CheckedState) parent ticket child : option C.CheckedState :=
+  let model := C.model before in
+  match I.invocations model parent, I.invocations model child with
+  | Some (captured, status), None =>
+      let? started := (C.local_next captured status (I.StartTracked ticket)) in
+      let tracked := I.at_invocation model parent captured started in
+      Some (C.checked (I.at_invocation tracked child captured I.running)
+        (child :: C.admitted before))
+  | _, _ => None
+  end.
+
+Definition link_local_scope l parent ticket child :=
+  links (provider_work l) (route_parents l) (D.put (child_parents l) child (parent, ticket)).
+
+Definition admit_local_scope s d parent ticket child :=
+  if ancestor_authority s parent then
+    let? outer := (D.get (D.calls (base s)) parent) in
+    let? model_scope := (I.invocations (C.model (invocation s)) parent) in
+    if inherited_scope_matches outer (fst model_scope) then
+      let? i := (fork_invocation (invocation s) parent ticket child) in
+      Some (state d i (resource_authority s) (link_local_scope (linkage s) parent ticket child))
+    else None
+  else None.
+
 Definition local_next s call action :=
   match D.active_batch (D.routing_state (base s)) with
   | Some _ => None
   | None =>
       if D.has (D.calls (base s)) call then
-        let? l := (advance_work (linkage s) call action) in
-        let? i := (checked (base s) (invocation s) (I.Perform call action)) in
-        Some (state (base s) i (resource_authority s) l)
+        if local_authority s call action then
+          let? l := (advance_work (linkage s) call action) in
+          let? i := (checked (base s) (invocation s) (I.Perform call action)) in
+          Some (state (base s) i (resource_authority s) l)
+        else None
       else None
   end.
 
@@ -239,6 +299,7 @@ Definition lifecycle_next s command :=
           Some (with_invocation s d i)
       | D.CallEvent request call _ _ _ _ => admit s d request call
       | D.ProviderCall caller ticket child name provider _ => admit_provider s d caller ticket child name provider
+      | D.LocalScope parent ticket child => admit_local_scope s d parent ticket child
       | D.RouteEnd request _ =>
           Some (state d (invocation s) (resource_authority s) (close_route (linkage s) request))
       | D.Ack call =>
@@ -398,6 +459,7 @@ Lemma provider_work_authorization_is_exact s caller ticket child name provider l
     work_of linked caller ticket = Some (work name provider None true).
 Proof.
   unfold authorize_provider_work.
+  destruct (ancestor_authority s caller); [|discriminate].
   destruct (work_of (linkage s) caller ticket) as [job|] eqn:Work; [|discriminate].
   cbn [D.then_check].
   destruct (I.invocations (C.model (invocation s)) caller) as [[view status]|] eqn:Outer;
@@ -617,6 +679,7 @@ Proof.
   intros Cover. cbn [next_lifecycle]. unfold local_next.
   destruct (D.active_batch (D.routing_state (base s))); [discriminate|].
   destruct (D.has (D.calls (base s)) id); [|discriminate].
+  destruct (local_authority s id action); [|discriminate].
   destruct (advance_work (linkage s) id action); [|discriminate].
   cbn [D.then_check].
   destruct (checked (base s) (invocation s) (I.Perform id action)) as [i|] eqn:Overlay; [|discriminate].
@@ -706,6 +769,80 @@ Proof.
   unfold D.has. rewrite Resolved, andb_false_r. discriminate.
 Qed.
 
+Lemma accepted_local_scope_projects_atomic_fork s after parent ticket child :
+  next_lifecycle s (Lifecycle (D.LocalScope parent ticket child)) = Some after ->
+  D.next (base s) (D.LocalScope parent ticket child) = Some (base after) /\
+  ancestor_authority s parent = true /\
+  fork_invocation (invocation s) parent ticket child = Some (invocation after) /\
+  D.get (child_parents (linkage after)) child = Some (parent, ticket).
+Proof.
+  cbn [next_lifecycle lifecycle_next].
+  destruct (D.next (base s) (D.LocalScope parent ticket child)) as [d|] eqn:Base; [|discriminate].
+  cbn [D.then_check]. unfold admit_local_scope.
+  destruct (ancestor_authority s parent) eqn:Ancestors; [|discriminate].
+  destruct (D.get (D.calls (base s)) parent) as [outer|]; [|discriminate].
+  cbn [D.then_check].
+  destruct (I.invocations (C.model (invocation s)) parent) as [[view status]|]; [|discriminate].
+  cbn [D.then_check fst]. destruct (inherited_scope_matches outer view); [|discriminate].
+  destruct (fork_invocation (invocation s) parent ticket child) as [inv|] eqn:Fork;
+    [|discriminate].
+  cbn [D.then_check]. intros [= <-]. repeat split; try reflexivity; try assumption.
+  cbn [linkage link_local_scope child_parents]. apply D.get_put_same.
+Qed.
+
+Corollary admitted_local_scope_blocks_parent_work_finish s after parent ticket child :
+  next_lifecycle s (Lifecycle (D.LocalScope parent ticket child)) = Some after ->
+  next_lifecycle after (Local parent (I.FinishWork ticket)) = None.
+Proof.
+  intros Admitted.
+  apply accepted_local_scope_projects_atomic_fork in Admitted as (_ & _ & _ & Link).
+  destruct (next_lifecycle after (Local parent (I.FinishWork ticket))) as [finished|] eqn:Finish;
+    [|reflexivity].
+  exfalso. eapply (provider_work_finish_requires_no_linked_child _ _ _ _ Finish _); exact Link.
+Qed.
+
+Inductive scope_ancestor (l : Links) : nat -> nat -> Prop :=
+| immediate_scope_ancestor child parent ticket :
+    D.get (child_parents l) child = Some (parent, ticket) ->
+    scope_ancestor l child parent
+| inherited_scope_ancestor child parent ticket ancestor :
+    D.get (child_parents l) child = Some (parent, ticket) ->
+    scope_ancestor l parent ancestor ->
+    scope_ancestor l child ancestor.
+
+Theorem ancestor_authority_checks_every_linked_ancestor s child ancestor :
+  ancestor_authority s child = true ->
+  scope_ancestor (linkage s) child ancestor ->
+  exists view status, I.invocations (C.model (invocation s)) ancestor = Some (view, status) /\
+    I.revoked status = false.
+Proof.
+  unfold ancestor_authority.
+  generalize (length (child_parents (linkage s))) as fuel.
+  intros fuel Allowed Path. revert fuel Allowed.
+  induction Path as [child parent ticket Link|child parent ticket ancestor Link Path IH];
+    intros [|fuel] Allowed; cbn [ancestors_allow] in Allowed; rewrite Link in Allowed; try discriminate.
+  all: destruct (I.invocations (C.model (invocation s)) parent) as [[view status]|] eqn:At;
+    [|discriminate].
+  all: apply andb_true_iff in Allowed as [Current Earlier].
+  - apply negb_true_iff in Current. exists view, status; auto.
+  - now apply (IH fuel).
+Qed.
+
+Theorem local_capability_requires_unrevoked_ancestors s after call action ancestor :
+  opens_authority action = true ->
+  scope_ancestor (linkage s) call ancestor ->
+  next_lifecycle s (Local call action) = Some after ->
+  exists view status, I.invocations (C.model (invocation s)) ancestor = Some (view, status) /\
+    I.revoked status = false.
+Proof.
+  intros Entry Path. cbn [next_lifecycle]. unfold local_next.
+  destruct (D.active_batch (D.routing_state (base s))); [discriminate|].
+  destruct (D.has (D.calls (base s)) call); [|discriminate].
+  unfold local_authority. rewrite Entry.
+  destruct (ancestor_authority s call) eqn:Allowed; [|discriminate].
+  intros _. eapply ancestor_authority_checks_every_linked_ancestor; eassumption.
+Qed.
+
 Theorem joint_complete_has_no_open_route_or_outer_call s after :
   next_lifecycle s JointComplete = Some after ->
   D.active_batch (D.routing_state (base s)) = None /\
@@ -779,6 +916,139 @@ Proof.
   eauto using accepted_invocation_step_is_safe.
 Qed.
 
+Lemma fork_invocation_witness before after parent ticket child :
+  fork_invocation before parent ticket child = Some after ->
+  exists view status started,
+    I.invocations (C.model before) parent = Some (view, status) /\
+    I.invocations (C.model before) child = None /\
+    I.local_step view status (I.StartTracked ticket) started /\
+    after = C.checked (I.at_invocation (I.at_invocation (C.model before) parent view started)
+        child view I.running) (child :: C.admitted before).
+Proof.
+  unfold fork_invocation.
+  destruct (I.invocations (C.model before) parent) as [[view status]|]; [|discriminate].
+  destruct (I.invocations (C.model before) child) as [[other previous]|]; [discriminate|].
+  destruct (C.local_next view status (I.StartTracked ticket)) as [started|] eqn:Tracked;
+    [|discriminate].
+  cbn [D.then_check]. intros [= <-].
+  exists view, status, started. repeat split; try reflexivity.
+  now apply C.local_next_sound in Tracked.
+Qed.
+
+Lemma start_scope_work_retains_parent view status ticket started :
+  I.local_step view status (I.StartTracked ticket) started ->
+  I.may_enter status /\ I.live status /\ I.live started /\
+  I.resources started = I.resources status /\
+  nth_error (I.running_work started) ticket = Some true.
+Proof.
+  intros Work.
+  assert (May : I.may_enter status) by
+    (eapply I.new_work_requires_authority; [exact Work|exact Logic.I]).
+  destruct May as [Running NotRevoked].
+  inversion Work; subst.
+  cbn [I.with_work I.running_work I.resources]. repeat split; try assumption.
+  - unfold I.live. now rewrite Running.
+  - unfold I.live. cbn [I.with_work I.phase]. now rewrite Running.
+  - apply I.nth_error_snoc.
+Qed.
+
+Lemma fork_lookup_same s i view status :
+  I.invocations (I.at_invocation s i view status) i = Some (view, status).
+Proof. cbn [I.at_invocation I.invocations]. apply I.update_same. Qed.
+
+Lemma fork_lookup_other s i other view status :
+  other <> i -> I.invocations (I.at_invocation s i view status) other = I.invocations s other.
+Proof. cbn [I.at_invocation I.invocations]. apply I.update_different. Qed.
+
+Theorem fork_invocation_retains_exact_held_generations before after parent ticket child :
+  fork_invocation before parent ticket child = Some after ->
+  forall g, I.held (C.model after) g <-> I.held (C.model before) g.
+Proof.
+  intros Fork.
+  apply fork_invocation_witness in Fork as (view & status & started & At & Fresh & Work & ->).
+  pose proof (start_scope_work_retains_parent _ _ _ _ Work) as (_ & LiveBefore & LiveAfter & _).
+  assert (Apart : parent <> child) by congruence.
+  cbn [C.model]. intros g. split.
+  - intros (i & captured & local & Entry & Alive & Member).
+    destruct (Nat.eq_dec i child) as [->|OtherChild].
+    + rewrite fork_lookup_same in Entry. injection Entry as <- <-.
+      exists parent, view, status. auto.
+    + rewrite fork_lookup_other in Entry by exact OtherChild.
+      destruct (Nat.eq_dec i parent) as [->|OtherParent].
+      * rewrite fork_lookup_same in Entry. injection Entry as <- <-.
+        exists parent, view, status. auto.
+      * rewrite fork_lookup_other in Entry by exact OtherParent.
+        exists i, captured, local. auto.
+  - intros (i & captured & local & Entry & Alive & Member).
+    destruct (Nat.eq_dec i child) as [->|OtherChild]; [congruence|].
+    destruct (Nat.eq_dec i parent) as [->|OtherParent].
+    + rewrite At in Entry. injection Entry as <- <-.
+      exists parent, view, started. split; [|auto].
+      rewrite fork_lookup_other by exact Apart. apply fork_lookup_same.
+    + exists i, captured, local. split; [|auto].
+      now rewrite !fork_lookup_other.
+Qed.
+
+Theorem accepted_local_scope_retains_exact_snapshot s after parent ticket child :
+  next_lifecycle s (Lifecycle (D.LocalScope parent ticket child)) = Some after ->
+  exists view status started,
+    I.invocations (C.model (invocation s)) parent = Some (view, status) /\
+    I.invocations (C.model (invocation after)) child = Some (view, I.running) /\
+    I.invocations (C.model (invocation after)) parent = Some (view, started) /\
+    I.local_step view status (I.StartTracked ticket) started /\
+    I.resources started = I.resources status /\
+    nth_error (I.running_work started) ticket = Some true /\
+    (forall g, I.held (C.model (invocation after)) g <-> I.held (C.model (invocation s)) g).
+Proof.
+  intros Accepted. apply accepted_local_scope_projects_atomic_fork in Accepted as (_ & _ & Fork & _).
+  pose proof (fork_invocation_retains_exact_held_generations _ _ _ _ _ Fork) as Held.
+  apply fork_invocation_witness in Fork as (view & status & started & At & Fresh & Work & Model).
+  pose proof (start_scope_work_retains_parent _ _ _ _ Work) as (_ & _ & _ & Resources & Running).
+  assert (Apart : parent <> child) by congruence.
+  exists view, status, started. repeat split; try assumption.
+  - rewrite Model. cbn [C.model]. apply fork_lookup_same.
+  - rewrite Model. cbn [C.model].
+    rewrite fork_lookup_other by exact Apart. apply fork_lookup_same.
+  - now apply Held.
+  - now apply Held.
+Qed.
+
+Lemma fork_invocation_preserves_lifetime before after parent ticket child :
+  lifetime_safe before ->
+  fork_invocation before parent ticket child = Some after ->
+  lifetime_safe after.
+Proof.
+  intros [Covered Safe] Fork.
+  pose proof (fork_invocation_retains_exact_held_generations _ _ _ _ _ Fork) as Held.
+  apply fork_invocation_witness in Fork as (view & status & started & At & Fresh & Work & ->).
+  split.
+  - intros query captured current Entry. cbn [C.model C.admitted].
+    destruct (Nat.eq_dec query child) as [->|Other]; [now left|right].
+    cbn [C.model] in Entry. rewrite fork_lookup_other in Entry by exact Other.
+    destruct (Nat.eq_dec query parent) as [->|Different].
+    + eapply Covered; exact At.
+    + rewrite fork_lookup_other in Entry by exact Different. eapply Covered; exact Entry.
+  - intros g Holding. change (I.published (I.generation_phase (C.model before) g)).
+    apply Safe. now apply Held.
+Qed.
+
+Lemma accepted_local_scope_is_safe s d parent ticket child after :
+  lifetime_safe (invocation s) ->
+  admit_local_scope s d parent ticket child = Some after ->
+  lifetime_safe (invocation after).
+Proof.
+  intros Safe. unfold admit_local_scope.
+  destruct (ancestor_authority s parent); [|discriminate].
+  destruct (D.get (D.calls (base s)) parent) as [outer|]; [|discriminate].
+  cbn [D.then_check].
+  destruct (I.invocations (C.model (invocation s)) parent) as [[view status]|]; [|discriminate].
+  cbn [D.then_check fst]. destruct (inherited_scope_matches outer view); [|discriminate].
+  destruct (fork_invocation (invocation s) parent ticket child) as [inv|] eqn:Fork;
+    [|discriminate].
+  cbn [D.then_check]. intros [= <-]. cbn [invocation].
+  eapply fork_invocation_preserves_lifetime; eassumption.
+Qed.
+
 Lemma accepted_lifecycle_is_safe s command after :
   lifetime_safe (invocation s) -> lifecycle_next s command = Some after ->
   lifetime_safe (invocation after).
@@ -798,6 +1068,7 @@ Proof.
     cbn [with_invocation invocation]. eauto using accepted_close_batch_is_safe.
   - now apply accepted_admit_is_safe.
   - now apply accepted_provider_is_safe.
+  - now apply accepted_local_scope_is_safe.
   - intros Accepted. apply D.guarded_accept in Accepted as [_ ->]. exact Safe.
   - destruct (finish_published (base s) generation0 (invocation s)) as [i|] eqn:Finished; [|discriminate].
     cbn [D.then_check]. intros Equal; inversion Equal; subst after.

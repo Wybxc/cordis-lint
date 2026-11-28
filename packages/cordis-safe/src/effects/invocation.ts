@@ -1,4 +1,5 @@
 import { AsyncLocalStorage } from 'node:async_hooks'
+import { addAbortListener } from 'node:events'
 import type { CleanupReason, InvocationTraceScope, TracedProviders } from './trace.js'
 
 const businessWork = new AsyncLocalStorage<true>()
@@ -35,6 +36,12 @@ export type InvocationOperations = Readonly<Record<string, Operation>>
 export interface InvocationOptions {
   readonly signal?: AbortSignal
   readonly trace?: InvocationTraceScope
+  readonly reportCleanupFailure?: (failure: CleanupFailure) => void
+  readonly forkScope?: (
+    work: number,
+    body: (facade: object) => unknown,
+    reportCleanupFailure: (failure: CleanupFailure) => void,
+  ) => Promise<unknown>
   /** Authorizes the service and projects a private driver result into its operation table. */
   readonly resourceOf?: (service: object) => ((resource: unknown) => OperationTable) | undefined
 }
@@ -46,6 +53,12 @@ interface OwnedResource {
   readonly ticket: number
   release?: () => void | PromiseLike<void>
 }
+
+interface CleanupFailure {
+  readonly cause: unknown
+}
+
+const reportedCleanup = new WeakMap<object, ReadonlySet<CleanupFailure>>()
 
 function promiseOf(value: unknown): Promise<unknown> | undefined {
   if (value === null || (typeof value !== 'object' && typeof value !== 'function')) return
@@ -71,37 +84,44 @@ function handled<T>(promise: Promise<T>): Promise<T> {
 
 export class InvocationScope {
   readonly #controller = new AbortController()
+  readonly #signal: AbortSignal
   #bindingOf?: (service: object) => InvocationOperationTable | undefined
   #resourceOf: InvocationOptions['resourceOf']
   #trace?: InvocationTraceScope
+  #reportCleanupFailure?: InvocationOptions['reportCleanupFailure']
+  #forkScope?: InvocationOptions['forkScope']
   readonly #external?: AbortSignal
-  readonly #forwardAbort = () => this.cancel(this.#external?.reason)
+  #abortListener?: ReturnType<typeof addAbortListener>
   readonly #capabilities = new WeakMap<object, InvocationOperations>()
   readonly #operations = new Map<number, InvocationOperation>()
   #nextOperation = 0
   #nextWorkTicket = 0
   readonly #pending = new Set<Promise<void>>()
   readonly #resources: OwnedResource[] = []
-  readonly #cleanupFailures: unknown[] = []
+  readonly #cleanupFailures = new Set<CleanupFailure>()
   #state: 'idle' | 'running' | 'draining' | 'closed' = 'idle'
 
   constructor(
     bindingOf: (service: object) => InvocationOperationTable | undefined,
-    { signal, resourceOf, trace }: InvocationOptions = {},
+    { signal, resourceOf, trace, reportCleanupFailure, forkScope }: InvocationOptions = {},
   ) {
     this.#bindingOf = bindingOf
     this.#resourceOf = resourceOf
     this.#external = signal
+    // Native dependent signals are revoked before abort listeners can reenter a descendant.
+    this.#signal = signal ? AbortSignal.any([this.#controller.signal, signal]) : this.#controller.signal
     this.#trace = trace
+    this.#reportCleanupFailure = reportCleanupFailure
+    this.#forkScope = forkScope
   }
 
   get signal(): AbortSignal {
-    return this.#controller.signal
+    return this.#signal
   }
 
   /** Cancellation revokes authority. The body and tracked work still own their pins until drain. */
   cancel(reason?: unknown): void {
-    if (this.#state === 'closed' || this.signal.aborted) return
+    if (this.#state === 'closed' || this.#controller.signal.aborted) return
     this.#trace?.emit({ kind: 'signal' })
     this.#controller.abort(reason)
   }
@@ -123,6 +143,24 @@ export class InvocationScope {
     return this.#call({ run: operation }, [], providers) as T
   }
 
+  fork(body: (facade: object) => unknown): Promise<unknown> {
+    this.#requireOpen()
+    const start = this.#forkScope
+    if (!start) throw new TypeError('This invocation does not support nested scopes.')
+    const trace = this.#trace
+    const ticket = trace ? this.#nextWorkTicket++ : 0
+    trace?.startLocalScope(ticket)
+    const settle = this.#reserve(trace && (() => trace.emit({ kind: 'operation-finish', ticket })))
+    try {
+      return handled(
+        start(ticket, body, (failure) => this.#recordCleanupFailure(failure)).finally(settle),
+      )
+    } catch (cause) {
+      settle()
+      throw cause
+    }
+  }
+
   acquire<T>(service: object, driver: ResourceDriver<T>): Promise<InvocationOperations> {
     return runBusiness(() => handled(this.#acquire(service, driver)))
   }
@@ -133,7 +171,11 @@ export class InvocationScope {
     return runBusiness(() => {
       try {
         if (this.#external?.aborted) this.cancel(this.#external.reason)
-        else this.#external?.addEventListener('abort', this.#forwardAbort, { once: true })
+        else if (this.#external) {
+          this.#abortListener = addAbortListener(this.#external, () =>
+            this.cancel(this.#external?.reason),
+          )
+        }
         this.#requireOpen()
         const result = body(this)
         const promise = promiseOf(result)
@@ -282,9 +324,14 @@ export class InvocationScope {
       await runBusiness(() => Promise.resolve(release()))
       this.#trace?.emit({ kind: 'released', ticket })
     } catch (cause) {
-      this.#cleanupFailures.push(cause)
+      this.#recordCleanupFailure({ cause })
       this.#trace?.emit({ kind: 'leaked', ticket })
     }
+  }
+
+  #recordCleanupFailure(failure: CleanupFailure): void {
+    this.#cleanupFailures.add(failure)
+    this.#reportCleanupFailure?.(failure)
   }
 
   async #finish<T>(outcome: Outcome<T>): Promise<T> {
@@ -298,9 +345,19 @@ export class InvocationScope {
       }
 
       const result = this.signal.aborted ? { ok: false as const, cause: this.signal.reason } : outcome
-      if (this.#cleanupFailures.length) {
-        const failures = result.ok ? this.#cleanupFailures : [result.cause, ...this.#cleanupFailures]
-        throw new AggregateError(failures, 'Invocation resource cleanup failed.')
+      if (this.#cleanupFailures.size) {
+        const accounted =
+          !result.ok && typeof result.cause === 'object' && result.cause !== null
+            ? reportedCleanup.get(result.cause)
+            : undefined
+        const additional = [...this.#cleanupFailures].filter((receipt) => !accounted?.has(receipt))
+        if (additional.length) {
+          const causes = additional.map(({ cause }) => cause)
+          if (!result.ok) causes.unshift(result.cause)
+          const failure = new AggregateError(causes, 'Invocation resource cleanup failed.')
+          reportedCleanup.set(failure, new Set([...this.#cleanupFailures, ...(accounted ?? [])]))
+          throw failure
+        }
       }
       if (!result.ok) throw result.cause
       return result.value
@@ -309,9 +366,13 @@ export class InvocationScope {
       this.#operations.clear()
       this.#bindingOf = undefined
       this.#resourceOf = undefined
+      this.#cleanupFailures.clear()
+      this.#reportCleanupFailure = undefined
+      this.#forkScope = undefined
       try {
-        this.#external?.removeEventListener('abort', this.#forwardAbort)
+        this.#abortListener?.[Symbol.dispose]()
       } finally {
+        this.#abortListener = undefined
         this.#state = 'closed'
         this.#trace?.emit({ kind: 'ack' })
         this.#trace = undefined

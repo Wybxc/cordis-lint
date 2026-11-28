@@ -224,7 +224,14 @@ const scopedStore = defineComponent({
         // @ts-expect-error Own provisions use explicit self capability.
         scope.use(ScopedStore)
       })
-      return count + own + amount
+      const local: Promise<number> = scope.withScope(child => {
+        void (() => {
+          // @ts-expect-error A local provider scope cannot gain undeclared dependencies.
+          child.use(catalog)
+        })
+        return child.self(ScopedStore).current()
+      })
+      return count + own + amount + await local
     }),
   })
   void (() => {
@@ -247,7 +254,14 @@ defineComponent({ name: 'scoped caller', requires: [ScopedStore, scopedCaller] }
       // @ts-expect-error Consumers pass only public business arguments.
       store.add(scope, amount)
     })
-    return current + await added
+    const local: Promise<number> = scope.withScope(child => {
+      void (() => {
+        // @ts-expect-error Local caller scopes have no provider self authority.
+        child.self(ScopedStore)
+      })
+      return child.use(ScopedStore).current()
+    })
+    return current + await added + await local
   })
 })
 void scopedStore

@@ -203,6 +203,7 @@ export async function withRocqReference(
             'DirectScopedEndpoint.v',
             'DirectScopedAgreement.v',
             'JointLifecycle.v',
+            'LocalScopeIntersect.v',
           ],
           'direct-lifecycle-replay.ml',
           'joint_reference',

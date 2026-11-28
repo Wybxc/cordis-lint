@@ -29,6 +29,7 @@ import {
 import {
   InvocationScope,
   isBusinessInvocation,
+  type InvocationOptions,
   type InvocationOperation,
   type InvocationOperationTable,
   type ResourceDriver,
@@ -107,6 +108,23 @@ interface Binding {
   operations: ProviderOperationTable
   readonly registry: CallbackRegistry<Episode, Callback>
   data?: DataCatalog<Episode>
+}
+
+interface InvocationEnvironment {
+  readonly owner: Episode
+  readonly registry: Binding
+  readonly view: Map<EffectService, Binding>
+  readonly path?: ProviderPath
+  readonly own?: number
+}
+
+interface InvocationExecution {
+  readonly call?: number
+  readonly signal?: AbortSignal
+  readonly deferBody?: boolean
+  readonly pins?: ReadonlySet<Episode>
+  readonly ancestors?: readonly number[]
+  readonly reportCleanupFailure?: InvocationOptions['reportCleanupFailure']
 }
 
 const activationWork = new AsyncLocalStorage<true>()
@@ -647,15 +665,9 @@ class DirectRuntime implements LifecycleRuntime {
     })
     if (!deferBody) this.#endRoute(request, true)
     const value = await this.#runInvocation(
-      owner,
-      binding,
-      view,
-      invocationPins,
-      call,
-      signal,
-      deferBody,
-      (scope) => handler(input, this.#callFacade(scope, view, call, path) as unknown as CallScope),
-      path,
+      { owner, registry: binding, view, path },
+      { ...invocationPins, call, signal, deferBody },
+      (facade) => handler(input, facade as CallScope),
     )
     return { kind: 'value', value }
   }
@@ -676,19 +688,13 @@ class DirectRuntime implements LifecycleRuntime {
   }
 
   async #runInvocation<T>(
-    owner: Episode,
-    binding: Binding,
-    view: Map<EffectService, Binding>,
-    { pins, ancestors }: { pins: ReadonlySet<Episode>; ancestors: readonly number[] },
-    call: number | undefined,
-    signal: AbortSignal | undefined,
-    deferBody: boolean,
-    body: (scope: InvocationScope) => T | PromiseLike<T>,
-    path?: ProviderPath,
+    environment: InvocationEnvironment,
+    { pins, ancestors, call, signal, deferBody, reportCleanupFailure }: InvocationExecution,
+    body: (facade: object) => T | PromiseLike<T>,
   ): Promise<T> {
+    const { owner, registry, view, path } = environment
     try {
-      const trace =
-        (this.#trace || this.#lifecycle) && this.#traceAdmission(owner, binding, view, ancestors, call)
+      const trace = this.#traceAdmission(owner, registry, view, pins !== undefined, ancestors, call)
       if (deferBody) await Promise.resolve()
       const invocation: InvocationScope = new InvocationScope(
         (reference) => {
@@ -700,6 +706,17 @@ class DirectRuntime implements LifecycleRuntime {
         {
           signal,
           trace,
+          reportCleanupFailure,
+          forkScope: (work, body, reportCleanupFailure) => {
+            const lifecycle = this.#lifecycle
+            const child = lifecycle ? this.#nextCall++ : undefined
+            lifecycle?.emit({ kind: 'local-scope', parent: call!, work, call: child! })
+            return this.#runInvocation(
+              environment,
+              { call: child, signal: invocation.signal, reportCleanupFailure },
+              body,
+            )
+          },
           resourceOf: (reference) => {
             const service = reference as EffectService
             if (!owner.instance.definition.resources.has(service)) return undefined
@@ -707,12 +724,16 @@ class DirectRuntime implements LifecycleRuntime {
           },
         },
       )
-      return await invocation.run(body)
+      return await invocation.run((scope) =>
+        body(this.#callFacade(scope, view, call, path, environment.own)),
+      )
     } finally {
-      view.clear()
-      for (const episode of pins) episode.calls--
+      if (pins) {
+        view.clear()
+        for (const episode of pins) episode.calls--
+      }
       if (call !== undefined) this.#lifecycle?.emit({ kind: 'ack', call })
-      this.#pump()
+      if (pins) this.#pump()
     }
   }
 
@@ -730,6 +751,12 @@ class DirectRuntime implements LifecycleRuntime {
     }
     return Object.freeze({
       signal: scope.signal,
+      withScope: (body: (facade: object) => unknown) => {
+        if (typeof body !== 'function' || types.isProxy(body) || types.isGeneratorFunction(body)) {
+          throw new TypeError('Expected a callable scope body.')
+        }
+        return scope.fork(body)
+      },
       use: (service: EffectService) => {
         available(service)
         return scope.use(service)
@@ -806,21 +833,15 @@ class DirectRuntime implements LifecycleRuntime {
     })
     const nested = new Set(path).add(operation.identity)
     return this.#runInvocation(
-      owner,
-      binding,
-      view,
-      invocationPins,
-      call,
-      signal,
-      false,
-      (scope) => {
-        const result = operation.run(this.#callFacade(scope, view, call, nested, owner.id), args)
+      { owner, registry: binding, view, path: nested, own: owner.id },
+      { ...invocationPins, call, signal },
+      (facade) => {
+        const result = operation.run(facade, args)
         if (!types.isPromise(result)) {
           throw new TypeError('A scoped provider operation must return a promise.')
         }
         return result
       },
-      nested,
     )
   }
 
@@ -828,11 +849,14 @@ class DirectRuntime implements LifecycleRuntime {
     owner: Episode,
     registry: Binding,
     view: View,
+    recordLegacy: boolean,
     ancestors: readonly number[] | undefined,
     call: number | undefined,
-  ): InvocationTraceScope {
+  ): InvocationTraceScope | undefined {
+    if (!this.#lifecycle && (!recordLegacy || !this.#trace)) return
     const targets: InvocationTraceTarget[] = []
-    const legacy = this.#trace
+    // Standalone traces treat a local scope as one held parent work item.
+    const legacy = recordLegacy && this.#trace
     if (legacy) {
       const providers = [...view].map(([service, binding]): TracedProvider => [
         legacy.service(service),
@@ -846,6 +870,7 @@ class DirectRuntime implements LifecycleRuntime {
         resources: [...owner.instance.definition.resources].map((service) => legacy.service(service)),
       })
       targets.push({
+        legacy: true,
         service: (reference) => legacy.service(reference),
         emit: (action) => legacy.emit({ invocation, ...action }),
       })

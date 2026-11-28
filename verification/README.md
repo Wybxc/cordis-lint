@@ -125,6 +125,25 @@ receipts are refused. Recursion path detection and execution of provider bodies 
 runtime checks.
 [Provider scope trace](conformance/provider-scope-evidence.mjs) · [Joint proof](rocq/JointLifecycle.v)
 
+A `local-scope` atomically starts a fresh parent work ticket and copies the parent's captured
+invocation snapshot to a fresh child. The union of held generations stays the same. The child
+has a fresh work and resource ledger, and its acknowledgment precedes parent work completion.
+The joint checker of new capability work checks the child's linked ancestors for revocation.
+Previously started work can still drain and compensate late resources. The standalone invocation
+trace observes local children as held parent work. Use `traceLifecycle` to replay their individual
+tickets and acknowledgments.
+
+If a parent pin already has the physical hold described by `represented_hold`, the local fork
+reuses that witness in the same upstream Intersect state. For a well-formed state and an unloading
+provider that owns the pinned undo entry, both actual `LUndo` and `LRetireChild` remain disabled.
+The bridge assumes the physical representation of the parent hold.
+[Intersect transport](rocq/LocalScopeIntersect.v)
+
+The HTTP/SQLite export exercises a detached child fork under a held closing generation,
+parent return and throw, a failed release, and late physical file acquisition after cancellation.
+The extracted checker refuses early work completion and invalid or revoked forks.
+[Structured scope trace](conformance/local-scope-evidence.mjs) · [Joint proof](rocq/JointLifecycle.v)
+
 [DirectScopedBegin.v](rocq/DirectScopedBegin.v) advances a reference state with the pinned
 `Scoped.kstep` while replaying required dependencies, publication, failure, and retirement. The
 manifest records each declaration's order of provisions and spawns and its terminal outcome. Each root slot

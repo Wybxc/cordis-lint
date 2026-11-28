@@ -35,6 +35,11 @@ authority and escape checking. Constructing the descriptor consumes no activatio
 The surrounding `provide` or `provideAsync` still contributes its structural step.
 Unresolved provider calls and external behavior retain Unknown evidence.
 
+An authenticated `withScope` callback has a separate scope lifetime. The analyzer follows
+immutable callback aliases and reports child capabilities assigned outside that lifetime or
+returned from the child. Closed-world evidence for arbitrary child computation and raw
+detached promises remains Unknown.
+
 For a direct activation, the analyzer also joins the ordered structural words of normally
 returning paths. Two branches can share one word even when they call the API at different
 locations. They must preserve the same constructor occurrences and effect order. The
