@@ -1,0 +1,252 @@
+import { existsSync, readFileSync, writeFileSync } from 'node:fs'
+import { relative, resolve } from 'node:path'
+import { parseArgs } from 'node:util'
+import { analyzePlan, analyzeProject, type AnalysisReport } from '@cordis-lint/analyzer'
+import { definePlan, describePlan, type PlanDeclaration } from '@cordis-lint/model'
+import {
+  exitStatus,
+  makeReport,
+  malformedJsonCode,
+  printJson,
+  printReport,
+  rules,
+  type Format,
+  type Io,
+} from './output.js'
+
+const starter: PlanDeclaration = {
+  components: {
+    host: {
+      requires: [],
+      provides: ['registry'],
+      program: [{ op: 'provide', key: 'registry' }],
+    },
+    extension: {
+      requires: ['registry'],
+      provides: [],
+      program: [{ op: 'put', key: 'registry', slot: 'status', value: 'ready' }],
+    },
+  },
+}
+
+const standardIo: Io = {
+  out: (text) => {
+    process.stdout.write(text)
+  },
+  err: (text) => {
+    process.stderr.write(text)
+  },
+}
+const version = (
+  JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')) as { version: string }
+).version
+const defaultPlan = 'cordis.plan.json'
+const help = `Usage\n  cordis-lint check [<plan.json> ... | --project <tsconfig>] [--strict] [--format terminal|json|sarif]\n  cordis-lint explain [<CL code>] [--format terminal|json]\n  cordis-lint inspect [<plan.json>] [--format terminal|json]\n  cordis-lint init [<new-plan.json>]\n  cordis-lint --version\n\nWithout an explicit input, check uses tsconfig.json first, then cordis.plan.json.\nRefused checks exit 1. Unknown checks exit 1 under --strict. Usage and I/O errors exit 2.\n`
+
+class UsageError extends Error {}
+
+const supportedFlags = {
+  check: ['project', 'strict', 'format'],
+  explain: ['format'],
+  inspect: ['format'],
+  init: [],
+} as const
+
+type Command = keyof typeof supportedFlags
+
+function isCommand(value: string | undefined): value is Command {
+  return value !== undefined && Object.hasOwn(supportedFlags, value)
+}
+
+function formatOf(input: string | undefined, command: Command): Format {
+  if (input === undefined || input === 'terminal') return 'terminal'
+  if (input === 'json' || (input === 'sarif' && command === 'check')) return input
+  const choices = command === 'check' ? 'terminal, json or sarif' : 'terminal or json'
+  throw new UsageError(`Supported formats for ${command} are ${choices}.`)
+}
+
+function parsePlan(file: string): { input: unknown; report: AnalysisReport } {
+  const text = readFileSync(file, 'utf8').replace(/^\uFEFF/, '')
+  let input: unknown
+  try {
+    input = JSON.parse(text)
+  } catch (error) {
+    return {
+      input: undefined,
+      report: {
+        verdict: 'refused',
+        plans: 0,
+        diagnostics: [
+          {
+            code: 'CLI_JSON',
+            stableCode: malformedJsonCode,
+            category: 'refusal',
+            path: [],
+            file,
+            message: error instanceof Error ? error.message : 'The JSON could not be parsed.',
+          },
+        ],
+        obligations: [
+          { kind: 'plan-admission', verdict: 'refuted', evidence: { kind: 'front-end-refusal' }, file },
+        ],
+        coverage: {
+          sources: 0,
+          declarations: 0,
+          checkedDeclarations: 0,
+          verified: 0,
+          refuted: 1,
+          unknown: 0,
+        },
+      },
+    }
+  }
+  const report = analyzePlan(input)
+  return {
+    input,
+    report: {
+      ...report,
+      diagnostics: report.diagnostics.map((issue) => ({ ...issue, file })),
+      obligations: report.obligations.map((obligation) => ({ ...obligation, file })),
+    },
+  }
+}
+
+function check(
+  paths: readonly string[],
+  project: string | undefined,
+  strict: boolean,
+  format: Format,
+  io: Io,
+  cwd: string,
+): number {
+  if (project !== undefined && paths.length) throw new UsageError('Choose plan paths or --project.')
+  if (project === '') throw new UsageError('--project requires a tsconfig path.')
+  const defaultProject =
+    paths.length === 0 && existsSync(resolve(cwd, 'tsconfig.json')) ? 'tsconfig.json' : undefined
+  const config = project ?? defaultProject
+  let reports: AnalysisReport[]
+  if (config !== undefined) {
+    reports = [analyzeProject(resolve(cwd, config))]
+  } else {
+    const files = paths.length ? paths : existsSync(resolve(cwd, defaultPlan)) ? [defaultPlan] : []
+    if (!files.length)
+      throw new UsageError(
+        'Pass a JSON plan path or --project <tsconfig>. You can create a plan with cordis-lint init.',
+      )
+    reports = files.map((path) => parsePlan(resolve(cwd, path)).report)
+  }
+  const report = makeReport(reports, strict, cwd)
+  printReport(report, format, version, io)
+  return exitStatus(report)
+}
+
+function explain(code: string | undefined, format: Format, io: Io): number {
+  const id = code?.toUpperCase()
+  if (id !== undefined && !rules.has(id))
+    throw new UsageError(`Unknown Cordis diagnostic code ${code}.`)
+  const entries = [...rules.entries()]
+    .filter(([name]) => id === undefined || name === id)
+    .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
+  if (format === 'json') {
+    printJson(
+      io,
+      entries.map(([code, entry]) => ({ code, ...entry })),
+    )
+  } else {
+    for (const [code, entry] of entries) io.out(`${code} ${entry.title}\n  ${entry.description}\n`)
+  }
+  return 0
+}
+
+function inspect(path: string, format: Format, io: Io, cwd: string): number {
+  const file = resolve(cwd, path)
+  const { input, report } = parsePlan(file)
+  if (report.verdict !== 'admitted') {
+    const result = makeReport([report], true, cwd)
+    printReport(result, format, version, io)
+    return exitStatus(result)
+  }
+  const description = describePlan(definePlan(input as PlanDeclaration))
+  if (format === 'json') {
+    const { programBound, rankBound, ...metadata } = description
+    printJson(io, {
+      formatVersion: 1,
+      file: relative(cwd, file),
+      bounds: { program: programBound, rank: rankBound },
+      ...metadata,
+    })
+  } else {
+    io.out(
+      `${relative(cwd, file)}\nProgram bound ${description.programBound}\nRank bound ${description.rankBound}\n`,
+    )
+    io.out(`No optional children ${description.noOptionalChildren ? 'yes' : 'no'}\n`)
+    io.out(`No providing children ${description.noProvidingChildren ? 'yes' : 'no'}\n`)
+    for (const { component, rank } of description.ranks) io.out(`${component} rank ${rank}\n`)
+  }
+  return 0
+}
+
+function init(path: string, io: Io, cwd: string): number {
+  const target = resolve(cwd, path)
+  try {
+    writeFileSync(target, JSON.stringify(starter, null, 2) + '\n', { flag: 'wx', encoding: 'utf8' })
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'EEXIST') {
+      throw new UsageError(`${relative(cwd, target)} already exists.`)
+    }
+    throw error
+  }
+  io.out(`Created ${relative(cwd, target)}.\n`)
+  return 0
+}
+
+export function main(
+  argv: readonly string[],
+  io: Io = standardIo,
+  cwd: string = process.cwd(),
+): number {
+  try {
+    const { positionals, values } = parseArgs({
+      args: [...argv],
+      allowPositionals: true,
+      options: {
+        project: { type: 'string' },
+        strict: { type: 'boolean' },
+        format: { type: 'string' },
+        help: { type: 'boolean', short: 'h' },
+        version: { type: 'boolean' },
+      },
+    })
+    if (argv.length === 0 || values.help) {
+      io.out(help)
+      return 0
+    }
+    if (values.version && argv.length === 1) {
+      io.out(version + '\n')
+      return 0
+    }
+    const [command, ...inputs] = positionals
+    if (!isCommand(command))
+      throw new UsageError(command ? `Unknown command ${command}.` : 'Expected a command.')
+    const available = new Set<string>(supportedFlags[command])
+    for (const flag of Object.keys(values)) {
+      if (!available.has(flag)) throw new UsageError(`--${flag} is unavailable for ${command}.`)
+    }
+    if (command !== 'check' && inputs.length > 1)
+      throw new UsageError(`${command} accepts one argument.`)
+    const format = formatOf(values.format, command)
+    switch (command) {
+      case 'check':
+        return check(inputs, values.project, values.strict ?? false, format, io, cwd)
+      case 'explain':
+        return explain(inputs[0], format, io)
+      case 'inspect':
+        return inspect(inputs[0] ?? defaultPlan, format, io, cwd)
+      case 'init':
+        return init(inputs[0] ?? defaultPlan, io, cwd)
+    }
+  } catch (error) {
+    io.err(`cordis-lint: ${error instanceof Error ? error.message : String(error)}\n`)
+    return 2
+  }
+}

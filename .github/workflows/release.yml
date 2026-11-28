@@ -1,0 +1,75 @@
+name: Package Release
+
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+    inputs:
+      publish:
+        type: boolean
+        default: false
+        description: Publish the verified packages to npm
+
+permissions:
+  contents: read
+
+jobs:
+  engineering:
+    uses: ./.github/workflows/ci.yml
+
+  verification:
+    uses: ./.github/workflows/verification.yml
+
+  packages:
+    runs-on: ubuntu-latest
+    needs: [engineering, verification]
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - uses: pnpm/action-setup@v6
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm build
+      - if: github.ref_type == 'tag'
+        run: node scripts/check-release.mjs "${GITHUB_REF_NAME}"
+      - run: pnpm test:pack --output "$RUNNER_TEMP/cordis-packages"
+      - uses: actions/upload-artifact@v6
+        with:
+          name: cordis-packages
+          path: ${{ runner.temp }}/cordis-packages/*.tgz
+          if-no-files-found: error
+
+  publish:
+    if: github.event_name == 'workflow_dispatch' && inputs.publish
+    runs-on: ubuntu-latest
+    needs: packages
+    environment: npm
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24
+          package-manager-cache: false
+          registry-url: https://registry.npmjs.org
+      - run: node scripts/check-release.mjs --publish
+      - uses: actions/download-artifact@v6
+        with:
+          name: cordis-packages
+          path: release
+      - run: |
+          for name in model runtime analyzer eslint-plugin cli; do
+            case "$name" in
+              eslint-plugin) archive=release/eslint-plugin-cordis-lint-*.tgz ;;
+              *) archive=release/cordis-lint-"$name"-*.tgz ;;
+            esac
+            npm publish $archive --access public
+          done

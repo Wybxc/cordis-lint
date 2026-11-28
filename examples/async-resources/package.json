@@ -1,0 +1,11 @@
+{
+  "name": "@cordis-lint/example-async-resources",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "start": "node main.mjs"
+  },
+  "dependencies": {
+    "@cordis-lint/runtime": "workspace:^"
+  }
+}

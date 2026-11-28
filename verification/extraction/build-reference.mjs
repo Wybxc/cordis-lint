@@ -1,0 +1,134 @@
+import { spawnSync } from 'node:child_process'
+import { copyFileSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join, resolve } from 'node:path'
+import { fileURLToPath } from 'node:url'
+
+const root = fileURLToPath(new URL('../../', import.meta.url))
+const verification = fileURLToPath(new URL('../', import.meta.url))
+const lock = JSON.parse(readFileSync(join(verification, 'rocq.lock.json'), 'utf8'))
+if (
+  lock.format !== 1 ||
+  !/^[a-f0-9]{40}$/.test(lock.revision) ||
+  lock.submodule !== 'formal/cordis-rocq' ||
+  lock.kernelProtocol !== 1
+) {
+  throw new Error('verification/rocq.lock.json contains an unsupported lock.')
+}
+
+export const rocqRevision = lock.revision
+export const kernelProtocol = lock.kernelProtocol
+const defaultCheckout = resolve(root, lock.submodule)
+
+function run(command, args, options) {
+  const result = spawnSync(command, args, { encoding: 'utf8', maxBuffer: 32 * 1024 * 1024, ...options })
+  if (result.error) throw new Error(`${command}: ${result.error.message}`, { cause: result.error })
+  if (result.status !== 0) {
+    throw new Error(
+      `${command} ${args.join(' ')} exited ${result.status ?? result.signal}\n${result.stdout}${result.stderr}`,
+    )
+  }
+  return result.stdout
+}
+
+function sources(project) {
+  return readFileSync(project, 'utf8')
+    .split('\n')
+    .filter((line) => /^theories\/[\w/.]+\.v$/.test(line))
+}
+
+function checkPin(checkout) {
+  const gitlink = run('git', ['-C', root, 'ls-files', '--stage', '--', lock.submodule]).trim()
+  if (gitlink !== `160000 ${rocqRevision} 0\t${lock.submodule}`) {
+    throw new Error(
+      `verification/rocq.lock.json disagrees with the Git submodule entry for ${lock.submodule}.`,
+    )
+  }
+  if (checkout === defaultCheckout) {
+    let head
+    try {
+      head = run('git', ['-C', checkout, 'rev-parse', 'HEAD']).trim()
+    } catch (error) {
+      throw new Error(
+        `Initialize the proof source with git submodule update --init ${lock.submodule}.`,
+        { cause: error },
+      )
+    }
+    if (head !== rocqRevision) {
+      throw new Error(
+        `The submodule is at ${head}, expected ${rocqRevision}. Run git submodule update --init ${lock.submodule}.`,
+      )
+    }
+  }
+}
+
+function buildReplay(scratch, name, source, modules) {
+  copyFileSync(join(verification, 'conformance', source), join(scratch, name + '.ml'))
+  const executable = join(scratch, process.platform === 'win32' ? name + '.exe' : name)
+  run('ocamlopt', ['-o', executable, ...modules, name + '.ml'], { cwd: scratch })
+  return executable
+}
+
+/** Build from an immutable pinned archive, leaving both worktrees untouched. */
+export function withRocqReference(
+  verify,
+  { checkout = process.env.CORDIS_ROCQ ?? defaultCheckout, queue = false } = {},
+) {
+  const checkoutRoot = resolve(checkout)
+  checkPin(checkoutRoot)
+  const scratch = mkdtempSync(join(tmpdir(), 'cordis-rocq-reference-'))
+  try {
+    try {
+      run('git', [
+        '-C',
+        checkoutRoot,
+        'archive',
+        '--format=tar',
+        `--output=${join(scratch, 'source.tar')}`,
+        rocqRevision,
+        '_CoqProject',
+        'theories',
+        'errors',
+      ])
+    } catch (error) {
+      throw new Error(
+        `Set CORDIS_ROCQ to a checkout containing the locked revision ${rocqRevision}.\n${error.message}`,
+        { cause: error },
+      )
+    }
+
+    run('tar', ['-xf', 'source.tar'], { cwd: scratch })
+    for (const path of sources(join(scratch, '_CoqProject'))) {
+      run('rocq', ['compile', '-Q', 'theories', 'Cordis', path], { cwd: scratch })
+    }
+    const namespaces = ['-Q', 'theories', 'Cordis', '-Q', 'errors/theories', 'CordisErr']
+    for (const path of sources(join(scratch, 'errors', '_CoqProject'))) {
+      run('rocq', ['compile', ...namespaces, `errors/${path}`], { cwd: scratch })
+    }
+
+    copyFileSync(join(verification, 'rocq', 'Extract.v'), join(scratch, 'Extract.v'))
+    run('rocq', ['compile', ...namespaces, 'Extract.v'], { cwd: scratch })
+    writeFileSync(
+      join(scratch, 'revision.ml'),
+      `let pin = ${JSON.stringify(rocqRevision)}\nlet protocol = ${kernelProtocol}\n`,
+    )
+    const executable = buildReplay(scratch, 'replay', 'replay.ml', [
+      'reference.mli',
+      'reference.ml',
+      'revision.ml',
+    ])
+    let queueReplay
+    if (queue) {
+      copyFileSync(join(verification, 'rocq', 'QueueExtract.v'), join(scratch, 'QueueExtract.v'))
+      run('rocq', ['compile', '-Q', '.', '', ...namespaces, 'QueueExtract.v'], { cwd: scratch })
+      const queueExecutable = buildReplay(scratch, 'queue_replay', 'queue-replay.ml', [
+        'queue_reference.mli',
+        'queue_reference.ml',
+      ])
+      queueReplay = (input) => run(queueExecutable, [], { input })
+    }
+    return verify((input) => run(executable, [], { input }), { executable, queueReplay })
+  } finally {
+    rmSync(scratch, { recursive: true, force: true })
+  }
+}

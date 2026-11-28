@@ -1,0 +1,44 @@
+{
+  "name": "eslint-plugin-cordis-lint",
+  "version": "0.1.0",
+  "description": "Typed ESLint admission checks for Cordis plans",
+  "type": "module",
+  "main": "./lib/index.js",
+  "types": "./lib/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./lib/index.d.ts",
+      "default": "./lib/index.js"
+    }
+  },
+  "files": [
+    "lib"
+  ],
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "test": "node --test test/*.test.mjs",
+    "typecheck": "tsc -p tsconfig.json --noEmit"
+  },
+  "dependencies": {
+    "@cordis-lint/analyzer": "workspace:*"
+  },
+  "peerDependencies": {
+    "eslint": ">=9",
+    "typescript": ">=5.9 <6"
+  },
+  "devDependencies": {
+    "@cordis-lint/model": "workspace:*",
+    "@typescript-eslint/parser": "^8.73.0",
+    "eslint": "^9.39.0",
+    "typescript": "^5.9.2"
+  },
+  "engines": {
+    "node": ">=22"
+  },
+  "license": "UNLICENSED",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/Wybxc/cordis-lint.git",
+    "directory": "packages/eslint-plugin"
+  }
+}

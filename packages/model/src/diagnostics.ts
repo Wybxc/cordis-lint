@@ -1,0 +1,114 @@
+export interface Diagnostic {
+  readonly code: string
+  readonly message: string
+  readonly path: readonly (string | number)[]
+}
+
+export interface DiagnosticCatalogEntry {
+  readonly code: string
+  readonly summary: string
+  readonly remedy: string
+}
+
+export const diagnosticCatalog: Readonly<Record<string, DiagnosticCatalogEntry>> = Object.freeze({
+  shape: {
+    code: 'CL1001',
+    summary: 'Unexpected declaration shape.',
+    remedy: 'Use a plain record or a dense array at the indicated path.',
+  },
+  'unknown-field': {
+    code: 'CL1002',
+    summary: 'Unknown field in the plan.',
+    remedy: 'Remove the field or spell a declared field name as documented.',
+  },
+  name: {
+    code: 'CL1003',
+    summary: 'Missing declaration name.',
+    remedy: 'Use a nonempty service, component, slot, event or payload name.',
+  },
+  'duplicate-name': {
+    code: 'CL1004',
+    summary: 'A name is listed more than once.',
+    remedy: 'Keep a single declaration of each name in the list.',
+  },
+  'json-value': {
+    code: 'CL1005',
+    summary: 'A payload is outside finite JSON.',
+    remedy: 'Provide plain immutable data with finite numbers and string-keyed objects.',
+  },
+  'json-cycle': {
+    code: 'CL1006',
+    summary: 'A JSON value contains a cycle.',
+    remedy: 'Express references as ordinary finite JSON values.',
+  },
+  priority: {
+    code: 'CL1007',
+    summary: 'Invalid contribution priority.',
+    remedy: 'Use a nonnegative safe integer.',
+  },
+  instruction: {
+    code: 'CL1008',
+    summary: 'Unknown startup instruction.',
+    remedy: 'Choose provide, put, spawn or fail.',
+  },
+  unreachable: {
+    code: 'CL1009',
+    summary: 'An instruction follows explicit failure.',
+    remedy: 'End the startup list at fail.',
+  },
+  'undeclared-provision': {
+    code: 'CL1010',
+    summary: 'A component provides an undeclared key.',
+    remedy: 'Declare the key in provides or remove the instruction.',
+  },
+  'duplicate-provision': {
+    code: 'CL1011',
+    summary: 'A startup path provides the same key twice.',
+    remedy: 'Keep one provide instruction, then use put for contributions.',
+  },
+  'undeclared-access': {
+    code: 'CL1012',
+    summary: 'An operation cannot resolve its target service.',
+    remedy:
+      'Declare the service in requires, put it in the selected optional presence set or provide it earlier in the program.',
+  },
+  'total-provision': {
+    code: 'CL1013',
+    summary: 'A successful startup may omit a declared provision.',
+    remedy: 'Provide every declared key in each program that can finish.',
+  },
+  'optional-overlap': {
+    code: 'CL1014',
+    summary: 'A key is both required and optional.',
+    remedy: 'Choose a single dependency kind.',
+  },
+  'undeclared-optional': {
+    code: 'CL1015',
+    summary: 'A variant refers to an undeclared optional key.',
+    remedy: 'Declare the key in optional or remove it from when.',
+  },
+  'ambiguous-variant': {
+    code: 'CL1016',
+    summary: 'Multiple variants match the same optional presence set.',
+    remedy: 'Keep one program for that set.',
+  },
+  'unknown-component': {
+    code: 'CL1017',
+    summary: 'A child names an undefined component.',
+    remedy: 'Declare the target component or correct its name.',
+  },
+  'rank-cycle': {
+    code: 'CL1018',
+    summary: 'Lifecycle declarations contain a cycle.',
+    remedy: 'Break a required, optional, spawn or reaction edge in the reported cycle.',
+  },
+  'unreadable-data': {
+    code: 'CL1019',
+    summary: 'Admission could not read the declaration.',
+    remedy: 'Use plain finite input or load it from trusted JSON text.',
+  },
+})
+
+export function diagnosticCode(code: string): string {
+  return Object.hasOwn(diagnosticCatalog, code) ? diagnosticCatalog[code].code : code
+}

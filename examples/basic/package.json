@@ -1,0 +1,12 @@
+{
+  "name": "@cordis-lint/example-basic",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "start": "tsc -p tsconfig.json && node lib/main.js"
+  },
+  "dependencies": {
+    "@cordis-lint/runtime": "workspace:^",
+    "@cordis-lint/model": "workspace:^"
+  }
+}

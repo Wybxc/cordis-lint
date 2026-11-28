@@ -1,0 +1,26 @@
+import { verifyRuntime } from './conformance/runtime.mjs'
+import { verifyQueuedRuntime } from './conformance/queue.mjs'
+import { kernelProtocol, rocqRevision, withRocqReference } from './extraction/build-reference.mjs'
+
+const packagePath = new URL('../packages/runtime/lib/index.js', import.meta.url)
+let api
+try {
+  api = await import(packagePath)
+} catch (error) {
+  if (error.code !== 'ERR_MODULE_NOT_FOUND') throw error
+  throw new Error('Build the runtime package with pnpm build before running the conformance gate.', {
+    cause: error,
+  })
+}
+
+withRocqReference(
+  (run, { queueReplay }) => {
+    const version = JSON.parse(run('version\n'))
+    if (version.protocol !== kernelProtocol || version.revision !== rocqRevision) {
+      throw new Error('The extracted kernel version disagrees with verification/rocq.lock.json.')
+    }
+    verifyRuntime(api, run)
+    verifyQueuedRuntime(api, run, queueReplay)
+  },
+  { queue: true },
+)

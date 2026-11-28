@@ -1,0 +1,112 @@
+import { realpathSync } from 'node:fs'
+import { dirname, resolve } from 'node:path'
+import ts from 'typescript'
+import {
+  planObligation,
+  report,
+  sourceIssue,
+  type AnalysisDiagnostic,
+  type AnalysisLocation,
+  type AnalysisObligation,
+  type AnalysisReport,
+} from './report.ts'
+import { analyzeSource } from './source.ts'
+
+function parseProject(config: string): ts.ParsedCommandLine {
+  const input = ts.readConfigFile(config, ts.sys.readFile)
+  if (input.error) throw new Error(ts.flattenDiagnosticMessageText(input.error.messageText, '\n'))
+  const parsed = ts.parseJsonConfigFileContent(
+    input.config,
+    ts.sys,
+    dirname(config),
+    { noEmit: true },
+    config,
+  )
+  if (parsed.errors.length) {
+    throw new Error(
+      parsed.errors.map((issue) => ts.flattenDiagnosticMessageText(issue.messageText, '\n')).join('\n'),
+    )
+  }
+  return parsed
+}
+
+function position(source: ts.SourceFile, offset: number): AnalysisLocation {
+  const point = source.getLineAndCharacterOfPosition(offset)
+  return { file: source.fileName, line: point.line + 1, column: point.character + 1 }
+}
+
+function unique<T>(items: readonly T[]): T[] {
+  return [...new Map(items.map((item) => [JSON.stringify(item), item])).values()]
+}
+
+export function analyzeProject(tsconfigPath: string): AnalysisReport {
+  const config = resolve(tsconfigPath)
+  const visited = new Set<string>()
+  const reports = new Map<string, AnalysisReport[]>()
+  const diagnostics: AnalysisDiagnostic[] = []
+  const obligations: AnalysisObligation[] = []
+
+  function analyzeConfig(path: string): void {
+    const canonical = realpathSync(path)
+    if (visited.has(canonical)) return
+    visited.add(canonical)
+    const parsed = parseProject(path)
+    for (const reference of parsed.projectReferences ?? []) {
+      analyzeConfig(ts.resolveProjectReferencePath(reference))
+    }
+    const program = ts.createProgram({
+      rootNames: parsed.fileNames,
+      options: parsed.options,
+      projectReferences: parsed.projectReferences,
+    })
+    for (const issue of ts.getPreEmitDiagnostics(program)) {
+      if (issue.category !== ts.DiagnosticCategory.Error) continue
+      const location =
+        issue.file && issue.start !== undefined ? position(issue.file, issue.start) : { file: path }
+      diagnostics.push(
+        sourceIssue(
+          {
+            code: 'TS' + issue.code,
+            message: ts.flattenDiagnosticMessageText(issue.messageText, '\n'),
+            path: [],
+          },
+          'refusal',
+          location,
+        ),
+      )
+    }
+    for (const source of program.getSourceFiles()) {
+      if (source.isDeclarationFile || program.isSourceFileFromExternalLibrary(source)) continue
+      const identity = realpathSync(source.fileName)
+      const result = analyzeSource(program, source)
+      const previous = reports.get(identity)
+      if (previous) previous.push(result)
+      else reports.set(identity, [result])
+    }
+  }
+
+  analyzeConfig(config)
+  let plans = 0
+  for (const observations of reports.values()) {
+    plans += Math.max(...observations.map((item) => item.plans))
+    for (const observation of observations) {
+      diagnostics.push(...observation.diagnostics)
+      obligations.push(...observation.obligations)
+    }
+  }
+  if (!plans && !diagnostics.length) {
+    diagnostics.push(
+      sourceIssue(
+        {
+          code: 'ROCQ_NO_PLAN',
+          message: 'The project contains no closed definePlan declaration.',
+          path: [],
+        },
+        'unknown',
+        { file: config },
+      ),
+    )
+    obligations.push(planObligation('unknown', { kind: 'unsupported-source' }, { file: config }))
+  }
+  return report(plans, unique(diagnostics), unique(obligations), reports.size)
+}

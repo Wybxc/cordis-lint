@@ -1,0 +1,71 @@
+{
+  "components": {
+    "web": {
+      "requires": [],
+      "provides": ["web.routes"],
+      "program": [
+        { "op": "provide", "key": "web.routes", "initial": { "/health": { "status": "ready" } } }
+      ]
+    },
+    "marketplace": {
+      "requires": ["web.routes"],
+      "provides": [],
+      "program": [
+        { "op": "put", "key": "web.routes", "slot": "/api/panel", "value": { "owner": "marketplace" } },
+        { "op": "spawn", "component": "marketplace-events" },
+        {
+          "op": "put",
+          "key": "web.routes",
+          "slot": "/api/marketplace/settings",
+          "value": { "enabled": true }
+        }
+      ],
+      "reactions": { "sync": "marketplace-sync" }
+    },
+    "marketplace-events": {
+      "requires": ["web.routes"],
+      "provides": [],
+      "program": [
+        {
+          "op": "put",
+          "key": "web.routes",
+          "slot": "/api/marketplace/events",
+          "value": { "events": [] }
+        }
+      ]
+    },
+    "marketplace-sync": {
+      "requires": ["web.routes"],
+      "provides": [],
+      "program": [
+        {
+          "op": "put",
+          "key": "web.routes",
+          "slot": "/api/marketplace/sync",
+          "value": { "status": "running" }
+        }
+      ]
+    },
+    "support": {
+      "requires": ["web.routes"],
+      "provides": [],
+      "program": [
+        { "op": "put", "key": "web.routes", "slot": "/api/panel", "value": { "owner": "support" } },
+        { "op": "put", "key": "web.routes", "slot": "/api/help", "value": { "owner": "support" } }
+      ]
+    },
+    "broken-import": {
+      "requires": ["web.routes"],
+      "provides": [],
+      "program": [
+        {
+          "op": "put",
+          "key": "web.routes",
+          "slot": "/api/import/preview",
+          "value": { "status": "stale" }
+        },
+        { "op": "fail" }
+      ]
+    }
+  }
+}

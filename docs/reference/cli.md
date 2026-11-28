@@ -1,0 +1,38 @@
+# cordis-lint
+
+`cordis-lint` checks whether a closed lifecycle plan meets the Cordis model's admission conditions.
+Its TypeScript mode reads compiler bindings and inline declarations without executing the project's modules.
+
+```sh
+cordis-lint init
+cordis-lint check cordis.plan.json --strict
+cordis-lint check a.plan.json b.plan.json --strict --format json
+cordis-lint check --project tsconfig.json --strict --format sarif
+cordis-lint explain CL1012
+cordis-lint inspect cordis.plan.json --format json
+```
+
+`check` takes one or more explicit JSON plan files or a single TypeScript configuration. With no
+explicit input it checks `tsconfig.json` if present, then `cordis.plan.json`. In a TypeScript plan
+declaration, import `definePlan` directly from `@cordis-lint/model` and call it with inline data in
+a top-level `const`. A project scope that includes sources without a recognized plan can produce
+unknown coverage. Pass a TypeScript configuration scoped to plan declarations for a strict plan check.
+
+| Exit | Meaning                                            |
+| ---- | -------------------------------------------------- |
+| 0    | Admitted, or unknown without `--strict`            |
+| 1    | Refused, or unknown with `--strict`                |
+| 2    | Invalid invocation or an input could not be opened |
+
+`--format json` writes a report to stdout with format version, verdict, whether strict mode was
+requested, plan count, analyzer coverage, admission obligations with evidence, and diagnostics. The
+diagnostic `code` is a stable `CL` identifier and `rule` names its underlying checker rule. The
+`category` distinguishes a refusal from unknown coverage. `--format sarif` writes SARIF 2.1.0 with
+rule identifiers and source locations. A JSON plan diagnosis without a source coordinate links to
+the document's first line and carries the semantic key path in its properties.
+[SARIF 2.1.0 standard](https://docs.oasis-open.org/sarif/sarif/v2.1.0/os/sarif-v2.1.0-os.html)
+
+`explain` prints a diagnostic's meaning and remedy. With no code it lists the catalog. `inspect`
+reports computed startup and rank bounds and per-component ranks for an admitted JSON plan, plus the child restrictions
+used by extension profiles. Both accept `--format json`. `init` writes a starter JSON plan to
+`cordis.plan.json` or the supplied file path, using exclusive creation to preserve existing files.

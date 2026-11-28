@@ -1,0 +1,232 @@
+import assert from 'node:assert/strict'
+import { spawnSync } from 'node:child_process'
+import {
+  constants,
+  copyFileSync,
+  lstatSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs'
+import { createRequire } from 'node:module'
+import { tmpdir } from 'node:os'
+import { basename, join, resolve } from 'node:path'
+import { fileURLToPath } from 'node:url'
+import { parseArgs } from 'node:util'
+
+const root = fileURLToPath(new URL('..', import.meta.url))
+const manifest = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8'))
+const require = createRequire(import.meta.url)
+const packages = [
+  '@cordis-lint/model',
+  '@cordis-lint/runtime',
+  '@cordis-lint/analyzer',
+  'eslint-plugin-cordis-lint',
+  '@cordis-lint/cli',
+]
+const typescript = process.env.CORDIS_SMOKE_TYPESCRIPT ?? '5.9.3'
+const pnpmEntrypoint = process.env.npm_execpath
+const pnpm = (args, cwd = root) =>
+  pnpmEntrypoint && /^pnpm\.[cm]?js$/.test(basename(pnpmEntrypoint))
+    ? run(process.execPath, [pnpmEntrypoint, ...args], cwd)
+    : run('pnpm', args, cwd)
+
+function run(executable, args, cwd) {
+  const result = spawnSync(executable, args, { cwd, encoding: 'utf8', maxBuffer: 8 * 1024 * 1024 })
+  if (result.error) throw result.error
+  if (result.status !== 0) {
+    throw new Error(
+      `${executable} ${args.join(' ')} exited ${result.status ?? result.signal}\n${result.stdout}${result.stderr}`,
+    )
+  }
+  return result.stdout
+}
+
+function pack(tarballs) {
+  pnpm(['build'])
+  const names = new Map()
+  for (const name of packages) {
+    const before = new Set(readdirSync(tarballs))
+    pnpm(['--filter', name, 'pack', '--pack-destination', tarballs])
+    const added = readdirSync(tarballs).filter((file) => !before.has(file) && file.endsWith('.tgz'))
+    assert.equal(added.length, 1, `Expected one tarball for ${name}.`)
+    names.set(name, added[0])
+  }
+  return names
+}
+
+function installedManifest(directory, name) {
+  return JSON.parse(readFileSync(join(directory, 'node_modules', name, 'package.json'), 'utf8'))
+}
+
+const declaration = {
+  components: {
+    host: {
+      requires: [],
+      provides: ['catalog'],
+      program: [{ op: 'provide', key: 'catalog', initial: { status: 'ready' } }],
+    },
+    extension: {
+      requires: ['catalog'],
+      provides: [],
+      program: [{ op: 'put', key: 'catalog', slot: 'status', value: 'extended' }],
+    },
+  },
+}
+const rejected = {
+  components: { bad: { requires: [], provides: ['missing'], program: [] } },
+}
+
+function createConsumer(directory, tarballs) {
+  mkdirSync(directory)
+  const packageFiles = Object.fromEntries(
+    [...tarballs].map(([name, file]) => [name, `file:../tarballs/${file}`]),
+  )
+  const files = {
+    'package.json': JSON.stringify({
+      name: 'cordis-lint-pack-smoke',
+      private: true,
+      type: 'module',
+      packageManager: manifest.packageManager,
+      dependencies: {
+        ...packageFiles,
+        typescript,
+        eslint: require('eslint/package.json').version,
+        '@typescript-eslint/parser': require('@typescript-eslint/parser/package.json').version,
+      },
+    }),
+    // pnpm accepts JSON as YAML. File overrides route transitive version ranges to the
+    // same release candidates without requiring the package names to exist in a registry.
+    'pnpm-workspace.yaml': JSON.stringify({ overrides: { ...packageFiles, typescript } }),
+    'tsconfig.json': JSON.stringify({
+      compilerOptions: { module: 'NodeNext', strict: true, target: 'ES2022', outDir: 'out', types: [] },
+      files: ['consumer.ts', 'refused.ts'],
+    }),
+    'tsconfig.cordis.json': JSON.stringify({ extends: './tsconfig.json', files: ['consumer.ts'] }),
+    'consumer.ts': `import { definePlan, describePlan, type Plan } from '@cordis-lint/model'
+import { analyzePlan, type AnalysisReport } from '@cordis-lint/analyzer'
+import { createRuntime, type Runtime } from '@cordis-lint/runtime'
+import plugin from 'eslint-plugin-cordis-lint'
+
+export const plan: Plan = definePlan(${JSON.stringify(declaration)})
+export const description = describePlan(plan)
+export const analysis: AnalysisReport = analyzePlan({ components: {} })
+export const runtime: Runtime = createRuntime(plan)
+export const strict = plugin.configs.strict
+`,
+    'refused.ts': `import { definePlan } from '@cordis-lint/model'
+export const plan = definePlan(${JSON.stringify(rejected)})
+`,
+    'smoke.mjs': `import assert from 'node:assert/strict'
+import { ESLint } from 'eslint'
+import parser from '@typescript-eslint/parser'
+import { analysis, description, runtime, strict } from './out/consumer.js'
+
+assert.equal(analysis.verdict, 'admitted')
+assert.equal(description.rankBound, 1)
+const host = runtime.install('host')
+const extension = runtime.install('extension')
+runtime.settle()
+assert.deepEqual(runtime.read('catalog', 'status'), { kind: 'value', value: 'extended' })
+runtime.dispose(extension)
+runtime.settle()
+assert.deepEqual(runtime.read('catalog', 'status'), { kind: 'value', value: 'ready' })
+runtime.dispose(host)
+runtime.settle()
+assert.deepEqual(runtime.read('catalog', 'status'), { kind: 'absent' })
+
+const eslint = new ESLint({
+  overrideConfigFile: true,
+  overrideConfig: [{
+    ...strict, files: ['*.ts'],
+    languageOptions: { parser, parserOptions: { project: './tsconfig.json', tsconfigRootDir: process.cwd() } },
+  }],
+})
+const [admitted, refused] = await eslint.lintFiles(['consumer.ts', 'refused.ts'])
+assert.deepEqual(admitted.messages, [])
+assert.equal(refused.errorCount, 1)
+assert.match(refused.messages[0].message, /^CL1013 /)
+`,
+  }
+  for (const [path, source] of Object.entries(files)) writeFileSync(join(directory, path), source)
+}
+
+function smoke(directory) {
+  pnpm(['install', '--ignore-scripts', '--config.strict-dep-builds=false'], directory)
+  for (const name of packages) {
+    const installed = installedManifest(directory, name)
+    assert.equal(installed.name, name)
+    for (const range of Object.values(installed.dependencies ?? {})) {
+      assert.ok(
+        !range.startsWith('workspace:'),
+        `Unpacked ${name} contains a workspace-only dependency.`,
+      )
+    }
+  }
+  assert.equal(installedManifest(directory, 'typescript').version, typescript)
+  pnpm(['exec', 'tsc', '--project', 'tsconfig.json'], directory)
+  run(process.execPath, ['smoke.mjs'], directory)
+
+  // Exercise the installed executable shim on POSIX. Windows uses the installed
+  // bin declaration directly for the same entry point without shell quoting.
+  const cli = installedManifest(directory, '@cordis-lint/cli')
+  const bin =
+    process.platform === 'win32'
+      ? [process.execPath, join(directory, 'node_modules', '@cordis-lint/cli', cli.bin['cordis-lint'])]
+      : [join(directory, 'node_modules', '.bin', 'cordis-lint')]
+  const invoke = (...args) => run(bin[0], [...bin.slice(1), ...args], directory)
+  invoke('init')
+  const result = JSON.parse(invoke('check', 'cordis.plan.json', '--strict', '--format', 'json'))
+  assert.equal(result.verdict, 'admitted')
+  assert.deepEqual(result.diagnostics, [])
+  const typeCheck = JSON.parse(
+    invoke('check', '--project', 'tsconfig.cordis.json', '--strict', '--format', 'sarif'),
+  )
+  assert.equal(typeCheck.version, '2.1.0')
+  assert.equal(typeCheck.runs[0].properties.verdict, 'admitted')
+  assert.deepEqual(typeCheck.runs[0].results, [])
+}
+
+function main() {
+  const { values } = parseArgs({
+    options: { output: { type: 'string' }, help: { type: 'boolean', short: 'h' } },
+  })
+  if (values.help) {
+    process.stdout.write('Usage: pnpm test:pack [--output <directory>]\n')
+    return
+  }
+  if (values.output === '') throw new Error('--output requires a directory.')
+  if (!/^\d+\.\d+\.\d+(?:-[\dA-Za-z.-]+)?(?:\+[\dA-Za-z.-]+)?$/.test(typescript)) {
+    throw new Error('CORDIS_SMOKE_TYPESCRIPT must be an exact TypeScript version.')
+  }
+  const scratch = mkdtempSync(join(tmpdir(), 'cordis-lint-pack-'))
+  try {
+    const tarballs = join(scratch, 'tarballs')
+    const directory = join(scratch, 'consumer')
+    mkdirSync(tarballs)
+    const packed = pack(tarballs)
+    createConsumer(directory, packed)
+    smoke(directory)
+    if (values.output !== undefined) {
+      const output = resolve(values.output)
+      mkdirSync(output, { recursive: true })
+      const destinations = [...packed.values()].map((file) => [file, join(output, file)])
+      for (const [, target] of destinations) {
+        if (lstatSync(target, { throwIfNoEntry: false })) throw new Error(`${target} already exists.`)
+      }
+      for (const [file, target] of destinations)
+        copyFileSync(join(tarballs, file), target, constants.COPYFILE_EXCL)
+      process.stdout.write(`Verified tarballs copied to ${output}.\n`)
+    }
+    process.stdout.write(
+      `Packed ${packages.length} Cordis packages and verified an external install with TypeScript ${typescript}.\n`,
+    )
+  } finally {
+    rmSync(scratch, { recursive: true, force: true })
+  }
+}
+
+main()

@@ -1,0 +1,11 @@
+{
+  "name": "@cordis-lint/example-http-server",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "start": "node serve.mjs"
+  },
+  "dependencies": {
+    "@cordis-lint/runtime": "workspace:^"
+  }
+}

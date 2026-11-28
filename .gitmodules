@@ -1,0 +1,3 @@
+[submodule "formal/cordis-rocq"]
+	path = formal/cordis-rocq
+	url = https://github.com/Wybxc/cordis-rocq.git
