@@ -343,3 +343,75 @@ export function verifyScopedRetirement(replay, { leaf, held, nested, cut, unbegu
     `Rocq Scoped retirement: ${count} direct events, ${pids.length} fresh PIDs across restart and slot reuse, ${refused} refused retirement probes.`,
   )
 }
+
+export function verifyScopedEndpointAgreement(replay, dynamic) {
+  const accepted = { accepted: true }
+  const refused = { accepted: false }
+  const rows = publishedRows(dynamic.trace)
+  const orderedRows = (manifest) =>
+    [...manifest.values()].sort(
+      (left, right) => left.declaration.component - right.declaration.component,
+    )
+  const wireRows = orderedRows(rows).map(rowWire)
+  for (const run of [dynamic.static, dynamic.changed]) {
+    assert.deepEqual(
+      orderedRows(publishedRows(run.modelTrace)).map(rowWire),
+      wireRows,
+      'Each comparison must use the same numeric declarations and structural bodies.',
+    )
+  }
+
+  const [, fallback] = dynamic.rootManifest[0]
+  const [, parent] = dynamic.rootManifest[1]
+  const [, holder] = dynamic.rootManifest[2]
+  const [, probe] = dynamic.rootManifest[3]
+  const child = dynamic.trace.find(
+    (event) => event.kind === 'spawn' && event.generation === dynamic.old.parent.generation,
+  )
+  assert.ok(child)
+  // A candidate rank is supplied as a witness. Rocq checks all upstream edges.
+  const ranks = `${fallback}:0,${parent}:0,${holder}:1,${probe}:2,${child.component}:1`
+  const wrongRanks = `${fallback}:0,${parent}:0,${holder}:1,${probe}:1,${child.component}:1`
+  const agreement = `agree ${ranks}`
+  const validPremises = { totalProvision: true, rank: true, inheritedGlobals: true }
+  const ready = (run) => ({ certified: true, roots: run.rootManifest })
+  function project(trace) {
+    // Invocation scopes are checked by the joint replay of the complete trace.
+    return trace
+      .filter(({ kind }) => kind !== 'invocation' && kind !== 'startup')
+      .map((event) => ({ command: wireDirectLifecycle(event), expected: accepted }))
+  }
+
+  const early = dynamic.checkpoints.fallbackRoute + 1
+  const during = { certified: false, roots: dynamic.rootManifest }
+  checkedReplies(replay, wireRows, [
+    { command: `premises ${ranks}`, expected: validPremises },
+    { command: `premises ${wrongRanks}`, expected: { ...validPremises, rank: false } },
+    ...project(dynamic.static.modelTrace.slice(0, dynamic.static.settled)),
+    { command: 'endpoint', expected: ready(dynamic.static) },
+    { command: 'save-endpoint', expected: accepted },
+    { command: 'reset', expected: accepted },
+    ...project(dynamic.trace.slice(0, early)),
+    { command: 'endpoint', expected: during },
+    { command: agreement, expected: refused },
+    ...project(dynamic.trace.slice(early, dynamic.settled)),
+    { command: 'endpoint', expected: ready(dynamic) },
+    { command: agreement, expected: accepted },
+    { command: `agree ${wrongRanks}`, expected: refused },
+    { command: 'reset', expected: accepted },
+    ...project(dynamic.changed.modelTrace.slice(0, dynamic.changed.settled)),
+    { command: 'endpoint', expected: ready(dynamic.changed) },
+    { command: agreement, expected: refused },
+  ])
+
+  checkedReplies(
+    replay,
+    [...rows.entries()].map(([component, row]) =>
+      rowWire(component === fallback ? { ...row, body: [] } : row),
+    ),
+    [{ command: `premises ${ranks}`, expected: { ...validPremises, totalProvision: false } }],
+  )
+  console.log(
+    `Rocq Scoped endpoint agreement: dynamic replacement and static assembly agree at ${dynamic.rootManifest.length} roots; refused an open retirement, different root identity, incorrect rank, and missing provision.`,
+  )
+}

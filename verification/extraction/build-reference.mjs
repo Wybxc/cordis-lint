@@ -192,7 +192,13 @@ export async function withRocqReference(
       : undefined
     const directReplay = direct
       ? extensionReplay(
-          ['DirectScopedBegin.v', 'JointLifecycle.v'],
+          [
+            'DirectScopedBegin.v',
+            'DirectScopedPremises.v',
+            'DirectScopedEndpoint.v',
+            'DirectScopedAgreement.v',
+            'JointLifecycle.v',
+          ],
           'direct-lifecycle-replay.ml',
           'joint_reference',
           'direct_lifecycle_replay',

@@ -46,18 +46,123 @@ export async function runScopedCutEvidence(api) {
     { name: 'cut holder', requires: [ParentState], exports: [HoldingRoutes] },
     (ctx) => {
       ctx.provide(HoldingRoutes)
-      ctx.use(HoldingRoutes).hold(async (_, scope) => {
-        entered.resolve()
-        await resume.promise
+      ctx.use(HoldingRoutes).hold(async (barrier, scope) => {
+        if (barrier) {
+          barrier.entered.resolve()
+          await barrier.resume.promise
+        }
         return scope.use(ParentState).read()
       })
     },
   )
   const Probe = defineComponent({ name: 'cut probe', requires: [ChildRoutes] }, () => {})
-  const runtime = createLifecycleRuntime({
-    roots: [Fallback, Parent, Holder, Probe],
-    traceLifecycle: true,
-  })
+  const roots = [Fallback, Parent, Holder, Probe]
+  const slots = [81, 82, 83, 84]
+  const newRuntime = () => createLifecycleRuntime({ roots, traceLifecycle: true })
+
+  // The runtime interns component ordinals in installation order. Align the
+  // planned mounts and the parent's declared child across runs by their roles.
+  function componentOrdinals(trace, fallbackSlot) {
+    const bySlot = new Map(
+      trace.filter(({ kind }) => kind === 'root').map(({ root, component }) => [root, component]),
+    )
+    const ordinals = [fallbackSlot, ...slots.slice(1)].map((slot) => bySlot.get(slot))
+    assert.ok(ordinals.every((component) => component !== undefined))
+    const { children } = trace.find(
+      (event) => event.kind === 'declare' && event.component === ordinals[1],
+    )
+    assert.equal(children.length, 1)
+    return [...ordinals, children[0]]
+  }
+
+  function alignAssembly(assembly, fallbackSlot, canonical) {
+    const names = componentOrdinals(assembly.trace, fallbackSlot)
+    const ids = new Map(names.map((name, index) => [name, canonical[index]]))
+    assert.equal(ids.size, canonical.length)
+    function id(name) {
+      const canonicalId = ids.get(name)
+      assert.notEqual(canonicalId, undefined)
+      return canonicalId
+    }
+    const modelTrace = assembly.trace.map((event) => {
+      if (event.kind === 'declare') {
+        return { ...event, component: id(event.component), children: event.children.map(id) }
+      }
+      if (event.kind === 'root' || event.kind === 'spawn') {
+        return { ...event, component: id(event.component) }
+      }
+      return event
+    })
+    return {
+      ...assembly,
+      modelTrace,
+      rootManifest: assembly.rootManifest.map(([root, component]) => [root, id(component)]),
+    }
+  }
+
+  function quietEndpoint(runtime, prefix, observations) {
+    const { instances, cleanupFailures } = runtime.inspect()
+    assert.deepEqual(cleanupFailures, [])
+    assert.equal(instances.length, 5)
+    assert.ok(instances.every(({ phase }) => phase === 'active'))
+    const openCalls = new Set()
+    for (const { kind, call } of prefix) {
+      if (kind === 'call') openCalls.add(call)
+      if (kind === 'ack') openCalls.delete(call)
+    }
+    assert.equal(openCalls.size, 0)
+    const rootByInstance = new Map(
+      prefix.filter(({ kind }) => kind === 'root').map((event) => [event.instance, event]),
+    )
+    const rootManifest = instances
+      .filter(({ parent }) => parent === undefined)
+      .map(({ instance, scope }) => {
+        const { root, component } = rootByInstance.get(instance)
+        assert.deepEqual(scope, [['root', root]])
+        return [root, component]
+      })
+      .sort(([left], [right]) => left - right)
+    assert.equal(rootManifest.length, 4)
+    return { settled: prefix.length, rootManifest, instances, observations }
+  }
+
+  async function assemble(fallbackSlot) {
+    const runtime = newRuntime()
+    const handles = []
+    try {
+      // Assemble the surviving roots with the probe before the holder.
+      for (const index of [0, 1, 3, 2]) {
+        const slot = index === 0 ? fallbackSlot : slots[index]
+        handles.push(runtime.install(roots[index], undefined, { instance: slot }))
+      }
+      await runtime.settle()
+      const route = await runtime.bind(ChildRoutes).read(undefined)
+      const parent = await runtime.bind(HoldingRoutes).hold(undefined)
+      const prefix = runtime.takeLifecycleTrace()
+      const endpoint = quietEndpoint(runtime, prefix, { route, parent })
+      const child = instance(runtime, 'cut child')
+      const probe = instance(runtime, 'cut probe')
+      const fallback = instance(runtime, 'cut fallback')
+      const begins = prefix.filter(
+        (event) => event.kind === 'begin' && event.instance === probe.instance,
+      )
+      assert.equal(begins.length, 1)
+      assert.deepEqual(probe.dependencies, [
+        { service: 'cut child routes', generation: child.generation },
+      ])
+      assert.ok(!prefix.some(({ kind }) => kind === 'close' || kind === 'request'))
+      assert.ok(
+        !prefix.some((event) => event.kind === 'route' && event.generation === fallback.generation),
+      )
+      while (handles.length) await runtime.dispose(handles.pop())
+      assert.deepEqual(runtime.inspect(), { instances: [], cleanupFailures: [] })
+      return { ...endpoint, trace: [...prefix, ...runtime.takeLifecycleTrace()] }
+    } finally {
+      while (handles.length) await runtime.dispose(handles.pop())
+    }
+  }
+
+  const runtime = newRuntime()
   const live = []
   function install(component, slot) {
     const handle = runtime.install(component, undefined, { instance: slot })
@@ -74,14 +179,14 @@ export async function runScopedCutEvidence(api) {
   const hold = runtime.bind(HoldingRoutes).hold
   let holding
   try {
-    install(Fallback, 81)
-    const parent = install(Parent, 82)
-    install(Holder, 83)
+    install(Fallback, slots[0])
+    const parent = install(Parent, slots[1])
+    install(Holder, slots[2])
     const old = snapshot()
     assert.deepEqual(old.child.scope, [['spawn', 0], ...old.parent.scope])
     assert.deepEqual(await read(undefined), value('preferred'))
 
-    holding = hold(undefined)
+    holding = hold({ entered, resume })
     assert.equal(
       await Promise.race([entered.promise.then(() => true), holding.then(() => false)]),
       true,
@@ -92,7 +197,7 @@ export async function runScopedCutEvidence(api) {
     assert.equal(instance(runtime, 'cut holder').phase, 'draining')
     assert.ok(!runtime.inspect().instances.some(({ component }) => component === 'cut child'))
 
-    install(Probe, 84)
+    install(Probe, slots[3])
     const fallbackProbe = instance(runtime, 'cut probe')
     assert.equal(fallbackProbe.phase, 'active')
     assert.deepEqual(fallbackProbe.dependencies, [
@@ -114,12 +219,15 @@ export async function runScopedCutEvidence(api) {
     assert.deepEqual(reboundProbe.dependencies, [
       { service: 'cut child routes', generation: replacement.child.generation },
     ])
-    assert.deepEqual(await read(undefined), value('preferred'))
+    const observations = { route: await read(undefined), parent: await hold(undefined) }
+    assert.deepEqual(observations, { route: value('preferred'), parent: value('pinned parent') })
+    const prefix = runtime.takeLifecycleTrace()
+    const endpoint = quietEndpoint(runtime, prefix, observations)
 
     while (live.length) await runtime.dispose(live.pop())
     assert.deepEqual(await read(undefined), { kind: 'absent' })
     assert.deepEqual(runtime.inspect(), { instances: [], cleanupFailures: [] })
-    const trace = runtime.takeLifecycleTrace()
+    const trace = [...prefix, ...runtime.takeLifecycleTrace()]
     const generation = (kind, id) => (event) => event.kind === kind && event.generation === id
     const holderAdmission = eventIndex(
       trace,
@@ -193,7 +301,33 @@ export async function runScopedCutEvidence(api) {
       ['value', replacement.child.generation],
       ['absent', undefined],
     ])
+    const changedSlot = 85
+    const canonical = componentOrdinals(trace, slots[0])
+    const assembled = alignAssembly(await assemble(slots[0]), slots[0], canonical)
+    const changed = alignAssembly(await assemble(changedSlot), changedSlot, canonical)
+    const declarations = (events) =>
+      events
+        .filter(({ kind }) => kind === 'declare')
+        .sort((left, right) => left.component - right.component)
+    const insertionOrder = (events) =>
+      events.filter(({ kind }) => kind === 'root').map(({ root }) => root)
+    for (const run of [assembled, changed]) {
+      assert.deepEqual(declarations(run.modelTrace), declarations(trace))
+      assert.deepEqual(run.observations, observations)
+    }
+    assert.deepEqual(assembled.rootManifest, endpoint.rootManifest)
+    assert.notDeepEqual(insertionOrder(assembled.trace), insertionOrder(trace))
+    const [[fallbackSlot, fallbackComponent], ...otherRoots] = endpoint.rootManifest
+    assert.equal(fallbackSlot, slots[0])
+    assert.deepEqual(changed.rootManifest, [...otherRoots, [changedSlot, fallbackComponent]])
+    assert.notEqual(
+      assembled.instances.find(({ component }) => component === 'cut child').instance,
+      replacement.child.instance,
+    )
     return {
+      ...endpoint,
+      static: assembled,
+      changed,
       trace,
       old,
       replacement,

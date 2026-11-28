@@ -21,7 +21,7 @@ Inductive Alias := ChildBase (component : nat) | RootAlias (component root : nat
 Definition source alias := match alias with ChildBase c | RootAlias c _ => c end.
 Definition root_slot alias := match alias with ChildBase _ => 0 | RootAlias _ root => root end.
 
-Local Abbreviation Sigma := reference_service.
+Local Abbreviation Sigma := contrib_service.
 Local Abbreviation Key := (Scoped.Key (N := nat)).
 Local Abbreviation Instance := (Scoped.XC (N := nat) (C := Alias)).
 Local Abbreviation Shadow := (@Calculus.State Key Sigma Instance).
@@ -664,10 +664,17 @@ Proof.
   cbn [D.then_check]. now rewrite Committed, SameScope, <- Scope, <- Recorded.
 Qed.
 
+Definition non_reaction (label : @Calculus.Label Alias) := forall n i, label <> OReact n i.
+
 Lemma reference_progress s (label : Calculus.Label) target :
+  non_reaction label ->
   scoped_step s label = Some target ->
-  exists labels, Scoped.krun Nat.eq_dec Sigma (table (manifest s)) (shadow s) labels = Some target.
-Proof. unfold scoped_step; intros Step; exists [label]; cbn [Scoped.krun]; now rewrite Step. Qed.
+  exists labels, Forall non_reaction labels /\
+    Scoped.krun Nat.eq_dec Sigma (table (manifest s)) (shadow s) labels = Some target.
+Proof.
+  unfold scoped_step. intros Passive Step. exists [label]. split; [auto|].
+  cbn [Scoped.krun]. now rewrite Step.
+Qed.
 
 Theorem undo_provision_withdraws_exact_recorded_pid s g entry (k after : Shadow) name :
   undo_provision s g entry k name = Some after ->
@@ -857,18 +864,23 @@ Lemma closed_episodes_project s (k after : Shadow) generations :
   close_episodes s k generations = Some after ->
   exists labels,
     length labels = length generations /\
+    Forall non_reaction labels /\
     Scoped.krun Nat.eq_dec Sigma (table (manifest s)) k labels = Some after.
 Proof.
   revert k; induction generations as [|g rest IH]; intros k; cbn [close_episodes].
-  - intros Equal. exists []; auto.
+  - intros Equal. exists []; repeat split; auto.
   - destruct (D.episode_at (direct s) g) as [e|]; [|discriminate].
     cbn [D.then_check]. destruct (instance_link s (D.owner_instance e)) as [entry|]; [|discriminate].
     cbn [D.then_check]. destruct (Calculus.fibers Sigma k (fiber_id entry)) as [f|]; [|discriminate].
-    cbn [D.then_check]. destruct (close_label e f (fiber_id entry)) as [label|]; [|discriminate].
+    cbn [D.then_check]. destruct (close_label e f (fiber_id entry)) as [label|] eqn:Label; [|discriminate].
     cbn [D.then_check]. destruct (scoped_at s k label) as [middle|] eqn:Close; [|discriminate].
-    cbn [D.then_check]. intros Closed. destruct (IH _ Closed) as (labels & Length & Steps).
-    exists (label :: labels). cbn [length Scoped.krun]. split; [now rewrite Length|].
-    unfold scoped_at in Close. now rewrite Close.
+    cbn [D.then_check]. intros Closed. destruct (IH _ Closed) as (labels & Length & Passive & Steps).
+    exists (label :: labels). split; [cbn; now rewrite Length|]. split.
+    + constructor; [|exact Passive]. unfold close_label in Label.
+      destruct (D.retire e && negb (Calculus.disposed Sigma f));
+        [injection Label as <-|destruct (Calculus.life Sigma f); try discriminate; injection Label as <-];
+        unfold non_reaction; discriminate.
+    + cbn [Scoped.krun]. unfold scoped_at in Close. now rewrite Close.
 Qed.
 
 Lemma synthetic_disposal_labels_are_marks s d labels :
@@ -981,7 +993,8 @@ Qed.
 Lemma scoped_prefix_step s command after :
   next s command = Some after ->
   manifest after = manifest s /\
-  exists labels, Scoped.krun Nat.eq_dec Sigma (table (manifest s)) (shadow s) labels = Some (shadow after).
+  exists labels, Forall non_reaction labels /\
+    Scoped.krun Nat.eq_dec Sigma (table (manifest s)) (shadow s) labels = Some (shadow after).
 Proof.
   destruct command; unfold next; cbn beta iota zeta;
     match goal with
@@ -993,20 +1006,20 @@ Proof.
   - unfold root_step.
     destruct (scoped_step s (OInsert (RootAlias component root))) as [k|] eqn:Step; [|discriminate].
     cbn [D.then_check]. intros Equal; inversion Equal; subst after.
-    split; [reflexivity|]. eapply reference_progress; exact Step.
+    split; [reflexivity|]. eapply reference_progress; [|exact Step]; unfold non_reaction; discriminate.
   - unfold request_step. destruct request.
     + intros Equal; inversion Equal; subst after. split; [reflexivity|now exists []].
     + destruct (instance_link s instance) as [entry|]; [|discriminate].
       cbn [D.then_check]. destruct (scoped_step s (ODispose (fiber_id entry))) as [k|] eqn:Step; [|discriminate].
       cbn [D.then_check]. intros Equal; inversion Equal; subst after.
-      split; [reflexivity|]. eapply reference_progress; exact Step.
+      split; [reflexivity|]. eapply reference_progress; [|exact Step]; unfold non_reaction; discriminate.
   - unfold begin_step. destruct (instance_link s instance) as [entry|]; [|discriminate].
     cbn [D.then_check]. destruct (Calculus.fibers Sigma (shadow s) (fiber_id entry)) as [f|]; [|discriminate].
     cbn [D.then_check]. destruct (own_scope_matches s instance entry f); [|discriminate].
     destruct (check_begin s captured f); [|discriminate]. cbn [D.then_check].
     destruct (scoped_step s (LBegin (fiber_id entry))) as [k|] eqn:Step; [|discriminate].
     cbn [D.then_check]. intros Equal; inversion Equal; subst after.
-    split; [reflexivity|]. eapply reference_progress; exact Step.
+    split; [reflexivity|]. eapply reference_progress; [|exact Step]; unfold non_reaction; discriminate.
   - unfold stage_step. destruct (generation_link s generation) as [entry|]; [|discriminate].
     cbn [D.then_check]. destruct (Calculus.fibers Sigma (shadow s) (fiber_id entry)) as [f|]; [|discriminate].
     cbn [D.then_check]. destruct (Calculus.life Sigma f) as [|program acc view| |]; try discriminate.
@@ -1015,7 +1028,7 @@ Proof.
     destruct (scoped_step s (LStep (fiber_id entry))) as [after_step|] eqn:Step; [|discriminate].
     cbn [D.then_check]. destruct (Calculus.binds Sigma after_step (scope_path entry, service)); [|discriminate].
     cbn [D.then_check]. intros Accepted. apply D.guarded_accept in Accepted as [_ ->].
-    split; [reflexivity|]. eapply reference_progress; exact Step.
+    split; [reflexivity|]. eapply reference_progress; [|exact Step]; unfold non_reaction; discriminate.
   - unfold spawn_step. destruct (generation_link s generation) as [entry|]; [|discriminate].
     cbn [D.then_check]. destruct (Calculus.fibers Sigma (shadow s) (fiber_id entry)) as [f|]; [|discriminate].
     cbn [D.then_check]. destruct (Calculus.life Sigma f) as [|program acc view| |]; try discriminate.
@@ -1027,16 +1040,16 @@ Proof.
     cbn [D.then_check]. destruct (Calculus.fibers Sigma after_step (Calculus.next Sigma (shadow s)));
       [|discriminate].
     intros Equal; inversion Equal; subst after.
-    split; [reflexivity|]. eapply reference_progress; exact Step.
+    split; [reflexivity|]. eapply reference_progress; [|exact Step]; unfold non_reaction; discriminate.
   - unfold publish_step. destruct (generation_link s generation) as [entry|]; [|discriminate].
     cbn [D.then_check]. destruct (Calculus.fibers Sigma (shadow s) (fiber_id entry)) as [f|]; [|discriminate].
     cbn [D.then_check]. destruct (Calculus.life Sigma f) as [|program acc view| |]; try discriminate.
     destruct program; try discriminate.
     destruct (scoped_step s (LStep (fiber_id entry))) as [after_step|] eqn:Step; [|discriminate].
     cbn [D.then_check]. intros Equal; inversion Equal; subst after.
-    split; [reflexivity|]. eapply reference_progress; exact Step.
+    split; [reflexivity|]. eapply reference_progress; [|exact Step]; unfold non_reaction; discriminate.
   - unfold close_step.
-    destruct (synthetic_disposals s d) as [disposals|]; [|discriminate].
+    destruct (synthetic_disposals s d) as [disposals|] eqn:Planned; [|discriminate].
     cbn [D.then_check].
     destruct (Scoped.krun Nat.eq_dec Sigma (table (manifest s)) (shadow s) disposals) as [marked|] eqn:Marked;
       [|discriminate].
@@ -1044,8 +1057,12 @@ Proof.
     destruct (close_episodes s marked (D.closing_tree (direct s) (S (length (D.instances (direct s)))) generation))
       as [k|] eqn:Closed; [|discriminate].
     cbn [D.then_check]. intros Equal; inversion Equal; subst after.
-    apply closed_episodes_project in Closed as (labels & _ & Close).
-    split; [reflexivity|]. exists (disposals ++ labels). eapply scoped_run_append; eassumption.
+    apply closed_episodes_project in Closed as (labels & _ & Passive & Close).
+    split; [reflexivity|]. exists (disposals ++ labels). split.
+    + apply Forall_app. split; [|exact Passive].
+      apply synthetic_disposal_labels_are_marks in Planned.
+      eapply Forall_impl; [|exact Planned]. intros label [n ->]. unfold non_reaction; discriminate.
+    + eapply scoped_run_append; eassumption.
   - unfold finish_step. destruct (D.episode_at (direct s) generation) as [e|]; [|discriminate].
     cbn [D.then_check]. destruct (instance_link s (D.owner_instance e)) as [entry|]; [|discriminate].
     cbn [D.then_check]. destruct (Calculus.fibers Sigma (shadow s) (fiber_id entry)) as [f|]; [|discriminate].
@@ -1057,12 +1074,16 @@ Proof.
     destruct (scoped_at s withdrawn (LUnloaded (fiber_id entry))) as [k|] eqn:Unloaded; [|discriminate].
     cbn [D.then_check]. intros Equal; inversion Equal; subst after. split; [reflexivity|].
     exists (repeat (LUndo (fiber_id entry)) fuel ++ [LUnloaded (fiber_id entry)]).
-    eapply scoped_run_append; [exact (accepted_episode_undos_project _ _ _ _ _ _ _ Removed)|].
-    unfold scoped_at in Unloaded. cbn [Scoped.krun]. now rewrite Unloaded.
+    split.
+    + apply Forall_app. split.
+      * apply Forall_forall. intros label At. apply repeat_spec in At as ->. unfold non_reaction; discriminate.
+      * repeat constructor. unfold non_reaction; discriminate.
+    + eapply scoped_run_append; [exact (accepted_episode_undos_project _ _ _ _ _ _ _ Removed)|].
+      unfold scoped_at in Unloaded. cbn [Scoped.krun]. now rewrite Unloaded.
   - unfold remove_step. destruct (instance_link s instance) as [entry|]; [|discriminate].
     cbn [D.then_check]. destruct (scoped_step s (LRemove (fiber_id entry))) as [k|] eqn:Step; [|discriminate].
     cbn [D.then_check]. intros Equal; inversion Equal; subst after.
-    split; [reflexivity|]. eapply reference_progress; exact Step.
+    split; [reflexivity|]. eapply reference_progress; [|exact Step]; unfold non_reaction; discriminate.
 Qed.
 
 Fixpoint run_checked s commands :=
@@ -1074,23 +1095,26 @@ Fixpoint run_checked s commands :=
 Theorem checked_prefix_projects_actual_scoped_run s commands after :
   run_checked s commands = Some after ->
   manifest after = manifest s /\
-  exists labels, Scoped.krun Nat.eq_dec Sigma (table (manifest s)) (shadow s) labels = Some (shadow after).
+  exists labels, Forall non_reaction labels /\
+    Scoped.krun Nat.eq_dec Sigma (table (manifest s)) (shadow s) labels = Some (shadow after).
 Proof.
   revert s; induction commands as [|command rest IH]; intros s; cbn [run_checked].
   - intros Equal; inversion Equal; subst after. split; [reflexivity|now exists []].
   - destruct (next s command) as [middle|] eqn:Step; [|discriminate].
     cbn [D.then_check]. intros Tail.
-    apply scoped_prefix_step in Step as [Manifest [head ReferenceHead]].
-    apply IH in Tail as [Same [suffix ReferenceTail]].
+    apply scoped_prefix_step in Step as [Manifest (head & PassiveHead & ReferenceHead)].
+    apply IH in Tail as [Same (suffix & PassiveTail & ReferenceTail)].
     rewrite Manifest in Same, ReferenceTail. split; [assumption|].
-    exists (head ++ suffix). eapply scoped_run_append; eassumption.
+    exists (head ++ suffix). split.
+    + now apply Forall_app.
+    + eapply scoped_run_append; eassumption.
 Qed.
 
 Corollary checked_prefix_reaches_upstream_scoped rows commands after :
   run_checked (initial rows) commands = Some after ->
   Scoped.KReachable Nat.eq_dec Sigma (table rows) (shadow after).
 Proof.
-  intros Run. apply checked_prefix_projects_actual_scoped_run in Run as [_ Run]. exact Run.
+  intros Run. apply checked_prefix_projects_actual_scoped_run in Run as [_ (labels & _ & Run)]. now exists labels.
 Qed.
 
 Corollary accepted_scoped_prefix_is_well_formed_and_hygienic rows commands after :

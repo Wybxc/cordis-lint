@@ -60,18 +60,27 @@ checks the unique maximum or the complete multicast audience against the exact c
 and pins. The routing theorems check origin, batch order and completeness, and the active pin
 prerequisites. Cleanup readiness still follows from live dependencies, children and invocation
 holds. The trace supplies the canonical positions, registration priorities, and request mode.
-Projector and key encoder refinement, external operation results, and the transport of
-root-input confluence to direct subtree retirement are separate proof obligations.
+Projector and key encoder refinement, external operation results, and a complete refinement of
+direct TypeScript execution are separate proof obligations.
 
 [DirectScopedBegin.v](../../verification/rocq/DirectScopedBegin.v) connects required-dependency
 publication, handover and teardown to upstream `Scoped.kstep` under a fixed observed
 provision/spawn manifest. It links root and spawn slots to the reference scopes and resolves
 each accepted `LBegin` view to actual provision PIDs. The bridge proves that accepted provision
 undo removes the exact recorded, unheld binding and preserves unrelated scoped keys.
-Spawn undo requires the child fiber to be absent. Every accepted prefix entails the upstream
-well-formedness and scoped invariants. The retirement witness uses generated child disposals in unrestricted
-`Scoped.krun`. Relating those disposals to `ScopedDynamic.KDRun` is required to transport its
-root-input confluence and static assembly theorems.
+Spawn undo requires the child fiber to be absent. Every accepted prefix entails upstream
+well-formedness and scoped invariants. The retirement witness uses generated child disposals in
+unrestricted `Scoped.krun`.
+
+The endpoint proof instantiates `ScopedSpawn.final_agreeX` and `select_corr` for that structural projection. Two accepted
+histories with one certified manifest and matching surviving root slots and component identities
+agree once both pass the quiescence, failure, spawn stack, export candidate and call-drain checks.
+The corollary transfers selection and ties to the direct state at checked export names.
+[Endpoint agreement](../../verification/rocq/DirectScopedAgreement.v)
+
+The fallback fixture compares a reloaded system with a fresh assembly in a different order.
+It also checks actual callback responses for those runs. Arbitrary callback results and the
+behavior during handover remain separate obligations. [Fallback fixture](../../verification/conformance/scoped-cut-evidence.mjs)
 
 [Direct effects tests](../../tests/integration/lifecycle-effects.test.mjs) ·
 [Settled Rocq observations for direct effects](../../verification/conformance/direct-effects.mjs)

@@ -10,7 +10,7 @@ test('scoped retirement respects root reuse, in-flight holds, and nested cleanup
   await runScopedRetirementEvidence(api)
 })
 
-test('a retired child stops serving before the old parent generation drains', async () => {
+test('fallback during retirement settles to the same public results as fresh assembly', async () => {
   await runScopedCutEvidence(api)
 })
 

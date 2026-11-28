@@ -153,12 +153,32 @@ checker replay these traces. The scoped projection checks structural state and m
 identities. The joint checker also checks invocation tickets, startup tickets, and owned effects.
 
 The reachability theorem uses unrestricted `Scoped.krun`, whose `ODispose` accepts a child fiber.
-Upstream `ScopedDynamic.KDRun` derives disposal inputs from its root ledger, so transporting
-root-input confluence and static assembly requires a separate correspondence for generated child
-disposals. The upstream projection uses required dependencies and a stable observed
-provision/spawn body per declaration. Optional dependencies, arbitrary business effects, and
-failure remain separate obligations. Direct replay accepts a reentrant optional child beginning
-with an empty view and refuses a required inherited service whose current winner has changed.
+Upstream `ScopedDynamic.KDRun` derives disposal inputs from its root ledger. The endpoint
+comparison instead applies upstream `ScopedSpawn.final_agreeX` directly to normalized states.
+The proof derives `PInv` along the projected non-reaction steps and uses stable root slots to
+compare certified endpoints. [Endpoint agreement](rocq/DirectScopedAgreement.v)
+
+The verifier derives the finite body bound and checks total provisioning, the upstream rank on
+every provision/dependency and spawn edge, and inheritance of child globals. At each endpoint it
+checks upstream quiescence, absence of failures, the spawn stack invariant, matched export
+candidates, and drained direct calls. Each compared root must agree on both its stable slot and
+its component identity. [Manifest premises](rocq/DirectScopedPremises.v) · [Endpoint checks](rocq/DirectScopedEndpoint.v)
+
+The fallback fixture compares the recovered nonempty endpoint with a fresh assembly that
+installs the four surviving roots in a different order. It aligns trace-local component ordinals
+by their declared mount and child roles before comparing the manifest. The certificate also proves agreement of
+the direct export winner and tie observations for checked names. The gate probes a comparison
+before draining, one with a changed surviving root slot and the same public responses, an
+incorrect rank witness, and a declaration whose body omits a provision.
+[Fallback and static assembly](conformance/scoped-cut-evidence.mjs)
+
+The upstream projection uses required dependencies and one stable observed provision/spawn
+body per declaration. Its state and export equivalences cover structural semantics. The joint
+replay and end-to-end assertions provide separate evidence for managed callbacks and resource
+cleanup, and the proof of arbitrary TypeScript execution is still open. Optional dependencies
+and failures remain separate upstream obligations. Direct replay accepts a reentrant optional
+child beginning with an empty view and refuses a required inherited service whose winner
+has changed.
 
 [JointLifecycle.v](rocq/JointLifecycle.v) checks the base transitions and invocation effects in
 one event stream. It derives the invocation snapshot from the admitted handler's owner, provider

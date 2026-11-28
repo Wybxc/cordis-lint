@@ -1286,9 +1286,15 @@ Qed.
 
 End JointReplay.
 Require Import DirectScopedBegin.
+Require DirectScopedPremises DirectScopedEndpoint DirectScopedAgreement.
 From Stdlib Require Extraction ExtrOcamlBasic ExtrOcamlNatInt.
 Extraction Language OCaml.
 Set Extraction Output Directory ".".
 Extraction "joint_reference.ml" JointReplay.initial JointReplay.replay_one
   DirectScopedBegin.initial DirectScopedBegin.replay_one DirectScopedBegin.observe
-  DirectScopedBegin.binding_pid DirectScopedBegin.observed_binding.
+  DirectScopedBegin.binding_pid DirectScopedBegin.observed_binding
+  DirectScopedPremises.DirectScopedPremises.manifest_total_provision
+  DirectScopedPremises.DirectScopedPremises.manifest_ranked
+  DirectScopedPremises.DirectScopedPremises.manifest_globals_inherited
+  DirectScopedEndpoint.ScopedEndpoint.endpoint_certified DirectScopedEndpoint.ScopedEndpoint.endpoint_roots
+  DirectScopedAgreement.DirectAgreement.endpoint_agreement_check.

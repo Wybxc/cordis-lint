@@ -196,6 +196,10 @@ let json_observation ((fiber, scope), view) =
 let json_binding ((fiber, pid), visible) =
   Printf.sprintf "{\"fiber\":%d,\"pid\":%d,\"visible\":%b}" fiber pid visible
 
+let json_roots entries =
+  json_list (fun (slot, component) -> Printf.sprintf "[%d,%d]" slot component)
+    (List.sort compare entries)
+
 let print_observation encode value =
   let observation = match value with None -> "null" | Some item -> encode item in
   Printf.printf "{\"observation\":%s}\n%!" observation
@@ -203,13 +207,15 @@ let print_observation encode value =
 let run_shadow () =
   let rows = ref [] in
   let state = ref None in
+  let saved = ref None in
+  let initial () = DirectScopedBegin.initial (List.rev !rows) in
   let current () =
     match !state with
     | Some current -> current
     | None ->
-        let initial = DirectScopedBegin.initial (List.rev !rows) in
-        state := Some initial;
-        initial
+        let start = initial () in
+        state := Some start;
+        start
   in
   for_lines (function
     | ["row"; component; budget; deps; provisions; children; body] ->
@@ -221,6 +227,32 @@ let run_shadow () =
                body = csv body_effect body;
              } in
              rows := (nat component, row) :: !rows)
+    | ["premises"; ranks] ->
+        let manifest = List.rev !rows in
+        let ranks = csv pair ranks in
+        Printf.printf "{\"totalProvision\":%b,\"rank\":%b,\"inheritedGlobals\":%b}\n%!"
+          (DirectScopedPremises.manifest_total_provision manifest)
+          (DirectScopedPremises.manifest_ranked manifest ranks)
+          (DirectScopedPremises.manifest_globals_inherited manifest)
+    | ["endpoint"] ->
+        let here = current () in
+        let roots = match ScopedEndpoint.endpoint_roots here with
+          | None -> "null"
+          | Some entries -> json_roots entries
+        in
+        Printf.printf "{\"certified\":%b,\"roots\":%s}\n%!" (ScopedEndpoint.endpoint_certified here) roots
+    | ["save-endpoint"] ->
+        saved := Some (current ());
+        print_accepted true
+    | ["reset"] ->
+        state := Some (initial ());
+        print_accepted true
+    | ["agree"; ranks] ->
+        (match !saved with
+         | None -> invalid_arg "save the left endpoint before comparing"
+         | Some left ->
+             print_accepted (DirectAgreement.endpoint_agreement_check
+               (List.rev !rows) (csv pair ranks) left (current ())))
     | ["fiber"; instance] ->
         print_observation json_observation (DirectScopedBegin.observe (current ()) (nat instance))
     | ["binding"; generation; service] ->
