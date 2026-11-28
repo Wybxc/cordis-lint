@@ -2,6 +2,7 @@ import { realpathSync } from 'node:fs'
 import { dirname, isAbsolute, relative, resolve, sep } from 'node:path'
 import { DEFAULT_ACTIVATION_EFFECT_LIMIT } from 'cordis-safe'
 import ts from 'typescript'
+import { expandLexicalCatalog, type LexicalContext } from './lexical-catalog.js'
 import { effectDeclarations } from './effects-source.js'
 import { constInitializer } from './native-provenance.js'
 import { parseProject } from './project.js'
@@ -17,7 +18,7 @@ type Check =
   | 'requiredOnly'
 type Judgment = 'verified' | 'refused' | 'unknown'
 
-interface Reference extends SourceOccurrence {
+export interface Reference extends SourceOccurrence {
   readonly id: string
 }
 
@@ -48,7 +49,7 @@ type Step =
     }
   | { readonly op: 'spawn'; readonly component: Reference; readonly at: SourceOccurrence }
 
-interface Row {
+export interface Row {
   readonly component: Reference
   readonly realm?: Reference
   readonly name: string
@@ -77,6 +78,17 @@ export interface EffectsAssemblyOptions {
   /** Authored TypeScript entry path, relative to its configuration file. */
   readonly entry: string
   readonly exportName?: string
+  /** Also inspect a separate proof candidate with private names scoped by declaring placement. */
+  readonly lexical?: boolean
+}
+
+interface LexicalAssembly {
+  readonly status: 'candidate' | 'refused' | 'unknown'
+  readonly roots?: readonly Reference[]
+  readonly rows?: readonly Row[]
+  readonly contexts?: readonly LexicalContext[]
+  readonly ranks?: readonly (readonly [component: string, rank: number])[]
+  readonly issues: readonly Issue[]
 }
 
 export interface EffectsAssembly {
@@ -91,6 +103,7 @@ export interface EffectsAssembly {
     readonly imports: readonly RealmImport[]
   }[]
   readonly rows: readonly Row[]
+  readonly lexical?: LexicalAssembly
   readonly programBound?: number
   readonly ranks?: readonly (readonly [component: string, rank: number])[]
   readonly checks: Readonly<Record<Check, Judgment>>
@@ -235,8 +248,13 @@ function rowChecks(
   rows: readonly Row[],
   complete: boolean,
   issues: Issue[],
+  includeDeclaredChildren = false,
 ): readonly (readonly [component: string, rank: number])[] | undefined {
   const byId = new Map(rows.map((row) => [row.component.id, row]))
+  const childSites = (row: Row): readonly { component: Reference; at: SourceOccurrence }[] =>
+    includeDeclaredChildren
+      ? row.declaredChildren.map((component) => ({ component, at: component }))
+      : (row.word ?? []).filter((step) => step.op === 'spawn')
   const consumers = new Map<string, Set<string>>()
   const edges = new Map(rows.map((row) => [row.component.id, new Set<string>()]))
   const capture = new Map(roots.map(({ id }) => [id, new Set<string>()]))
@@ -259,8 +277,8 @@ function rowChecks(
     for (const { service } of row.provisions) {
       for (const consumer of consumers.get(service.id) ?? []) outgoing.add(consumer)
     }
-    for (const step of row.word ?? []) {
-      if (step.op !== 'spawn' || !byId.has(step.component.id)) continue
+    for (const step of childSites(row)) {
+      if (!byId.has(step.component.id)) continue
       outgoing.add(step.component.id)
       for (const required of globals.get(step.component.id)!) {
         if (!globals.get(row.component.id)!.has(required)) {
@@ -301,8 +319,8 @@ function rowChecks(
     }
     const visible = new Set(inherited)
     for (const { service, priority } of row.provisions) if (priority === null) visible.add(service.id)
-    for (const step of row.word ?? []) {
-      if (step.op !== 'spawn' || !byId.has(step.component.id)) continue
+    for (const step of childSites(row)) {
+      if (!byId.has(step.component.id)) continue
       const other = capture.get(step.component.id)
       capture.set(
         step.component.id,
@@ -315,16 +333,54 @@ function rowChecks(
     refuse(
       'kAbove',
       blocked.component,
-      'The required-name provider and startup-spawn edges contain a cycle.',
+      includeDeclaredChildren
+        ? 'The required-name provider and declared-child edges contain a cycle.'
+        : 'The required-name provider and startup-spawn edges contain a cycle.',
     )
   }
   return complete && order.length === rows.length ? [...ranks] : undefined
 }
 
+function lexicalAssembly(
+  roots: readonly Reference[],
+  rows: readonly Row[],
+  complete: boolean,
+  issues: readonly Issue[],
+): LexicalAssembly {
+  const retained = issues.filter(({ check }) => check !== 'kAbove' && check !== 'localCapture')
+  const knownRefusal = retained.some(({ verdict }) => verdict === 'refused')
+  if (!complete) return { status: knownRefusal ? 'refused' : 'unknown', issues: retained }
+  const expanded = expandLexicalCatalog(roots, rows)
+  const checked = [...retained]
+  if (expanded.kind !== 'expanded') {
+    checked.push({
+      check: 'localCapture',
+      verdict: expanded.kind,
+      message: expanded.message,
+      at: expanded.at,
+    })
+    return { status: knownRefusal ? 'refused' : expanded.kind, issues: checked }
+  }
+  const ranks = rowChecks(expanded.roots, expanded.rows, true, checked, true)
+  const status = checked.some(({ verdict }) => verdict === 'refused')
+    ? 'refused'
+    : ranks && !checked.length
+      ? 'candidate'
+      : 'unknown'
+  return {
+    status,
+    roots: expanded.roots,
+    rows: expanded.rows,
+    contexts: expanded.contexts,
+    ranks,
+    issues: checked,
+  }
+}
+
 /** Inspect a finite source candidate; execution and Rocq replay are independent evidence. */
 export function inspectEffectsAssembly(
   tsconfigPath: string,
-  { entry, exportName = 'roots' }: EffectsAssemblyOptions,
+  { entry, exportName = 'roots', lexical: expandLexical = false }: EffectsAssemblyOptions,
 ): EffectsAssembly {
   const config = realpathSync(resolve(tsconfigPath))
   const directory = dirname(config)
@@ -767,6 +823,7 @@ export function inspectEffectsAssembly(
     : Object.values(checks).includes('unknown')
       ? 'unknown'
       : 'candidate'
+  const lexical = expandLexical ? lexicalAssembly(roots, rows, complete, issues) : undefined
   const programBound = complete
     ? rows.reduce((max, item) => Math.max(max, item.word!.length), 0)
     : undefined
@@ -784,6 +841,7 @@ export function inspectEffectsAssembly(
       })),
     }),
     rows,
+    ...(lexical && { lexical }),
     programBound,
     ranks,
     checks,

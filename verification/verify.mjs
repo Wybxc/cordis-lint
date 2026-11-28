@@ -1,4 +1,5 @@
 import { runAgentHarnessEvidence } from '../examples/agent-harness/acceptance.ts'
+import { runLexicalRankEvidence } from '../examples/agent-harness/lexical-assembly-evidence.mjs'
 import { runAgentRealmEvidence } from '../examples/agent-harness/realm-evidence.ts'
 import { runAgentStartupPolicyEvidence } from '../examples/agent-harness/policy-startup-evidence.ts'
 import { compileProject } from '../packages/eslint-plugin-cordis/lib/analyzer/index.js'
@@ -14,6 +15,7 @@ import {
   verifyScopedEndpointAgreement,
   verifyScopedFailure,
   verifyScopedFailureRecovery,
+  verifyScopedLexicalAgreement,
   verifyScopedOptional,
   verifyScopedOptionalFailure,
   verifyScopedOptionalSupersededFailure,
@@ -140,6 +142,8 @@ await withRocqReference(
     const realmEvidence = await runAgentRealmEvidence()
     const dualRealm = await runRealmDualEvidence(api)
     verifyScopedRealmProjection(directScopedReplay, dualRealm.trace)
+    const lexical = await runLexicalRankEvidence()
+    verifyScopedLexicalAgreement(directScopedReplay, lexical.dynamic, lexical.staticAssembly)
     const publicationCuts = await Promise.all(
       [false, true].map(async (throughRelay) => ({
         trace: await runPublicationCutEvidence(api, { throughRelay }),
@@ -151,6 +155,15 @@ await withRocqReference(
     await verifyDirectLifecycle(api, directReplay, [
       ...publicationCuts,
       dualRealm,
+      {
+        trace: lexical.dynamic.trace,
+        probes: lexical.dynamic.probes,
+        note: 'lexical SQLite branches after dynamic replacement',
+      },
+      {
+        trace: lexical.staticAssembly.trace,
+        note: 'lexical SQLite branches in reversed static assembly',
+      },
       { ...agentHarness, note: 'Agent Harness projections, tools, session persistence and reload' },
       {
         ...realmEvidence,

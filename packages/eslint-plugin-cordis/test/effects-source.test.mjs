@@ -1963,3 +1963,130 @@ builders[0]({ name: 'untracked' }, () => {})
     ),
   )
 })
+
+test('a lexical proof catalog removes false private rank cycles and specializes a shared child', (context) => {
+  const item = fixture(
+    context,
+    `
+import { defineComponent, defineRealm, defineService, local } from 'cordis-safe'
+const Tenant = defineRealm('tenant')
+const X = defineService('X', {})
+const Y = defineService('Y', {})
+const Public = defineService('public', {})
+const Shared = defineComponent({ name: 'shared', requires: [local(X), Public] }, () => {})
+const AB = defineComponent({ name: 'AB', requires: [local(X), Public], provides: [Y], children: [Shared] }, (ctx) => {
+  ctx.provide(Y)
+  ctx.spawn(Shared, undefined)
+})
+const BA = defineComponent({ name: 'BA', requires: [local(Y), Public], provides: [X], children: [Shared] }, (ctx) => {
+  ctx.provide(X)
+  ctx.spawn(Shared, undefined)
+})
+const A = defineComponent({ name: 'A', requires: [Public], provides: [X], children: [AB] }, (ctx) => {
+  ctx.provide(X)
+  ctx.spawn(AB, undefined)
+})
+const B = defineComponent({ name: 'B', requires: [Public], provides: [Y], children: [BA] }, (ctx) => {
+  ctx.provide(Y)
+  ctx.spawn(BA, undefined)
+})
+const Provider = defineComponent({ name: 'provider', exports: [Public] }, (ctx) => ctx.provide(Public))
+export const roots = Object.freeze([
+  Object.freeze({ realm: Tenant, component: A }),
+  Object.freeze({ realm: Tenant, component: B }),
+  Object.freeze({ realm: Tenant, component: Provider }),
+])
+const Latent = defineComponent({ name: 'latent provider', exports: [Public] }, (ctx) => ctx.provide(Public))
+const DormantEdge = defineComponent({ name: 'latent consumer', requires: [Public], provides: [X], children: [Latent] }, (ctx) => ctx.provide(X))
+export const latentCycle = Object.freeze([Object.freeze({ realm: Tenant, component: DormantEdge })])
+export const reversed = Object.freeze([
+  Object.freeze({ realm: Tenant, component: Provider }),
+  Object.freeze({ realm: Tenant, component: B }),
+  Object.freeze({ realm: Tenant, component: A }),
+])
+`,
+  )
+  assert.deepEqual(ts.getPreEmitDiagnostics(item.program), [])
+  const raw = inspectEffectsAssembly(item.config, { entry: 'effects.ts' })
+  assert.equal(raw.lexical, undefined)
+  const result = inspectEffectsAssembly(item.config, { entry: 'effects.ts', lexical: true })
+  assert.equal(result.checks.kAbove, 'refused')
+  const lexical = result.lexical
+  assert.equal(lexical.status, 'candidate', JSON.stringify(lexical.issues))
+  assert.equal(lexical.rows.length, result.rows.length + 1)
+  const parentA = lexical.rows.find(({ name }) => name === 'A')
+  const parentB = lexical.rows.find(({ name }) => name === 'B')
+  const ab = lexical.rows.find(({ name }) => name === 'AB')
+  const ba = lexical.rows.find(({ name }) => name === 'BA')
+  const local = (row) => row.requirements.find(({ local }) => local).service.id
+  const own = (row) => row.provisions[0].service.id
+  const child = (row) => row.word.find(({ op }) => op === 'spawn').component.id
+  assert.equal(local(ab), own(parentA))
+  assert.equal(local(ba), own(parentB))
+  const shared = lexical.rows.filter(({ name }) => name === 'shared')
+  assert.deepEqual(shared.map(local).sort(), [own(parentA), own(ba)].sort())
+  assert.equal(
+    shared.find((row) => row.component.id === child(ab)).requirements[0].service.id,
+    own(parentA),
+  )
+  assert.equal(shared.find((row) => row.component.id === child(ba)).requirements[0].service.id, own(ba))
+  assert.equal(
+    new Set(
+      lexical.contexts
+        .filter(({ component }) => shared.some((row) => row.component.id === component.id))
+        .map(({ placement }) => placement.id),
+    ).size,
+    1,
+  )
+  const original = result.rows.find(({ name }) => name === 'provider')
+  const lifted = lexical.rows.find(({ name }) => name === 'provider')
+  assert.equal(own(original), own(lifted))
+  assert.ok(
+    shared.every((row) => row.requirements.some((req) => !req.local && req.service.id === own(lifted))),
+  )
+  const reversed = inspectEffectsAssembly(item.config, {
+    entry: 'effects.ts',
+    exportName: 'reversed',
+    lexical: true,
+  })
+  const ids = (alternative) => alternative.lexical.rows.map(({ component }) => component.id).sort()
+  assert.deepEqual(ids(reversed), ids(result))
+  const latent = inspectEffectsAssembly(item.config, {
+    entry: 'effects.ts',
+    exportName: 'latentCycle',
+    lexical: true,
+  })
+  assert.equal(latent.status, 'candidate')
+  assert.equal(latent.lexical.status, 'refused')
+  assert.ok(latent.lexical.issues.some(({ check }) => check === 'kAbove'))
+  const cli = (...flags) =>
+    spawnSync(process.execPath, [bin, 'inspect', ...flags], { cwd: item.root, encoding: 'utf8' })
+  const flags = ['--effects', '--project', item.config, '--entry', 'effects.ts', '--format', 'json']
+  assert.equal(cli(...flags).status, 1)
+  const selected = cli(...flags, '--lexical')
+  assert.equal(selected.status, 0, selected.stderr)
+  const selectedReport = JSON.parse(selected.stdout)
+  assert.equal(selectedReport.kind, 'conditional-lexical-source-assembly')
+  assert.equal(selectedReport.status, 'candidate')
+  assert.equal(selectedReport.rawStatus, 'refused')
+  assert.deepEqual(selectedReport.ranks, lexical.ranks)
+  const unknown = cli(...flags, '--lexical', '--export', 'missing')
+  assert.equal(unknown.status, 1)
+  assert.equal(JSON.parse(unknown.stdout).status, 'unknown')
+  const rejected = cli(...flags, '--lexical', '--export', 'latentCycle')
+  assert.equal(rejected.status, 1)
+  assert.equal(JSON.parse(rejected.stdout).status, 'refused')
+  const wrongFlag = cli('--lexical')
+  assert.equal(wrongFlag.status, 2)
+  assert.match(wrongFlag.stderr, /--lexical is available with inspect --effects/)
+  for (const { component, requirements, provisions } of lexical.rows) {
+    const rank = new Map(lexical.ranks)
+    const providers = lexical.rows.filter((row) =>
+      row.provisions.some(({ service }) => requirements.some((dep) => dep.service.id === service.id)),
+    )
+    assert.ok(providers.every((row) => rank.get(row.component.id) < rank.get(component.id)))
+    assert.ok(
+      provisions.every(({ service }) => !requirements.some((dep) => dep.service.id === service.id)),
+    )
+  }
+})

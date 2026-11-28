@@ -174,8 +174,19 @@ the grant. [RealmRankBoundary.v](rocq/RealmRankBoundary.v) gives executable
 upstream traces where private lexical branches resolve safely, but using
 one unsplit name creates a cycle in the stronger `KAbove` relation. The
 witness also checks a lexical key split preserving exact captures and
-recovering an upstream rank. General endpoint agreement across changing
-catalogs needs that connection to the upstream premises.
+recovering an upstream rank. [LexicalRealmRank.v](rocq/LexicalRealmRank.v)
+derives bounded upstream `KAbove` for valid contextual clones from an
+accepted prospective Realm catalog. It connects local names to the nearest
+ancestor's exact Scoped key. The correspondence assumes valid contextual rows,
+their membership in the fixed program, and translated spawn targets drawn
+from the original declaration.
+
+[The lexical HTTP and SQLite fixture](../examples/agent-harness/lexical-assembly-evidence.mjs)
+uses a single Reader under different private owners. The joint checker refuses
+farther and cross-branch bindings. The Scoped gate reindexes its admitted
+catalog, then compares the quiet endpoint after replacing Alpha with one from
+a reversed static assembly. It checks the supplied contextual rank and rejects
+an invalid rank. The fixture uses a fixed catalog in both runs.
 
 The [paired Realm Agent Harness](../examples/agent-harness/realm-evidence.ts)
 replays explicit metadata, accepted placements and actual calls in two

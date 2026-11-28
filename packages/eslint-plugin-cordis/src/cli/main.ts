@@ -57,7 +57,7 @@ const version = (
   }
 ).version
 const defaultPlan = 'cordis.plan.json'
-const help = `Usage\n  cordis-lint check [<plan.json> ... | --project <tsconfig>] [--effects | --native | --scoped] [--strict] [--format terminal|json|sarif]\n  cordis-lint compile --project <tsconfig> --entry <source.ts> [--export <name>] [--config <settings.json>] [--output <plan.json>] [--format json|terminal]\n  cordis-lint explain [<CL code>] [--format terminal|json]\n  cordis-lint inspect [<plan.json>] [--scoped] [--format terminal|json]\n  cordis-lint inspect --effects --project <tsconfig> --entry <project-relative source.ts> [--export <name>] [--format terminal|json]\n  cordis-lint init [<new-plan.json>]\n  cordis-lint --version\n\nWithout an explicit input, check uses tsconfig.json first, then cordis.plan.json.\nRefused checks and native findings exit 1. Unknown checks exit 1 under --strict. Incomplete or refused compilation exits 1. Usage and I/O errors exit 2.\n`
+const help = `Usage\n  cordis-lint check [<plan.json> ... | --project <tsconfig>] [--effects | --native | --scoped] [--strict] [--format terminal|json|sarif]\n  cordis-lint compile --project <tsconfig> --entry <source.ts> [--export <name>] [--config <settings.json>] [--output <plan.json>] [--format json|terminal]\n  cordis-lint explain [<CL code>] [--format terminal|json]\n  cordis-lint inspect [<plan.json>] [--scoped] [--format terminal|json]\n  cordis-lint inspect --effects [--lexical] --project <tsconfig> --entry <project-relative source.ts> [--export <name>] [--format terminal|json]\n  cordis-lint init [<new-plan.json>]\n  cordis-lint --version\n\nWithout an explicit input, check uses tsconfig.json first, then cordis.plan.json.\nRefused checks and native findings exit 1. Unknown checks exit 1 under --strict. Incomplete or refused compilation exits 1. Usage and I/O errors exit 2.\n`
 
 class UsageError extends Error {}
 
@@ -65,7 +65,7 @@ const supportedFlags = {
   check: ['project', 'native', 'scoped', 'effects', 'strict', 'format'],
   compile: ['project', 'entry', 'export', 'config', 'output', 'format'],
   explain: ['format'],
-  inspect: ['format', 'scoped', 'effects', 'project', 'entry', 'export'],
+  inspect: ['format', 'scoped', 'effects', 'lexical', 'project', 'entry', 'export'],
   init: [],
 } as const
 
@@ -257,26 +257,46 @@ function inspectEffectSource(
   project: string,
   entry: string,
   exportName: string | undefined,
+  lexical: boolean,
   format: Format,
   io: Io,
   cwd: string,
 ): number {
-  const assembly = inspectEffectsAssembly(resolve(cwd, project), { entry, exportName })
+  const assembly = inspectEffectsAssembly(resolve(cwd, project), { entry, exportName, lexical })
+  const candidate = lexical ? assembly.lexical! : assembly
   if (format === 'json') {
-    printJson(io, assembly)
-  } else {
-    io.out(
-      `Cordis conditional source assembly ${assembly.status} for ${assembly.entry} export ${assembly.exportName}.\n`,
+    printJson(
+      io,
+      lexical
+        ? {
+            ...candidate,
+            kind: 'conditional-lexical-source-assembly',
+            schemaVersion: assembly.schemaVersion,
+            entry: assembly.entry,
+            exportName: assembly.exportName,
+            realms: assembly.realms,
+            programBound: assembly.programBound,
+            rawStatus: assembly.status,
+          }
+        : assembly,
     )
-    for (const [check, verdict] of Object.entries(assembly.checks)) io.out(`  ${check} ${verdict}\n`)
+  } else {
+    const title = lexical ? 'conditional lexical source assembly' : 'conditional source assembly'
+    io.out(`Cordis ${title} ${candidate.status} for ${assembly.entry} export ${assembly.exportName}.\n`)
+    if (lexical) {
+      if (assembly.lexical?.contexts)
+        io.out(`  Ancestry contexts ${assembly.lexical.contexts.length}\n`)
+    } else {
+      for (const [check, verdict] of Object.entries(assembly.checks)) io.out(`  ${check} ${verdict}\n`)
+    }
     if (assembly.programBound !== undefined)
       io.out(`Structural program bound ${assembly.programBound}\n`)
-    for (const issue of assembly.issues) {
+    for (const issue of candidate.issues) {
       const at = issue.at ? `${issue.at.file}:${issue.at.line}:${issue.at.column} ` : ''
       io.err(at + issue.message + '\n')
     }
   }
-  return assembly.status === 'candidate' ? 0 : 1
+  return candidate.status === 'candidate' ? 0 : 1
 }
 
 function inspect(path: string, scoped: boolean, format: Format, io: Io, cwd: string): number {
@@ -379,6 +399,7 @@ export function main(
         strict: { type: 'boolean' },
         native: { type: 'boolean' },
         effects: { type: 'boolean' },
+        lexical: { type: 'boolean' },
         scoped: { type: 'boolean' },
         format: { type: 'string' },
         help: { type: 'boolean', short: 'h' },
@@ -430,8 +451,17 @@ export function main(
               'Effect assembly inspection requires --project and --entry without a plan or --scoped.',
             )
           }
-          return inspectEffectSource(values.project, values.entry, values.export, format, io, cwd)
+          return inspectEffectSource(
+            values.project,
+            values.entry,
+            values.export,
+            values.lexical ?? false,
+            format,
+            io,
+            cwd,
+          )
         }
+        if (values.lexical) throw new UsageError('--lexical is available with inspect --effects.')
         if (values.project || values.entry || values.export) {
           throw new UsageError(
             'Project, entry and export options are available with inspect --effects.',

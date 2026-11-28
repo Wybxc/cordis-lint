@@ -59,8 +59,11 @@ placement, exact host lane selection, imported capability and the prospective
 catalog graph. [RealmFlatten.v](../../verification/rocq/RealmFlatten.v)
 proves stable transitive resolution and attenuation. The paired Agent Harness
 checks that a late Alpha plug-in leaves Beta's instances and bindings intact
-while both use the same Model generation. Upstream endpoint agreement for
-versioned catalogs retains separate rank and lexical-name premises.
+while both use the same Model generation. [LexicalRealmRank.v](../../verification/rocq/LexicalRealmRank.v)
+derives upstream rank for valid contextual clones in a fixed catalog.
+The joint and Scoped checks connect one actual HTTP and SQLite replacement
+run to a fresh assembly in the opposite order. General endpoint agreement
+over different catalogs still needs a table extension theorem.
 [Lexical rank witness](../../verification/rocq/RealmRankBoundary.v)
 
 [MiddlewareOrder.v](../../verification/rocq/MiddlewareOrder.v) connects the

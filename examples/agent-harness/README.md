@@ -75,3 +75,19 @@ Both adapters discard an obsolete preparation and close its late file exactly on
 Blue request finishes through its original policy lease, while fresh calls follow the Green
 policy. Native Cordis uses explicit version checks, captured data, and a pending-call set to
 produce the same results and resource order.
+
+## Lexical providers and fresh assembly
+
+The lexical comparison runs Alpha and Beta in one Realm. Both branches instantiate the
+same reader component. Alpha's reader uses the root profile and the middle journal.
+Beta's reader uses the middle profile and the root journal. The HTTP responses come from
+real SQLite connections.
+
+The test replaces Alpha while one request holds its original bindings. Beta keeps serving
+and remains in the same generations. After the old request drains, the replacement reaches
+the same endpoint as assembling the surviving roots on a fresh runtime in a different
+order. The native Cordis adapter produces the same responses and resource actions.
+
+The name-only rank graph contains a cycle between the two middle components. The
+fixture's scope-specialized declaration recovers a rank for these branches by distinguishing
+the lexical providers and the reader's two placements.

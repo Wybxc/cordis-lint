@@ -214,6 +214,7 @@ export async function withRocqReference(
             'DirectScopedEndpoint.v',
             'DirectScopedAgreement.v',
             'JointLifecycle.v',
+            'LexicalRealmRank.v',
             'RealmReplayWitness.v',
             'OrderedBatchTrace.v',
             'LocalScopeIntersect.v',

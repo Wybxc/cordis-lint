@@ -63,6 +63,11 @@ Agent Harness 在同一个 SQLite 提供者中更新实时策略行后，旧启�
 在复用同一名称时会触发全局秩环。Rocq 对照按词法提供者拆分名称，保留实际捕获和代际，并恢复该示例的秩。
 [Realm 检查器](../verification/rocq/RealmReplay.v) · [秩反例与拆分见证](../verification/rocq/RealmRankBoundary.v)
 
+固定目录下，Rocq 证明已接纳图的秩可提升到按最近私有提供者区分的上下文行。HTTP／SQLite 对照复用同一个
+Reader 引用，Alpha 热替换与反向静态装配得到相同的 HTTP 结果和受检端点。联合回放拒绝更远的 Alpha 祖先和
+Beta 的同名私有提供者。CLI 的 `inspect --effects --lexical` 可独立检查识别到的源代码上下文。
+[一般秩引理](../verification/rocq/LexicalRealmRank.v) · [词法对照](../tests/integration/lexical-assembly.test.mjs)
+
 ## 当前组合问题
 
 - **贡献、观察、执行。** 回调与数据成员共用按键存储。每次登记有独立撤销凭据。Rocq 连接精确撤销、

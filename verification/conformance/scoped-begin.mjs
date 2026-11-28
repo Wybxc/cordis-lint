@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import { wireDirectLifecycle } from './direct-lifecycle.mjs'
+import { lexicalRank, projectLexicalRealm } from './lexical-realm-projection.mjs'
 
 const list = (values) => (values.length ? values.join(',') : '-')
 const jointOnly = ({ kind }) =>
@@ -295,6 +296,63 @@ function verifyStaleInheritedBegin(replay, { scopedPrefix, initial }) {
       })),
       { command: wireDirectLifecycle(attemptedChild), expected: { accepted: false } },
     ],
+  )
+}
+
+export function verifyScopedLexicalAgreement(replay, dynamic, staticAssembly) {
+  const [left, right] = projectLexicalRealm([dynamic, staticAssembly])
+  const rows = (trace) =>
+    [...structuralRows(trace)].sort(([a], [b]) => a - b).map(([, row]) => rowWire(row))
+  const manifest = rows(left.trace)
+  assert.deepEqual(rows(right.trace), manifest, 'The two endpoints share one contextual source table.')
+  const ranks = lexicalRank(left.trace)
+  const premises = { totalProvision: true, rank: true, inheritedGlobals: true }
+
+  // The actual pinning/load traces succeed before renaming, but the same lexical
+  // protocol names in unrelated branches violate the upstream global rank.
+  const rawManifest = rows(dynamic.trace)
+  const rawRanks = dynamic.trace
+    .filter(({ kind }) => kind === 'declare')
+    .map(({ component }) => `${component}:${component}`)
+    .join(',')
+  checkedReplies(replay, rawManifest, [
+    { command: `premises ${rawRanks}`, expected: { ...premises, rank: false } },
+  ])
+
+  const accepted = { accepted: true }
+  function project(run) {
+    const prefix = run.trace.slice(0, run.settled)
+    const roots = new Map()
+    for (const event of prefix) {
+      if (event.kind === 'root') roots.set(event.instance, [event.root, event.component])
+      else if (event.kind === 'remove') roots.delete(event.instance)
+    }
+    return {
+      commands: shadowSchedule(prefix, new Map()).commands,
+      roots: [...roots.values()].sort(([a], [b]) => a - b),
+    }
+  }
+  const a = project(left)
+  const b = project(right)
+  assert.deepEqual(a.roots, b.roots)
+  const zeroRanks = ranks
+    .split(',')
+    .map((entry) => entry.replace(/:[0-9]+$/, ':0'))
+    .join(',')
+  const endpoint = { certified: true, roots: a.roots }
+  checkedReplies(replay, manifest, [
+    { command: `premises ${ranks}`, expected: premises },
+    ...a.commands,
+    { command: 'endpoint', expected: endpoint },
+    { command: 'save-endpoint', expected: accepted },
+    { command: 'reset', expected: accepted },
+    ...b.commands,
+    { command: 'endpoint', expected: endpoint },
+    { command: `agree ${ranks}`, expected: accepted },
+    { command: `agree ${zeroRanks}`, expected: { accepted: false } },
+  ])
+  console.log(
+    `Rocq Scoped lexical agreement: ${manifest.length} contextual rows, ${a.commands.length + b.commands.length} checked commands and ${a.roots.length} retained roots.`,
   )
 }
 

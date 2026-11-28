@@ -70,6 +70,14 @@ the exact import authorities. Mutable placement records and opaque Realm identit
 remain Unknown. A typed `runtime.admit` on a recognized runtime is a host operation.
 Calling it from a managed callback produces CL6003.
 
+Use `cordis-lint inspect --effects --lexical --project tsconfig.json --entry app.ts`
+to inspect a contextual candidate for the fixed source catalog. Private names
+are resolved to their nearest lexical providers. A component that appears under
+different ancestors gets one row per relevant context. Exported lanes keep their
+physical names. This profile checks required-only assemblies and returns exit 1
+for a refused candidate or Unknown. JSON includes the contextual rows and ranks,
+and records the original inspection status as `rawStatus`.
+
 A verified obligation reports the named property under runtime declaration admission and
 ordinary JavaScript semantics. Startup success, graph admission, and arbitrary captured
 configuration remain separate from these source facts. Unknown callees, property access on
