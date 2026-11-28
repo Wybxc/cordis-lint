@@ -23,6 +23,14 @@ import {
 } from './capability.js'
 import { DataCatalog } from './data-catalog.js'
 import {
+  ChronologicalTrace,
+  isManagedRetirement,
+  runRetirement,
+  type ChronologicalTraceEvent,
+  type TraceDataOwnership,
+  type TraceDeriveProvision,
+} from './chronological-trace.js'
+import {
   componentMetadata,
   operationTable,
   priorityOf,
@@ -119,6 +127,7 @@ export interface LifecycleOptions {
   readonly traceStartup?: boolean
   readonly traceLifecycle?: boolean
   readonly traceReactive?: boolean
+  readonly traceChronological?: boolean
 }
 
 export interface InstallOptions {
@@ -293,6 +302,7 @@ export interface LifecycleRuntime {
   lifecycleTraceIdentity(probe: LifecycleTraceIdentityProbe): number | undefined
   takeLifecycleTrace(): readonly LifecycleTraceEvent[]
   takeReactiveTrace(): readonly ReactiveTraceEvent[]
+  takeChronologicalTrace(): readonly ChronologicalTraceEvent[]
 }
 
 function sameView(left: View, right: View): boolean {
@@ -312,6 +322,7 @@ class DirectRuntime implements LifecycleRuntime {
   #admissions: ReturnType<typeof admitRealms>
   readonly #trace?: InvocationTrace
   readonly #lifecycle?: LifecycleTrace
+  readonly #chronological?: ChronologicalTrace
   #startupTrace?: StartupTraceEvent[]
   #reactiveTrace?: ReactiveTraceEvent[]
   #reactiveWatches?: Map<Binding, Set<ReactiveWatch>>
@@ -351,14 +362,19 @@ class DirectRuntime implements LifecycleRuntime {
     traceStartup,
     traceLifecycle,
     traceReactive,
+    traceChronological,
   }: LifecycleOptions) {
     const placements = initialPlacements(roots)
     this.#admissions = admitRealms(placements)
     if (traceInvocations) this.#trace = new InvocationTrace()
     if (traceStartup) this.#startupTrace = []
-    if (traceReactive) this.#reactiveTrace = []
-    if (traceLifecycle) {
-      this.#lifecycle = new LifecycleTrace()
+    const chronological = traceChronological ? new ChronologicalTrace() : undefined
+    this.#chronological = chronological
+    if (traceReactive || chronological) this.#reactiveTrace = []
+    if (traceLifecycle || chronological) {
+      this.#lifecycle = new LifecycleTrace(
+        chronological && ((event) => chronological.emit({ kind: 'lifecycle', event })),
+      )
       this.#lifecycle.admit(placements)
     }
   }
@@ -391,6 +407,13 @@ class DirectRuntime implements LifecycleRuntime {
 
   takeLifecycleTrace(): readonly LifecycleTraceEvent[] {
     return this.#lifecycle?.take() ?? []
+  }
+
+  takeChronologicalTrace(): readonly ChronologicalTraceEvent[] {
+    this.#assertHostDispatch()
+    if (isManagedRetirement())
+      throw new TypeError('Chronological audit is a host operation outside managed retirement.')
+    return this.#chronological?.take() ?? []
   }
 
   takeReactiveTrace(): readonly ReactiveTraceEvent[] {
@@ -1448,22 +1471,26 @@ class DirectRuntime implements LifecycleRuntime {
     token = this.#lifecycle ? this.#nextToken++ : undefined,
     registration?: { readonly position: number; readonly priority: number; readonly orderKey?: string },
     authority?: LifecycleProjectionAuthority,
+    data?: TraceDataOwnership,
   ): void {
     const trace = this.#lifecycle
+    const undo = resource === 'sync-resource' ? () => runRetirement(() => Promise.resolve(run())) : run
     if (!trace || token === undefined) {
-      episode.undo.push(run)
+      episode.undo.push(undo)
       return
     }
-    episode.undo.push({ run, token })
-    trace.emit({
-      kind: 'own',
+    episode.undo.push({ run: undo, token })
+    const ownership = {
+      kind: 'own' as const,
       generation: episode.id,
       token,
       resource,
-      ...(binding && { binding: [trace.service(binding.lane), binding.episode.id] }),
+      ...(binding && { binding: [trace.service(binding.lane), binding.episode.id] as const }),
       ...registration,
       ...(authority && { authority }),
-    })
+    }
+    if (data) trace.emit(ownership, { data })
+    else trace.emit(ownership)
   }
 
   #publish(episode: Episode): void {
@@ -1479,6 +1506,7 @@ class DirectRuntime implements LifecycleRuntime {
     if (episode.startup?.legacyTrace)
       this.#startupTrace?.push({ kind: 'publish', generation: episode.id })
     this.#trace?.emit({ kind: 'publish', generation: episode.id })
+    this.#chronological?.emit({ kind: 'visibility-cut', action: 'publish', generations: [episode.id] })
     if (episode.derivations) {
       const index = (this.#reactiveWatches ??= new Map())
       for (const { source, watch } of episode.derivations) {
@@ -1489,6 +1517,7 @@ class DirectRuntime implements LifecycleRuntime {
       }
     }
     if (episode.dataUpdates) this.#refreshReactive(episode.dataUpdates)
+    this.#chronological?.emit({ kind: 'visibility-end' })
   }
 
   #refreshReactive(bindings: Iterable<Binding>): void {
@@ -1722,15 +1751,20 @@ class DirectRuntime implements LifecycleRuntime {
               commit(key, handler, priority, orderKey, member),
             contribute: (member, key, value, priority) => {
               const token = trace ? this.#nextToken++ : undefined
-              this.#own(
+              const catalog = this.#catalog(binding)
+              let data: TraceDataOwnership | undefined
+              const undo = catalog.add(
+                key,
                 episode,
-                this.#catalog(binding).add(key, episode, value, priority, token),
-                'data',
-                binding,
+                value,
+                priority,
                 token,
-                undefined,
-                authority?.(member),
+                this.#chronological &&
+                  ((canonical, rank, value) => {
+                    data = { position: trace!.position(catalog, canonical), priority: rank, value }
+                  }),
               )
+              this.#own(episode, undo, 'data', binding, token, undefined, authority?.(member), data)
               const dataUpdates = (episode.dataUpdates ??= new Set())
               dataUpdates.add(binding)
             },
@@ -1748,6 +1782,7 @@ class DirectRuntime implements LifecycleRuntime {
       implementation: unknown,
       asynchronous = false,
       job?: number,
+      derive?: TraceDeriveProvision,
     ): Binding => {
       const { name } = serviceMetadata(service)
       if (!definition.provisions.has(service) || episode.provided.has(service)) {
@@ -1765,11 +1800,18 @@ class DirectRuntime implements LifecycleRuntime {
       episode.provided.set(service, binding)
       if (trace) {
         const name = trace.service(binding.lane)
-        trace.emit(
-          job === undefined
-            ? { kind: 'provide', generation: episode.id, service: name, asynchronous }
-            : { kind: 'startup-provide', generation: episode.id, service: name, job },
-        )
+        if (job === undefined) {
+          const receipt = {
+            kind: 'provide' as const,
+            generation: episode.id,
+            service: name,
+            asynchronous,
+          }
+          if (derive) trace.emit(receipt, { derive })
+          else trace.emit(receipt)
+        } else {
+          trace.emit({ kind: 'startup-provide', generation: episode.id, service: name, job })
+        }
         this.#recordPublished(binding)
       }
       return binding
@@ -1902,11 +1944,21 @@ class DirectRuntime implements LifecycleRuntime {
           if (typeof build !== 'function' || types.isProxy(build) || types.isGeneratorFunction(build)) {
             throw new TypeError('Expected a derivation builder function.')
           }
+          const chronological = this.#chronological
+          const catalog = this.#catalog(binding)
+          let position: number | undefined
+          const snapshot = catalog.watchPriority(
+            dataPosition(descriptor.namespace, keys),
+            (owner) => owner.phase === 'active',
+            chronological &&
+              ((canonical) => {
+                position = trace!.position(catalog, canonical)
+              }),
+          )
+          const watchId = this.#reactiveTrace ? this.#nextWatch++ : undefined
+          const sourceId = watchId !== undefined ? trace?.service(binding.lane) : undefined
           const watch = new ReactiveWatch({
-            snapshot: this.#catalog(binding).watchPriority(
-              dataPosition(descriptor.namespace, keys),
-              (owner) => owner.phase === 'active',
-            ),
+            snapshot,
             current: () =>
               episode.phase === 'active' &&
               binding.episode.phase === 'active' &&
@@ -1922,20 +1974,50 @@ class DirectRuntime implements LifecycleRuntime {
                 generation: episode.id,
                 error,
               }),
-            trace: this.#reactiveTrace && {
-              id: this.#nextWatch++,
-              owner: episode.id,
-              provider: binding.episode.id,
-              service: trace?.service(binding.lane),
-              emit: (event) => this.#reactiveTrace!.push(event),
-            },
+            trace:
+              watchId !== undefined
+                ? {
+                    id: watchId,
+                    owner: episode.id,
+                    provider: binding.episode.id,
+                    service: sourceId,
+                    emit: (event, observation) => {
+                      this.#reactiveTrace!.push(event)
+                      chronological?.emit({
+                        kind: 'reactive',
+                        event:
+                          event.kind === 'attempt' && observation
+                            ? {
+                                ...event,
+                                observation:
+                                  observation.kind === 'value'
+                                    ? { kind: 'value', value: canonicalJson(observation.value) }
+                                    : { kind: observation.kind },
+                              }
+                            : event,
+                      })
+                    },
+                  }
+                : undefined,
           })
           const implementation: Record<string, (...args: never[]) => Promise<unknown>> =
             Object.create(null)
           for (const name of target.members.keys()) {
             implementation[name] = (...args) => watch.call(name, args)
           }
-          provision(output, implementation)
+          provision(
+            output,
+            implementation,
+            false,
+            undefined,
+            chronological && {
+              watch: watchId!,
+              service: sourceId!,
+              provider: binding.episode.id,
+              position: position!,
+              ...(projection && { authority: trace!.authority(reference, member, binding.lane) }),
+            },
+          )
           const derivations = (episode.derivations ??= [])
           derivations.push({ source: binding, watch })
         }),
@@ -2089,8 +2171,14 @@ class DirectRuntime implements LifecycleRuntime {
   }
 
   #notifyClosed(closed: readonly Episode[]): void {
+    if (!closed.length) return
+    this.#chronological?.emit({
+      kind: 'visibility-cut',
+      action: 'close',
+      generations: closed.map(({ id }) => id),
+    })
     const index = this.#reactiveWatches
-    if (index?.size && closed.length) {
+    if (index?.size) {
       const changed = new Set<Binding>()
       for (const episode of closed) {
         for (const { source, watch } of episode.derivations ?? []) {
@@ -2108,11 +2196,14 @@ class DirectRuntime implements LifecycleRuntime {
       }
       this.#refreshReactive(changed)
     }
-    for (const current of closed) {
-      const controller = current.startup?.controller
-      if (controller) startupWork.run({ episode: current }, () => controller.abort())
-      current.stop.abort()
-    }
+    this.#chronological?.emit({ kind: 'visibility-end' })
+    runRetirement(() => {
+      for (const current of closed) {
+        const controller = current.startup?.controller
+        if (controller) startupWork.run({ episode: current }, () => controller.abort())
+        current.stop.abort()
+      }
+    })
   }
 
   async #clean(episode: Episode): Promise<void> {

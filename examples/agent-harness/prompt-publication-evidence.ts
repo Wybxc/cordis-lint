@@ -13,19 +13,21 @@ import {
   readPromptDraft,
   validatePromptDraft,
   type PromptDrafts,
+  type PromptKey,
   type PromptMode,
   type PromptResponse,
   type ReadGate,
 } from './prompt-publication-domain.ts'
 import { openNativePrompt } from './prompt-publication-native.ts'
 import {
+  batchPrompt,
   dynamicPrompt,
   freshlyAssemblePrompt,
   type PromptAdapter,
 } from './prompt-publication-scenario.ts'
 
 const Source = defineService('Agent Harness prompt selection', {
-  prompt: priorityRegister<[section: string], PromptMode>(),
+  prompt: priorityRegister<[section: PromptKey], PromptMode>(),
 })
 const Output = defineService('Agent Harness prompt index', {
   read: operation<(gate?: ReadGate) => Promise<PromptResponse>>(),
@@ -43,8 +45,15 @@ const Router = defineComponent({ name: 'Agent Harness prompt router', exports: [
 })
 const Input = defineComponent(
   { name: 'Owned prompt mode override', requires: [Source] },
-  (ctx, input: { mode: PromptMode; priority: number }) => {
-    ctx.use(Source).prompt('section', { value: input.mode, priority: input.priority })
+  (ctx, input: { key: PromptKey; mode: PromptMode; priority: number }) => {
+    ctx.use(Source).prompt(input.key, { value: input.mode, priority: input.priority })
+  },
+)
+const Group = defineComponent(
+  { name: 'Prompt override group', requires: [Source], children: [Input] },
+  (ctx) => {
+    ctx.use(Source).prompt('section', { value: 'B', priority: 2 })
+    ctx.spawn(Input, { key: 'section', mode: 'A', priority: 1 })
   },
 )
 const Publisher = defineComponent(
@@ -74,12 +83,14 @@ const Publisher = defineComponent(
 
 async function openManagedPrompt(drafts: PromptDrafts) {
   const runtime = createLifecycleRuntime({
-    roots: [Provider, Router, Publisher, Input],
+    roots: [Provider, Router, Publisher, Input, Group],
     traceLifecycle: true,
     traceReactive: true,
+    traceChronological: true,
   })
   const trace: LifecycleTraceEvent[] = []
   const reactiveTrace: ReturnType<typeof runtime.takeReactiveTrace>[number][] = []
+  const chronologicalTrace: ReturnType<typeof runtime.takeChronologicalTrace>[number][] = []
   type Reports = NonNullable<
     ReturnType<typeof runtime.inspect>['instances'][number]['derivationFailures']
   >
@@ -104,24 +115,35 @@ async function openManagedPrompt(drafts: PromptDrafts) {
   function checkpoint() {
     trace.push(...runtime.takeLifecycleTrace())
     reactiveTrace.push(...runtime.takeReactiveTrace())
+    chronologicalTrace.push(...runtime.takeChronologicalTrace())
     failures.push({
       at: reactiveTrace.length,
       reports: runtime
         .inspect()
         .instances.flatMap(({ derivationFailures }) => derivationFailures ?? []),
     })
-    return { lifecycle: trace.length, reactive: reactiveTrace.length }
+    return {
+      lifecycle: trace.length,
+      reactive: reactiveTrace.length,
+      chronological: chronologicalTrace.length,
+    }
   }
   return {
-    async select() {
-      const selection = await source.prompt('section')
-      assert.equal(selection.kind, 'value')
+    async select(key: PromptKey = 'section') {
+      const selection = await source.prompt(key)
+      assert.notEqual(selection.kind, 'conflict')
       const sourceRow = runtime.inspect().instances.find(({ component }) => component === sourceName)
       assert.ok(sourceRow && sourceRow.phase === 'active')
-      return { mode: selection.value, provider: sourceRow.generation }
+      return {
+        mode: selection.kind === 'value' ? selection.value : undefined,
+        provider: sourceRow.generation,
+      }
     },
-    async add(mode: PromptMode, priority: number) {
-      return retain(runtime.install(Input, { mode, priority }))
+    async add(mode: PromptMode, priority: number, key: PromptKey = 'section') {
+      return retain(runtime.install(Input, { key, mode, priority }))
+    },
+    async addGroup() {
+      return retain(runtime.install(Group, undefined))
     },
     async activate() {
       return retain(runtime.install(Publisher, drafts))
@@ -135,7 +157,7 @@ async function openManagedPrompt(drafts: PromptDrafts) {
     checkpoint,
     evidence() {
       checkpoint()
-      return { trace, reactiveTrace, failures }
+      return { trace, reactiveTrace, chronologicalTrace, failures }
     },
     async close() {
       for (const handle of [...live].reverse()) await runtime.dispose(handle)
@@ -166,4 +188,14 @@ export async function runPromptPublicationEvidence() {
     native,
     nativeAssembly,
   }
+}
+
+/** A single parent withdrawal closes both source contributors before notifying the watcher. */
+export async function runPromptBatchPublicationEvidence() {
+  const { engine, ...managed } = await batchPrompt(openManagedPrompt)
+  const native = await batchPrompt(openNativePrompt)
+  assert.deepEqual(managed.before, native.before)
+  assert.deepEqual(managed.after, native.after)
+  assert.deepEqual(managed.resources, native.resources)
+  return { managed: { ...managed, ...engine.evidence() } }
 }

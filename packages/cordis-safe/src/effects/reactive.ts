@@ -1,5 +1,6 @@
 import { AsyncLocalStorage } from 'node:async_hooks'
 import { types } from 'node:util'
+import { runRetirement } from './chronological-trace.js'
 import type { JsonValue } from '../model/program.js'
 import type { PriorityObservation } from './data-catalog.js'
 import type { ResourceDriver } from './invocation.js'
@@ -56,7 +57,8 @@ type ReactiveAction =
       readonly tokens: readonly number[]
     }
   | { readonly kind: 'revision'; readonly revision: number; readonly tokens: readonly number[] }
-  | { readonly kind: 'attempt' | 'publish'; readonly revision: number; readonly draft: number }
+  | { readonly kind: 'attempt'; readonly revision: number; readonly draft: number }
+  | { readonly kind: 'publish'; readonly revision: number; readonly draft: number }
   | { readonly kind: 'lease'; readonly draft: number; readonly action: StartupTicketAction }
   | { readonly kind: 'attempt-end'; readonly draft: number; readonly successful: boolean }
   | { readonly kind: 'retire' | 'finish'; readonly draft: number }
@@ -91,7 +93,7 @@ interface WatchOptions {
     readonly owner: number
     readonly provider: number
     readonly service?: number
-    readonly emit: (event: ReactiveTraceEvent) => void
+    readonly emit: (event: ReactiveTraceEvent, observation?: PriorityObservation<JsonValue>) => void
   }
 }
 
@@ -134,8 +136,9 @@ export class ReactiveWatch {
     return this.#unfinished.size === 0
   }
 
-  #emit(event: ReactiveAction): void {
-    if (this.options.trace) this.options.trace.emit({ ...event, watch: this.options.trace.id })
+  #emit(event: ReactiveAction, observation?: PriorityObservation<JsonValue>): void {
+    if (this.options.trace)
+      this.options.trace.emit({ ...event, watch: this.options.trace.id }, observation)
   }
 
   open(): void {
@@ -186,7 +189,8 @@ export class ReactiveWatch {
   #invalidate(): void {
     const draft = this.#latest
     this.#latest = undefined
-    if (draft) queueMicrotask(() => this.options.context(() => draft.controller.abort()))
+    if (draft)
+      queueMicrotask(() => this.options.context(() => runRetirement(() => draft.controller.abort())))
   }
 
   #schedule(): void {
@@ -211,7 +215,7 @@ export class ReactiveWatch {
 
   async #run(draft: Draft, observation: PriorityObservation<JsonValue>): Promise<void> {
     this.#unfinished.add(draft)
-    this.#emit({ kind: 'attempt', draft: draft.id, revision: draft.revision })
+    this.#emit({ kind: 'attempt', draft: draft.id, revision: draft.revision }, observation)
     let scopeOpen = true
     let failure: { error: unknown } | undefined
     let acquisition: Promise<unknown> | undefined

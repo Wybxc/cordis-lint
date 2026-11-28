@@ -1,0 +1,553 @@
+(** Exact managed bucket membership at accepted atomic visibility
+    cuts, projected from a chronological physical replay. *)
+From Stdlib Require Import List PeanoNat Bool Permutation.
+From Cordis Require Import Contrib.
+Require DirectLifecycle PublishedObservation ManagedUpdateReplay.
+Import ListNotations.
+
+Module ChronologicalBucket.
+Module M := ManagedUpdateReplay.ManagedUpdate.
+Module D := DirectLifecycle.DirectReplay.
+
+Local Notation "'let?' x ':=' value 'in' body" :=
+  (D.then_check value (fun x => body))
+  (at level 10, x name, value at level 100, body at level 200).
+
+Record Source := source { lane : nat; provider : nat; position : nat }.
+Definition source_eq (x y : Source) : {x = y} + {x <> y}.
+Proof. decide equality; apply Nat.eq_dec. Defined.
+Definition exact_source x y := if source_eq x y then true else false.
+Definition same_binding x y := Nat.eqb (lane x) (lane y) && Nat.eqb (provider x) (provider y).
+
+Record Watch := watch { owner : nat; input : Source; output : nat }.
+Inductive VisibilityCut := Published (owner : nat) | Closed (owners : list nat).
+Inductive Announcement :=
+| Opened (id owner provider lane : nat) (contents : list nat)
+| Refreshed (id revision : nat) (contents : list nat)
+| Retired (id : nat).
+
+Definition read_data_positions (s : D.State) known input :=
+  let relevant := flat_map (fun '(owner, e) =>
+    if D.active e then
+      filter (fun t => match D.get known (fst t) with
+        | Some origin => exact_source origin input
+        | None => false
+        end) (D.journal e)
+    else []) (D.episodes s) in
+  filter (fun token => D.has relevant token) (rev (D.used_tokens s)).
+
+
+Lemma has_token_reflects {A} (rows : D.Map A) token :
+  D.has rows token = true <-> exists item, In (token, item) rows.
+Proof.
+  unfold D.has, D.get.
+  induction rows as [|[id item] rest IH]; cbn [find fst option_map snd In].
+  - firstorder discriminate.
+  - destruct (token =? id) eqn:Same.
+    + apply Nat.eqb_eq in Same as ->. split; [intros _; exists item; now left|reflexivity].
+    + apply Nat.eqb_neq in Same. destruct (find (fun row => token =? fst row) rest);
+        cbn [option_map] in IH |- *; split.
+      * intros _. destruct (proj1 IH eq_refl) as [found At]. exists found; now right.
+      * reflexivity.
+      * discriminate.
+      * intros (found & [Contrary|At]); [injection Contrary as <- _; contradiction|].
+        exact (proj2 IH (ex_intro _ found At)).
+Qed.
+
+Theorem read_bucket_contains_exact_eligible_data_token s known input token :
+  In token (read_data_positions s known input) <->
+  In token (D.used_tokens s) /\
+  exists actor e item,
+    In (actor, e) (D.episodes s) /\ D.active e = true /\
+    In (token, item) (D.journal e) /\ D.get known token = Some input.
+Proof.
+  unfold read_data_positions. rewrite filter_In, <- in_rev, has_token_reflects.
+  split.
+  - intros [Used (item & At)]. split; [exact Used|].
+    apply in_flat_map in At as ((actor, e) & Member & Candidate).
+    cbn [fst snd] in Candidate. destruct (D.active e) eqn:Visible; [|contradiction].
+    apply filter_In in Candidate as [Owned Location]. cbn [fst] in Location.
+    destruct (D.get known token) as [actual|] eqn:Record; [|discriminate].
+    unfold exact_source in Location. destruct (source_eq actual input) as [->|]; [|discriminate].
+    now exists actor, e, item.
+  - intros [Used (actor & e & item & Member & Visible & Owned & Record)].
+    split; [exact Used|]. exists item. apply in_flat_map. exists (actor, e).
+    cbn [fst snd]. split; [exact Member|]. rewrite Visible.
+    apply filter_In. split; [exact Owned|]. cbn [fst]. rewrite Record. unfold exact_source.
+    now destruct (source_eq input input).
+Qed.
+
+Definition touched_by (s : D.State) known contributor (input : Source) :=
+  match D.episode_at s contributor with
+  | None => false
+  | Some episode => existsb (fun '(token, _) =>
+      match D.get known token with Some origin => same_binding origin input | None => false end)
+      (D.journal episode)
+  end.
+
+Definition active_watch (s : D.State) (w : Watch) :=
+  match D.episode_at s (owner w) with
+  | Some e => D.active e && D.active_id s (provider (input w)) && D.current s e
+  | None => false
+  end.
+
+Definition expected_for s known managed cut '(id, w) :=
+  let contents := read_data_positions s known (input w) in
+  let refresh accepted :=
+    if active_watch s w then
+      if D.equal_set (M.tokens accepted) contents then []
+      else [Refreshed id (S (M.revision accepted)) contents]
+    else [Retired id] in
+  match cut, D.get managed id with
+  | Published g, None =>
+      if Nat.eqb g (owner w) then [Opened id (owner w) (provider (input w)) (lane (input w)) contents] else []
+  | Published g, Some accepted =>
+      if negb (M.closed accepted) && touched_by s known g (input w) then refresh accepted else []
+  | Closed _, None => []
+  | Closed owners, Some accepted =>
+      if M.closed accepted then [] else
+      if D.member (owner w) owners then [Retired id] else
+      if D.member (provider (input w)) owners ||
+        existsb (fun g => touched_by s known g (input w)) owners then refresh accepted else []
+  end.
+
+Definition expected s positions declared managed cut :=
+  flat_map (expected_for s positions managed cut) declared.
+
+Definition announcement_eq (x y : Announcement) : {x = y} + {x <> y}.
+Proof. decide equality; try apply list_eq_dec; apply Nat.eq_dec. Defined.
+
+Fixpoint take (announcement : Announcement) reported :=
+  match reported with
+  | [] => None
+  | item :: rest => if announcement_eq announcement item then Some rest
+    else option_map (cons item) (take announcement rest)
+  end.
+
+Definition projected_command e :=
+  match e with
+  | Opened id owner provider _ tokens => M.Register id owner provider tokens
+  | Refreshed id rev tokens => M.Revision id rev tokens
+  | Retired id => M.Close id
+  end.
+
+Lemma take_reflects announcement before after :
+  take announcement before = Some after -> Permutation before (announcement :: after).
+Proof.
+  revert after. induction before as [|item rest IH]; intros after; cbn [take]; [discriminate|].
+  destruct (announcement_eq announcement item) as [<-|].
+  - intros [= <-]; reflexivity.
+  - destruct (take announcement rest) as [tail|] eqn:At; [|discriminate].
+    cbn [option_map]. intros [= <-].
+    transitivity (item :: announcement :: tail); [constructor; now apply IH|apply perm_swap].
+Qed.
+
+Definition Payload := (nat * list nat)%type.
+Definition payload_eq (x y : Payload) : {x = y} + {x <> y}.
+Proof. decide equality; [apply list_eq_dec|]; apply Nat.eq_dec. Defined.
+
+Inductive Observation := Missing | Conflict | Value (code : list nat).
+Definition observation_eq (x y : Observation) : {x = y} + {x <> y}.
+Proof. decide equality; apply list_eq_dec, Nat.eq_dec. Defined.
+Definition observe_priority (payloads : D.Map Payload) tokens :=
+  let entries := flat_map (fun token =>
+    match D.get payloads token with Some data => [((0, 0), data)] | None => [] end) tokens in
+  match Contrib.resolve nat nat Payload Nat.eq_dec Nat.eq_dec payload_eq (fun _ => true) fst entries 0 0 with
+  | RAbsent => Missing
+  | RConflict => Conflict
+  | ROne _ (_, value) => Value value
+  end.
+
+Definition visibility_eq (x y : VisibilityCut) : {x = y} + {x <> y}.
+Proof. decide equality; try apply list_eq_dec; apply Nat.eq_dec. Defined.
+Definition watch_allowed s owner target :=
+  match D.episode_at s owner with
+  | Some a =>
+      match D.phase a, D.get (D.view a) (lane target) with
+      | D.Activating, Some g => Nat.eqb g (provider target) && D.active_id s g && D.current s a
+      | _, _ => false
+      end
+  | None => false
+  end.
+
+(** Outgoing announcements are complete as a multiset. The sole additional
+    synchronous event is retirement of a closed watch's published draft. *)
+Inductive Frame :=
+| Idle
+| Pending (cut : VisibilityCut)
+| Enclosed (remaining : list Announcement) (retire : option (nat * nat)).
+
+Section Compose.
+Context {Physical PhysicalCommand : Type}.
+Record Adapter := adapter {
+  physical_start : Physical;
+  physical_state : Physical -> D.State;
+  physical_step : Physical -> PhysicalCommand -> option Physical;
+  physical_label : PhysicalCommand -> option D.Command;
+  physical_complete : PhysicalCommand -> bool;
+  physical_own : nat -> nat -> Source -> option (nat * nat) -> PhysicalCommand;
+  physical_provide : nat -> nat -> PhysicalCommand;
+  can_watch : Physical -> nat -> nat -> option (nat * nat) -> bool
+}.
+
+Record State := state {
+  base : Physical;
+  positions : D.Map Source;
+  payloads : D.Map Payload;
+  intents : D.Map Watch;
+  managed : M.State;
+  frame : Frame
+}.
+Definition initial (model : Adapter) := state (physical_start model) [] [] [] M.initial Idle.
+Definition with_base state next frame :=
+  {|base := next; positions := positions state; payloads := payloads state; intents := intents state;
+    managed := managed state; frame := frame|}.
+Definition with_managed state next frame :=
+  {|base := base state; positions := positions state; payloads := payloads state; intents := intents state;
+    managed := next; frame := frame|}.
+Definition reopen s frame := with_managed s (managed s) frame.
+
+Inductive Command :=
+| Lifecycle (command : PhysicalCommand)
+| OwnData (owner token : nat) (source : Source) (data : Payload) (authority : option (nat * nat))
+| DeriveProvide (owner output watch : nat) (source : Source) (authority : option (nat * nat))
+| VisibilityBegin (kind : VisibilityCut)
+| VisibilityEnd
+| Announce (event : Announcement)
+| AttemptInput (watch revision draft : nat) (value : Observation)
+| Reactive (command : M.Command).
+
+Definition is_data_label item :=
+  match item with
+  | Some (D.Own _ _ item | D.OwnOrdered _ _ item _) =>
+      match D.kind item with D.Data => true | _ => false end
+  | _ => false
+  end.
+
+Definition watch_at s id :=
+  let? intent := (D.get (intents s) id) in
+  let? watch := (D.get (managed s) id) in
+  Some (intent, watch).
+
+Definition current_intent model s id :=
+  match D.get (intents s) id with
+  | Some plan => active_watch (physical_state model (base s)) plan
+  | None => false
+  end.
+
+Definition requires_current action : option nat :=
+  match action with
+  | M.DraftEventAt id _ (M.Show _ | M.Call _ | M.Lease (M.Start | M.Prepared)) => Some id
+  | _ => None
+  end.
+
+Definition active_watch_drained (s : State) generation :=
+  forallb (fun '(id, plan) =>
+    if Nat.eqb (owner plan) generation then
+      match D.get (managed s) id with
+      | None => true
+      | Some entry => M.closed entry &&
+          forallb (fun '(_, d) => M.phase_is d M.Finished) (M.drafts entry)
+      end
+    else true) (intents s).
+
+Definition physical_guard model s command label :=
+  negb (is_data_label label) &&
+  (negb (physical_complete model command) || M.settled (managed s)) &&
+  match label with Some (D.Clean g) => active_watch_drained s g | _ => true end.
+
+Definition due_retire s event :=
+  match event with
+  | Retired id =>
+      let? w := (D.get (managed s) id) in option_map (pair id) (M.published w)
+  | _ => None
+  end.
+
+Definition accept_announcement s remaining event :=
+  let? pending := (take event remaining) in
+  let? m := (M.next (managed s) (projected_command event)) in
+  Some (with_managed s m (Enclosed pending (due_retire s event))).
+
+Definition checked_attempt model s id rev draft value :=
+  let? pair := (watch_at s id) in
+  let '(intent, active) := pair in
+  let tokens := read_data_positions (physical_state model (base s)) (positions s) (input intent) in
+  if current_intent model s id &&
+    (if list_eq_dec Nat.eq_dec (M.tokens active) tokens then true else false) &&
+    (if observation_eq (observe_priority (payloads s) tokens) value then true else false)
+  then
+    let? m := (M.next (managed s) (M.Attempt id rev draft)) in
+    Some (with_managed s m Idle)
+  else None.
+
+Definition next (model : Adapter) (s : State) command :=
+  match frame s, command with
+  | Idle, Lifecycle c =>
+      let physical := physical_label model c in
+      if physical_guard model s c physical then
+        let? d := (physical_step model (base s) c) in
+        Some (with_base s d
+          (match physical with
+           | Some (D.Close _ closed) => Pending (Closed closed)
+           | Some (D.Publish g) => Pending (Published g)
+           | _ => Idle
+           end))
+      else None
+  | Pending (Closed previous), Lifecycle c =>
+      match physical_label model c with
+      | Some (D.Close _ closed) =>
+          let? d := (physical_step model (base s) c) in
+          Some (with_base s d (Pending (Closed (previous ++ closed))))
+      | _ => None
+      end
+  | Pending boundary, VisibilityBegin reported =>
+      if visibility_eq boundary reported then
+        Some (reopen s (Enclosed (expected (physical_state model (base s))
+          (positions s) (intents s) (managed s) boundary) None))
+      else None
+  | Enclosed [] None, VisibilityEnd => Some (reopen s Idle)
+  | Enclosed remaining None, Announce event => accept_announcement s remaining event
+  | Enclosed remaining (Some (current_watch, draft)), Reactive (M.DraftEventAt reported_watch reported_draft M.Retire) =>
+      if Nat.eqb current_watch reported_watch && Nat.eqb draft reported_draft then
+        let? m := (M.next (managed s) (M.DraftEventAt current_watch draft M.Retire)) in
+        Some (with_managed s m (Enclosed remaining None))
+      else None
+  | Idle, OwnData owner token target data auth =>
+      let? d := (physical_step model (base s) (physical_own model owner token target auth)) in
+      Some (state d (D.put (positions s) token target) (D.put (payloads s) token data) (intents s)
+        (managed s) Idle)
+  | Idle, DeriveProvide owner target id source_key auth =>
+      if negb (D.has (intents s) id) &&
+        watch_allowed (physical_state model (base s)) owner source_key &&
+        can_watch model (base s) owner (lane source_key) auth then
+        let? d := (physical_step model (base s) (physical_provide model owner target)) in
+        Some (state d (positions s) (payloads s) (D.put (intents s) id (watch owner source_key target))
+          (managed s) Idle)
+      else None
+  | Idle, AttemptInput id rev draft value => checked_attempt model s id rev draft value
+  | Idle, Reactive action =>
+      match action with
+      | M.DraftEventAt _ _ _ | M.Complete =>
+          if match requires_current action with Some id => current_intent model s id | None => true end then
+            let? m := (M.next (managed s) action) in
+            Some (with_managed s m Idle)
+          else None
+      | _ => None
+      end
+  | _, _ => None
+  end.
+
+Definition replay_one model s command :=
+  match next model s command with Some after => (true, after) | None => (false, s) end.
+
+Theorem accepted_data_keeps_joint_step_position_and_payload model s actor token target payload auth after :
+  next model s (OwnData actor token target payload auth) = Some after ->
+  physical_step model (base s) (physical_own model actor token target auth) = Some (base after) /\
+  D.get (positions after) token = Some target /\ D.get (payloads after) token = Some payload.
+Proof.
+  unfold next. destruct (frame s) as [|[g|ids]|[|announcement pending] [[due_watch due_draft]|]]; try discriminate.
+  destruct (physical_step _ _ _) as [updated|] eqn:Accepted; [|discriminate].
+  cbn [D.then_check]. intros [= <-]. cbn [base positions payloads].
+  repeat split; try apply D.get_put_same; assumption || reflexivity.
+Qed.
+
+Theorem accepted_derive_is_an_authorized_physical_provision model s actor target id coordinate auth after :
+  next model s (DeriveProvide actor target id coordinate auth) = Some after ->
+  watch_allowed (physical_state model (base s)) actor coordinate = true /\
+  can_watch model (base s) actor (lane coordinate) auth = true /\
+  physical_step model (base s) (physical_provide model actor target) = Some (base after) /\
+  D.get (intents after) id = Some (watch actor coordinate target).
+Proof.
+  unfold next. destruct (frame s) as [|[g|ids]|[|announcement pending] [[due_watch due_draft]|]]; try discriminate.
+  destruct (negb (D.has (intents s) id) &&
+    watch_allowed (physical_state model (base s)) actor coordinate &&
+    can_watch model (base s) actor (lane coordinate) auth) eqn:Guard; [|discriminate].
+  destruct (physical_step _ _ _) as [updated|] eqn:Accepted; [|discriminate].
+  cbn [D.then_check]. intros [= <-].
+  rewrite !andb_true_iff in Guard. destruct Guard as [[_ Exact] Authorized].
+  repeat split; try assumption; try reflexivity; apply D.get_put_same.
+Qed.
+
+Theorem accepted_attempt_has_current_exact_physical_membership_and_priority model s id rev draft observed after :
+  next model s (AttemptInput id rev draft observed) = Some after ->
+  exists plan active,
+    D.get (intents s) id = Some plan /\ D.get (managed s) id = Some active /\
+    current_intent model s id = true /\
+    M.tokens active = read_data_positions (physical_state model (base s)) (positions s) (input plan) /\
+    observe_priority (payloads s) (M.tokens active) = observed /\
+    M.next (managed s) (M.Attempt id rev draft) = Some (managed after).
+Proof.
+  unfold next. destruct (frame s) as [|[g|ids]|[|announcement pending] [[due_watch due_draft]|]]; try discriminate.
+  unfold checked_attempt, watch_at.
+  destruct (D.get (intents s) id) as [plan|] eqn:Intent; [|discriminate].
+  cbn [D.then_check]. destruct (D.get (managed s) id) as [active|] eqn:Managed; [|discriminate].
+  cbn [D.then_check].
+  destruct (current_intent model s id) eqn:Current; [|discriminate].
+  cbn [andb].
+  destruct (list_eq_dec Nat.eq_dec (M.tokens active)
+    (read_data_positions (physical_state model (base s)) (positions s) (input plan))) as [Exact|]; [|discriminate].
+  destruct (observation_eq
+    (observe_priority (payloads s) (read_data_positions (physical_state model (base s)) (positions s) (input plan)))
+    observed) as [Observed|]; [|discriminate].
+  destruct (M.next (managed s) (M.Attempt id rev draft)) as [next_managed|] eqn:Taken; [|discriminate].
+  cbn [D.then_check]. intros [= <-]. exists plan, active. rewrite Exact.
+  repeat split; assumption || reflexivity.
+Qed.
+
+Definition cut_opened s boundary model :=
+  Enclosed (expected (physical_state model (base s))
+    (positions s) (intents s) (managed s) boundary) None.
+
+Theorem cut_starts_only_after_exact_accepted_physical_group model s boundary after :
+  next model s (VisibilityBegin boundary) = Some after ->
+  frame s = Pending boundary /\ frame after = cut_opened s boundary model.
+Proof.
+  unfold next. destruct (frame s) as [|cut|[|event rest] [[id draft]|]] eqn:Before; try discriminate.
+  destruct cut as [generation|closed]; destruct (visibility_eq _ boundary) as [<-|]; try discriminate;
+    intros [= <-]; split; reflexivity.
+Qed.
+
+Inductive InsideCut :=
+| RecordAnnouncement (event : Announcement)
+| RecordRetirement (watch draft : nat).
+
+Definition inside_command event :=
+  match event with
+  | RecordAnnouncement announcement => Announce announcement
+  | RecordRetirement id draft => Reactive (M.DraftEventAt id draft M.Retire)
+  end.
+Fixpoint reports (events : list InsideCut) :=
+  match events with
+  | [] => []
+  | RecordAnnouncement announcement :: rest => announcement :: reports rest
+  | RecordRetirement _ _ :: rest => reports rest
+  end.
+
+Fixpoint run model s commands :=
+  match commands with
+  | [] => Some s
+  | command :: rest => D.then_check (next model s command) (fun after => run model after rest)
+  end.
+
+Lemma announcement_consumes_exactly_one model s event remaining due after :
+  frame s = Enclosed remaining due ->
+  next model s (Announce event) = Some after ->
+  exists rest, Permutation remaining (event :: rest) /\
+    frame after = Enclosed rest (due_retire s event).
+Proof.
+  intro Mode. assert (Apply : next model s (Announce event) =
+    match due with Some _ => None | None => accept_announcement s remaining event end).
+  { unfold next. rewrite Mode. destruct remaining, due as [[watch_id draft_id]|]; reflexivity. }
+  rewrite Apply. destruct due; [discriminate|].
+  unfold accept_announcement. destruct (take event remaining) as [rest|] eqn:Removed; [|discriminate].
+  cbn [D.then_check]. destruct (M.next (managed s) (projected_command event)); [|discriminate].
+  cbn [D.then_check]. intros [= <-]. exists rest. split; [now apply take_reflects|reflexivity].
+Qed.
+
+Lemma exact_due_retirement_frames_announcements model s id draft remaining due after :
+  frame s = Enclosed remaining due ->
+  next model s (Reactive (M.DraftEventAt id draft M.Retire)) = Some after ->
+  due = Some (id, draft) /\ frame after = Enclosed remaining None.
+Proof.
+  intros Mode. unfold next. rewrite Mode.
+  destruct remaining as [|e tail], due as [[other other_draft]|]; try discriminate.
+  all: destruct ((other =? id) && (other_draft =? draft)) eqn:Match; [|discriminate].
+  all: destruct (M.next (managed s) (M.DraftEventAt other other_draft M.Retire)); [|discriminate].
+  all: cbn [D.then_check]; intros [= <-];
+    apply andb_true_iff in Match as [Owner Draft];
+    apply Nat.eqb_eq in Owner, Draft; subst; split; reflexivity.
+Qed.
+
+Lemma enclosed_run_keeps_exact_announcements model first (events : list InsideCut) final remaining due :
+  frame first = Enclosed remaining due ->
+  run model first (map inside_command events) = Some final ->
+  exists rest next_due, frame final = Enclosed rest next_due /\
+    Permutation remaining (reports events ++ rest).
+Proof.
+  revert first remaining due. induction events as [|event tail IH]; intros first remaining due Mode Accepted;
+    cbn [run map] in Accepted.
+  - intros. inversion Accepted; subst final. exists remaining, due. split; [assumption|reflexivity].
+  - destruct event as [event|id draft]; cbn [inside_command] in Accepted.
+    + destruct (next model first (Announce event)) eqn:Event; [|discriminate].
+      apply (announcement_consumes_exactly_one _ _ _ _ _ _ Mode) in Event as (middle & Exact & Frame).
+      cbn [D.then_check] in Accepted.
+      destruct (IH _ _ _ Frame Accepted) as (rest & later & Final & Tail).
+      exists rest, later. split; [exact Final|].
+      cbn [reports app]. transitivity (event :: middle); [exact Exact|constructor; exact Tail].
+    + destruct (next model first (Reactive (M.DraftEventAt id draft M.Retire))) eqn:RetiredStep; [|discriminate].
+      apply (exact_due_retirement_frames_announcements _ _ _ _ _ _ _ Mode) in RetiredStep as [_ Frame].
+      cbn [D.then_check] in Accepted.
+      exact (IH _ _ _ Frame Accepted).
+Qed.
+
+Theorem completed_visibility_cut_has_every_and_only_required_announcement
+    model s boundary entered (events : list InsideCut) before_end after :
+  next model s (VisibilityBegin boundary) = Some entered ->
+  run model entered (map inside_command events) = Some before_end ->
+  next model before_end VisibilityEnd = Some after ->
+  Permutation (expected (physical_state model (base s)) (positions s) (intents s)
+    (managed s) boundary) (reports events) /\ frame after = Idle.
+Proof.
+  intros Begin Word EndCut.
+  apply cut_starts_only_after_exact_accepted_physical_group in Begin as [_ EnclosedFrame].
+  unfold cut_opened in EnclosedFrame.
+  destruct (enclosed_run_keeps_exact_announcements _ _ _ _ _ _ EnclosedFrame Word)
+    as (remaining & due & FinalFrame & Reports).
+  unfold next in EndCut. rewrite FinalFrame in EndCut.
+  destruct remaining, due as [[watch_id draft]|]; try discriminate.
+  inversion EndCut; subst after. rewrite app_nil_r in Reports. split; [exact Reports|reflexivity].
+Qed.
+
+
+End Compose.
+Module CutWitness.
+Definition owns_data generation token (target : Source) (_ : option (nat * nat)) :=
+  D.Own generation token (D.owned D.Data (Some (lane target, provider target)) None None).
+Definition derive_output generation output := D.Provide generation output false.
+Definition witness_model : @Adapter D.State D.Command :=
+  adapter D.initial (fun s => s) D.next (@Some D.Command) (fun _ => false)
+    owns_data derive_output (fun _ _ _ _ => true).
+Local Abbreviation Command := (Command (PhysicalCommand := D.Command)).
+Definition plain commands : list Command := map Lifecycle commands.
+Definition done_visibility cue announcements : list Command :=
+  [VisibilityBegin cue] ++ map Announce announcements ++ [VisibilityEnd].
+Definition provider_events :=
+  plain [D.Declare 0 (D.declaration 1 [] [(10, Some 1)] []);
+    D.Root 0 0 0; D.Begin 0 0 []; D.Effect 0; D.Provide 0 10 false; D.EffectEnd 0 true; D.Publish 0]
+    ++ done_visibility (Published 0) [].
+Definition derived_events reports :=
+  plain [D.Declare 1 (D.declaration 1 [D.dependency 10 false false] [(20, Some 1)] []);
+    D.Root 1 1 1; D.Begin 1 1 [(10, 0)]; D.Effect 1] ++
+  [DeriveProvide 1 20 0 (source 10 0 7) None] ++ plain [D.EffectEnd 1 true; D.Publish 1]
+    ++ done_visibility (Published 1) reports.
+Definition contribution position :=
+  plain [D.Declare 2 (D.declaration 1 [D.dependency 10 false false] [] []);
+    D.Root 2 2 2; D.Begin 2 2 [(10, 0)]; D.Effect 2] ++
+  [OwnData 2 4 (source 10 0 position) (9, [65]) None] ++ plain [D.EffectEnd 2 true; D.Publish 2].
+Definition closing := plain [D.Request 2 D.Dispose; D.Close 2 [2]].
+Definition observed_revision (s : @State D.State) := option_map M.revision (D.get (managed s) 0).
+Definition joined position declared provided lost :=
+  option_map observed_revision (run witness_model (initial witness_model)
+    (provider_events ++ derived_events declared ++ contribution position ++
+    done_visibility (Published 2) provided ++ closing ++ done_visibility (Closed [2]) lost)).
+
+Theorem actual_joined_membership_witness_rejects_omitted_watch_epoch_and_neighbors :
+  joined 7 [Opened 0 1 0 10 []] [Refreshed 0 1 [4]] [Refreshed 0 2 []] = Some (Some 2) /\
+  joined 7 [] [Refreshed 0 1 [4]] [Refreshed 0 2 []] = None /\
+  joined 7 [Opened 0 1 0 10 []] [] [] = None /\
+  joined 7 [Opened 0 1 0 10 []] [Refreshed 0 1 [4]] [] = None /\
+  joined 8 [Opened 0 1 0 10 []] [] [] = Some (Some 0) /\
+  joined 8 [Opened 0 1 0 10 []] [Refreshed 0 1 [4]] [Refreshed 0 2 []] = None.
+Proof. vm_compute. repeat split. Qed.
+End CutWitness.
+
+End ChronologicalBucket.
+
+Print Assumptions ChronologicalBucket.read_bucket_contains_exact_eligible_data_token.
+
+Print Assumptions ChronologicalBucket.accepted_data_keeps_joint_step_position_and_payload.
+Print Assumptions ChronologicalBucket.accepted_derive_is_an_authorized_physical_provision.
+Print Assumptions ChronologicalBucket.accepted_attempt_has_current_exact_physical_membership_and_priority.
+Print Assumptions ChronologicalBucket.cut_starts_only_after_exact_accepted_physical_group.
+Print Assumptions ChronologicalBucket.completed_visibility_cut_has_every_and_only_required_announcement.
+Print Assumptions ChronologicalBucket.CutWitness.actual_joined_membership_witness_rejects_omitted_watch_epoch_and_neighbors.

@@ -4,7 +4,7 @@ const list = (tokens) => (tokens.length ? tokens.join(',') : '-')
 const draftKey = ({ watch, draft }) => watch + ':' + draft
 const members = (tokens) => [...tokens].sort((a, b) => a - b).join(',')
 
-function command(event) {
+export function wireManagedUpdate(event) {
   const { kind, watch, draft, revision } = event
   switch (kind) {
     case 'watch':
@@ -124,7 +124,7 @@ function replayTrace(replay, trace, probes = []) {
     ...(before.get(index) ?? []),
     { event },
   ])
-  const replies = replay(commands.map(({ event }) => command(event)).join('\n') + '\n')
+  const replies = replay(commands.map(({ event }) => wireManagedUpdate(event)).join('\n') + '\n')
     .trimEnd()
     .split('\n')
     .map(JSON.parse)
@@ -133,7 +133,7 @@ function replayTrace(replay, trace, probes = []) {
     assert.deepEqual(
       replies[index],
       { accepted: reason === undefined },
-      `Managed update step ${index + 1} (${command(event)}) ${reason ?? 'runtime transition'}`,
+      `Managed update step ${index + 1} (${wireManagedUpdate(event)}) ${reason ?? 'runtime transition'}`,
     )
   }
 }

@@ -833,7 +833,7 @@ function knownCall(input: ts.Expression, provenance: NativeProvenance): ts.CallE
 
 function knownRuntimeCall(
   call: ts.CallExpression,
-  method: 'bind' | 'admit' | 'lifecycleTraceIdentity',
+  method: 'bind' | 'admit' | 'lifecycleTraceIdentity' | 'takeChronologicalTrace',
   provenance: NativeProvenance,
 ): boolean {
   if (ts.isOptionalChain(call)) return false
@@ -863,6 +863,9 @@ function hostProtocolCall(call: ts.CallExpression, provenance: NativeProvenance)
   if (knownRuntimeCall(call, 'admit', provenance)) return 'runtime.admit'
   if (knownRuntimeCall(call, 'lifecycleTraceIdentity', provenance)) {
     return 'runtime.lifecycleTraceIdentity'
+  }
+  if (knownRuntimeCall(call, 'takeChronologicalTrace', provenance)) {
+    return 'runtime.takeChronologicalTrace'
   }
   if (ts.isOptionalChain(call)) return
   const member = registrationMethod(call.expression, provenance)

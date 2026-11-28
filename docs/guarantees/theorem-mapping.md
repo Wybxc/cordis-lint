@@ -88,8 +88,12 @@ Calculus. [ManagedUpdateReplay.v](../../verification/rocq/ManagedUpdateReplay.v)
 checks current captured revision, publication eligibility and call-to-draft ownership.
 Every accepted successfully acquired lease reaches exactly one recorded terminal
 outcome at finish. The running application tests physical file release and output
-parity across late updates and fresh assembly. Bucket membership completeness, driver
-behavior and general reactive liveness require further refinement evidence.
+parity across late updates and fresh assembly.
+[ChronologicalBucketCut.v](../../verification/rocq/ChronologicalBucketCut.v)
+derives complete watched membership at a checked cut from active ownership, a
+physical provider and a canonical position. It uses the pinned priority resolver
+to check the builder's actual input. Trace correspondence to arbitrary TypeScript,
+host driver behavior and general reactive liveness require further refinement evidence.
 [Managed prompt publication fixture](../../tests/integration/prompt-publication.test.mjs)
 
 [MiddlewareOrder.v](../../verification/rocq/MiddlewareOrder.v) connects the

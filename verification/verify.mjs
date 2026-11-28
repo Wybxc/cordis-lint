@@ -6,11 +6,16 @@ import {
 } from '../examples/agent-harness/catalog-assembly-evidence.mjs'
 import { runLexicalRankEvidence } from '../examples/agent-harness/lexical-assembly-evidence.mjs'
 import { runPromptOwnershipEvidence } from '../examples/agent-harness/prompt-ownership-evidence.mjs'
-import { runPromptPublicationEvidence } from '../examples/agent-harness/prompt-publication-evidence.ts'
+import {
+  runPromptBatchPublicationEvidence,
+  runPromptPublicationEvidence,
+} from '../examples/agent-harness/prompt-publication-evidence.ts'
 import { runAgentRealmEvidence } from '../examples/agent-harness/realm-evidence.ts'
 import { runAgentStartupPolicyEvidence } from '../examples/agent-harness/policy-startup-evidence.ts'
 import { compileProject } from '../packages/eslint-plugin-cordis/lib/analyzer/index.js'
 import { verifyCompiledEffects, verifyConstructedEffects } from './conformance/constructed-effects.mjs'
+import { verifyChronologicalManagedUpdates } from './conformance/chronological-managed.mjs'
+import { runChronologicalPriorityEvidence } from './conformance/chronological-priority-evidence.mjs'
 import { verifyDataMembers } from './conformance/data-members.mjs'
 import { verifyDirectLifecycle } from './conformance/direct-lifecycle.mjs'
 import {
@@ -99,6 +104,7 @@ await withRocqReference(
       directReplay,
       directScopedReplay,
       managedUpdateReplay,
+      chronologicalReplay,
     },
   ) => {
     const version = JSON.parse(run('version\n'))
@@ -185,6 +191,15 @@ await withRocqReference(
       managedUpdateReplay,
       promptPublication.dynamic,
       promptPublication.staticAssembly,
+    )
+    const promptBatch = await runPromptBatchPublicationEvidence()
+    const priorityEvidence = await runChronologicalPriorityEvidence(api)
+    verifyChronologicalManagedUpdates(
+      chronologicalReplay,
+      promptPublication.dynamic,
+      promptPublication.staticAssembly,
+      promptBatch.managed,
+      priorityEvidence,
     )
     const publicationCuts = await Promise.all(
       [false, true].map(async (throughRelay) => ({
@@ -292,5 +307,6 @@ await withRocqReference(
     startup: true,
     direct: true,
     managedUpdate: true,
+    chronological: true,
   },
 )

@@ -247,3 +247,12 @@ export type {
   ReactiveSource,
   ReactiveTraceEvent,
 } from './effects/reactive.js'
+
+export type {
+  ChronologicalLifecycleEvent,
+  ChronologicalReactiveEvent,
+  ChronologicalTraceEvent,
+  TraceDataOwnership,
+  TraceDeriveProvision,
+  TracePriorityObservation,
+} from './effects/chronological-trace.js'

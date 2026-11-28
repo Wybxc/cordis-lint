@@ -48,7 +48,14 @@ export class DataCatalog<Owner> {
 
   #nextToken = 0
 
-  add(key: RegistryKey, owner: Owner, data: unknown, priority?: number, token?: number): () => void {
+  add(
+    key: RegistryKey,
+    owner: Owner,
+    data: unknown,
+    priority?: number,
+    token?: number,
+    observeContribution?: (canonical: string, priority: number, value: string) => void,
+  ): () => void {
     const rank = priorityOf(priority)
     const value = normalizeJson(data)
     const entry: Entry<Owner> = {
@@ -58,7 +65,11 @@ export class DataCatalog<Owner> {
       value,
       code: canonicalJson(value),
     }
-    return this.#contributions.add(key, entry)
+    return this.#contributions.add(
+      key,
+      entry,
+      observeContribution && ((position) => observeContribution(position, entry.priority, entry.code)),
+    )
   }
 
   observePriority(
@@ -68,8 +79,12 @@ export class DataCatalog<Owner> {
     return this.#priority(this.#contributions.entries(key), isActive)
   }
 
-  watchPriority(key: RegistryKey, isActive: (owner: Owner) => boolean) {
-    const entries = this.#contributions.snapshot(key)
+  watchPriority(
+    key: RegistryKey,
+    isActive: (owner: Owner) => boolean,
+    observePosition?: (canonical: string) => void,
+  ) {
+    const entries = this.#contributions.snapshot(key, observePosition)
     return () => {
       const live = [...entries()].filter(({ owner }) => isActive(owner))
       return {

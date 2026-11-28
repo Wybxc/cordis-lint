@@ -2693,6 +2693,48 @@ Proof.
 Qed.
 
 End JointReplay.
+
+Require ChronologicalBucketCut.
+Module ChronologicalReplay.
+Module X := ChronologicalBucketCut.ChronologicalBucket.
+Module J := JointReplay.
+Module D := J.D.
+Module A := J.A.
+
+Definition physical_label command :=
+  match J.plain_command command with
+  | J.Lifecycle event => Some event
+  | _ => None
+  end.
+
+Definition physical_complete command :=
+  match command with J.JointComplete => true | _ => false end.
+
+Definition physical_own generation token (coordinate : X.Source) authority :=
+  let entry := D.owned D.Data (Some (X.lane coordinate, X.provider coordinate)) None None in
+  match authority with
+  | None => J.Lifecycle (D.Own generation token entry)
+  | Some (alias, member) => J.ProjectedOwn generation token entry None alias member
+  end.
+
+Definition physical_provide generation output := J.Lifecycle (D.Provide generation output false).
+
+Definition can_watch state generation service authority :=
+  let permit :=
+    match authority with
+    | None => A.direct_allowed (J.projection_book state) (J.direct state) generation service
+    | Some (alias, member) =>
+        A.projected_allowed (J.projection_book state) (J.direct state)
+          generation A.Invoke (A.stamp alias member) service
+    end in
+  match permit with Some _ => true | None => false end.
+
+Definition adapter : @X.Adapter J.CombinedState J.Command :=
+  X.adapter J.initial J.direct J.next physical_label physical_complete physical_own physical_provide can_watch.
+
+Definition initial := X.initial adapter.
+Definition replay_one := X.replay_one adapter.
+End ChronologicalReplay.
 Require Import DirectScopedBegin.
 Require DirectScopedPremises DirectScopedEndpoint DirectScopedAgreement CatalogRunTransport CatalogOptionalEndpoint.
 From Stdlib Require Extraction ExtrOcamlBasic ExtrOcamlNatInt.
@@ -2710,4 +2752,5 @@ Extraction "joint_reference.ml" JointReplay.initial JointReplay.replay_one Joint
   CatalogRunTransport.CatalogTransport.manifest_extension
   CatalogOptionalEndpoint.CatalogOptional.endpoint_view_status
   CatalogOptionalEndpoint.CatalogOptional.optional_endpoint_check
-  CatalogOptionalEndpoint.CatalogOptional.optional_endpoint_agreement_check.
+  CatalogOptionalEndpoint.CatalogOptional.optional_endpoint_agreement_check
+  ChronologicalReplay.initial ChronologicalReplay.replay_one.

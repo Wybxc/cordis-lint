@@ -5,6 +5,7 @@ import { createServer } from 'node:http'
 import { join } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
 
+export type PromptKey = 'section' | 'section-metadata'
 export type PromptMode = 'baseline' | 'A' | 'B' | 'invalid' | 'retiring' | 'ignored'
 export type PromptSections = readonly (readonly [name: string, body: string])[]
 export type PromptResponse = { readonly build: string; readonly sections: PromptSections }

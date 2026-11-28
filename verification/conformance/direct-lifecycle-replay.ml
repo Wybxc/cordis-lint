@@ -377,8 +377,72 @@ let run_shadow () =
         state := Some next;
         print_accepted accepted)
 
+
+module Chronology = ChronologicalReplay.X
+module Managed = Chronology.M
+
+let chron_lease = function
+  | "start" -> Managed.Start
+  | "acquired" -> Managed.Acquired
+  | "refused" -> Managed.Refused
+  | "prepared" -> Managed.Prepared
+  | "claim" -> Managed.Claim
+  | "released" -> Managed.Released
+  | "leaked" -> Managed.Leaked
+  | word -> invalid_arg ("unknown reactive lease action " ^ word)
+
+let chron_observation kind contents =
+  match kind, contents with
+  | "absent", "-" -> Chronology.Missing
+  | "conflict", "-" -> Chronology.Conflict
+  | "value", _ -> Chronology.Value (csv nat contents)
+  | _ -> invalid_arg ("invalid reactive priority observation " ^ kind)
+
+let chron_source lane provider position : Chronology.coq_Source =
+  { lane = nat lane; provider = nat provider; position = nat position }
+
+let reactive_draft watch draft event =
+  Chronology.Reactive (Managed.DraftEventAt (nat watch, nat draft, event))
+
+let chron_command = function
+  | ["visibility-cut"; "publish"; generation] ->
+      Chronology.VisibilityBegin (Chronology.Published (nat generation))
+  | ["visibility-cut"; "close"; generations] ->
+      Chronology.VisibilityBegin (Chronology.Closed (csv nat generations))
+  | ["visibility-end"] -> Chronology.VisibilityEnd
+  | ["derive-provide"; generation; output; watch; lane; provider; position; authorization] ->
+      Chronology.DeriveProvide (nat generation, nat output, nat watch,
+        chron_source lane provider position, optional pair authorization)
+  | ["data-own"; generation; token; lane; provider; position; priority; value; authorization] ->
+      Chronology.OwnData (nat generation, nat token, chron_source lane provider position,
+        (nat priority, csv nat value), optional pair authorization)
+  | ["reactive"; "watch"; watch; owner; provider; lane; members] ->
+      Chronology.Announce (Chronology.Opened (nat watch, nat owner, nat provider, nat lane, csv nat members))
+  | ["reactive"; "revision"; watch; revision; members] ->
+      Chronology.Announce (Chronology.Refreshed (nat watch, nat revision, csv nat members))
+  | ["reactive"; "close"; watch] -> Chronology.Announce (Chronology.Retired (nat watch))
+  | ["reactive"; "attempt"; watch; revision; draft; kind; contents] ->
+      Chronology.AttemptInput (nat watch, nat revision, nat draft, chron_observation kind contents)
+  | ["reactive"; "publish"; watch; draft; revision] -> reactive_draft watch draft (Managed.Show (nat revision))
+  | ["reactive"; "attempt-end"; watch; draft; ok] -> reactive_draft watch draft (Managed.EndAttempt (boolean ok))
+  | ["reactive"; "lease"; watch; draft; action] -> reactive_draft watch draft (Managed.Lease (chron_lease action))
+  | ["reactive"; "call"; watch; draft; call] -> reactive_draft watch draft (Managed.Call (nat call))
+  | ["reactive"; "ack"; watch; draft; call] -> reactive_draft watch draft (Managed.Ack (nat call))
+  | ["reactive"; "retire"; watch; draft] -> reactive_draft watch draft Managed.Retire
+  | ["reactive"; "finish"; watch; draft] -> reactive_draft watch draft Managed.Finish
+  | ["reactive"; "complete"] -> Chronology.Reactive Managed.Complete
+  | words -> Chronology.Lifecycle (command words)
+
+let run_chronological () =
+  let state = ref ChronologicalReplay.initial in
+  for_lines (fun words ->
+    let accepted, next = ChronologicalReplay.replay_one !state (chron_command words) in
+    state := next;
+    print_accepted accepted)
+
 let () =
   match Array.to_list Sys.argv with
   | [_] -> run_joint ()
   | [_; "shadow"] -> run_shadow ()
-  | _ -> invalid_arg "expected the joint replay or the shadow replay"
+  | [_; "reactive"] -> run_chronological ()
+  | _ -> invalid_arg "expected the joint, shadow or chronological replay"

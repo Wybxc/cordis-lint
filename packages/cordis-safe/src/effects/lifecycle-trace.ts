@@ -16,6 +16,11 @@ import {
 import type { RealmPlacement } from './admission.js'
 import { physicalService, projectionMetadata } from './projection.js'
 import type { StartupTicketAction } from './startup.js'
+import type {
+  ChronologicalLifecycleEvent,
+  TraceDataOwnership,
+  TraceDeriveProvision,
+} from './chronological-trace.js'
 import type { InvocationAction } from './trace.js'
 
 type Component = ComponentRef<never>
@@ -298,6 +303,8 @@ export class LifecycleTrace {
   #nextProjection = 0
   #events: LifecycleTraceEvent[] = []
 
+  constructor(readonly observe?: (event: ChronologicalLifecycleEvent) => void) {}
+
   peekIdentity(probe: LifecycleTraceIdentityProbe): number | undefined {
     switch (probe.kind) {
       case 'realm':
@@ -544,8 +551,21 @@ export class LifecycleTrace {
     return placed.get(reference)!
   }
 
-  emit(event: LifecycleTraceEvent): void {
+  emit(event: LifecycleTraceEvent): void
+  emit(
+    event: Extract<LifecycleTraceEvent, { kind: 'own' }>,
+    extension: { readonly data: TraceDataOwnership },
+  ): void
+  emit(
+    event: Extract<LifecycleTraceEvent, { kind: 'provide' }>,
+    extension: { readonly derive: TraceDeriveProvision },
+  ): void
+  emit(
+    event: LifecycleTraceEvent,
+    extension?: { readonly data?: TraceDataOwnership; readonly derive?: TraceDeriveProvision },
+  ): void {
     this.#events.push(event)
+    this.observe?.(extension ? { ...event, ...extension } : event)
   }
 
   take(): readonly LifecycleTraceEvent[] {

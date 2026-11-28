@@ -80,6 +80,7 @@ export async function withRocqReference(
     data = false,
     startup = false,
     managedUpdate = false,
+    chronological = false,
     direct = false,
   } = {},
 ) {
@@ -148,6 +149,7 @@ export async function withRocqReference(
       'DirectLifecycle.v',
       'CapabilityProjection.v',
       'PublishedObservation.v',
+      'ManagedUpdateReplay.v',
       'RealmFlatten.v',
       'RealmReplay.v',
       'RealmLaneWitness.v',
@@ -206,37 +208,39 @@ export async function withRocqReference(
       : undefined
     const managedUpdateReplay = managedUpdate
       ? extensionReplay(
-          ['ManagedUpdateReplay.v'],
+          [],
           'managed-update-replay.ml',
           'managed_update_reference',
           'managed_update_replay',
         )
       : undefined
-    const directReplay = direct
-      ? extensionReplay(
-          [
-            'ScopedFailureLabels.v',
-            'ScopedOptionalLabels.v',
-            'ScopedOptionalFailureLabels.v',
-            'ScopedOptionalFailureExamples.v',
-            'DirectScopedBegin.v',
-            'DirectScopedPremises.v',
-            'DirectScopedEndpoint.v',
-            'DirectScopedAgreement.v',
-            'CatalogRunTransport.v',
-            'CatalogEndpointAgreement.v',
-            'CatalogOptionalEndpoint.v',
-            'JointLifecycle.v',
-            'LexicalRealmRank.v',
-            'RealmReplayWitness.v',
-            'OrderedBatchTrace.v',
-            'LocalScopeIntersect.v',
-          ],
-          'direct-lifecycle-replay.ml',
-          'joint_reference',
-          'direct_lifecycle_replay',
-        )
-      : undefined
+    const directReplay =
+      direct || chronological
+        ? extensionReplay(
+            [
+              'ScopedFailureLabels.v',
+              'ScopedOptionalLabels.v',
+              'ScopedOptionalFailureLabels.v',
+              'ScopedOptionalFailureExamples.v',
+              'DirectScopedBegin.v',
+              'DirectScopedPremises.v',
+              'DirectScopedEndpoint.v',
+              'DirectScopedAgreement.v',
+              'CatalogRunTransport.v',
+              'CatalogEndpointAgreement.v',
+              'CatalogOptionalEndpoint.v',
+              'ChronologicalBucketCut.v',
+              'JointLifecycle.v',
+              'LexicalRealmRank.v',
+              'RealmReplayWitness.v',
+              'OrderedBatchTrace.v',
+              'LocalScopeIntersect.v',
+            ],
+            'direct-lifecycle-replay.ml',
+            'joint_reference',
+            'direct_lifecycle_replay',
+          )
+        : undefined
     return await verify((input) => run(executable, [], { input }), {
       executable,
       queueReplay,
@@ -247,6 +251,7 @@ export async function withRocqReference(
       managedUpdateReplay,
       directReplay,
       directScopedReplay: directReplay && ((input) => directReplay(input, ['shadow'])),
+      chronologicalReplay: chronological && ((input) => directReplay(input, ['reactive'])),
     })
   } finally {
     rmSync(scratch, { recursive: true, force: true })

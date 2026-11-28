@@ -9,17 +9,20 @@ import {
   renderPrompt,
   trackPromptDrafts,
   type PromptDrafts,
+  type PromptKey,
   type PromptMode,
   type PromptPlan,
   type PromptReading,
   type ReadGate,
 } from './prompt-publication-domain.ts'
 
-export type Checkpoint = { lifecycle: number; reactive: number }
+export type Checkpoint = { lifecycle: number; reactive: number; chronological: number }
 type Disposer = () => Promise<void>
+type Selection = { mode: PromptMode | undefined; provider: unknown }
 export type PromptAdapter = {
-  select(): { mode: PromptMode; provider: unknown } | Promise<{ mode: PromptMode; provider: unknown }>
-  add(mode: PromptMode, priority: number): Promise<Disposer>
+  select(key?: PromptKey): Selection | Promise<Selection>
+  add(mode: PromptMode, priority: number, key?: PromptKey): Promise<Disposer>
+  addGroup(): Promise<Disposer>
   activate(): Promise<Disposer>
   read(gate?: ReadGate): PromptReading
   settle(): Promise<void>
@@ -123,6 +126,23 @@ export function dynamicPrompt<Impl extends PromptAdapter>(open: Open<Impl>) {
       old = http.hold(baselineHeld)
       assert.equal(await Promise.race([baselineHeld.entered.promise, old]), label.baseline)
       mark('heldBaseline')
+
+      const removeMetadata = await engine.add('B', 9, 'section-metadata')
+      assert.deepEqual(await engine.select('section-metadata'), {
+        mode: 'B',
+        provider: original.provider,
+      })
+      await checkSelection('baseline')
+      assert.deepEqual(await http.get(), expected(label.baseline, 'baseline'))
+      mark('adjacentPublished')
+
+      await removeMetadata()
+      assert.deepEqual(await engine.select('section-metadata'), {
+        mode: undefined,
+        provider: original.provider,
+      })
+      await checkSelection('baseline')
+      mark('adjacentWithdrawn')
 
       await engine.add('A', 1)
       await checkSelection('A')
@@ -241,4 +261,33 @@ export function freshlyAssemblePrompt<Impl extends PromptAdapter>(open: Open<Imp
     assert.deepEqual(fresh, expected(label.latestA, 'A'))
     return { fresh }
   })
+}
+
+export function batchPrompt<Impl extends PromptAdapter>(open: Open<Impl>) {
+  return withFiles(
+    open,
+    [
+      { label: 'group-override', mode: 'B' },
+      { label: 'after-group', mode: 'baseline' },
+    ],
+    async (engine, http, drafts) => {
+      const withdraw = await engine.addGroup()
+      const group = await engine.select()
+      assert.equal(group.mode, 'B')
+      await engine.activate()
+      await engine.settle()
+      const before = await http.get()
+      assert.deepEqual(before, expected('group-override', 'B'))
+      const beforeClose = engine.checkpoint()
+
+      await withdraw()
+      assert.deepEqual(await engine.select(), { mode: 'baseline', provider: group.provider })
+      await engine.settle()
+      const after = await http.get()
+      assert.deepEqual(after, expected('after-group', 'baseline'))
+      assert.deepEqual(drafts.attempts, ['B', 'baseline'])
+      const afterClose = engine.checkpoint()
+      return { before, after, beforeClose, afterClose }
+    },
+  )
 }

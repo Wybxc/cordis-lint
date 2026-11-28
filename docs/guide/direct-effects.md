@@ -207,6 +207,10 @@ to finish.
 An output protocol contains asynchronous business operations. Returned operations can retain the
 lease from their build. The acquisition scope closes when preparation returns. Code needing one
 table for a sequence of actions can put those actions in one output operation.
+
+Hosts can enable `traceChronological` to audit a revision against the owned data at its actual
+visibility cut. Read the ordered batches through `runtime.takeChronologicalTrace()` at the host
+boundary. The trace includes canonical data values.
 [Prompt publication integration](../../tests/integration/prompt-publication.test.mjs)
 
 ## Visibility and multicast

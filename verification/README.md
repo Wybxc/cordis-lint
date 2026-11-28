@@ -258,12 +258,28 @@ observer and shows that equivalent final observations can have different revisio
 The product uses the more conservative eligible contribution membership as the watched input.
 [ManagedUpdateReplay.v](rocq/ManagedUpdateReplay.v) checks revision, publication and call guards.
 It projects the accepted draft's lease subsequence to the existing Startup ledger and proves
-one-shot claim and terminal release or leak. The gate links supplied input tokens and the
-watch owner's capture to the physical binding in the independently replayed lifecycle trace.
-The runtime still supplies exact bucket membership at each reported cut and the host driver
-supplies the actual acquisition, body and release outcomes. The checked properties concern the
-accepted execution. Global progress for arbitrary builders and full TypeScript refinement
-remain open.
+one-shot claim and terminal release or leak.
+
+The chronological gate joins lifecycle action, derive provision, contributed position and
+draft receipts in emission order. [ChronologicalBucketCut.v](rocq/ChronologicalBucketCut.v)
+derives the exact eligible membership from active ownership at the accepted physical
+binding and position. At an atomic visibility cut it requires every expected watch, revision
+and retirement announcement. Ordinary work can resume after the cut ends. At draft admission
+it recomputes the priority observation from the bucket using upstream `Contrib.resolve` and
+the canonical value codes supplied by the immutable data encoder. The same stream checks
+projection grants, withdrawal and the existing draft and lease guards.
+
+[The adjacent-key and grouped-close fixtures](../tests/integration/prompt-publication.test.mjs)
+show genuine nearby data and nested withdrawal. The two contributors withdraw in one
+observable change. [The priority fixture](conformance/chronological-priority-evidence.mjs)
+checks absence, equal values at the top rank, conflict and higher-priority selection through
+read and contribution projections. The replay exercises omission, substitution, wrong
+authority, wrong value and cut-boundary probes.
+[Chronological replay driver](conformance/chronological-managed.mjs)
+
+This evidence depends on the runtime attaching canonical positions and cuts at the actual
+effect and scheduler boundaries, and on recording the real host acquisition and release
+outcomes. Global builder progress and general TypeScript refinement remain open.
 
 The [paired Realm Agent Harness](../examples/agent-harness/realm-evidence.ts)
 replays explicit metadata, accepted placements and actual calls in two

@@ -1233,7 +1233,7 @@ export const mutable = Object.freeze([{ component: Worker, realm: alpha }])
   assert.equal(inspect('mutable').status, 'unknown')
 })
 
-test('invocation analysis locates authentic Realm host operations from a handler', (context) => {
+test('invocation analysis locates authentic Realm and audit host operations from a handler', (context) => {
   const item = fixture(
     context,
     `
@@ -1245,6 +1245,7 @@ const Handler = defineComponent({ name: 'handler', requires: [Routes] }, ctx => 
   ctx.use(Routes).get(() => {
     runtime.admit({ realm, roots: [Registry] })
     runtime.lifecycleTraceIdentity({ kind: 'realm', realm })
+    runtime.takeChronologicalTrace()
     return null
   })
 })
@@ -1254,9 +1255,10 @@ const runtime = createLifecycleRuntime({ roots: [{ realm, component: Registry },
   assert.deepEqual(ts.getPreEmitDiagnostics(item.program), [])
   const result = analyzeEffectsSource(item.program, item.source)
   const refusals = result.diagnostics.filter(({ stableCode }) => stableCode === 'CL6003')
-  assert.equal(refusals.length, 2)
+  assert.equal(refusals.length, 3)
   assert.match(refusals[0].message, /runtime.admit belongs at the host boundary/)
   assert.match(refusals[1].message, /runtime.lifecycleTraceIdentity belongs at the host boundary/)
+  assert.match(refusals[2].message, /runtime.takeChronologicalTrace belongs at the host boundary/)
 })
 
 test('known member projections retain distinct activation and invoked host authority', (context) => {

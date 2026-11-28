@@ -394,7 +394,7 @@ const reactiveOverride = defineComponent({ name: 'reactive override', requires: 
 })
 export async function reactiveSmoke() {
   const runtime = createLifecycleRuntime({
-    roots: [reactiveHost, reactivePublisher, reactiveOverride], traceReactive: true,
+    roots: [reactiveHost, reactivePublisher, reactiveOverride], traceChronological: true,
   })
   const provider = runtime.install(reactiveHost, undefined)
   const owner = runtime.install(reactivePublisher, undefined)
@@ -407,7 +407,11 @@ export async function reactiveSmoke() {
   await runtime.dispose(contributor)
   await runtime.dispose(owner)
   await runtime.dispose(provider)
-  return [initial, updated, runtime.takeReactiveTrace().some(({ kind }) => kind === 'close')]
+  const closed = runtime.takeReactiveTrace().some(({ kind }) => kind === 'close')
+  const chronological = runtime.takeChronologicalTrace()
+  const provision = chronological.some(entry => entry.kind === 'lifecycle' &&
+    entry.event.kind === 'provide' && entry.event.derive !== undefined)
+  return [initial, updated, closed && provision && chronological.some(({ kind }) => kind === 'visibility-end')]
 }
 export async function directSmoke() {
   const runtime = createLifecycleRuntime({ roots: [provider, listener], traceLifecycle: true })

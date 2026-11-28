@@ -32,7 +32,7 @@
 [运行方式](../examples/agent-harness) · [对照验收](../tests/integration/agent-harness.test.mjs)
 
 使用 `cordis-lint check --effects --project examples/agent-harness/tsconfig.json --format json`
-可复验静态分析覆盖。当前 21 个声明的 134 项义务中，47 项有证据、87 项为 Unknown，0 项被拒绝。
+可复验静态分析覆盖。当前 22 个声明的 138 项义务中，48 项有证据、90 项为 Unknown，0 项被拒绝。
 启动读取站点的声明权限已获得证据。主要缺口包括有序中间件的顺序与回调、子作用域中的异步工作和不透明宿主资源，
 严格认证仍拒绝这些 Unknown。
 
@@ -93,8 +93,12 @@ dsh-ops 报告记录了提示段撞名后反复重启导致的编号漂移。受
 在旧草稿返回前发布新版。旧请求持有原文件至结束，迟到的草稿各关闭一次，当前构建失败保留最后一次成功发布，
 退役后停止接纳新调用。原生对照手动维护相同的修订检查和资源排空，最终提示内容与全新装配一致。
 Rocq 在实际 Calculus 中给出同 PID 的观测变化和修订擦除，并把受检派生的租约动作投影到现有 Startup 账本。
-完整的桶成员提取、宿主驱动行为和一般响应式调度仍须独立验证。
 [派生的 HTTP 回归](../tests/integration/prompt-publication.test.mjs) · [修订定理](../verification/rocq/ManagedUpdateRevision.v) · [发布回放](../verification/rocq/ManagedUpdateReplay.v)
+
+时序回放使用实际派生 provision、贡献键位置和原子可见性切点，从仍活跃的所有权重建完整观察桶。
+相邻键的写入不触发修订，嵌套贡献者在一个切点撤回只产生一次修订。回放在每次草稿开始时用上游优先级解析器
+核对缺席、冲突或规范化值。证据依赖运行时按实际调度边界生成的记录，宿主驱动与一般响应式进展仍须独立验证。
+[时序观测定理](../verification/rocq/ChronologicalBucketCut.v) · [实际优先级回归](../verification/conformance/chronological-priority-evidence.mjs)
 
 调用确认记录仍先于清理。只有退役代际失去最后一个调用持有时，确认路径才再次推进退役调度。
 Realm Agent Harness 基准分别测量无 I/O 调用、实际文件与 SQLite 工作，以及撤回后排空。

@@ -6,6 +6,7 @@ import {
   validatePromptDraft,
   type PromptDraft,
   type PromptDrafts,
+  type PromptKey,
   type PromptMode,
   type ReadGate,
 } from './prompt-publication-domain.ts'
@@ -14,35 +15,62 @@ type Selection = { mode: PromptMode; revision: number }
 type Watch = (selection: Selection) => void
 
 function createSource() {
-  const inputs = new Set<{ mode: PromptMode; priority: number }>()
+  const inputs = new Set<{ key: PromptKey; mode: PromptMode; priority: number }>()
   const watchers = new Set<Watch>()
   let revision = -1
+  let batching = false
+  let dirty = false
 
-  function read(): Selection {
-    const [head, next] = [...inputs].sort((a, b) => b.priority - a.priority)
-    assert.ok(head && head.priority !== next?.priority)
+  function read(key: PromptKey): Selection | undefined {
+    const [head, next] = [...inputs]
+      .filter((row) => row.key === key)
+      .sort((a, b) => b.priority - a.priority)
+    if (!head) return undefined
+    assert.notEqual(head.priority, next?.priority)
     return { mode: head.mode, revision }
   }
+  function current() {
+    const selected = read('section')
+    assert.ok(selected)
+    return selected
+  }
   function notify() {
+    if (batching) {
+      dirty = true
+      return
+    }
     revision++
     if (watchers.size === 0) return
-    const selected = read()
+    const selected = current()
     for (const watcher of [...watchers]) watcher(selected)
   }
   return {
     read,
-    add(mode: PromptMode, priority: number) {
-      const row = { mode, priority }
+    current,
+    add(key: PromptKey, mode: PromptMode, priority: number) {
+      const row = { key, mode, priority }
       inputs.add(row)
-      notify()
+      if (key === 'section') notify()
       return () => {
-        assert.ok(inputs.delete(row))
-        notify()
+        if (inputs.delete(row) && key === 'section') notify()
+      }
+    },
+    batch(change: () => void) {
+      assert.equal(batching, false)
+      batching = true
+      try {
+        change()
+      } finally {
+        batching = false
+        if (dirty) {
+          dirty = false
+          notify()
+        }
       }
     },
     observe(watcher: Watch) {
       watchers.add(watcher)
-      watcher(read())
+      watcher(current())
       return () => assert.ok(watchers.delete(watcher))
     },
   }
@@ -84,7 +112,7 @@ function createPublisher(source: ReturnType<typeof createSource>, drafts: Prompt
     const controller = new AbortController()
     const task = (async () => {
       const draft = await drafts.build(mode, controller.signal)
-      if (!active || source.read().revision !== revision) {
+      if (!active || source.current().revision !== revision) {
         await draft.close()
         return
       }
@@ -95,7 +123,7 @@ function createPublisher(source: ReturnType<typeof createSource>, drafts: Prompt
         if (error instanceof PromptSectionCollision) return
         throw error
       }
-      if (!active || source.read().revision !== revision) {
+      if (!active || source.current().revision !== revision) {
         await draft.close()
         return
       }
@@ -160,31 +188,66 @@ export async function openNativePrompt(drafts: PromptDrafts) {
   const service = 'agentPromptSelection'
   const provider = host.use((ctx) => {
     ctx.provide(service, source)
-    ctx.effect(() => source.add('baseline', 0))
+    ctx.effect(() => source.add('section', 'baseline', 0))
   })
   await provider
   const inputs = new Set<() => Promise<void>>()
   let runtimePublisher: ReturnType<typeof createPublisher> | undefined
   let stopOwner: (() => Promise<void>) | undefined
+  function retain(dispose: () => Promise<void>) {
+    const stop = async () => {
+      if (inputs.delete(stop)) await dispose()
+    }
+    inputs.add(stop)
+    return stop
+  }
   return {
-    select() {
+    select(key: PromptKey = 'section') {
       assert.equal(host.get(service), source)
-      return { mode: source.read().mode, provider: source }
+      return { mode: source.read(key)?.mode, provider: source }
     },
-    async add(mode: PromptMode, priority: number) {
+    async add(mode: PromptMode, priority: number, key: PromptKey = 'section') {
       const handle = host.use({
         inject: [service],
         apply(ctx) {
           assert.equal(ctx.get(service), source)
-          ctx.effect(() => source.add(mode, priority))
+          ctx.effect(() => source.add(key, mode, priority))
         },
       })
       await handle
-      const stop = async () => {
-        if (inputs.delete(stop)) await handle.dispose()
+      return retain(() => handle.dispose())
+    },
+    async addGroup() {
+      const withdraw: (() => void)[] = []
+      function enroll(mode: PromptMode, priority: number) {
+        const release = source.add('section', mode, priority)
+        withdraw.push(release)
+        return release
       }
-      inputs.add(stop)
-      return stop
+      let nested: PromiseLike<unknown> | undefined
+      const group = host.use({
+        inject: [service],
+        apply(ctx) {
+          assert.equal(ctx.get(service), source)
+          ctx.effect(() => enroll('B', 2))
+          nested = ctx.use({
+            inject: [service],
+            apply(local) {
+              assert.equal(local.get(service), source)
+              local.effect(() => enroll('A', 1))
+            },
+          })
+        },
+      })
+      await group
+      assert.ok(nested)
+      await nested
+      return retain(async () => {
+        source.batch(() => {
+          for (const remove of withdraw) remove()
+        })
+        await group.dispose()
+      })
     },
     async activate() {
       const handle = host.use({
@@ -216,7 +279,7 @@ export async function openNativePrompt(drafts: PromptDrafts) {
     async settle() {
       await runtimePublisher?.settle()
     },
-    checkpoint: () => ({ lifecycle: 0, reactive: 0 }),
+    checkpoint: () => ({ lifecycle: 0, reactive: 0, chronological: 0 }),
     async close() {
       await stopOwner?.()
       for (const stop of inputs) await stop()

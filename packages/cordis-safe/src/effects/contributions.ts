@@ -21,8 +21,9 @@ export class ContributionStore<Entry> {
     }
   }
 
-  snapshot(key: RegistryKey): () => Iterable<Entry> {
+  snapshot(key: RegistryKey, observePosition?: (canonical: string) => void): () => Iterable<Entry> {
     const position = this.#keys.canonical(key)
+    observePosition?.(position)
     return () => this.#slots.get(position)?.values() ?? []
   }
 

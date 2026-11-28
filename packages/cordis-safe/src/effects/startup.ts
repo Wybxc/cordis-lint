@@ -1,4 +1,5 @@
 import { types } from 'node:util'
+import { runRetirement } from './chronological-trace.js'
 import type { ResourceDriver } from './invocation.js'
 
 export interface StartupProviderDriver<Lease, Operations> extends ResourceDriver<Lease> {
@@ -81,7 +82,7 @@ export function startupTicket<Value>(
     if (!owned) return
     emit?.('claim')
     try {
-      await owned()
+      await runRetirement(() => Promise.resolve(owned()))
     } catch (error) {
       emit?.('leaked')
       throw error
