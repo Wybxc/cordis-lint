@@ -234,11 +234,13 @@ await withRocqReference(
       schedulerEvidence,
       await runSpawnRestartEvidence(api),
     )
-    verifyChildCaptureCausalityEvidence(
-      chronologicalReplay,
-      await runChildCaptureCausalityEvidence(api, 'host'),
-      await runChildCaptureCausalityEvidence(api, 'notification'),
-    )
+    for (const deepAncestry of [false, true]) {
+      verifyChildCaptureCausalityEvidence(
+        chronologicalReplay,
+        await runChildCaptureCausalityEvidence(api, 'host', { deepAncestry }),
+        await runChildCaptureCausalityEvidence(api, 'notification', { deepAncestry }),
+      )
+    }
     const publicationCuts = await Promise.all(
       [false, true].map(async (throughRelay) => ({
         trace: await runPublicationCutEvidence(api, { throughRelay }),

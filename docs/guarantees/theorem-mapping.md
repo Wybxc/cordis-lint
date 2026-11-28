@@ -115,9 +115,13 @@ in that rank. [DirectOwnership.v](../../verification/rocq/DirectOwnership.v) req
 previous generation's close and finish between successive starts.
 [JointRootAttempt.v](../../verification/rocq/JointRootAttempt.v) locates an actual accepted
 restart or a lower-ranked provider's publish or close receipt between consecutive starts
-of the same root in a completed joint chronology. Bounding total generation creation under
-finite management input and host settlement, and refining arbitrary TypeScript trace emission,
-remain open.
+of the same root in a completed joint chronology. [JointChildCapture.v](../../verification/rocq/JointChildCapture.v)
+bounds starts of the same fixed-parent child by its first capture, including private providers
+at arbitrary lexical depth. [JointRankedGenerationBound.v](../../verification/rocq/JointRankedGenerationBound.v)
+combines these facts into uniform physical-generation and per-watch attempt bounds across
+accepted prefixes. The bounds use one checked ranked catalog and a finite budget for actual
+root installations and restart receipts, including requests from callbacks. General host
+settlement, scheduler fairness, and arbitrary TypeScript trace emission remain open.
 [Managed prompt publication fixture](../../tests/integration/prompt-publication.test.mjs) ·
 [Grouped HTTP and SQLite fixture](../../tests/integration/grouped-observation.test.mjs)
 

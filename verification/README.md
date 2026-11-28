@@ -378,21 +378,40 @@ the retry with its restart removed and a spawn with its frame budget reduced.
 [The child capture comparison](conformance/child-capture-causality-evidence.mjs) uses a named
 Realm and actual SQLite work. A withdrawal inside a cancellation notification leaves the
 parent active long enough for the same physical child to start again. It loses an optional
-inherited binding and retains its private workspace binding before the parent's atomic close.
-Ordinary host withdrawal starts a new child under a new parent. The checker accepts both tapes
-and refuses the retries moved before withdrawal or using the withdrawn binding.
+inherited binding before the parent's atomic close. The deeper configuration retains both
+the immediate parent's Workspace and the grandparent's distinct Archive. The grandparent
+also declares Workspace, and the checker rejects a substitution of its farther provider.
+The checker also rejects a substituted nearer Archive, an early retry, and retention of the
+withdrawn binding. Ordinary host withdrawal starts a new child under a new parent.
 
 [DirectChildAncestry.v](rocq/DirectChildAncestry.v) keeps a live child's exact parent
-present until the child is removed. An atomic close headed by another generation cannot
-retire the child without marking that parent. [JointChildCapture.v](rocq/JointChildCapture.v)
-proves that each successive capture of the same child under one physical parent is a
-proper ordered subsequence, provided its private dependencies are directly supplied by that
-parent. The [phase order](rocq/DirectPhaseRank.v) prevents a closed inherited binding from
-becoming available again. An [unchanged capture](rocq/FixedChildIntermediate.v) at both
-starts would remain unchanged at every intermediate state. [The retry proof](rocq/FixedChildRetry.v)
-then rules out an intervening close followed by a new start at that capture. Each such
-child starts at most once plus the number of bindings in its first capture. The remaining
-global bound must cover farther private ancestors and combine all generations across ranks.
+present until the child is removed. [OrderedLexicalAncestry.v](rocq/OrderedLexicalAncestry.v)
+keeps the same ordered chain of physical ancestors at sufficient lookup fuel. The nearest
+private declaration determines the provider before its liveness is checked. If that provider
+retires, the binding disappears. [JointChildCapture.v](rocq/JointChildCapture.v) proves that
+successive captures of the same child under one physical parent strictly shrink, including
+bindings resolved at arbitrary lexical depth. Equal endpoint captures would fix every
+[intermediate view](rocq/FixedChildIntermediate.v) and thus rule out the retry. The child
+starts at most once plus the number of bindings in its first capture.
+
+[JointRankedGenerationBound.v](rocq/JointRankedGenerationBound.v) bounds the physical starts
+and the attempts of each grouped watch in every accepted joint prefix with one fixed,
+ranked declaration catalog. Let `I` bound the number of accepted root installations and
+restart requests, `E` be the maximum declared effect budget, `D` the maximum number of
+declared dependencies, and `L` one plus the length of the catalog's checked order.
+The bound on starts is `I × (1 + 2I + E(D + 1))^L`. It counts requests issued from callbacks.
+The bound on a watch's attempts is twice that value and applies before completion.
+
+The rank recurrence divides actual starts by placement. Roots at a given rank charge each
+installation and restart once overall. Each lower-rank generation contributes at most two
+visibility changes, each of which can affect every root at that rank. Children at a given
+rank must come from a strictly lower-rank generation's effect budget. Each child has at most
+`D + 1` starts. The proofs obtain the counts from the original accepted commands and the
+lookups at the point of each start. They also bound unfinished prefixes with a catalog that
+contains their declarations. These work bounds leave host settlement, scheduler fairness
+and the refinement from arbitrary TypeScript execution as separate obligations.
+[Root count](rocq/RankedRootLevelBudget.v) · [Child count](rocq/RankedChildLevelBudget.v) ·
+[Ranked recurrence](rocq/RankedGenerationBound.v)
 
 A nonempty scheduler sweep has a separate origin receipt. [SchedulerSweep.v](rocq/SchedulerSweep.v)
 uses the instance allocation order and recomputes the remaining scan after each accepted close

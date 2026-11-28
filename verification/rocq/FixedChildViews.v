@@ -1,6 +1,6 @@
 (** Exact child view persistence for a captured generation parent. *)
 From Stdlib Require Import List Bool PeanoNat Lia.
-Require DirectLifecycle DirectGenerationBudget DirectPhaseRank DirectTableDomain DirectOwnership DirectAttemptFrames DirectCandidateStep.
+Require DirectLifecycle DirectGenerationBudget DirectPhaseRank DirectTableDomain DirectOwnership DirectAttemptFrames DirectCandidateStep OrderedLexicalAncestry.
 Import ListNotations.
 
 Module ChildView.
@@ -11,31 +11,11 @@ Module K := DirectTableDomain.DirectTableKeys.
 Module O := DirectOwnership.Ownership.
 Module E := DirectAttemptFrames.EpisodeFrame.
 
-Definition captured_at s g := option_map (fun e => (D.owner_instance e, D.view e)) (D.episode_at s g).
-Lemma existing_episode_after_nonbirth_was_present s command after g episode :
-  D.next s command = Some after -> ~ In g (G.birth command) ->
-  D.episode_at after g = Some episode -> exists old, D.episode_at s g = Some old.
-Proof.
-  intros Step NoBirth After.
-  destruct (D.episode_at s g) as [old|] eqn:Before; [now exists old|].
-  pose proof (G.accepted_direct_step_projects_generation_observation _ _ _ Step) as [_ [Allowed Update]].
-  assert (Absent : G.phase_at s g = None) by (unfold G.phase_at; now rewrite Before).
-  pose proof (Update g) as Delta. unfold G.phase_at at 1 in Delta. rewrite After in Delta.
-  destruct command; cbn [G.advance_phase G.admitted_phase G.birth] in *;
-    rewrite ?Absent in Delta; try discriminate.
-  all: try match type of Delta with context [G.phase_write ?id ?subject _ _] =>
-    unfold G.phase_write in Delta;
-    destruct (id =? subject) eqn:Same; [apply Nat.eqb_eq in Same; subst id|discriminate]
-  end.
-  - exfalso. apply NoBirth. now left.
-  - congruence.
-  - destruct Allowed; congruence.
-  - destruct (D.member g newly_closed) eqn:Marked; [|discriminate].
-    apply D.member_spec in Marked. destruct Allowed as (_ & _ & Open).
-    specialize (Open _ Marked). rewrite Absent in Open. unfold G.open_value in Open. intuition discriminate.
-  - congruence.
-  - discriminate.
-Qed.
+Definition captured_at := OrderedLexicalAncestry.LexicalAncestry.captured_at.
+Definition existing_episode_after_nonbirth_was_present := OrderedLexicalAncestry.LexicalAncestry.existing_episode_after_nonbirth_was_present.
+Definition prior_capture_can_only_disappear := OrderedLexicalAncestry.LexicalAncestry.prior_capture_can_only_disappear.
+Definition accepted_run_cannot_retarget_capture := OrderedLexicalAncestry.LexicalAncestry.accepted_run_cannot_retarget_capture.
+Definition installed_parent_keeps_exact_view := OrderedLexicalAncestry.LexicalAncestry.installed_parent_keeps_exact_view.
 
 Lemma existing_catalog_row_is_preserved s command after component row :
   D.next s command = Some after -> D.get (D.declarations s) component = Some row ->
@@ -150,45 +130,6 @@ Proof.
   intro Run. eapply Progress; [| |exact Run].
   - exact (O.accepted_run_has_exact_ownership [] D.initial eq_refl).
   - intros g e key provider At. discriminate.
-Qed.
-
-Lemma prior_capture_can_only_disappear s command after generation :
-  O.invariant s -> In generation (D.used_generations s) -> D.next s command = Some after ->
-  In generation (D.used_generations after) /\
-  (captured_at after generation = captured_at s generation \/ captured_at after generation = None).
-Proof.
-  intros Inv Known Step. pose proof (G.accepted_direct_step_projects_generation_observation _ _ _ Step)
-    as [History [Allowed _]].
-  split; [rewrite History; apply in_or_app; now right|].
-  unfold captured_at. destruct (D.episode_at after generation) as [episode|] eqn:After; [left|now right].
-  assert (NotBorn : ~ In generation (G.birth command)).
-  { destruct command; cbn [G.birth In G.admitted_phase] in *; try tauto.
-    intros [->|[]]. contradiction. }
-  destruct (existing_episode_after_nonbirth_was_present _ _ _ _ _ Step NotBorn After) as [old Before].
-  pose proof (E.live_episode_preserves_capture_and_attributes_retirement _ _ _ _ _ _ Inv Step Before After)
-    as [Owner [View _]]. rewrite Before. cbn [option_map]. now rewrite Owner, View.
-Qed.
-
-Theorem accepted_run_cannot_retarget_capture s word after generation :
-  O.invariant s -> In generation (D.used_generations s) -> D.run_checked s word = Some after ->
-  captured_at after generation = captured_at s generation \/ captured_at after generation = None.
-Proof.
-  revert s. induction word as [|command rest IH]; intros s Inv Known Run; cbn [D.run_checked] in Run.
-  - injection Run as <-. now left.
-  - destruct (D.next s command) as [middle|] eqn:Step; [|discriminate]. cbn [D.then_check] in Run.
-    destruct (prior_capture_can_only_disappear _ _ _ _ Inv Known Step) as [Still Prior].
-    pose proof (O.accepted_step_preserves_exact_ownership _ _ _ Step Inv) as MiddleInv.
-    destruct (IH _ MiddleInv Still Run); [|now right]. destruct Prior; [left|right]; congruence.
-Qed.
-
-Lemma installed_parent_keeps_exact_view s word after parent old future :
-  O.invariant s -> D.run_checked s word = Some after ->
-  D.episode_at s parent = Some old -> D.episode_at after parent = Some future -> D.view future = D.view old.
-Proof.
-  intros Inv Run Old Future. assert (Born : In parent (D.used_generations s))
-    by (eapply O.generation_history; eassumption).
-  destruct (accepted_run_cannot_retarget_capture _ _ _ _ Inv Born Run) as [Frame|Gone];
-    unfold captured_at in *; rewrite ?Old, ?Future in *; cbn [option_map] in *; congruence.
 Qed.
 
 Lemma committed_age_inactive_rank s g : published_at_least s g -> D.active_id s g = false -> 4 <= P.rank s g.
@@ -320,162 +261,310 @@ Proof.
     History Run FirstParent SecondParent Component Declared (Global _ _ At Declared) View View').
 Qed.
 
-Lemma published_generation_does_not_publish_again s command after g :
-  D.next s command = Some after -> published_at_least s g -> command <> D.Publish g.
+Lemma aged_episode_has_finished_staging s g episode :
+  D.episode_at s g = Some episode -> published_at_least s g ->
+  D.activating episode = false /\ D.starting episode = false.
 Proof.
-  intros Step Age ->. pose proof (G.accepted_direct_step_projects_generation_observation _ _ _ Step)
-    as [_ [Allowed _]]. cbn [G.admitted_phase] in Allowed. unfold published_at_least, P.rank in Age.
-  destruct (D.member g (D.used_generations s)); [|lia].
-  destruct Allowed as [Before|Before]; rewrite Before in Age; cbn [P.index] in Age; lia.
+  intros At Age. unfold published_at_least, P.rank, G.phase_at in Age.
+  rewrite At in Age. destruct (D.member g (D.used_generations s)); [|lia].
+  cbn [option_map] in Age. unfold D.activating, D.starting.
+  destruct (D.phase episode); cbn [P.index] in Age; try lia; auto.
 Qed.
 
-Lemma active_payload_can_only_disappear s command after g :
-  O.invariant s -> D.next s command = Some after -> published_at_least s g ->
-  DirectCandidateStep.CandidateStep.active_payload after g = DirectCandidateStep.CandidateStep.active_payload s g \/ DirectCandidateStep.CandidateStep.active_payload after g = None.
+Theorem accepted_step_keeps_frozen_staged_providers s command after g old latest :
+  O.invariant s -> D.next s command = Some after ->
+  D.episode_at s g = Some old -> D.episode_at after g = Some latest ->
+  published_at_least s g -> D.staged latest = D.staged old.
 Proof.
-  intros Inv Step Age. pose proof (published_generation_does_not_publish_again _ _ _ g Step Age) as NoPublish.
-  rewrite (DirectCandidateStep.CandidateStep.accepted_step_projects_active_payload _ _ _ g Step Inv).
-  destruct command; cbn [DirectCandidateStep.CandidateStep.projected_payload]; try (now left).
-  - destruct (generation =? g) eqn:Same; [|now left]. apply Nat.eqb_eq in Same as ->. contradiction.
-  - destruct (D.member g newly_closed); auto.
+  intros Inv Step Before After Age.
+  pose proof (aged_episode_has_finished_staging _ _ _ Before Age) as [NotActivating NotStarting].
+  destruct command; try solve [
+    apply D.atomic_close_checks_exact_tree in Step as [_ ->];
+    unfold D.episode_at in *; cbn [D.close_batch D.with_instances D.with_episodes D.episodes] in After;
+    rewrite G.close_map_get, Before in After; cbn [option_map] in After;
+    destruct D.member in After; inversion After; subst; reflexivity].
+  all: K.expose_direct_write s Step.
+  all: unfold D.episode_at in *.
+  all: try (lazymatch type of After with context [if D.open_phase ?e then _ else _] => destruct (D.open_phase e) end).
+  all: cbn [D.with_instances D.with_episodes D.with_calls D.with_routing D.set_instance D.set_episode
+    D.add_episode D.add_instance D.add_token D.add_call D.episodes] in After.
+  all: try solve [assert (latest = old) by congruence; now subst latest].
+  all: try solve [
+    lazymatch type of After with
+    | D.get (D.drop _ ?target) ?query = Some _ =>
+      destruct (Nat.eq_dec target query) as [->|Different];
+      [rewrite D.get_drop_same in After; discriminate|
+        rewrite G.looked_up_drop_preserves_other in After by exact Different;
+        assert (latest = old) by congruence; now subst latest]
+    end].
+  all: rewrite O.put_get in After;
+    lazymatch type of After with
+    | (if ?target =? ?query then _ else _) = Some _ =>
+      destruct (target =? query) eqn:Same;
+      [apply Nat.eqb_eq in Same; try subst target; inversion After; subst latest|
+       assert (latest = old) by congruence; now subst latest]
+    end.
+  all: try match goal with
+  | Found : D.get (D.episodes ?state) ?query = Some ?before |- _ =>
+    assert (old = before) by congruence; subst old
+  end.
+  all: try reflexivity.
+  - exfalso. pose proof (O.generation_history _ Inv _ _ Before) as Existing.
+    apply D.member_spec in Existing. rewrite !andb_true_iff in Guard.
+    rewrite Existing in Guard. intuition discriminate.
+  - unfold D.may_effect in Guard. rewrite NotActivating in Guard. discriminate.
+  - unfold D.current_startup in Guard. rewrite NotStarting in Guard. discriminate.
 Qed.
 
-Lemma accepted_run_active_payload_can_only_disappear s word after g :
-  O.invariant s -> D.run_checked s word = Some after -> published_at_least s g ->
-  DirectCandidateStep.CandidateStep.active_payload after g = DirectCandidateStep.CandidateStep.active_payload s g \/ DirectCandidateStep.CandidateStep.active_payload after g = None.
+Theorem retained_committed_generation_keeps_staged s word after g old future :
+  O.invariant s -> D.run_checked s word = Some after ->
+  D.episode_at s g = Some old -> D.episode_at after g = Some future ->
+  published_at_least s g -> D.staged future = D.staged old.
 Proof.
-  revert s. induction word as [|command rest IH]; intros s Inv Run Age; cbn [D.run_checked] in Run.
-  - injection Run as <-. now left.
+  revert s old. induction word as [|command tail IH]; intros s old Inv Run Before After Age; cbn [D.run_checked] in Run.
+  - injection Run as <-. congruence.
   - destruct (D.next s command) as [middle|] eqn:Step; [|discriminate]. cbn [D.then_check] in Run.
-    pose proof (O.accepted_step_preserves_exact_ownership _ _ _ Step Inv) as MiddleInv.
-    pose proof (accepted_step_preserves_published_age _ _ _ g Step Age) as Known.
-    destruct (active_payload_can_only_disappear _ _ _ _ Inv Step Age) as [Stable|Gone];
-      destruct (IH _ MiddleInv Run Known); [left|right|right|right]; congruence.
+    pose proof (O.accepted_step_preserves_exact_ownership _ _ _ Step Inv) as MidInv.
+    pose proof (accepted_step_preserves_published_age _ _ _ _ Step Age) as MidAge.
+    destruct (D.episode_at middle g) as [earlier|] eqn:Mid.
+    + rewrite (IH _ _ MidInv Run Mid After MidAge).
+      exact (accepted_step_keeps_frozen_staged_providers _ _ _ _ _ _ Inv Step Before Mid Age).
+    + pose proof (G.accepted_direct_step_projects_generation_observation _ _ _ Step) as [History _].
+      assert (Known : In g (D.used_generations middle)).
+      { rewrite History. apply in_or_app. right. eapply O.generation_history; eassumption. }
+      assert (Absent : G.phase_at middle g = None) by (unfold G.phase_at; now rewrite Mid).
+      destruct (P.accepted_direct_run_cannot_reopen_finished_generation _ _ _ _ Run Known Absent) as [_ Gone].
+      unfold G.phase_at in Gone. now rewrite After in Gone.
 Qed.
 
-Lemma an_existing_active_parent_keeps_owner_and_staged s word after parent old future :
-  O.invariant s -> D.run_checked s word = Some after ->
-  D.episode_at s parent = Some old -> D.episode_at after parent = Some future ->
-  D.active old = true -> D.active future = true ->
-  D.owner_instance future = D.owner_instance old /\ D.staged future = D.staged old.
+Definition begun_parents_were_active s := forall generation episode row parent,
+  D.episode_at s generation = Some episode -> D.instance_of s episode = Some row ->
+  D.parent_generation row = Some parent -> published_at_least s parent.
+
+Theorem accepted_step_keeps_begun_parents_committed s command after :
+  O.invariant s -> begun_parents_were_active s -> D.next s command = Some after -> begun_parents_were_active after.
 Proof.
-  intros Inv Run Old Future WasActive NowActive. assert (Age : published_at_least s parent).
-  { unfold published_at_least. assert (D.active_id s parent = true) by (unfold D.active_id; now rewrite Old).
-    rewrite (actively_published_rank _ _ Inv H). lia. }
-  destruct (accepted_run_active_payload_can_only_disappear _ _ _ _ Inv Run Age) as [Stable|Gone];
-    unfold DirectCandidateStep.CandidateStep.active_payload, DirectCandidateStep.CandidateStep.if_active in *; rewrite ?Old, ?Future in *; cbn [D.then_check] in *;
-    rewrite ?WasActive, ?NowActive in *; [|discriminate].
-  unfold DirectCandidateStep.CandidateStep.payload in Stable. inversion Stable. auto.
+  intros Inv Parents Step generation episode row parent After Owner Parent.
+  apply (accepted_step_preserves_published_age _ _ _ _ Step).
+  assert (Run : D.run_checked s [command] = Some after) by (cbn [D.run_checked]; now rewrite Step).
+  destruct (in_dec Nat.eq_dec generation (G.birth command)) as [Began|Old].
+  - destruct command; cbn [G.birth In] in Began; try contradiction. destruct Began as [->|[]].
+    pose proof (D.accepted_begin _ _ _ _ _ Step) as (old & decl & At & Decl & View & _ & _ & New).
+    unfold D.episode_at in After. rewrite New in After. injection After as <-.
+    unfold D.instance_of in Owner. cbn [D.owner_instance D.new_episode] in Owner.
+    destruct (DirectAttemptFrames.DemandFrame.extant_instance_keeps_component_and_placement _ _ _ _ _ _ Inv Run At Owner)
+      as [_ Placement].
+    assert (WasParent : D.parent_generation old = Some parent)
+      by (unfold D.parent_generation in *; now rewrite Placement in Parent).
+    unfold D.compute_view in View. rewrite Decl in View. cbn [D.then_check] in View. rewrite WasParent in View.
+    destruct (D.active_id s parent) eqn:Active; [|discriminate].
+    unfold published_at_least. rewrite (actively_published_rank _ _ Inv Active). lia.
+  - destruct (existing_episode_after_nonbirth_was_present _ _ _ _ _ Step Old After) as [old Before].
+    destruct (O.episode_has_exact_pointer _ _ _ Inv Before) as [old_row [PriorOwner _]].
+    destruct (E.live_episode_preserves_capture_and_attributes_retirement _ _ _ _ _ _ Inv Step Before After)
+      as [SameOwner _].
+    unfold D.instance_of in Owner, PriorOwner. rewrite <- SameOwner in Owner.
+    destruct (DirectAttemptFrames.DemandFrame.extant_instance_keeps_component_and_placement _ _ _ _ _ _ Inv Run PriorOwner Owner)
+      as [_ Placement].
+    eapply Parents; [exact Before|exact PriorOwner|unfold D.parent_generation in *; now rewrite Placement in Parent].
 Qed.
 
-Lemma immediate_parent_private_lane_resolves_to_parent s parent episode key dep :
-  O.invariant s -> D.episode_at s parent = Some episode -> D.active episode = true ->
-  D.private_here s episode key = true -> D.service dep = key -> D.local dep = true ->
-  D.find_requirement s (Some parent) dep = Some parent.
+Theorem every_reachable_begun_child_has_an_already_committed_parent word s :
+  D.run_checked D.initial word = Some s -> begun_parents_were_active s.
 Proof.
-  intros Inv Found Active Private Key Local.
-  destruct (O.episode_has_exact_pointer _ _ _ Inv Found) as (owner & Owned & _).
-  assert (LiveRows : length (D.instances s) <> 0).
-  { destruct (D.instances s) eqn:Rows; [|discriminate]. unfold D.instance_of in Owned. now rewrite Rows in Owned. }
-  unfold D.find_requirement. rewrite Local, Key. destruct (length (D.instances s)); [contradiction|].
-  cbn [D.nearest_private]. rewrite Found. cbn [D.then_check]. rewrite Private.
-  unfold D.active_option, D.active_id. now rewrite Found, Active.
+  assert (Preserves : forall first after, O.invariant first -> begun_parents_were_active first ->
+    D.run_checked first word = Some after -> begun_parents_were_active after).
+  { induction word as [|command rest IH]; intros first after Inv Parents Run; cbn [D.run_checked] in Run.
+    - now injection Run as <-.
+    - destruct (D.next first command) as [middle|] eqn:Step; [|discriminate]. cbn [D.then_check] in Run.
+      eapply IH; [| |exact Run].
+      + eapply O.accepted_step_preserves_exact_ownership; eassumption.
+      + eapply accepted_step_keeps_begun_parents_committed; eassumption. }
+  intro Run. eapply Preserves; [| |exact Run].
+  - exact (O.accepted_run_has_exact_ownership [] D.initial eq_refl).
+  - intros g e row parent Found. discriminate.
 Qed.
 
-Theorem active_parent_keeps_immediate_private_bindings s word after parent old future key :
-  O.invariant s -> D.run_checked s word = Some after ->
-  D.episode_at s parent = Some old -> D.episode_at after parent = Some future ->
-  D.active old = true -> D.active future = true -> D.private_here s old key = true ->
-  D.private_here after future key = true.
+Lemma lexical_chain_records_exact_generation s parent chain frame :
+  OrderedLexicalAncestry.LexicalAncestry.lexical_chain s parent chain -> In frame chain ->
+  exists episode, D.episode_at s (OrderedLexicalAncestry.LexicalAncestry.generation_id frame) = Some episode /\ D.owner_instance episode = OrderedLexicalAncestry.LexicalAncestry.instance_id frame.
 Proof.
-  intros Inv Run Old Future WasActive NowActive Private.
-  destruct (an_existing_active_parent_keeps_owner_and_staged _ _ _ _ _ _ Inv Run Old Future WasActive NowActive)
-    as [Owner Staged].
-  assert (LaterInv : O.invariant after) by (eapply O.accepted_run_preserves_exact_ownership; eassumption).
-  destruct (O.episode_has_exact_pointer _ _ _ Inv Old) as (earlier & At & _).
-  destruct (O.episode_has_exact_pointer _ _ _ LaterInv Future) as (later & There & _).
-  unfold D.instance_of in At, There. rewrite Owner in There.
-  destruct (DirectAttemptFrames.DemandFrame.extant_instance_keeps_component_and_placement _ _ _ _ _ _ Inv Run At There) as [Component _].
-  unfold D.private_here, D.episode_definition in *.
-  rewrite Staged, Owner, There. rewrite At in Private. cbn [D.then_check] in *.
-  apply andb_true_iff in Private as [Provided Declared]. rewrite Provided. cbn [andb].
-  unfold D.definition_of in *. rewrite Component.
-  destruct (D.get (D.declarations s) (D.component earlier)) as [row|] eqn:Declaration; [|discriminate].
-  rewrite (accepted_run_preserves_catalog_row _ _ _ _ _ Run Declaration). exact Declared.
+  intro Chain. induction Chain; cbn [In]; [contradiction|].
+  intros [<-|Below]; [now exists episode|now apply IHChain].
 Qed.
 
-Definition shares_immediate_private_lanes s parent row :=
-  forall e dep, D.episode_at s parent = Some e -> In dep (D.requirements row) -> D.local dep = true ->
-    D.private_here s e (D.service dep) = true.
+Theorem live_chain_nodes_all_have_committed_age s parent chain :
+  OrderedLexicalAncestry.LexicalAncestry.lexical_chain s parent chain -> begun_parents_were_active s ->
+  (forall g, parent = Some g -> published_at_least s g) ->
+  Forall (fun frame => published_at_least s (OrderedLexicalAncestry.LexicalAncestry.generation_id frame)) chain.
+Proof.
+  intros Chain Parents. induction Chain as [|g episode row tail Found Owner Tail IH]; intro Old;
+    [constructor|].
+  constructor.
+  - cbn [OrderedLexicalAncestry.LexicalAncestry.generation_id]. now apply Old.
+  - apply IH. intros parent Parent.
+    exact (Parents g episode row parent Found Owner Parent).
+Qed.
 
-Theorem fixed_child_view_with_immediate_private_lanes_decreases
+Lemma same_generation_keeps_private_declaration history s word after g old future key :
+  D.run_checked D.initial history = Some s -> D.run_checked s word = Some after ->
+  D.episode_at s g = Some old -> D.episode_at after g = Some future -> published_at_least s g ->
+  D.private_here s old key = D.private_here after future key.
+Proof.
+  intros History Run Before After Age.
+  pose proof (O.accepted_run_has_exact_ownership _ _ History) as Inv.
+  pose proof (O.accepted_run_preserves_exact_ownership _ _ _ Run Inv) as InvAfter.
+  pose proof (OrderedLexicalAncestry.LexicalAncestry.same_generation_keeps_exact_owner _ _ _ _ _ _ Inv Run Before After) as SameOwner.
+  pose proof (retained_committed_generation_keeps_staged _ _ _ _ _ _ Inv Run Before After Age) as SameStaged.
+  destruct (O.episode_has_exact_pointer _ _ _ Inv Before) as [row [Owner _]].
+  destruct (O.episode_has_exact_pointer _ _ _ InvAfter After) as [future_row [OwnerAfter _]].
+  pose proof (DirectCandidateStep.CandidateStep.accepted_run_catalog_total _ _ History) as Catalog.
+  destruct (Catalog _ _ Owner) as [decl Declared].
+  unfold D.instance_of in Owner, OwnerAfter. rewrite <- SameOwner in OwnerAfter.
+  destruct (DirectAttemptFrames.DemandFrame.extant_instance_keeps_component_and_placement _ _ _ _ _ _ Inv Run Owner OwnerAfter)
+    as [SameComponent _].
+  assert (LaterDecl : D.definition_of after future_row = Some decl).
+  { unfold D.definition_of in Declared |- *. rewrite SameComponent.
+    exact (accepted_run_preserves_catalog_row _ _ _ _ _ Run Declared). }
+  unfold D.private_here, D.episode_definition. rewrite SameStaged, <- SameOwner, Owner, OwnerAfter.
+  cbn [D.then_check]. now rewrite Declared, LaterDecl.
+Qed.
+
+Lemma find_with_equal_flags {T : Type} (left right : T -> bool) rows :
+  (forall item, In item rows -> left item = right item) -> find left rows = find right rows.
+Proof.
+  induction rows as [|item rest IH]; intro Flags; cbn [find]; [reflexivity|].
+  rewrite (Flags item ltac:(now left)). destruct (right item); [reflexivity|].
+  apply IH. intros other InRest. apply Flags. now right.
+Qed.
+
+Theorem fixed_parent_nearest_private_keeps_provider_identity
+    history s word after parent old latest key :
+  D.run_checked D.initial history = Some s -> D.run_checked s word = Some after ->
+  D.episode_at s parent = Some old -> D.episode_at after parent = Some latest ->
+  D.active_id s parent = true ->
+  D.nearest_private after (length (D.instances after)) (Some parent) key =
+    D.nearest_private s (length (D.instances s)) (Some parent) key /\
+  forall chosen, D.nearest_private s (length (D.instances s)) (Some parent) key = Some chosen ->
+    published_at_least s chosen.
+Proof.
+  intros History Run Before After ParentActive.
+  destruct (OrderedLexicalAncestry.LexicalAncestry.fixed_parent_has_same_chain_at_actual_fuel _ _ _ _ _ _ _ History Run Before After)
+    as (chain & AtLeft & AtRight & _ & _ & Nearest).
+  destruct (Nearest key) as [Left Right].
+  pose proof (O.accepted_run_has_exact_ownership _ _ History) as Inv.
+  pose proof (every_reachable_begun_child_has_an_already_committed_parent _ _ History) as Parents.
+  assert (Ages : Forall (fun frame => published_at_least s (OrderedLexicalAncestry.LexicalAncestry.generation_id frame)) chain).
+  { eapply live_chain_nodes_all_have_committed_age; [exact AtLeft|exact Parents|].
+    intros g [= <-]. unfold published_at_least. rewrite (actively_published_rank _ _ Inv ParentActive). lia. }
+  split; rewrite ?Left, ?Right.
+  - unfold OrderedLexicalAncestry.LexicalAncestry.first_private_on_chain. f_equal. apply find_with_equal_flags.
+    intros frame InChain.
+    destruct (lexical_chain_records_exact_generation _ _ _ _ AtLeft InChain) as [left_episode [Found _]].
+    destruct (lexical_chain_records_exact_generation _ _ _ _ AtRight InChain) as [right_episode [Located _]].
+    rewrite Found, Located. symmetry.
+    rewrite Forall_forall in Ages.
+    exact (same_generation_keeps_private_declaration _ _ _ _ _ _ _ _ History Run Found Located (Ages _ InChain)).
+  - intros chosen Bound. unfold OrderedLexicalAncestry.LexicalAncestry.first_private_on_chain in Bound.
+    destruct (find _ chain) as [source|] eqn:First; [|discriminate].
+    apply find_some in First as [InChain _]. injection Bound as <-.
+    rewrite Forall_forall in Ages. now apply Ages.
+Qed.
+
+Theorem fixed_parent_local_resolution_can_only_lose_bindings
+    history s word after parent old future dep provider :
+  D.run_checked D.initial history = Some s -> D.run_checked s word = Some after ->
+  D.episode_at s parent = Some old -> D.episode_at after parent = Some future -> D.active_id s parent = true ->
+  D.local dep = true -> D.find_requirement after (Some parent) dep = Some provider ->
+  D.find_requirement s (Some parent) dep = Some provider.
+Proof.
+  intros History Run Before After Active Local Viewed.
+  destruct (fixed_parent_nearest_private_keeps_provider_identity _ _ _ _ _ _ _ (D.service dep) History Run Before After Active)
+    as [Same Age].
+  unfold D.find_requirement in *. rewrite Local in *. rewrite Same in Viewed.
+  unfold D.active_option in *. destruct (D.nearest_private s _ _ _) as [g|] eqn:Nearest; [|discriminate].
+  destruct (D.active_id after g) eqn:Provider; [|discriminate]. injection Viewed as <-.
+  pose proof (O.accepted_run_has_exact_ownership _ _ History) as Inv.
+  rewrite (previously_published_binding_cannot_reappear _ _ _ _ Inv Run (Age _ eq_refl) Provider).
+  reflexivity.
+Qed.
+
+Theorem fixed_parent_requirements_can_only_lose_bindings
+    history s word after parent old future dep provider :
+  D.run_checked D.initial history = Some s -> D.run_checked s word = Some after ->
+  D.episode_at s parent = Some old -> D.episode_at after parent = Some future -> D.active_id s parent = true ->
+  D.find_requirement after (Some parent) dep = Some provider -> D.find_requirement s (Some parent) dep = Some provider.
+Proof.
+  intros History Run Before After ParentActive Resolved.
+  destruct (D.local dep) eqn:Local.
+  - exact (fixed_parent_local_resolution_can_only_lose_bindings _ _ _ _ _ _ _ _ _
+      History Run Before After ParentActive Local Resolved).
+  - eapply inherited_global_resolution_can_only_lose_bindings;
+      [exact (O.accepted_run_has_exact_ownership _ _ History)
+      |exact (reachable_captures_reference_only_already_published _ _ History)
+      |exact Run|exact Before|exact After|exact Local|exact Resolved].
+Qed.
+
+Theorem fixed_child_full_view_decreases_across_actual_replay
     history s word after x y row parent first final :
   D.run_checked D.initial history = Some s -> D.run_checked s word = Some after ->
   D.parent_generation x = Some parent -> D.parent_generation y = Some parent ->
   D.component x = D.component y -> D.definition_of s x = Some row ->
-  shares_immediate_private_lanes s parent row ->
   D.compute_view s x = Some first -> D.compute_view after y = Some final ->
   ViewSubsequence final first /\ (final <> first -> length final < length first).
 Proof.
-  intros History Run ParX ParY Component Earlier Private First Final.
-  pose proof (O.accepted_run_has_exact_ownership _ _ History) as Inv.
-  pose proof (reachable_captures_reference_only_already_published _ _ History) as Captured.
+  intros History Run ParentX ParentY SameComponent Earlier First Final.
   assert (Later : D.definition_of after y = Some row).
-  { unfold D.definition_of in *. rewrite <- Component. eapply accepted_run_preserves_catalog_row; eassumption. }
-  unfold D.compute_view in First, Final. rewrite Earlier, ParX in First. rewrite Later, ParY in Final.
+  { unfold D.definition_of in Earlier |- *. rewrite <- SameComponent.
+    exact (accepted_run_preserves_catalog_row _ _ _ _ _ Run Earlier). }
+  unfold D.compute_view in First, Final. rewrite Earlier, ParentX in First. rewrite Later, ParentY in Final.
   cbn [D.then_check] in First, Final.
   destruct (D.active_id s parent) eqn:ActiveFirst; [|discriminate].
   destruct (D.active_id after parent) eqn:ActiveFinal; [|discriminate].
   assert (Sub : ViewSubsequence final first).
   { eapply shrinking_resolution_gives_subsequence; [|exact First|exact Final].
     intros dep provider Member Eventual.
-    unfold D.active_id in ActiveFirst, ActiveFinal.
-    destruct (D.episode_at s parent) as [old|] eqn:AtFirst; [|discriminate].
-    destruct (D.episode_at after parent) as [future|] eqn:AtFinal; [|discriminate].
-    destruct (D.local dep) eqn:Local.
-    - assert (PrivateFirst := Private old dep AtFirst Member Local).
-      assert (PrivateFinal : D.private_here after future (D.service dep) = true).
-      { eapply active_parent_keeps_immediate_private_bindings; eassumption. }
-      pose proof (O.accepted_run_preserves_exact_ownership _ _ _ Run Inv) as InvFinal.
-      pose proof (immediate_parent_private_lane_resolves_to_parent _ _ _ _ _ InvFinal AtFinal ActiveFinal
-        PrivateFinal eq_refl Local) as Actual. rewrite Actual in Eventual. injection Eventual as <-.
-      eapply immediate_parent_private_lane_resolves_to_parent;
-        [exact Inv|exact AtFirst|exact ActiveFirst|exact PrivateFirst|reflexivity|exact Local].
-    - eapply inherited_global_resolution_can_only_lose_bindings; eassumption. }
-  split; [exact Sub|]. intro Different. pose proof (subsequence_never_grows _ _ Sub).
-  assert (UnequalLengths : length final <> length first) by (intro; apply Different; now apply equal_length_subsequence_is_equal).
+    pose proof ActiveFirst as FirstFlags. unfold D.active_id in FirstFlags, ActiveFinal.
+    destruct (D.episode_at s parent) as [old|] eqn:Before; [|discriminate].
+    destruct (D.episode_at after parent) as [future|] eqn:After; [|discriminate].
+    exact (fixed_parent_requirements_can_only_lose_bindings _ _ _ _ _ _ _ _ _
+      History Run Before After ActiveFirst Eventual). }
+  split; [exact Sub|]. intro Different.
+  pose proof (subsequence_never_grows _ _ Sub).
+  assert (UnequalLengths : length final <> length first)
+    by (intro; apply Different; now apply equal_length_subsequence_is_equal).
   lia.
 Qed.
 
 Theorem actual_fixed_parent_child_starts_cannot_add_capture_bindings
-    history s first_state tail after final_state id child row g next parent first final :
+    history s first_state suffix after final_state id child g next parent first final :
   D.run_checked D.initial history = Some s ->
   D.get (D.instances s) id = Some child -> D.parent_generation child = Some parent ->
-  D.definition_of s child = Some row -> shares_immediate_private_lanes s parent row ->
-  D.next s (D.Begin id g first) = Some first_state ->
-  D.run_checked first_state tail = Some after ->
+  D.next s (D.Begin id g first) = Some first_state -> D.run_checked first_state suffix = Some after ->
   D.next after (D.Begin id next final) = Some final_state ->
   ViewSubsequence final first /\ (final <> first -> length final < length first).
 Proof.
-  intros History FirstLookup Parent Decl Private Begin Tail BeginAgain.
-  assert (Run : D.run_checked s (D.Begin id g first :: tail) = Some after).
+  intros History FirstLookup Parent Begin Tail BeginAgain.
+  assert (Run : D.run_checked s (D.Begin id g first :: suffix) = Some after).
   { cbn [D.run_checked]. now rewrite Begin. }
   pose proof (O.accepted_run_has_exact_ownership _ _ History) as Inv.
-  apply D.accepted_begin in Begin as (x & _ & At & _ & View & _).
+  apply D.accepted_begin in Begin as (x & row & At & Declared & View & _).
   apply D.accepted_begin in BeginAgain as (y & _ & There & _ & View' & _).
   rewrite FirstLookup in At. injection At as <-.
   destruct (DirectAttemptFrames.DemandFrame.extant_instance_keeps_component_and_placement _ _ _ _ _ _ Inv Run FirstLookup There)
     as [Component Placement].
   assert (ParentLater : D.parent_generation y = Some parent) by (unfold D.parent_generation in *; now rewrite Placement).
-  exact (fixed_child_view_with_immediate_private_lanes_decreases history s _ after child y row parent first final
-    History Run Parent ParentLater (eq_sym Component) Decl Private View View').
+  exact (fixed_child_full_view_decreases_across_actual_replay history s _ after child y row parent first final
+    History Run Parent ParentLater (eq_sym Component) Declared View View').
 Qed.
 
 End ChildView.
+Print Assumptions ChildView.retained_committed_generation_keeps_staged.
+Print Assumptions ChildView.every_reachable_begun_child_has_an_already_committed_parent.
+Print Assumptions ChildView.fixed_parent_nearest_private_keeps_provider_identity.
+Print Assumptions ChildView.fixed_parent_local_resolution_can_only_lose_bindings.
+Print Assumptions ChildView.actual_fixed_parent_child_starts_cannot_add_capture_bindings.
 Print Assumptions ChildView.reachable_captures_reference_only_already_published.
 Print Assumptions ChildView.inherited_global_resolution_can_only_lose_bindings.
 Print Assumptions ChildView.global_only_child_view_decreases_across_accepted_replay.
 Print Assumptions ChildView.two_accepted_global_only_child_begins_cannot_gain_a_binding.
-Print Assumptions ChildView.active_parent_keeps_immediate_private_bindings.
-Print Assumptions ChildView.fixed_child_view_with_immediate_private_lanes_decreases.
-Print Assumptions ChildView.actual_fixed_parent_child_starts_cannot_add_capture_bindings.

@@ -1,13 +1,12 @@
 (** Finite per-child work from the first actual capture. *)
 From Stdlib Require Import List PeanoNat Lia.
-Require DirectLifecycle DirectOwnership DirectTableDomain DirectAttemptFrames DirectChildBeginBudget
-  FixedChildViews FixedChildClose FixedChildRetry RootAttemptCause.
+Require DirectLifecycle DirectOwnership DirectAttemptFrames DirectChildBeginBudget
+  FixedChildRetry RootAttemptCause.
 Import ListNotations.
 
 Module FixedChildStartBudget.
 Module D := DirectLifecycle.DirectReplay.
 Module O := DirectOwnership.Ownership.
-Module K := DirectTableDomain.DirectTableKeys.
 Module B := DirectChildBeginBudget.ChildBeginBudget.
 Module H := DirectAttemptFrames.DemandFrame.
 
@@ -35,14 +34,11 @@ Theorem first_fixed_child_capture_bounds_accepted_starts
   D.next start (D.Begin id initial_generation initial_view) = Some started ->
   D.get (D.instances start) id = Some child -> D.parent_generation child = Some parent ->
   D.definition_of start child = Some declaration ->
-  FixedChildViews.ChildView.shares_immediate_private_lanes start parent declaration ->
   length (B.captures_of id word) <= S (length initial_view) /\
   length initial_view <= length (D.requirements declaration).
 Proof.
-  intros Run Word NoEarlier History First Located Parent Declared Private.
+  intros Run Word NoEarlier History First Located Parent Declared.
   pose proof (O.accepted_run_has_exact_ownership _ _ History) as InitialInv.
-  assert (StartActive : D.active_id start parent = true).
-  { eapply FixedChildClose.ChildCloseFrame.accepted_child_begin_requires_active_parent; eassumption. }
   assert (Shrinks : B.successive_capture_shrink id word).
   { intros prefix old_view old_generation gap new_view new_generation suffix before midstart midend resumed
       Decompose AcceptedPrefix Begin Gap NoOther Again.
@@ -59,23 +55,8 @@ Proof.
     destruct (H.extant_instance_keeps_component_and_placement _ _ _ _ _ _ InitialInv ToBefore Located AtBegin)
       as [Component Placement].
     assert (SameParent : D.parent_generation at_begin = Some parent) by (unfold D.parent_generation in *; now rewrite Placement).
-    assert (NowActive : D.active_id before parent = true).
-    { eapply FixedChildClose.ChildCloseFrame.accepted_child_begin_requires_active_parent; eassumption. }
-    assert (SameDeclaration : D.definition_of before at_begin = Some declaration).
-    { destruct (K.accepted_run_has_unique_keys _ _ History) as [Instances Episodes].
-      pose proof (proj2 (K.accepted_run_preserves_tables _ _ _ ToBefore Instances Episodes)) as Extends.
-      unfold D.definition_of in *. rewrite Component. now apply Extends. }
-    assert (StillPrivate : FixedChildViews.ChildView.shares_immediate_private_lanes before parent declaration).
-    { intros future dep Future Member Local.
-      unfold D.active_id in StartActive, NowActive.
-      destruct (D.episode_at start parent) as [old|] eqn:Old; [|discriminate].
-      rewrite Future in NowActive.
-      apply (FixedChildViews.ChildView.active_parent_keeps_immediate_private_bindings _ _ _ _ _ _
-        (D.service dep) InitialInv ToBefore Old Future StartActive NowActive).
-      exact (Private old dep Old Member Local). }
     exact (proj2 (FixedChildRetry.ChildRetry.successive_fixed_child_attempts_strictly_shrink
-      _ _ _ _ _ _ _ _ _ _ _ _ _ _ AcceptedPrefix AtBegin SameParent SameDeclaration StillPrivate
-      Begin Gap NoOther Again)). }
+      _ _ _ _ _ _ _ _ _ _ _ _ _ AcceptedPrefix AtBegin SameParent Begin Gap NoOther Again)). }
   pose proof (B.accepted_begins_within_first_capture _ _ _ Run Shrinks) as Bound.
   assert (Head : B.captures_of id word = initial_view :: B.captures_of id initial_suffix).
   { rewrite Word. unfold B.captures_of in *. rewrite flat_map_app, NoEarlier.

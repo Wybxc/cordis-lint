@@ -13,46 +13,42 @@ Module X := P.X.
 Module Joined := P.Joined.
 
 Theorem accepted_child_starts_under_one_parent_cannot_gain_bindings
-    history s started middle resumed id child declaration old_generation new_generation parent old_view new_view between :
+    history s started middle resumed id child old_generation new_generation parent old_view new_view between :
   X.run Joined.adapter Joined.initial history = Some s ->
   D.get (D.instances (J.direct (X.base s))) id = Some child ->
   D.parent_generation child = Some parent ->
-  D.definition_of (J.direct (X.base s)) child = Some declaration ->
-  FixedChildViews.ChildView.shares_immediate_private_lanes (J.direct (X.base s)) parent declaration ->
   X.next Joined.adapter s (X.Lifecycle (J.Lifecycle (D.Begin id old_generation old_view))) = Some started ->
   X.run Joined.adapter started between = Some middle ->
   X.next Joined.adapter middle (X.Lifecycle (J.Lifecycle (D.Begin id new_generation new_view))) = Some resumed ->
   FixedChildViews.ChildView.ViewSubsequence new_view old_view /\
   (new_view <> old_view -> length new_view < length old_view).
 Proof.
-  intros History Located Parent Declared Private Begin Between Again.
+  intros History Located Parent Begin Between Again.
   pose proof (P.accepted_chronology_projects_exact_direct_run _ _ _ History) as DirectHistory.
   pose proof (P.chronological_step_keeps_exact_direct_state _ _ _ Begin) as DirectBegin.
   pose proof (P.accepted_chronology_projects_exact_direct_run _ _ _ Between) as DirectBetween.
   pose proof (P.chronological_step_keeps_exact_direct_state _ _ _ Again) as DirectAgain.
   exact (FixedChildViews.ChildView.actual_fixed_parent_child_starts_cannot_add_capture_bindings
-    _ _ _ _ _ _ _ _ _ _ _ _ _ _
-    DirectHistory Located Parent Declared Private DirectBegin DirectBetween DirectAgain).
+    _ _ _ _ _ _ _ _ _ _ _ _ _
+    DirectHistory Located Parent DirectBegin DirectBetween DirectAgain).
 Qed.
 
 Theorem accepted_successive_child_starts_under_one_parent_strictly_shrink
-    history s started middle resumed id child declaration old_generation new_generation parent old_view new_view between :
+    history s started middle resumed id child old_generation new_generation parent old_view new_view between :
   X.run Joined.adapter Joined.initial history = Some s ->
   D.get (D.instances (J.direct (X.base s))) id = Some child ->
   D.parent_generation child = Some parent ->
-  D.definition_of (J.direct (X.base s)) child = Some declaration ->
-  FixedChildViews.ChildView.shares_immediate_private_lanes (J.direct (X.base s)) parent declaration ->
   X.next Joined.adapter s (X.Lifecycle (J.Lifecycle (D.Begin id old_generation old_view))) = Some started ->
   X.run Joined.adapter started between = Some middle ->
   Forall (fun action => forall g v, action <> D.Begin id g v) (P.only_direct between) ->
   X.next Joined.adapter middle (X.Lifecycle (J.Lifecycle (D.Begin id new_generation new_view))) = Some resumed ->
   FixedChildViews.ChildView.ViewSubsequence new_view old_view /\ length new_view < length old_view.
 Proof.
-  intros History Located Parent Declared Private Begin Between NoBegin Again.
+  intros History Located Parent Begin Between NoBegin Again.
   exact (FixedChildRetry.ChildRetry.successive_fixed_child_attempts_strictly_shrink
-    _ _ _ _ _ _ _ _ _ _ _ _ _ _
+    _ _ _ _ _ _ _ _ _ _ _ _ _
     (P.accepted_chronology_projects_exact_direct_run _ _ _ History)
-    Located Parent Declared Private (P.chronological_step_keeps_exact_direct_state _ _ _ Begin)
+    Located Parent (P.chronological_step_keeps_exact_direct_state _ _ _ Begin)
     (P.accepted_chronology_projects_exact_direct_run _ _ _ Between) NoBegin
     (P.chronological_step_keeps_exact_direct_state _ _ _ Again)).
 Qed.
@@ -67,11 +63,10 @@ Theorem first_joint_child_capture_bounds_all_its_accepted_starts
   D.get (D.instances (J.direct (X.base s))) id = Some child ->
   D.parent_generation child = Some parent ->
   D.definition_of (J.direct (X.base s)) child = Some declaration ->
-  FixedChildViews.ChildView.shares_immediate_private_lanes (J.direct (X.base s)) parent declaration ->
   length (DirectChildBeginBudget.ChildBeginBudget.captures_of id (P.only_direct word)) <= S (length captured) /\
   length captured <= length (D.requirements declaration).
 Proof.
-  intros Run Word First History Begin Located Parent Declared Private.
+  intros Run Word First History Begin Located Parent Declared.
   assert (Projection : P.only_direct word =
     P.only_direct history ++ D.Begin id generation captured :: P.only_direct tail).
   { rewrite Word. unfold P.only_direct at 1. rewrite flat_map_app. reflexivity. }
@@ -80,7 +75,7 @@ Proof.
   pose proof (P.chronological_step_keeps_exact_direct_state _ _ _ Begin) as DirectBegin.
   exact (FixedChildBudget.FixedChildStartBudget.first_fixed_child_capture_bounds_accepted_starts
     _ _ _ _ _ _ _ _ _ _ _ _
-    DirectRun Projection First DirectHistory DirectBegin Located Parent Declared Private).
+    DirectRun Projection First DirectHistory DirectBegin Located Parent Declared).
 Qed.
 
 End JointChildViews.

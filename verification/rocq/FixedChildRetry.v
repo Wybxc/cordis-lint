@@ -46,17 +46,15 @@ Lemma no_middle_begin_on_suffix id prefix suffix :
 Proof. rewrite Forall_app. tauto. Qed.
 
 Theorem same_fixed_child_cannot_restart_with_an_unchanged_capture
-    history s first middle resumed id child parent declaration old_generation next between captured :
+    history s first middle resumed id child parent old_generation next between captured :
   D.run_checked D.initial history = Some s ->
   D.get (D.instances s) id = Some child -> D.parent_generation child = Some parent ->
-  D.definition_of s child = Some declaration ->
-  FixedChildViews.ChildView.shares_immediate_private_lanes s parent declaration ->
   D.next s (D.Begin id old_generation captured) = Some first ->
   D.run_checked first between = Some middle ->
   Forall (fun command => forall g v, command <> D.Begin id g v) between ->
   D.next middle (D.Begin id next captured) <> Some resumed.
 Proof.
-  intros History Located Parent Declared Private Begin Between NoBegin Again.
+  intros History Located Parent Begin Between NoBegin Again.
   pose proof (O.accepted_run_has_exact_ownership _ _ History) as Inv.
   pose proof (O.accepted_step_preserves_exact_ownership _ _ _ Begin Inv) as InvFirst.
   pose proof (O.accepted_begin_requires_and_fills_empty_pointer _ _ _ _ _ Begin) as [_ Started].
@@ -70,8 +68,10 @@ Proof.
     as (prefix & members & before & after & tail & Word & Prefix & Close & Mark & NoFinish & _).
   assert (Suffix : D.run_checked before (D.Close old_generation members :: tail) = Some middle).
   { eapply RootAttemptCause.RootAttempt.accepted_run_append_inverse; [exact Prefix|]. now rewrite <- Word. }
+  pose proof (D.accepted_begin _ _ _ _ _ Begin) as (initial_row & declaration & FirstLookup & Declared & _).
+  rewrite Located in FirstLookup. injection FirstLookup as <-.
   destruct (FixedChildIntermediate.ChildIntermediate.equal_accepted_fixed_parent_child_begins_fix_every_intermediate_view
-    _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ History Located Parent Declared Private Begin Prefix Suffix Again)
+    _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ History Located Parent Declared Begin Prefix Suffix Again)
     as (row & Row & _ & _ & _ & _ & Resolved).
   destruct (O.removal_free_while_generation_is_held _ _ _ _ _ InvFirst Prefix Started NoFinish) as [Current _].
   unfold O.current_pointer, O.pointer in Current. rewrite Row in Current. cbn [D.then_check] in Current.
@@ -122,24 +122,22 @@ Proof.
 Qed.
 
 Corollary successive_fixed_child_attempts_strictly_shrink
-    history s first middle resumed id child parent declaration old_generation next between old_view new_view :
+    history s first middle resumed id child parent old_generation next between old_view new_view :
   D.run_checked D.initial history = Some s ->
   D.get (D.instances s) id = Some child -> D.parent_generation child = Some parent ->
-  D.definition_of s child = Some declaration ->
-  FixedChildViews.ChildView.shares_immediate_private_lanes s parent declaration ->
   D.next s (D.Begin id old_generation old_view) = Some first ->
   D.run_checked first between = Some middle ->
   Forall (fun command => forall g v, command <> D.Begin id g v) between ->
   D.next middle (D.Begin id next new_view) = Some resumed ->
   FixedChildViews.ChildView.ViewSubsequence new_view old_view /\ length new_view < length old_view.
 Proof.
-  intros History Located Parent Declared Private Begin Between NoBegin Again.
+  intros History Located Parent Begin Between NoBegin Again.
   destruct (FixedChildViews.ChildView.actual_fixed_parent_child_starts_cannot_add_capture_bindings
-    _ _ _ _ _ _ _ _ _ _ _ _ _ _ History Located Parent Declared Private Begin Between Again)
+    _ _ _ _ _ _ _ _ _ _ _ _ _ History Located Parent Begin Between Again)
     as [Drops Shorter].
   split; [exact Drops|]. apply Shorter. intros ->.
-  exact (same_fixed_child_cannot_restart_with_an_unchanged_capture _ _ _ _ _ _ _ _ _ _ _ _ _
-    History Located Parent Declared Private Begin Between NoBegin Again).
+  exact (same_fixed_child_cannot_restart_with_an_unchanged_capture _ _ _ _ _ _ _ _ _ _ _ _
+    History Located Parent Begin Between NoBegin Again).
 Qed.
 
 End ChildRetry.

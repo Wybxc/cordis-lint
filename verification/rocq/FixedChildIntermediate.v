@@ -1,7 +1,7 @@
 (** Equal actual accepted child views have no hidden failed or different
     view at an accepted replay cut between them. *)
 From Stdlib Require Import List Bool PeanoNat Lia.
-Require FixedChildViews DirectOwnership DirectGenerationBudget DirectPhaseRank.
+Require FixedChildViews DirectOwnership DirectGenerationBudget DirectPhaseRank DirectAttemptFrames.
 Import ListNotations.
 
 Module ChildIntermediate.
@@ -58,38 +58,6 @@ Proof.
   now destruct (D.active_id s parent).
 Qed.
 
-Lemma immediate_parent_private_lanes_persist s word after parent row :
-  O.invariant s -> D.run_checked s word = Some after -> D.active_id s parent = true -> D.active_id after parent = true ->
-  FixedChildViews.ChildView.shares_immediate_private_lanes s parent row -> FixedChildViews.ChildView.shares_immediate_private_lanes after parent row.
-Proof.
-  intros Inv Run Prior Later Private e dep Found Member Local.
-  unfold D.active_id in Prior, Later.
-  destruct (D.episode_at s parent) as [old|] eqn:At; [|discriminate]. rewrite Found in Later.
-  eapply FixedChildViews.ChildView.active_parent_keeps_immediate_private_bindings;
-    [exact Inv|exact Run|exact At|exact Found|exact Prior|exact Later|exact (Private _ _ At Member Local)].
-Qed.
-
-Lemma full_child_requirements_transfer_backwards s word after parent row dep provider :
-  O.invariant s -> FixedChildViews.ChildView.captures_have_published s -> D.run_checked s word = Some after ->
-  D.active_id s parent = true -> D.active_id after parent = true -> FixedChildViews.ChildView.shares_immediate_private_lanes s parent row ->
-  In dep (D.requirements row) -> D.find_requirement after (Some parent) dep = Some provider ->
-  D.find_requirement s (Some parent) dep = Some provider.
-Proof.
-  intros Inv Captured Run WasActive IsActive Private Member Found.
-  pose proof (immediate_parent_private_lanes_persist _ _ _ _ _ Inv Run WasActive IsActive Private) as LaterPrivate.
-  unfold D.active_id in WasActive, IsActive.
-  destruct (D.episode_at s parent) as [old|] eqn:Old; [|discriminate].
-  destruct (D.episode_at after parent) as [future|] eqn:Future; [|discriminate].
-  destruct (D.local dep) eqn:Local.
-  - pose proof (O.accepted_run_preserves_exact_ownership _ _ _ Run Inv) as LaterInv.
-    pose proof (FixedChildViews.ChildView.immediate_parent_private_lane_resolves_to_parent _ _ _ _ _ LaterInv Future IsActive
-      (LaterPrivate _ _ Future Member Local) eq_refl Local) as Actual.
-    rewrite Actual in Found. injection Found as <-.
-    eapply FixedChildViews.ChildView.immediate_parent_private_lane_resolves_to_parent;
-      [exact Inv|exact Old|exact WasActive|exact (Private _ _ Old Member Local)|reflexivity|exact Local].
-  - eapply FixedChildViews.ChildView.inherited_global_resolution_can_only_lose_bindings; eassumption.
-Qed.
-
 Lemma sandwich_equal_subsequences first middle :
   FixedChildViews.ChildView.ViewSubsequence middle first -> FixedChildViews.ChildView.ViewSubsequence first middle -> middle = first.
 Proof.
@@ -99,48 +67,6 @@ Qed.
 
 (** The supplied row identities use only immutable layout data. Neither
     the middle state nor the fact that its view resolves is supplied. *)
-Theorem equal_calculated_child_views_force_exact_intermediate_view
-    history left earlier middle later right x y z row parent captured :
-  D.run_checked D.initial history = Some left ->
-  D.run_checked left earlier = Some middle -> D.run_checked middle later = Some right ->
-  D.parent_generation x = Some parent -> D.parent_generation y = Some parent -> D.parent_generation z = Some parent ->
-  D.component x = D.component y -> D.component x = D.component z ->
-  D.definition_of left x = Some row -> FixedChildViews.ChildView.shares_immediate_private_lanes left parent row ->
-  D.compute_view left x = Some captured -> D.compute_view right z = Some captured ->
-  D.compute_view middle y = Some captured.
-Proof.
-  intros History Prefix Suffix ParentLeft ParentMiddle ParentRight CompMiddle CompRight Decl Shared LeftView RightView.
-  pose proof (O.accepted_run_has_exact_ownership _ _ History) as Inv.
-  pose proof (O.accepted_run_append _ _ _ _ _ History Prefix) as MiddleHistory.
-  pose proof (O.accepted_run_has_exact_ownership _ _ MiddleHistory) as MiddleInv.
-  pose proof (FixedChildViews.ChildView.reachable_captures_reference_only_already_published _ _ MiddleHistory) as MiddleCaptured.
-  pose proof (successful_child_view_needs_active_parent _ _ _ _ ParentLeft LeftView) as LeftActive.
-  pose proof (successful_child_view_needs_active_parent _ _ _ _ ParentRight RightView) as RightActive.
-  pose proof (parent_is_active_at_every_cut _ _ _ _ _ _ Inv Prefix Suffix LeftActive RightActive) as MiddleActive.
-  pose proof (immediate_parent_private_lanes_persist _ _ _ _ _ Inv Prefix LeftActive MiddleActive Shared) as MiddleShared.
-  assert (MiddleDecl : D.definition_of middle y = Some row).
-  { unfold D.definition_of in Decl |- *. rewrite <- CompMiddle.
-    exact (FixedChildViews.ChildView.accepted_run_preserves_catalog_row _ _ _ _ _ Prefix Decl). }
-  assert (RightDecl : D.definition_of right z = Some row).
-  { unfold D.definition_of in MiddleDecl |- *. rewrite <- CompRight, CompMiddle.
-    exact (FixedChildViews.ChildView.accepted_run_preserves_catalog_row _ _ _ _ _ Suffix MiddleDecl). }
-  pose proof RightView as RightResolved.
-  rewrite (compute_child_view_under_live_parent _ _ _ _ RightDecl ParentRight RightActive) in RightResolved.
-  destruct (later_resolved_requirements_entail_previous_resolution middle right (Some parent)
-    (D.requirements row) captured) as [mid_view MidResolved].
-  { intros dep provider. eapply full_child_requirements_transfer_backwards;
-      [exact MiddleInv|exact MiddleCaptured|exact Suffix|exact MiddleActive|exact RightActive|exact MiddleShared]. }
-  { exact RightResolved. }
-  assert (MiddleView : D.compute_view middle y = Some mid_view).
-  { now rewrite (compute_child_view_under_live_parent _ _ _ _ MiddleDecl ParentMiddle MiddleActive). }
-  pose proof (FixedChildViews.ChildView.fixed_child_view_with_immediate_private_lanes_decreases _ _ _ _ _ _ _ _ _ _
-    History Prefix ParentLeft ParentMiddle CompMiddle Decl Shared LeftView MiddleView) as [Lower _].
-  assert (CompToRight : D.component y = D.component z) by congruence.
-  pose proof (FixedChildViews.ChildView.fixed_child_view_with_immediate_private_lanes_decreases _ _ _ _ _ _ _ _ _ _
-    MiddleHistory Suffix ParentMiddle ParentRight CompToRight MiddleDecl MiddleShared MiddleView RightView) as [Upper _].
-  rewrite (sandwich_equal_subsequences _ _ Lower Upper) in MiddleView. exact MiddleView.
-Qed.
-
 Lemma used_instance_history_extends s word after id :
   D.run_checked s word = Some after -> In id (D.used_instances s) -> In id (D.used_instances after).
 Proof.
@@ -160,11 +86,54 @@ Proof.
     unfold O.instance_metadata in *; rewrite ?Found, ?Earlier in *; discriminate.
 Qed.
 
+Theorem equal_calculated_child_views_force_exact_intermediate_view
+    history left earlier middle later right x y z row parent captured :
+  D.run_checked D.initial history = Some left ->
+  D.run_checked left earlier = Some middle -> D.run_checked middle later = Some right ->
+  D.parent_generation x = Some parent -> D.parent_generation y = Some parent -> D.parent_generation z = Some parent ->
+  D.component x = D.component y -> D.component x = D.component z ->
+  D.definition_of left x = Some row ->
+  D.compute_view left x = Some captured -> D.compute_view right z = Some captured ->
+  D.compute_view middle y = Some captured.
+Proof.
+  intros History Prefix Suffix ParentLeft ParentMiddle ParentRight CompMiddle CompRight Decl LeftView RightView.
+  pose proof (O.accepted_run_has_exact_ownership _ _ History) as Inv.
+  pose proof (O.accepted_run_append _ _ _ _ _ History Prefix) as MiddleHistory.
+  pose proof (successful_child_view_needs_active_parent _ _ _ _ ParentLeft LeftView) as LeftActive.
+  pose proof (successful_child_view_needs_active_parent _ _ _ _ ParentRight RightView) as RightActive.
+  pose proof (parent_is_active_at_every_cut _ _ _ _ _ _ Inv Prefix Suffix LeftActive RightActive) as MiddleActive.
+  assert (MiddleDecl : D.definition_of middle y = Some row).
+  { unfold D.definition_of in Decl |- *. rewrite <- CompMiddle.
+    exact (FixedChildViews.ChildView.accepted_run_preserves_catalog_row _ _ _ _ _ Prefix Decl). }
+  assert (RightDecl : D.definition_of right z = Some row).
+  { unfold D.definition_of in MiddleDecl |- *. rewrite <- CompRight, CompMiddle.
+    exact (FixedChildViews.ChildView.accepted_run_preserves_catalog_row _ _ _ _ _ Suffix MiddleDecl). }
+  pose proof RightView as RightResolved.
+  rewrite (compute_child_view_under_live_parent _ _ _ _ RightDecl ParentRight RightActive) in RightResolved.
+  destruct (later_resolved_requirements_entail_previous_resolution middle right (Some parent)
+    (D.requirements row) captured) as [mid_view MidResolved].
+  { intros dep provider _ LaterBinding.
+    pose proof MiddleActive as IsActive. unfold D.active_id in IsActive, RightActive.
+    destruct (D.episode_at middle parent) as [old|] eqn:Old; [|discriminate].
+    destruct (D.episode_at right parent) as [future|] eqn:Future; [|discriminate].
+    exact (FixedChildViews.ChildView.fixed_parent_requirements_can_only_lose_bindings _ _ _ _ _ _ _ _ _
+      MiddleHistory Suffix Old Future MiddleActive LaterBinding). }
+  { exact RightResolved. }
+  assert (MiddleView : D.compute_view middle y = Some mid_view).
+  { now rewrite (compute_child_view_under_live_parent _ _ _ _ MiddleDecl ParentMiddle MiddleActive). }
+  pose proof (FixedChildViews.ChildView.fixed_child_full_view_decreases_across_actual_replay _ _ _ _ _ _ _ _ _ _
+    History Prefix ParentLeft ParentMiddle CompMiddle Decl LeftView MiddleView) as [Lower _].
+  assert (CompToRight : D.component y = D.component z) by congruence.
+  pose proof (FixedChildViews.ChildView.fixed_child_full_view_decreases_across_actual_replay _ _ _ _ _ _ _ _ _ _
+    MiddleHistory Suffix ParentMiddle ParentRight CompToRight MiddleDecl MiddleView RightView) as [Upper _].
+  rewrite (sandwich_equal_subsequences _ _ Lower Upper) in MiddleView. exact MiddleView.
+Qed.
+
 Theorem equal_accepted_fixed_parent_child_begins_fix_every_intermediate_view
     history s first_state prefix middle suffix right final_state id child row g next parent captured :
   D.run_checked D.initial history = Some s ->
   D.get (D.instances s) id = Some child -> D.parent_generation child = Some parent ->
-  D.definition_of s child = Some row -> FixedChildViews.ChildView.shares_immediate_private_lanes s parent row ->
+  D.definition_of s child = Some row ->
   D.next s (D.Begin id g captured) = Some first_state ->
   D.run_checked first_state prefix = Some middle ->
   D.run_checked middle suffix = Some right ->
@@ -174,7 +143,7 @@ Theorem equal_accepted_fixed_parent_child_begins_fix_every_intermediate_view
     D.parent_generation child_middle = Some parent /\ D.definition_of middle child_middle = Some row /\
     D.compute_view middle child_middle = Some captured.
 Proof.
-  intros History Initial Parent Decl Private Begin Prefix Suffix BeginAgain.
+  intros History Initial Parent Decl Begin Prefix Suffix BeginAgain.
   assert (ToMiddle : D.run_checked s (D.Begin id g captured :: prefix) = Some middle).
   { cbn [D.run_checked]. now rewrite Begin. }
   pose proof (O.accepted_run_append _ _ _ _ _ ToMiddle Suffix) as ToRight.
@@ -198,10 +167,10 @@ Proof.
   exists child_middle. repeat split; try assumption.
   exact (equal_calculated_child_views_force_exact_intermediate_view history s _ middle suffix right
     child child_middle last_child row parent captured History ToMiddle Suffix Parent MiddleParent RightParent
-    (eq_sym MiddleComp) (eq_sym RightComp) Decl Private LeftView RightView).
+    (eq_sym MiddleComp) (eq_sym RightComp) Decl LeftView RightView).
 Qed.
 
 End ChildIntermediate.
+Print Assumptions ChildIntermediate.equal_accepted_fixed_parent_child_begins_fix_every_intermediate_view.
 Print Assumptions ChildIntermediate.later_resolved_requirements_entail_previous_resolution.
 Print Assumptions ChildIntermediate.equal_calculated_child_views_force_exact_intermediate_view.
-Print Assumptions ChildIntermediate.equal_accepted_fixed_parent_child_begins_fix_every_intermediate_view.
