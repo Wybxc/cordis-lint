@@ -54,7 +54,8 @@ remains an independent obligation.
 [DirectLifecycle.v](../../verification/rocq/DirectLifecycle.v) replays the direct scheduler's
 recorded declarations and actions. The checker recomputes provider choices and captured views,
 verifies the binding of each recorded contribution, and derives cleanup readiness from live
-dependency, child, and call holds. The recorded callback token lets the checker check that
+dependency, child, and call holds. The checker pairs effect entry and exit events, so a nested
+operation cannot spend its caller’s budget and a caught inner failure still prevents publication. The recorded callback token lets the checker check that
 the admitted call uses an owned registration. Callback key selection, host operation results,
 and the relation between direct subtree retirement and upstream `Scoped.krun` have separate
 proof obligations.

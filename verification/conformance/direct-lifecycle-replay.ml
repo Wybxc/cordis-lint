@@ -56,6 +56,7 @@ let command = function
   | ["request"; instance; "dispose"] -> Request (nat instance, Dispose)
   | ["begin"; instance; generation; view] -> Begin (nat instance, nat generation, csv pair view)
   | ["effect"; generation] -> Effect (nat generation)
+  | ["effect-end"; generation; successful] -> EffectEnd (nat generation, boolean successful)
   | ["provide"; generation; service; mode] ->
       Provide (nat generation, nat service, asynchronous mode)
   | ["spawn"; generation; instance; component; slot] ->

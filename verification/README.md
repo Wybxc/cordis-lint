@@ -100,7 +100,9 @@ The [direct lifecycle scenarios](conformance/direct-lifecycle.mjs) run public or
 replay the emitted events. They add refused variants of the same trace for early publication,
 wrong provider or ownership, omitted invocation pins, duplicate scopes and premature cleanup.
 Service identities, the component declarations, callback choice, host faults, and the completion
-of startup driver work enter as observed inputs. The separate startup and invocation replays
+of startup driver work enter as observed inputs. Effect entry and exit events delimit nested
+operations and keep each owned journal entry on its original activation budget.
+The separate startup and invocation replays
 check their own phases and resource accounting.
 
 [StartupLifetime.v](rocq/StartupLifetime.v) checks the direct runtime's asynchronous activation

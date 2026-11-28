@@ -17,6 +17,8 @@ function wire(event) {
       return `request ${instance} ${event.action}`
     case 'begin':
       return `begin ${instance} ${generation} ${list(event.view.map(pair))}`
+    case 'effect-end':
+      return `effect-end ${generation} ${Number(event.successful)}`
     case 'provide':
       return `provide ${generation} ${event.service} ${event.asynchronous ? 'async' : 'sync'}`
     case 'spawn':
@@ -525,14 +527,103 @@ function startupProbes({ trace, provider, worker }) {
   return variants
 }
 
+async function runReentrantEffects(api) {
+  const Marker = api.defineProtocol('nested provision', { read: api.operation() })
+  const lifetime = []
+  const Component = api.defineComponent(
+    { name: 'nested effects', exports: [Marker], maxEffects: 2 },
+    (ctx, fail) => {
+      ctx.acquire({
+        acquire() {
+          lifetime.push(['open', fail])
+          if (fail) {
+            try {
+              ctx.acquire({
+                acquire() {
+                  throw new Error('nested resource failure')
+                },
+                release() {
+                  assert.fail('A failed acquisition has no resource to release.')
+                },
+              })
+            } catch (error) {
+              assert.match(error.message, /nested resource failure/)
+            }
+          } else {
+            ctx.provide(Marker, { read: () => 'nested' })
+          }
+          return fail
+        },
+        release(lease) {
+          lifetime.push(['close', lease])
+        },
+      })
+    },
+  )
+  const runtime = api.createLifecycleRuntime({ roots: [Component], traceLifecycle: true })
+  const successful = runtime.install(Component, false)
+  await runtime.settle()
+  const [active] = runtime.inspect().instances
+  assert.equal(active.phase, 'active')
+  await runtime.dispose(successful)
+  const failed = runtime.install(Component, true)
+  await runtime.settle()
+  const [failure] = runtime.inspect().instances
+  assert.equal(failure.phase, 'failed')
+  assert.match(failure.failure.message, /nested resource failure/)
+  await runtime.dispose(failed)
+  assert.deepEqual(runtime.inspect(), { instances: [], cleanupFailures: [] })
+  assert.deepEqual(lifetime, [
+    ['open', false],
+    ['close', false],
+    ['open', true],
+    ['close', true],
+  ])
+  return { trace: runtime.takeLifecycleTrace(), active: active.generation }
+}
+
+function nestedEffectProbes({ trace, active }) {
+  const { variants, find, before, after } = probesFor(trace)
+  const outerOwn = find(
+    (event) => event.kind === 'own' && event.generation === active,
+    'outer resource journal entry',
+  )
+  const token = Math.max(...trace.filter(({ kind }) => kind === 'own').map(({ token }) => token)) + 1
+  const end = { kind: 'effect-end', generation: active, successful: true }
+  before((event) => event === outerOwn, end, 'end an uncommitted outer effect successfully')
+  after(
+    (event) => event === outerOwn,
+    { kind: 'publish', generation: active },
+    'publish with a live effect frame',
+  )
+  after(
+    (event) => event === outerOwn,
+    { ...outerOwn, token },
+    'record two inverses against one effect frame',
+  )
+  before(
+    (event) => event.kind === 'publish' && event.generation === active,
+    end,
+    'end an absent effect frame',
+  )
+  return variants
+}
+
 export async function verifyDirectLifecycle(api, replay) {
   const result = await runLifecycle(api)
   const refused = assertReplay(replay, result.trace, lifecycleProbes(result), 'providers and calls')
   const startup = await runStartup(api)
   const startupRefusals = assertReplay(replay, startup.trace, startupProbes(startup), 'pending startup')
-  const count = result.trace.length + startup.trace.length
+  const nested = await runReentrantEffects(api)
+  const nestedRefusals = assertReplay(
+    replay,
+    nested.trace,
+    nestedEffectProbes(nested),
+    'reentrant effects',
+  )
+  const count = result.trace.length + startup.trace.length + nested.trace.length
   console.log(
-    `Rocq direct lifecycle replay: ${count} runtime actions across 2 traces, ${refused + startupRefusals} refused probes.`,
+    `Rocq direct lifecycle replay: ${count} runtime actions across 3 traces, ${refused + startupRefusals + nestedRefusals} refused probes.`,
   )
   return count
 }

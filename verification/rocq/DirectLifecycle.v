@@ -46,7 +46,7 @@ Definition view_eq_dec := list_eq_dec view_pair_eq.
 Definition eq_view (actual expected : View) := if view_eq_dec actual expected then true else false.
 
 Inductive Phase := Activating | Starting | Active | Draining | Cleaning.
-Inductive Credit := NoCredit | EffectCredit | ProvidedCredit.
+Inductive EffectFrame := Fresh | ProvidedForStartup | Spent.
 Inductive OwnedKind := Registry | Data | Synchronous | Startup.
 Inductive RequestKind := Restart | Dispose.
 Record Owned := owned { kind : OwnedKind; binding : option (nat * nat) }.
@@ -64,7 +64,8 @@ Record Episode := episode {
   view : View;
   phase : Phase;
   remaining : nat;
-  credit : Credit;
+  effect_frames : list EffectFrame;
+  effect_failed : bool;
   staged : list nat;
   spawn_slot : nat;
   journal : Map Owned;
@@ -117,21 +118,33 @@ Definition instance_update x wanted generation failure :=
   instance (component x) (root_scope x) (parent_generation x) wanted generation failure.
 Definition mark_unwanted x := instance_update x false (current_generation x) (failed_view x).
 
-Definition new_episode i v budget := episode i v Activating budget NoCredit [] 0 [] None false false.
-Definition set_phase e p pending := episode (owner_instance e) (view e) p (remaining e) (credit e)
-  (staged e) (spawn_slot e) (journal e) (claimed e) (retire e) pending.
+Definition new_episode i v budget := episode i v Activating budget [] false [] 0 [] None false false.
+Definition set_phase e p pending := episode (owner_instance e) (view e) p (remaining e)
+  (effect_frames e) (effect_failed e) (staged e) (spawn_slot e) (journal e) (claimed e) (retire e) pending.
 Definition request_retire e := episode (owner_instance e) (view e) (phase e) (remaining e)
-  (credit e) (staged e) (spawn_slot e) (journal e) (claimed e) true (startup_pending e).
+  (effect_frames e) (effect_failed e) (staged e) (spawn_slot e) (journal e) (claimed e) true (startup_pending e).
 Definition debit e := episode (owner_instance e) (view e) (phase e) (pred (remaining e))
-  EffectCredit (staged e) (spawn_slot e) (journal e) (claimed e) (retire e) (startup_pending e).
+  (Fresh :: effect_frames e) (effect_failed e) (staged e) (spawn_slot e)
+  (journal e) (claimed e) (retire e) (startup_pending e).
+Definition finish_frame e rest successful := episode (owner_instance e) (view e) (phase e) (remaining e)
+  rest (effect_failed e || negb successful) (staged e) (spawn_slot e)
+  (journal e) (claimed e) (retire e) (startup_pending e).
+
+(** A commit only changes the current frame. An inner call cannot spend its
+    caller's authorization, even if it throws after beginning an effect. *)
+Definition replace_frame e frame := frame :: tl (effect_frames e).
 Definition provide e s (async : bool) := episode (owner_instance e) (view e) (phase e) (remaining e)
-  (if async then ProvidedCredit else NoCredit) (s :: staged e) (spawn_slot e) (journal e) (claimed e) (retire e) (startup_pending e).
+  (replace_frame e (if async then ProvidedForStartup else Spent)) (effect_failed e)
+  (s :: staged e) (spawn_slot e) (journal e) (claimed e) (retire e) (startup_pending e).
 Definition allocate_child e := episode (owner_instance e) (view e) (phase e) (remaining e)
-  NoCredit (staged e) (S (spawn_slot e)) (journal e) (claimed e) (retire e) (startup_pending e).
+  (replace_frame e Spent) (effect_failed e) (staged e) (S (spawn_slot e))
+  (journal e) (claimed e) (retire e) (startup_pending e).
 Definition push_owned e t item := episode (owner_instance e) (view e) (phase e) (remaining e)
-  NoCredit (staged e) (spawn_slot e) ((t, item) :: journal e) (claimed e) (retire e) (startup_pending e).
+  (replace_frame e Spent) (effect_failed e) (staged e) (spawn_slot e)
+  ((t, item) :: journal e) (claimed e) (retire e) (startup_pending e).
 Definition set_journal e items in_flight := episode (owner_instance e) (view e) (phase e)
-  (remaining e) (credit e) (staged e) (spawn_slot e) items in_flight (retire e) (startup_pending e).
+  (remaining e) (effect_frames e) (effect_failed e) (staged e) (spawn_slot e)
+  items in_flight (retire e) (startup_pending e).
 
 Definition activating e := match phase e with Activating => true | _ => false end.
 Definition starting e := match phase e with Starting => true | _ => false end.
@@ -139,11 +152,17 @@ Definition active e := match phase e with Active => true | _ => false end.
 Definition open_phase e := match phase e with Draining | Cleaning => false | _ => true end.
 Definition draining e := match phase e with Draining => true | _ => false end.
 Definition cleaning e := match phase e with Cleaning => true | _ => false end.
-Definition debited e := match credit e with EffectCredit => true | _ => false end.
+Definition debited e := match effect_frames e with Fresh :: _ => true | _ => false end.
+Definition frames_empty e := match effect_frames e with [] => true | _ => false end.
+Definition spent frame := match frame with Spent => true | _ => false end.
 Definition startup_kind item := match kind item with Startup => true | _ => false end.
 Definition startup_owned e := existsb (fun row => startup_kind (snd row)) (journal e).
 Definition can_own e item :=
-  match credit e with EffectCredit => true | ProvidedCredit => startup_kind item | NoCredit => false end.
+  match effect_frames e with
+  | Fresh :: _ => true
+  | ProvidedForStartup :: _ => startup_kind item
+  | _ => false
+  end.
 Definition no_claim e := match claimed e with None => true | Some _ => false end.
 
 Definition definition_of s x := get (declarations s) (component x).
@@ -236,7 +255,7 @@ Definition completed_provisions s e :=
   end.
 Definition valid_finish_stage s e :=
   current s e && fault_free s e && completed_provisions s e &&
-  match credit e with ProvidedCredit => false | _ => true end.
+  (frames_empty e && negb (effect_failed e)).
 
 Definition owns_root s slot :=
   existsb (fun row =>
@@ -333,6 +352,7 @@ Inductive Command :=
 | Request (instance : nat) (request : RequestKind)
 | Begin (instance generation : nat) (captured : View)
 | Effect (generation : nat)
+| EffectEnd (generation : nat) (successful : bool)
 | Provide (generation service : nat) (async : bool)
 | Spawn (generation instance component slot : nat)
 | Own (generation token : nat) (item : Owned)
@@ -383,8 +403,16 @@ Definition begin_generation s i g captured :=
     return add_episode s i g (instance_update x true (Some g) None) (new_episode i expected (max_effects d)).
 
 Definition charge_effect s g e :=
-  let available := match credit e with ProvidedCredit => false | _ => true end in
-  guard (may_effect s e && (0 <? remaining e) && available) return set_episode s g (debit e).
+  guard (may_effect s e && (0 <? remaining e) && negb (effect_failed e))
+    return set_episode s g (debit e).
+
+Definition end_effect s g e successful :=
+  match effect_frames e with
+  | [] => None
+  | frame :: rest =>
+      guard (may_effect s e && (negb successful || spent frame))
+        return set_episode s g (finish_frame e rest successful)
+  end.
 
 Definition stage_provision s g e name async :=
   let? d := (episode_definition s e) in
@@ -403,7 +431,7 @@ Definition own_entry s g e token item :=
 
 Definition note_fault s e :=
   let? x := (instance_of s e) in
-  guard ((activating e || (starting e && current s e)) && no_fault x)
+  guard ((activating e || (starting e && current s e)) && no_fault x && frames_empty e)
     return set_instance s (owner_instance e)
       (instance_update x (is_wanted x) (current_generation x) (Some (view e))).
 
@@ -464,6 +492,7 @@ Definition next s command :=
   | Request i which => request s i which
   | Begin i g captured => begin_generation s i g captured
   | Effect g => let? e := (episode_at s g) in charge_effect s g e
+  | EffectEnd g successful => let? e := (episode_at s g) in end_effect s g e successful
   | Provide g name async => let? e := (episode_at s g) in stage_provision s g e name async
   | Spawn g i c slot => let? e := (episode_at s g) in spawn_child s g e i c slot
   | Own g token item => let? e := (episode_at s g) in own_entry s g e token item
@@ -749,6 +778,64 @@ Proof.
   - intros Held. apply invocation_spec in Held. congruence.
   - unfold nonempty in Children. now destruct (child_instances s g).
   - unfold episode_at, set_instance. cbn [with_instances with_episodes episodes]. apply get_drop_same.
+Qed.
+
+Theorem effect_pushes_fresh_frame s after g :
+  next s (Effect g) = Some after ->
+  exists before current, episode_at s g = Some before /\ episode_at after g = Some current /\
+    0 < remaining before /\ effect_failed before = false /\
+    remaining current = pred (remaining before) /\
+    effect_frames current = Fresh :: effect_frames before.
+Proof.
+  cbn [next]. destruct (episode_at s g) as [before|] eqn:At; cbn [then_check]; [|discriminate].
+  unfold charge_effect. intros Accepted.
+  apply guarded_accept in Accepted as [Guard ->].
+  rewrite !andb_true_iff, Nat.ltb_lt, negb_true_iff in Guard.
+  destruct Guard as [[_ Budget] Healthy].
+  exists before, (debit before). repeat split; try assumption.
+  unfold episode_at, set_episode. cbn [with_episodes episodes]. apply get_put_same.
+Qed.
+
+Theorem effect_end_restores_parent_frame s after g successful :
+  next s (EffectEnd g successful) = Some after ->
+  exists before current frame rest,
+    episode_at s g = Some before /\ episode_at after g = Some current /\
+    effect_frames before = frame :: rest /\ effect_frames current = rest /\
+    (successful = true -> frame = Spent) /\
+    (successful = false -> effect_failed current = true).
+Proof.
+  cbn [next]. destruct (episode_at s g) as [before|] eqn:At; cbn [then_check]; [|discriminate].
+  unfold end_effect. destruct (effect_frames before) as [|frame rest] eqn:Stack; [discriminate|].
+  intros Accepted. apply guarded_accept in Accepted as [Guard ->].
+  rewrite andb_true_iff in Guard. destruct Guard as [_ Finished].
+  exists before, (finish_frame before rest successful), frame, rest.
+  repeat split; try assumption.
+  - unfold episode_at, set_episode. cbn [with_episodes episodes]. apply get_put_same.
+  - intros ->. cbn [negb orb] in Finished.
+    unfold spent in Finished. destruct frame; congruence.
+  - intros ->. cbn [finish_frame effect_failed negb]. apply orb_true_r.
+Qed.
+
+Corollary owned_commit_changes_only_innermost_frame s after g token item :
+  next s (Own g token item) = Some after ->
+  exists before current, episode_at s g = Some before /\ episode_at after g = Some current /\
+    effect_frames current = Spent :: tl (effect_frames before).
+Proof.
+  intros Accepted. apply own_records_exact_binding_and_fresh_token in Accepted as (before & At & _ & _ & After).
+  exists before, (push_owned before token item). auto.
+Qed.
+
+Theorem publication_requires_successful_unwind s after g :
+  next s (Publish g) = Some after ->
+  exists before, episode_at s g = Some before /\ effect_frames before = [] /\ effect_failed before = false.
+Proof.
+  cbn [next]. destruct (episode_at s g) as [before|] eqn:At; cbn [then_check]; [|discriminate].
+  unfold publish_generation, valid_finish_stage. intros Accepted.
+  apply guarded_accept in Accepted as [Guard _].
+  rewrite !andb_true_iff, !negb_true_iff in Guard.
+  destruct Guard as [[_ [_ [Empty Healthy]]] _].
+  exists before. split; [reflexivity|]. split; [|assumption].
+  unfold frames_empty in Empty. now destruct (effect_frames before).
 Qed.
 
 End DirectReplay.

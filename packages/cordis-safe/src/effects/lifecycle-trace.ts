@@ -39,6 +39,11 @@ export type LifecycleTraceEvent =
     }
   | { readonly kind: 'effect'; readonly generation: number }
   | {
+      readonly kind: 'effect-end'
+      readonly generation: number
+      readonly successful: boolean
+    }
+  | {
       readonly kind: 'provide'
       readonly generation: number
       readonly service: number

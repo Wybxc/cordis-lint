@@ -787,8 +787,16 @@ class DirectRuntime implements LifecycleRuntime {
         if (remaining === 0)
           throw new RangeError(`${definition.name} exceeded its activation effect bound.`)
         remaining--
-        trace?.emit({ kind: 'effect', generation: episode.id })
-        return operation()
+        if (!trace) return operation()
+        trace.emit({ kind: 'effect', generation: episode.id })
+        let successful = false
+        try {
+          const result = operation()
+          successful = true
+          return result
+        } finally {
+          trace.emit({ kind: 'effect-end', generation: episode.id, successful })
+        }
       })
     const bindingOf = (service: EffectService) => {
       const meta = serviceMetadata(service)
