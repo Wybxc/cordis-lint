@@ -17,7 +17,7 @@ Both engines start with a live provider. Each lifecycle cycle installs a plugin,
 registers four paths using the same async callback, and disposes the plugin. Native
 Cordis declares injection and owns each registration through `ctx.effect`. The
 native dispatcher uses a map and checks registration identity during removal. The
-direct runtime uses its public lifecycle and registry APIs. Validation dispatches
+direct runtime registers through a named `callback` member and dispatches through `runtime.bind`. Validation dispatches
 are outside the measured lifecycle interval.
 
 The dispatch comparison uses an already-installed plugin and measures sequential,
@@ -37,8 +37,8 @@ Each sample ran 250 four-route lifecycle cycles or 5,000 dispatches.
 
 | Workload                   | Direct Cordis Safe median | Native Cordis median |
 | -------------------------- | ------------------------: | -------------------: |
-| Four-route lifecycle cycle |                   6.94 µs |             64.37 µs |
-| Sequential dispatch        |                   1.11 µs |             0.088 µs |
+| Four-route lifecycle cycle |                  11.81 µs |             61.20 µs |
+| Sequential dispatch        |                  1.877 µs |             0.094 µs |
 
 The native result uses Cordis `4.0.0-rc.13` for lifecycle and the unpinned map adapter
 for dispatch. The script reports every sample mean and verifies the resulting behavior.
@@ -71,14 +71,14 @@ effect audit records runtime obligations, so an unknown verdict can be expected.
 The script records the actual verdict and has no timing thresholds.
 
 On Apple M4 with Node 24.22.3 and TypeScript 5.9.3, a five-sample run recognized
-8 components and 62 obligations across two source files. It reported `Unknown` with zero
+9 components and 69 obligations across two source files. It reported `Unknown` with zero
 refusals. The median measurements were as follows.
 
 | Measurement                                                  |    Median |
 | ------------------------------------------------------------ | --------: |
-| Fresh process, `tsc --noEmit`                                | 290.86 ms |
-| Fresh process, `check --effects`                             | 433.19 ms |
-| In-process TypeScript configuration, Program and diagnostics | 142.80 ms |
-| First effect analysis after diagnostics                      |   2.55 ms |
-| Reused Program diagnostic query                              |  12.96 µs |
-| Reused Program cached effect query                           |   1.06 µs |
+| Fresh process, `tsc --noEmit`                                | 292.15 ms |
+| Fresh process, `check --effects`                             | 438.85 ms |
+| In-process TypeScript configuration, Program and diagnostics | 146.42 ms |
+| First effect analysis after diagnostics                      |   4.30 ms |
+| Reused Program diagnostic query                              |  13.25 µs |
+| Reused Program cached effect query                           |   1.02 µs |

@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { cpus, release } from 'node:os'
 import { performance } from 'node:perf_hooks'
-import { createLifecycleRuntime, defineComponent, defineRegistryService } from 'cordis-safe'
+import { callback, createLifecycleRuntime, defineComponent, defineProtocol } from 'cordis-safe'
 
 const nativeManifest = new URL('../examples/existing-cordis/package.json', import.meta.url)
 const requireNative = createRequire(nativeManifest)
@@ -25,17 +25,18 @@ function positiveInteger(input, fallback, name, min = 1) {
 }
 
 async function createDirect() {
-  const Routes = defineRegistryService('benchmark routes')
+  const Routes = defineProtocol('benchmark routes', { get: callback() })
   const Provider = defineComponent({ name: 'routes', exports: [Routes] }, (ctx) => {
     ctx.provide(Routes)
   })
   const Plugin = defineComponent({ name: 'route plugin', requires: [Routes] }, (ctx) => {
     const routes = ctx.use(Routes)
-    for (const path of paths) routes.register(path, handler)
+    for (const path of paths) routes.get(path, handler)
   })
   const runtime = createLifecycleRuntime({ roots: [Provider, Plugin] })
   const provider = runtime.install(Provider, undefined)
   await runtime.settle()
+  const routes = runtime.bind(Routes)
   return {
     name: 'cordis-safe',
     async install() {
@@ -43,7 +44,7 @@ async function createDirect() {
       await runtime.settle()
       return () => runtime.dispose(plugin)
     },
-    dispatch: (path, input) => runtime.dispatch(Routes, path, input),
+    dispatch: routes.get,
     shutdown: () => runtime.dispose(provider),
   }
 }
