@@ -318,20 +318,32 @@ with end markers, and the per-cut revision credit from accepted transitions. It 
 attempts in accepted prefixes by the cuts already opened.
 [Trace counting proof](rocq/ReactiveCutAutomatic.v)
 
+[DirectGenerationBudget.v](rocq/DirectGenerationBudget.v) accounts for two credits at each
+accepted `Begin`. Each generation may publish once and close once. A checked close spends
+the credit of every member of its tree, including an unpublished startup and spawned children.
+[JointGenerationBudget.v](rocq/JointGenerationBudget.v) projects the actual chronological
+replay to that accounting relation and matches its births to the recorded `Begin` commands.
+In particular, a watch at a completed endpoint starts at most twice as many attempts as the
+number of physical generations begun anywhere in that replay.
+
 [The SQLite restart fixture](conformance/reactive-progress-evidence.mjs) keeps a stable source
 and derived watch while an abort listener submits further restarts. Both bounded runs use a
 real Realm admission and settle all acquisitions and releases. This establishes that a bound
 on management requests must count requests issued by callbacks as well as direct host calls.
-The `ranked-catalog` replay query uses the extracted Realm topological order for the current
-declaration table's public provider and spawn edges, including optional dependencies. Placement
-and lexical support are checked separately at admission.
+The `ranked-catalog` query and `joint-complete` use the extracted Realm topological order
+for the declared public provider and spawn edges, including optional dependencies. A completed
+tape must pass this check even when all of its declared participants are dormant. Placement
+and lexical support have their own admission checks.
 
 [The optional-cycle witness](rocq/CyclicOptionalCutWitness.v) exercises a pair in which one
-provider optionally requires the other and the other requires the first. The compatibility
-replay admits a finite prefix of repeated activation before any valid finalization. The rank
-query refuses its graph, and the runtime refuses it at admission. Establishing that every
-admitted execution has finitely many physical cuts after finite accepted management input
-still requires a rank-based bound on physical generations.
+provider optionally requires the other and the other requires the first. Compatibility
+replay accepts a finite prefix of repeated activation. The runtime refuses the cycle at
+admission, and the complete checker refuses it even when a missing external dependency
+keeps both participants dormant. With a fixed catalog, [RankedRootViews.v](rocq/RankedRootViews.v)
+proves that a root view depends only on lower-ranked candidates for its declared dependencies.
+The projection includes losing and tied candidates so it can detect intermediate winner
+changes. The bound on physical generations after finite accepted management input still
+requires a causal argument covering each restart, startup fault and spawned instance.
 
 A nonempty scheduler sweep has a separate origin receipt. [SchedulerSweep.v](rocq/SchedulerSweep.v)
 uses the instance allocation order and recomputes the remaining scan after each accepted close

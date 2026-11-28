@@ -173,6 +173,54 @@ export async function verifyLifecycleCompletion(api, directReplay, chronological
       'resource release and removal completed',
     )
   }
+  {
+    const Left = defineService('dormant left', {})
+    const Right = defineService('dormant right', {})
+    const Missing = defineService('missing blocker', {})
+    const DormantLeft = defineComponent(
+      { name: 'dormant left', requires: [Missing], optional: [Right], exports: [Left] },
+      (ctx) => ctx.provide(Left),
+    )
+    const DormantRight = defineComponent(
+      { name: 'dormant right', requires: [Left], exports: [Right] },
+      (ctx) => ctx.provide(Right),
+    )
+    assert.throws(
+      () => createLifecycleRuntime({ roots: [DormantLeft, DormantRight] }),
+      /Realm lifecycle dependency cycle prevents ranking/,
+    )
+    // The raw default-realm declaration wire has no RealmAdmit command. Both
+    // instances wait for required providers; only the optional back edge changes.
+    const dormant = (optionalBackEdge) =>
+      [
+        {
+          kind: 'declare',
+          component: 0,
+          budget: 1,
+          children: [],
+          resources: [],
+          dependencies: [[99, false, false], ...(optionalBackEdge ? [[11, false, true]] : [])],
+          provisions: [[10, 0]],
+        },
+        {
+          kind: 'declare',
+          component: 1,
+          budget: 1,
+          children: [],
+          resources: [],
+          dependencies: [[10, false, false]],
+          provisions: [[11, 0]],
+        },
+        { kind: 'root', component: 0, instance: 0, root: 0 },
+        { kind: 'root', component: 1, instance: 1, root: 1 },
+      ].map((event) => ({ kind: 'lifecycle', event }))
+    check(dormant(true), false, 'a dormant optional cycle is not a ranked completed catalog')
+    check(
+      dormant(false),
+      true,
+      'the same dormant catalog is quiet after removing the optional back edge',
+    )
+  }
   console.log(
     `Rocq lifecycle completion: ${positives} quiet endpoints, ${negatives} refused prefixes in each replay.`,
   )

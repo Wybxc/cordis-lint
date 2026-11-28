@@ -61,6 +61,25 @@ Example removing_the_optional_back_edge_yields_the_expected_order :
     (0, D.declaration 1 [] [(10, Some 0)] [])] = Some [0; 1].
 Proof. vm_compute. reflexivity. Qed.
 
+Definition dormant_catalog (optional_back_edge : bool) :=
+  [X.Lifecycle (J.Declare 0 (D.declaration 1
+      (D.dependency 99 false false :: if optional_back_edge then [D.dependency 11 false true] else [])
+      [(10, Some 0)] []) []);
+    X.Lifecycle (J.Declare 1 (D.declaration 1 [D.dependency 10 false false] [(11, Some 0)] []) []);
+    ordinary (D.Root 0 0 0); ordinary (D.Root 1 1 1)].
+Definition check_dormant optional_back_edge :=
+  D.then_check (X.run Joined.adapter Joined.initial (dormant_catalog optional_back_edge))
+    (fun after => X.next Joined.adapter after (X.Lifecycle J.JointComplete)).
+
+Example the_dormant_cycle_is_locally_quiet_but_not_complete :
+  option_map (fun after => JointLifecycle.Quiet.complete_base (J.direct (X.base after)))
+    (X.run Joined.adapter Joined.initial (dormant_catalog true)) = Some true /\
+  check_dormant true = None.
+Proof. vm_compute. split; reflexivity. Qed.
+
+Example the_ranked_dormant_catalog_is_complete : exists final, check_dormant false = Some final.
+Proof. vm_compute. eexists. reflexivity. Qed.
+
 Lemma optional_and_required_predecessors_cannot_share_a_strict_rank (rank : nat -> nat) :
   rank 1 < rank 0 -> rank 0 < rank 1 -> False.
 Proof. lia. Qed.
@@ -69,3 +88,4 @@ End OptionalFeedback.
 Print Assumptions OptionalFeedback.two_accepted_rounds_from_one_finite_unranked_catalog.
 Print Assumptions OptionalFeedback.many_accepted_rounds_without_further_root_requests.
 Print Assumptions OptionalFeedback.the_replayed_feedback_catalog_fails_the_fixed_rank_check.
+Print Assumptions OptionalFeedback.the_dormant_cycle_is_locally_quiet_but_not_complete.

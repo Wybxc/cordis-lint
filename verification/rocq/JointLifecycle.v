@@ -339,9 +339,12 @@ Definition lifecycle_next s command :=
       end
   end.
 
+Definition ranked_catalog d :=
+  match R.fixed_catalog_order (D.declarations d) with Some _ => true | None => false end.
+
 Definition complete s :=
   let? d := (D.next (base s) D.RoutingComplete) in
-  D.guarded (negb (D.nonempty (D.calls d)) && Quiet.complete_base d) (with_base s d).
+  D.guarded (negb (D.nonempty (D.calls d)) && (Quiet.complete_base d && ranked_catalog d)) (with_base s d).
 
 Definition next_lifecycle s command :=
   match command with
@@ -894,7 +897,21 @@ Proof.
   destruct (D.next (base s) D.RoutingComplete) as [d|] eqn:Done; [|discriminate].
   apply D.routing_complete_has_no_open_work in Done as (_ & _ & ->).
   cbn [D.then_check]. intros Accepted. apply D.guarded_accept in Accepted as [Checked _].
-  now apply andb_true_iff in Checked as [_ Quiet].
+  apply andb_true_iff in Checked as [_ Checked].
+  now apply andb_true_iff in Checked as [Quiet _].
+Qed.
+
+Theorem lifecycle_complete_has_fixed_catalog_order s after :
+  next_lifecycle s JointComplete = Some after ->
+  exists order, R.fixed_catalog_order (D.declarations (base s)) = Some order.
+Proof.
+  cbn [next_lifecycle]. unfold complete.
+  destruct (D.next (base s) D.RoutingComplete) as [d|] eqn:Done; [|discriminate].
+  apply D.routing_complete_has_no_open_work in Done as (_ & _ & ->).
+  cbn [D.then_check]. intros Accepted. apply D.guarded_accept in Accepted as [Checked _].
+  apply andb_true_iff in Checked as [_ Checked].
+  apply andb_true_iff in Checked as [_ Ranked]. unfold ranked_catalog in Ranked.
+  destruct (R.fixed_catalog_order (D.declarations (base s))) as [order|]; [now exists order|discriminate].
 Qed.
 
 Definition lifetime_safe i := C.covers i /\ I.pins_present (C.model i).
@@ -2515,6 +2532,15 @@ Proof.
   now apply lifecycle_complete_checks_exact_direct_quiet in Base.
 Qed.
 
+Theorem combined_complete_has_fixed_catalog_order s after :
+  next s JointComplete = Some after ->
+  exists order, R.fixed_catalog_order (D.declarations (direct s)) = Some order.
+Proof.
+  intros Accepted. apply accepted_startup_projection in Accepted as (Base & _).
+  cbn [lifecycle_projection plain_command] in Base.
+  now apply lifecycle_complete_has_fixed_catalog_order in Base.
+Qed.
+
 Lemma startup_get_same ledger g attempt : P.lookup (P.store ledger g attempt) g = Some attempt.
 Proof. exact (D.get_put_same ledger g attempt). Qed.
 
@@ -2764,6 +2790,15 @@ Proof.
   apply J.combined_complete_checks_exact_direct_quiet in Physical. exact Physical.
 Qed.
 
+Theorem chronological_complete_has_fixed_catalog_order s after :
+  X.next adapter s (X.Lifecycle J.JointComplete) = Some after ->
+  exists order, J.R.fixed_catalog_order (D.declarations (J.direct (X.base s))) = Some order.
+Proof.
+  intros Accepted. apply X.accepted_full_physical_completion in Accepted as (_ & _ & Physical);
+    [|reflexivity|reflexivity].
+  now apply J.combined_complete_has_fixed_catalog_order in Physical.
+Qed.
+
 Lemma physical_close_keeps_direct_step s command root children after :
   physical_label command = Some (D.Close root children) ->
   J.next s command = Some after ->
@@ -2835,6 +2870,7 @@ End ChronologicalReplay.
 Print Assumptions JointReplay.combined_complete_checks_exact_direct_quiet.
 Print Assumptions ChronologicalReplay.chronological_complete_checks_both_quiet_layers.
 Print Assumptions ChronologicalReplay.completed_joined_sweep_reaches_model_fixed_point.
+Print Assumptions ChronologicalReplay.chronological_complete_has_fixed_catalog_order.
 Require Import DirectScopedBegin.
 Require DirectScopedPremises DirectScopedEndpoint DirectScopedAgreement CatalogRunTransport CatalogOptionalEndpoint.
 From Stdlib Require Extraction ExtrOcamlBasic ExtrOcamlNatInt.

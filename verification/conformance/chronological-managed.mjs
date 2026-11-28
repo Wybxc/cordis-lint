@@ -540,11 +540,16 @@ export function verifyReactiveProgress(replay, { runs, optionalCycleRejected }) 
     let cutCount = 0
     let visibleActions = 0
     let restarts = 0
+    const generations = new Set()
     const attempts = new Map()
     for (const { kind, event } of trace) {
       if (kind === 'visibility-end') cutCount++
       if (kind === 'lifecycle') {
         if (event.kind === 'close' || event.kind === 'publish') visibleActions++
+        if (event.kind === 'begin') {
+          assert.ok(!generations.has(event.generation))
+          generations.add(event.generation)
+        }
         if (event.kind === 'request' && event.action === 'restart') restarts++
       }
       if (kind === 'reactive' && event.kind === 'attempt') {
@@ -553,11 +558,13 @@ export function verifyReactiveProgress(replay, { runs, optionalCycleRejected }) 
     }
     assert.ok(attempts.size > 0, 'Exercise actual draft attempts.')
     assert.ok(cutCount <= visibleActions)
+    assert.ok(visibleActions <= 2 * generations.size)
     for (const count of attempts.values()) assert.ok(count <= cutCount)
     assert.equal(restarts, limit)
+    assert.equal(generations.size, limit + 3)
     assert.equal(outsideRestarts, 1)
     measurements.push(
-      `${restarts} accepted restarts, ${cutCount} complete cuts, ${[...attempts.values()].join('/')} attempts per watch`,
+      `${restarts} accepted restarts, ${generations.size} begun generations, ${cutCount} complete cuts, ${[...attempts.values()].join('/')} attempts per watch`,
     )
   }
   assert.ok(measurements.length >= 2)
