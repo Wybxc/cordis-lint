@@ -1,4 +1,6 @@
 import { types } from 'node:util'
+import type { JsonValue } from '../model/program.js'
+import { normalizeJson } from './json-data.js'
 import {
   defineIdentityKey,
   isCallbackNamespace,
@@ -26,6 +28,7 @@ import {
   type AnyCapabilityProjection,
   type ProjectionActivation,
   type ProjectionInvocation,
+  type ProjectionStartup,
   type ServiceAccess,
 } from './projection.js'
 import type { DispatchResult } from './runtime.js'
@@ -35,6 +38,8 @@ import {
   type AnyServiceProtocol,
   type InvocationOf,
   type ProviderOf,
+  type ProtocolOperationsOf,
+  type StartupOf,
   type ServiceProtocolMetadata,
 } from './service-protocol.js'
 import type { StartupProviderDriver } from './startup.js'
@@ -172,8 +177,8 @@ export interface CallScope<
   ): Promise<EmissionResult>
   acquire<Protocol extends AnyServiceProtocol & Resources>(
     service: Protocol,
-    driver: ResourceDriver<ProviderOf<Protocol>>,
-  ): Promise<ProviderOf<Protocol>>
+    driver: ResourceDriver<ProtocolOperationsOf<Protocol>>,
+  ): Promise<ProtocolOperationsOf<Protocol>>
   acquire<Operations extends object>(
     service: OperationalService<Operations> & Resources,
     driver: ResourceDriver<Operations>,
@@ -240,9 +245,18 @@ export interface StartupScope<
   Available extends ServiceAccess = EffectService,
   Provisions extends EffectService = EffectService,
   Resources extends EffectService = EffectService,
-> extends Pick<ActivationScope<Available, Provisions, never, Resources>, 'provide' | 'implement'> {
+> extends Pick<
+  ActivationScope<Available | Provisions, Provisions, never, Resources>,
+  'provide' | 'implement'
+> {
   readonly signal: AbortSignal
   acquire<Lease>(driver: ResourceDriver<Lease>): Promise<Lease>
+  read<Projection extends AnyCapabilityProjection & Available>(
+    reference: Projection & (keyof ProjectionStartup<Projection> extends never ? never : unknown),
+  ): ProjectionStartup<Projection>
+  read<Protocol extends AnyServiceProtocol & Available>(
+    reference: Protocol & (keyof StartupOf<Protocol> extends never ? never : unknown),
+  ): StartupOf<Protocol>
 }
 
 export interface ActivationScope<
@@ -250,6 +264,7 @@ export interface ActivationScope<
   Provisions extends EffectService = EffectService,
   Children extends AnyComponent = AnyComponent,
   Resources extends EffectService = EffectService,
+  StartupAvailable extends ServiceAccess = Available,
 > {
   readonly signal: AbortSignal
   use<Projection extends AnyCapabilityProjection & Available>(
@@ -312,7 +327,7 @@ export interface ActivationScope<
   start(
     body: (
       this: void,
-      startup: StartupScope<Available, Provisions, Resources>,
+      startup: StartupScope<StartupAvailable, Provisions, Resources>,
     ) => void | PromiseLike<void>,
   ): void
   start<Value>(driver: ResourceDriver<Value>): void
@@ -342,7 +357,8 @@ type ScopedActivation<Declaration> = ActivationScope<
   ServiceOf<Entry<Declaration, 'requires' | 'optional'>> | Provisions<Declaration>,
   Provisions<Declaration>,
   Extract<Entry<Declaration, 'children'>, AnyComponent>,
-  Extract<ServiceOf<Entry<Declaration, 'resources'>>, EffectService>
+  Extract<ServiceOf<Entry<Declaration, 'resources'>>, EffectService>,
+  ServiceOf<Entry<Declaration, 'requires' | 'optional'>>
 >
 
 interface ServiceMetadata {
@@ -350,6 +366,7 @@ interface ServiceMetadata {
   readonly registration?: 'selection' | 'broadcast'
   readonly protocol?: ServiceProtocolMetadata
   readonly methods: readonly string[]
+  readonly published?: readonly string[]
   readonly projectors?: ReadonlyMap<string, CallbackMethodMetadata>
 }
 
@@ -431,10 +448,12 @@ function lookupService(service: EffectService): ServiceMetadata | undefined {
   const protocol = protocolMetadata(service)
   if (!protocol) return undefined
   const methods: string[] = []
+  const published: string[] = []
   for (const [name, member] of protocol.members) {
     if (member.kind === 'operation') methods.push(name)
+    else if (member.kind === 'published') published.push(name)
   }
-  const metadata = { name: protocol.name, methods, protocol }
+  const metadata = { name: protocol.name, methods, published, protocol }
   services.set(service, metadata)
   return metadata
 }
@@ -452,7 +471,7 @@ export function componentMetadata(component: AnyComponent): ComponentMetadata {
 }
 
 export type OperationsOf<Service> = Service extends AnyServiceProtocol
-  ? ProviderOf<Service>
+  ? ProtocolOperationsOf<Service>
   : Service extends OperationalService<infer Operations>
     ? Operations
     : never
@@ -594,6 +613,26 @@ export function operationTable(
     throw new TypeError(`Expected an own method or scoped implementation of ${name}.${method}.`)
   }
   return table
+}
+
+export function publishedTable(
+  service: EffectService,
+  implementation: unknown,
+): ReadonlyMap<string, JsonValue> | undefined {
+  const { name, published } = serviceMetadata(service)
+  if (!published?.length) return
+  if (typeof implementation !== 'object' || implementation === null || types.isProxy(implementation)) {
+    throw new TypeError(`Expected an implementation with published data for ${name}.`)
+  }
+  const sealed = new Map<string, JsonValue>()
+  for (const member of published) {
+    const descriptor = Object.getOwnPropertyDescriptor(implementation, member)
+    if (!descriptor || !Object.hasOwn(descriptor, 'value')) {
+      throw new TypeError(`Expected an own published JSON property for ${name}.${member}.`)
+    }
+    sealed.set(member, normalizeJson(descriptor.value))
+  }
+  return sealed
 }
 
 export function defineComponent<const Declaration extends EffectComponentDeclaration, Config = void>(

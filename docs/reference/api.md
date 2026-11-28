@@ -1,12 +1,12 @@
 # Package API
 
 - `defineService` and `extendProtocol` compose `operation`, `callback`, `multicast`,
-  `priorityRegister`, `multiset` and `executable` as direct service protocols.
+  `priorityRegister`, `multiset`, `published` and `executable` as direct service protocols.
   `orderedContinuations` supplies the deterministic middleware policy for an executable member.
   `defineProtocol` is an alias for `defineService`.
-  `select(Service, { invoke, activate })` narrows named members on the existing service identity.
-  `ProjectionInvocation`, `ProjectionActivation` and `ProjectionHost` expose the narrowed types.
-  `ProviderOf`, `ActivationOf`, `InvocationOf`, and `OperationsOf` derive phase-specific interfaces.
+  `select(Service, { invoke, activate, startup })` narrows phase-specific members on the existing service identity.
+  `ProjectionInvocation`, `ProjectionActivation`, `ProjectionStartup` and `ProjectionHost` expose the narrowed types.
+  `ProviderOf`, `ActivationOf`, `InvocationOf`, `StartupOf` and `OperationsOf` derive phase-specific interfaces.
   `defineComponent`, `local`, and `createLifecycleRuntime` admit and execute the declared service graph.
   A bound host facade resolves the current public export for each call. A scope facade uses pinned
   generations and drains tracked work before release.
@@ -15,6 +15,7 @@
   `CallScope.withScope` and `ProviderScope.withScope` create a child that inherits the captured
   authority and retains its own temporary resources.
   `ActivationScope.start(body)` runs a `StartupScope` for sequential preparation and staged provision.
+  `StartupScope.read(ref)` exposes sealed JSON members from a declared and captured provider.
   `ActivationScope.start(driver)` and `ActivationScope.provideAsync` support single-driver jobs.
   `StartupProviderDriver` projects named operations from a private lease.
   `LifecycleRuntime.takeStartupTrace` exposes the standalone driver trace.

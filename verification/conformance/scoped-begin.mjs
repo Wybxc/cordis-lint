@@ -7,6 +7,8 @@ const jointOnly = ({ kind }) =>
   kind === 'startup' ||
   kind === 'projection' ||
   kind === 'projection-observe' ||
+  kind === 'snapshot-seal' ||
+  kind === 'snapshot-read' ||
   kind === 'ordered-enter' ||
   kind === 'ordered-discard' ||
   kind === 'ordered-next'

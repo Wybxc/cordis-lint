@@ -54,7 +54,7 @@ export interface MemberAlgebra {
   ): Promise<Selection<unknown> | EmissionResult>
 }
 
-type ManagedMember = Exclude<ProtocolMember, { kind: 'operation' }>
+type ManagedMember = Exclude<ProtocolMember, { kind: 'operation' | 'published' }>
 
 function dataPosition(namespace: IdentityKey, args: readonly unknown[]): RegistryKey {
   // RegistryKeySpace validates and snapshots the tuple before it reaches the store.
@@ -168,6 +168,7 @@ export function memberAlgebras(protocol: ServiceProtocolMetadata): ReadonlyMap<s
   for (const [name, member] of protocol.members) {
     switch (member.kind) {
       case 'operation':
+      case 'published':
         break
       case 'callback':
         members.set(name, callbackAlgebra(member))

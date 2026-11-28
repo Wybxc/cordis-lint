@@ -25,6 +25,7 @@ interface ProjectionGrant {
   readonly reference: Reference
   readonly activate: readonly string[]
   readonly invoke: readonly string[]
+  readonly startup?: readonly string[]
 }
 
 type Step =
@@ -448,6 +449,7 @@ export function inspectEffectsAssembly(
             reference: access,
             activate: projection.activate,
             invoke: projection.invoke,
+            ...(projection.startup.length > 0 && { startup: projection.startup }),
           })
         } else dependency.directAccess = true
       }

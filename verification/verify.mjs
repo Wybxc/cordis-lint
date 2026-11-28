@@ -1,4 +1,5 @@
 import { runAgentHarnessEvidence } from '../examples/agent-harness/acceptance.ts'
+import { runAgentStartupPolicyEvidence } from '../examples/agent-harness/policy-startup-evidence.ts'
 import { compileProject } from '../packages/eslint-plugin-cordis/lib/analyzer/index.js'
 import { verifyCompiledEffects, verifyConstructedEffects } from './conformance/constructed-effects.mjs'
 import { verifyDataMembers } from './conformance/data-members.mjs'
@@ -132,6 +133,7 @@ await withRocqReference(
     const leaseFreeStartup = await runLeaseFreeStructuredStartupEvidence(api)
     const ordered = await runOrderedContinuationEvidence(api)
     const agentHarness = await runAgentHarnessEvidence()
+    const startupPolicy = await runAgentStartupPolicyEvidence()
     const publicationCuts = await Promise.all(
       [false, true].map(async (throughRelay) => ({
         trace: await runPublicationCutEvidence(api, { throughRelay }),
@@ -143,6 +145,11 @@ await withRocqReference(
     await verifyDirectLifecycle(api, directReplay, [
       ...publicationCuts,
       { ...agentHarness, note: 'Agent Harness projections, tools, session persistence and reload' },
+      {
+        ...startupPolicy,
+        note: 'Agent Harness sealed SQLite policy startup, obsolete draft and cached tool invocation',
+        checkPublishedSnapshots: true,
+      },
       { ...ordered, note: 'ordered HTTP middleware, exact next and SQLite retirement' },
       { ...structuredStartup, note: 'atomic SQLite and index startup during blue-green replacement' },
       { ...mixedStartup, note: 'mixed legacy and scoped startup order and cleanup' },

@@ -44,7 +44,7 @@ function addNative<T>(destination: Set<T>, entry: T) {
   }
 }
 
-export async function createNativeHarness(config: AgentConfig): Promise<Agent> {
+export async function createNativeHarness(config: AgentConfig) {
   const host = new Context()
   const environment: NativeEnvironment = {
     callbacks: new Set(),
@@ -211,7 +211,7 @@ export async function createNativeHarness(config: AgentConfig): Promise<Agent> {
   const roots = [toolbox, model, store, terminal, audit, authorize, observer, driver]
   await Promise.all(roots)
 
-  return {
+  const agent: Agent = {
     ...commands,
     async rule(name, policy, priority) {
       const fiber = host.use({
@@ -273,5 +273,16 @@ export async function createNativeHarness(config: AgentConfig): Promise<Agent> {
       assert.equal(environment.notices.size, 0)
     },
     trace: () => [],
+  }
+  return {
+    ...agent,
+    context: host,
+    async mountLayer(layer: NativeLayer) {
+      const fiber = adopt(() => layer)
+      await fiber
+      return async () => {
+        await fiber.dispose()
+      }
+    },
   }
 }

@@ -10,7 +10,7 @@ const list = (items) => (items.length ? items.join(',') : '-')
 const pair = ([left, right]) => `${left}:${right}`
 const optional = (item) => item ?? '-'
 const authorityWire = ({ projection, member }) => `${projection} ${member}`
-const orderWire = (key) => list(Array.from({ length: key.length }, (_, index) => key.charCodeAt(index)))
+const textUnits = (key) => list(Array.from({ length: key.length }, (_, index) => key.charCodeAt(index)))
 const resourceCodes = { registry: 0, data: 1, 'sync-resource': 2, startup: 3 }
 
 function invocationWire(action) {
@@ -36,12 +36,30 @@ export function wireDirectLifecycle(event) {
     case 'declare': {
       const declaration = `${component} ${event.budget} ${list(event.dependencies.map(([service, local, optional]) => `${service}:${Number(local)}:${Number(optional)}`))} ${list(event.provisions.map(([service, priority]) => `${service}:${priority ?? -1}`))} ${list(event.children)} ${list(event.resources)}`
       const grants = event.projectionGrants
+      if (event.published) {
+        const members = list(
+          event.published.map(
+            ([service, names]) => `${service}:${names.length ? names.join('/') : '-'}`,
+          ),
+        )
+        return `declare-published ${declaration} ${Number(!!grants)} ${list(grants?.projections ?? [])} ${list(grants?.bases ?? [])} ${members}`
+      }
       return grants
         ? `declare-projected ${declaration} ${list(grants.projections)} ${list(grants.bases)}`
         : `declare ${declaration}`
     }
-    case 'projection':
-      return `projection ${event.projection} ${event.service} ${list(event.activate)} ${list(event.invoke)}`
+    case 'projection': {
+      const projection = `projection ${event.projection} ${event.service} ${list(event.activate)} ${list(event.invoke)}`
+      return event.startup ? `${projection} ${list(event.startup)}` : projection
+    }
+    case 'snapshot-seal':
+      return `snapshot-seal ${generation} ${event.service} ${event.member} ${textUnits(event.value)}`
+    case 'snapshot-read': {
+      const authority = event.authority
+        ? pair([event.authority.projection, event.authority.member])
+        : '-'
+      return `snapshot-read ${generation} ${event.job} ${event.provider} ${event.service} ${event.member} ${textUnits(event.value)} ${authority}`
+    }
     case 'projection-observe':
       return `projection-observe ${event.service} ${event.result} ${optional(event.generation)} ${authorityWire(event.authority)}`
     case 'root':
@@ -62,9 +80,9 @@ export function wireDirectLifecycle(event) {
       const entry = `${generation} ${token} ${code} ${event.binding ? pair(event.binding) : '-'} ${optional(event.position)} ${optional(event.priority)}`
       const key = event.orderKey
       if (event.authority) {
-        return `projection-own ${entry} ${key === undefined ? '-' : orderWire(key)} ${authorityWire(event.authority)}`
+        return `projection-own ${entry} ${key === undefined ? '-' : textUnits(key)} ${authorityWire(event.authority)}`
       }
-      return key === undefined ? `own ${entry}` : `own-ordered ${entry} ${orderWire(key)}`
+      return key === undefined ? `own ${entry}` : `own-ordered ${entry} ${textUnits(key)}`
     }
     case 'close':
       return `close ${generation} ${list(event.generations)}`
@@ -905,6 +923,44 @@ function jointInvocationProbes(trace) {
   return variants
 }
 
+function snapshotAuthorityProbes(trace) {
+  const { variants, find, before, after } = probesFor(trace)
+  const read = find(
+    (event) => event.kind === 'snapshot-read' && event.authority,
+    'projected startup read',
+  )
+  const seal = find(
+    (event) =>
+      event.kind === 'snapshot-seal' &&
+      event.generation === read.provider &&
+      event.service === read.service &&
+      event.member === read.member,
+    'actual published value',
+  )
+  const publish = (event) => event.kind === 'publish' && event.generation === read.provider
+  before(
+    (event) =>
+      event.kind === 'startup-job-start' &&
+      event.generation === read.generation &&
+      event.job === read.job,
+    read,
+    'observe a captured snapshot before the exact startup job opens',
+  )
+  before(
+    (event) => event === read,
+    { ...read, authority: undefined },
+    'omit the required startup projection',
+  )
+  before(
+    (event) => event === read,
+    { ...read, authority: { ...read.authority, member: read.member + 1 } },
+    'reuse projected startup authority for a different member',
+  )
+  after((event) => event === seal, seal, 're-seal a snapshotted member while its generation is staged')
+  after(publish, seal, 'attempt to reseal a published member')
+  return { variants, seal, publish }
+}
+
 function startupOutcomeProbes(trace) {
   const { variants, find, before, after } = probesFor(trace)
   const startup = (action) => (event) => event.kind === 'startup' && event.action === action
@@ -1252,12 +1308,28 @@ export async function verifyDirectLifecycle(api, replay, additionalScenarios = [
     checkLocalActions,
     checkStartupOutcomes,
     checkStartupFreshness,
+    checkPublishedSnapshots,
     probes = [],
   } of others) {
     let variants = new Map()
     if (checkLocalActions) variants = jointInvocationProbes(trace)
     if (checkStartupOutcomes) variants = startupOutcomeProbes(trace)
     if (checkStartupFreshness) variants = startupFaultProbes(trace)
+    if (checkPublishedSnapshots) {
+      const snapshot = snapshotAuthorityProbes(trace)
+      variants = snapshot.variants
+      const prefix = trace
+        .slice(0, trace.findIndex(snapshot.publish) + 1)
+        .filter((event) => event !== snapshot.seal)
+      const commands = prefix.map((event) => ({
+        command: wireDirectLifecycle(event),
+        probe: snapshot.publish(event)
+          ? 'publish a generation with a missing sealed member'
+          : undefined,
+      }))
+      checkReplay(replay, commands, note)
+      additionalRefusals++
+    }
     for (const { index, event, reason } of probes) {
       assert.ok(Number.isInteger(index) && index >= 0 && index <= trace.length)
       const commands = variants.get(index) ?? []

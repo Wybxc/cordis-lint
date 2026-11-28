@@ -45,3 +45,21 @@ mutation are outside that check's scope.
 Each harness instance has its own runtime, workspace and SQLite location. This setup models
 instance isolation. Tool modules admitted by the host can be mounted at run time. The
 runtime admits each tool component ahead of installation. Realm and open incremental admission remain separate work.
+
+## Versioned policy at startup
+
+Run the paired SQLite policy and real file-index case with this command.
+
+```sh
+node --test tests/integration/agent-startup-policy.test.mjs
+```
+
+A provider seals a policy revision when it publishes. The compiler receives a startup-only
+projection, reads that revision, and builds the allow-list index before its middleware can
+accept a request. Editing the provider's live SQLite row leaves the sealed revision intact.
+During source replacement, the fallback denies new tool calls until the new index publishes.
+
+Both adapters discard an obsolete preparation and close its late file exactly once. The held
+Blue request finishes through its original policy lease, while fresh calls follow the Green
+policy. Native Cordis uses explicit version checks, captured data, and a pending-call set to
+produce the same results and resource order.

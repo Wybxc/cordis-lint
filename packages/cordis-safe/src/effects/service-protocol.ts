@@ -41,6 +41,7 @@ declare const executableType: unique symbol
 declare const callbackType: unique symbol
 declare const multicastType: unique symbol
 declare const dataType: unique symbol
+declare const publishedType: unique symbol
 declare const protocolType: unique symbol
 declare const activationAuthority: unique symbol
 
@@ -66,13 +67,19 @@ export interface DataMemberDescriptor<
   readonly [dataType]: readonly [Keys, Value, Policy]
 }
 
+/** A deeply immutable JSON observation supplied once when the provider is staged. */
+export interface PublishedDescriptor<Value> {
+  readonly [publishedType]: Value
+}
+
 type AnyCallback = CallbackDescriptor<readonly RegistryKey[], unknown, unknown>
 type AnyMulticast = MulticastDescriptor<unknown>
 type AnyOperation = MethodDescriptor<MethodSignature>
 type AnyDataMember = DataMemberDescriptor<readonly RegistryKey[], unknown, DataPolicy>
 type AnyExecutable = ExecutableDescriptor<readonly RegistryKey[], unknown, unknown>
 type ManagedDescriptor = AnyCallback | AnyMulticast | AnyDataMember | AnyExecutable
-type MemberDescriptor = ManagedDescriptor | AnyOperation
+type AnyPublished = PublishedDescriptor<unknown>
+type MemberDescriptor = ManagedDescriptor | AnyOperation | AnyPublished
 
 type MemberName<Name> = Name extends string | number
   ? {} extends Record<Name, unknown>
@@ -107,13 +114,24 @@ export type AnyServiceProtocol = EffectService & { readonly [protocolType]: unkn
 
 type MembersOf<Protocol> = Protocol extends ServiceProtocol<infer Members> ? Members : never
 
-export type ProviderOf<Protocol extends AnyServiceProtocol> = {
+export type ProtocolOperationsOf<Protocol extends AnyServiceProtocol> = {
   readonly [
     Name in keyof MembersOf<Protocol> as MembersOf<Protocol>[Name] extends AnyOperation
       ? MemberName<Name>
       : never
   ]: MembersOf<Protocol>[Name] extends MethodDescriptor<infer Signature> ? Signature : never
 }
+
+export type StartupOf<Protocol extends AnyServiceProtocol> = {
+  readonly [
+    Name in keyof MembersOf<Protocol> as MembersOf<Protocol>[Name] extends AnyPublished
+      ? MemberName<Name>
+      : never
+  ]: MembersOf<Protocol>[Name] extends PublishedDescriptor<infer Value> ? ImmutableData<Value> : never
+}
+
+export type ProviderOf<Protocol extends AnyServiceProtocol> = ProtocolOperationsOf<Protocol> &
+  StartupOf<Protocol>
 
 type RegistrationMember<Member, Available extends ServiceAccess, Resources extends EffectService> =
   Member extends ExecutableDescriptor<infer Keys, infer Input, infer Output>
@@ -181,7 +199,8 @@ export type HostOf<Protocol extends AnyServiceProtocol> = {
   ]: HostMember<MembersOf<Protocol>[Name]>
 }
 
-export type InvocationOf<Protocol extends AnyServiceProtocol> = ProviderOf<Protocol> & HostOf<Protocol>
+export type InvocationOf<Protocol extends AnyServiceProtocol> = ProtocolOperationsOf<Protocol> &
+  HostOf<Protocol>
 
 export interface CallbackOptions<Keys extends readonly RegistryKey[], Input, Output> {
   readonly key?: (...keys: Keys) => RegistryKey | CallbackRegistration
@@ -196,6 +215,7 @@ interface CallbackSpec {
 export type ProtocolMember =
   | { readonly kind: 'executable'; readonly namespace: IdentityKey }
   | { readonly kind: 'operation' }
+  | { readonly kind: 'published' }
   | ({ readonly kind: 'callback'; readonly namespace: IdentityKey } & CallbackSpec)
   | { readonly kind: 'multicast'; readonly namespace: IdentityKey }
   | { readonly kind: 'data'; readonly namespace: IdentityKey; readonly policy: DataPolicy }
@@ -206,6 +226,7 @@ export interface ServiceProtocolMetadata {
 }
 
 const executableDescriptors = new WeakSet<object>()
+const publishedDescriptors = new WeakSet<object>()
 const callbackSpecs = new WeakMap<object, CallbackSpec>()
 const multicastDescriptors = new WeakSet<object>()
 const dataDescriptors = new WeakMap<object, DataPolicy>()
@@ -304,6 +325,12 @@ export function multiset<Keys extends readonly RegistryKey[], Value>(): DataMemb
   return dataMember('multiset')
 }
 
+export function published<Value>(): PublishedDescriptor<Value> {
+  const descriptor = identity<PublishedDescriptor<Value>>()
+  publishedDescriptors.add(descriptor)
+  return descriptor
+}
+
 function buildProtocol<Members>(
   name: string,
   members: unknown,
@@ -321,6 +348,8 @@ function buildProtocol<Members>(
     const policy = dataDescriptors.get(descriptor)
     if (isMethodDescriptor(descriptor)) {
       definitions.set(member, { kind: 'operation' })
+    } else if (publishedDescriptors.has(descriptor)) {
+      definitions.set(member, { kind: 'published' })
     } else if (spec) {
       const namespace = spec.namespace ?? defineIdentityKey(member)
       definitions.set(member, { ...spec, kind: 'callback', namespace })

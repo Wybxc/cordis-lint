@@ -13,6 +13,7 @@ export type Job = {
   session: string
   hold?: Hold
   byteLimit?: number
+  policyRevision?: number
 }
 export type Hold = { entered: PromiseWithResolvers<string>; resume: Promise<void> }
 export type Outcome =

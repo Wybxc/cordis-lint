@@ -43,6 +43,17 @@ Projection keeps one physical dependency. The guarantee covers direct named
 member access, with shared callback namespaces and user operation behavior governed
 by their own semantics.
 
+[PublishedObservation.v](../../verification/rocq/PublishedObservation.v) and
+[JointLifecycle.v](../../verification/rocq/JointLifecycle.v) check startup seals and
+reads against a staged provision, a complete publication, the current startup
+job, the provider in the captured view and exact member authority. Accepted
+traces preserve each sealed value. [SealedObservation.v](../../verification/rocq/SealedObservation.v)
+proves that reading an immutable initializer commutes with updates to a separate
+contribution bag. The runtime materializes and freezes plain JSON. Driver contracts
+govern how the provider obtains that input, and source analysis leaves general
+startup termination unknown.
+[Paired SQLite policy fixture](../../examples/agent-harness/policy-startup-evidence.ts)
+
 [MiddlewareOrder.v](../../verification/rocq/MiddlewareOrder.v) connects the
 priority and UTF-16 coordinate order to upstream `ContribOrder.chain`. It
 establishes permutation-invariant conflicts and exact ordered admissions for

@@ -1248,6 +1248,92 @@ component({ name: 'middleware', requires: [Pipeline, Host] }, (ctx) => {
   )
 })
 
+test('startup observation evidence follows grants while allowing immutable data to outlive the facade', (context) => {
+  const { program, source } = fixture(
+    context,
+    `
+import { defineComponent, defineService, operation, published, select } from 'cordis-safe'
+const Policy = defineService('policy', {
+  rules: published<{ revision: number; allow: boolean }>(),
+  live: operation<() => number>(),
+})
+const Output = defineService('output', { revision: operation<() => number>() })
+const Reader = select(Policy, { startup: ['rules'] })
+const SameMask = select(Policy, { startup: ['rules'] })
+const InvokeOnly = select(Policy, { invoke: ['live'] })
+const alias = Reader
+let retained: (() => number) | undefined
+function unresolved(): typeof Reader { return Reader }
+defineComponent({ name: 'valid', optional: [Reader], exports: [Output] }, ctx => {
+  ctx.start(async startup => {
+    const observe = startup.read
+    const view = observe(alias)
+    const { rules } = view
+    startup.provide(Output, { revision: () => rules.revision })
+  })
+})
+defineComponent({ name: 'escape', requires: [Reader] }, ctx => {
+  ctx.start(async startup => {
+    const view = startup.read(Reader)
+    retained = () => view.rules.revision
+  })
+})
+defineComponent({ name: 'authority', requires: [Reader, InvokeOnly] }, ctx => {
+  ctx.start(async startup => {
+    void startup.read(SameMask).rules
+    void startup.read(InvokeOnly as unknown as typeof Reader).rules
+  })
+})
+defineComponent({ name: 'unknown', requires: [Reader] }, ctx => {
+  ctx.start(async startup => { void startup.read(unresolved()).rules })
+})
+void retained
+`,
+  )
+  assert.deepEqual(ts.getPreEmitDiagnostics(program), [])
+  const result = analyzeEffectsSource(program, source)
+  const reads = result.obligations.filter(({ check }) => check === 'startup-read-authority')
+  assert.deepEqual(
+    reads.map(({ verdict }) => verdict),
+    ['verified', 'verified', 'refuted', 'refuted', 'unknown'],
+  )
+  assert.deepEqual(reads[0].evidence, {
+    kind: 'static-effect-proof',
+    fragment: 'declared-startup-observation',
+  })
+  const failures = result.diagnostics.filter(({ stableCode }) => stableCode === 'CL6004')
+  assert.equal(failures.length, 2)
+  assert.match(failures[0].message, /same service or projection/)
+  assert.match(failures[1].message, /no published startup members/)
+  const escapes = result.diagnostics.filter(({ stableCode }) => stableCode === 'CL6002')
+  assert.equal(escapes.length, 1, JSON.stringify(result.diagnostics))
+  assert.match(escapes[0].message, /assigned to storage outside/)
+})
+
+test('source assembly retains a startup grant and admits an inspectable published provider', (context) => {
+  const item = fixture(
+    context,
+    `
+import { defineComponent, defineService, operation, published, select } from 'cordis-safe'
+const Policy = defineService('policy', {
+  rules: published<{ revision: number; allow: boolean }>(),
+  live: operation<() => number>(),
+})
+const Reader = select(Policy, { startup: ['rules'] })
+const Provider = defineComponent({ name: 'policy', exports: [Policy], maxEffects: 1 }, ctx => {
+  ctx.provide(Policy, { rules: { revision: 1, allow: true }, live: () => 1 })
+})
+const Consumer = defineComponent({ name: 'reader', requires: [Reader] }, () => {})
+export const roots = Object.freeze([Provider, Consumer])
+`,
+  )
+  assert.deepEqual(ts.getPreEmitDiagnostics(item.program), [])
+  const assembly = inspectEffectsAssembly(item.config, { entry: 'effects.ts' })
+  assert.equal(assembly.status, 'candidate', JSON.stringify(assembly.issues))
+  assert.equal(assembly.checks.totalProvision, 'verified')
+  assert.deepEqual(assembly.rows[1].requirements[0].projections[0].startup, ['rules'])
+})
+
 test('startup scope authority is inspected separately and arbitrary work remains unknown', (context) => {
   const item = fixture(
     context,

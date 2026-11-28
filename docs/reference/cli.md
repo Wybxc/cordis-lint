@@ -46,12 +46,19 @@ report stale activation authority, an escaped startup scope or a release driver
 capturing that scope. It leaves general startup termination, detached work and
 driver contracts unknown.
 
+The `startup-read-authority` obligation follows immutable aliases to the exact
+declared service or projection and checks that it has published startup members.
+`CL6004` identifies known authority violations. Opaque identities and uncertain
+declarations remain Unknown. A verified read site establishes its declared grant;
+optional availability and termination of the whole job have separate obligations.
+The analysis distinguishes the expiring startup facade from a copied immutable value.
+
 For genuine ordered protocol members, the checker resolves the middleware's
 continuation and invocation scope separately. It reports definite authority
 escape or host facade calls from managed code. Opaque ordering and handler
 behavior remain unknown.
 
-Recognized literal capability projections retain separate activation and invocation masks.
+Recognized literal capability projections retain separate activation, invocation and startup masks.
 Source assembly ranks their single physical dependency and includes the distinct grants in
 the row. At a genuine projected registration, the analysis can follow the handler and
 report a definite scope escape.

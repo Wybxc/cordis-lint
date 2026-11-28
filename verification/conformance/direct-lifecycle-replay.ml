@@ -36,6 +36,12 @@ let pair word =
   | [service; generation] -> (nat service, nat generation)
   | _ -> invalid_arg ("invalid binding " ^ word)
 
+let published_members word =
+  match String.split_on_char ':' word with
+  | [service; "-"] -> (nat service, [])
+  | [service; members] -> (nat service, List.map nat (String.split_on_char '/' members))
+  | _ -> invalid_arg ("invalid published member table " ^ word)
+
 let dependency word =
   match String.split_on_char ':' word with
   | [service; local; optional] ->
@@ -161,6 +167,19 @@ let command = function
       JointReplay.DeclareProjected
         (nat component, declaration budget deps provisions children, csv nat resources,
           csv nat projections, csv nat bases)
+  | ["declare-published"; component; budget; deps; provisions; children; resources; has_grants; projections; bases; members] ->
+      let grants =
+        if boolean has_grants then Some (csv nat projections, csv nat bases) else None in
+      JointReplay.DeclarePublished
+        (nat component, declaration budget deps provisions children, csv nat resources,
+          grants, csv published_members members)
+  | ["projection"; alias; base; activate; invoke; startup] ->
+      JointReplay.ProjectionStartup (nat alias, nat base, csv nat activate, csv nat invoke, csv nat startup)
+  | ["snapshot-seal"; generation; service; member; value] ->
+      JointReplay.SnapshotSeal (nat generation, nat service, nat member, csv nat value)
+  | ["snapshot-read"; generation; job; provider; service; member; value; authority] ->
+      JointReplay.SnapshotRead
+        (nat generation, nat job, nat provider, nat service, nat member, csv nat value, optional pair authority)
   | ["projection"; alias; base; activate; invoke] ->
       JointReplay.Projection (nat alias, nat base, csv nat activate, csv nat invoke)
   | ["projection-own"; generation; token; code; binding; position; priority; key; alias; member] ->
@@ -212,6 +231,7 @@ let body_effect word =
 
 let shadow_command = function
   | ["declare"; component; budget; deps; provisions; children; _resources]
+  | ["declare-published"; component; budget; deps; provisions; children; _resources; _; _; _; _]
   | ["declare-projected"; component; budget; deps; provisions; children; _resources; _; _] ->
       Declare (nat component, declaration budget deps provisions children)
   | ["route"; request; caller; _work; service; dispatch; observed; generation]

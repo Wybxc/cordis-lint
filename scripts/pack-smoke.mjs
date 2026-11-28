@@ -186,7 +186,7 @@ export const plan = elaboratePlan(
 )
 export const constructed = createRuntime(plan)
 `,
-    'direct.ts': `import { callback, callbackNamespace, createLifecycleRuntime, defineComponent, defineService, executable, extendProtocol, multicast, multiset, operation, orderedContinuations, priorityRegister, select, withIdentity } from 'cordis-safe'
+    'direct.ts': `import { callback, callbackNamespace, createLifecycleRuntime, defineComponent, defineService, executable, extendProtocol, multicast, multiset, operation, orderedContinuations, priorityRegister, published, select, withIdentity } from 'cordis-safe'
 import type { ActivationOf, CallScope, EffectService, LifecycleTraceEvent, OperationsOf, ProviderOf } from 'cordis-safe'
 
 interface Setting { title: string; labels: string[] }
@@ -199,6 +199,7 @@ const members = {
   setting: priorityRegister<[section: string], Setting>(),
   tags: multiset<[section: string], string>(),
   read: operation<(path: string) => string>(),
+  policy: published<Setting>(),
 }
 export const catalog = withIdentity(catalogId, defineService('catalog', members))
 const external = withIdentity(externalId, defineService('catalog', members))
@@ -304,9 +305,12 @@ const provider = defineComponent({ name: 'provider', exports: [catalog] }, (ctx)
         providerClosed = lease.prefix === 'route:'
       },
     })
-    const implementation: ProviderOf<typeof catalog> = { read: path => lease.prefix + path }
-    const projected: OperationsOf<typeof catalog> = implementation
-    startup.provide(catalog, projected)
+    const read: OperationsOf<typeof catalog>['read'] = path => lease.prefix + path
+    const implementation: ProviderOf<typeof catalog> = {
+      read,
+      policy: { title: 'Help', labels: ['reference'] },
+    }
+    startup.provide(catalog, implementation)
   })
   void (() => {
     // @ts-expect-error A projected operation must return the protocol's declared result.
@@ -318,8 +322,19 @@ const provider = defineComponent({ name: 'provider', exports: [catalog] }, (ctx)
 const Contribute = select(catalog, { activate: ['created', 'get', 'setting', 'tags', 'request'] })
 const Read = select(catalog, { invoke: ['read'] })
 const Host = select(catalog, { invoke: ['created', 'get', 'setting', 'tags', 'request'] })
+const PolicyInput = select(catalog, { startup: ['policy'] })
 const observed: string[] = []
-const listener = defineComponent({ name: 'listener', requires: [Contribute, Read] }, (ctx, config: { slug: string }) => {
+const listener = defineComponent({ name: 'listener', requires: [Contribute, Read, PolicyInput] }, (ctx, config: { slug: string }) => {
+  ctx.start(async startup => {
+    const { policy } = startup.read(PolicyInput)
+    if (policy.title !== 'Help' || !Object.isFrozen(policy.labels)) {
+      throw new Error('Expected the provider generation’s sealed input.')
+    }
+    void (() => {
+      // @ts-expect-error Published inputs are deeply readonly.
+      policy.labels.push('runtime data')
+    })
+  })
   const activation = ctx.use(Contribute)
   void (() => {
     // @ts-expect-error Annotation cannot widen activation authority.
@@ -407,7 +422,12 @@ export async function directSmoke() {
   const startupLease = trace.findIndex((item) => item.kind === 'startup-lease')
   const startupProvision = trace.findIndex((item) => item.kind === 'startup-provide')
   const startupDone = trace.findIndex((item) => item.kind === 'startup-done')
-  const replayFacts = startupLease >= 0 && startupPrepared > startupLease
+  const seal = trace.find((item) => item.kind === 'snapshot-seal')
+  const observation = trace.find((item) => item.kind === 'snapshot-read')
+  const replayFacts = seal?.value === observation?.value &&
+    seal !== undefined && observation?.provider === seal.generation &&
+    observation?.authority?.member === seal.member &&
+    startupLease >= 0 && startupPrepared > startupLease
     && startupProvision > startupPrepared && startupDone > startupProvision
     && trace.some((item) => item.kind === 'startup' && item.action === 'released')
     && admission !== undefined

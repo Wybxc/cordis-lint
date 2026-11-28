@@ -145,6 +145,7 @@ export async function withRocqReference(
       'MiddlewareOrder.v',
       'DirectLifecycle.v',
       'CapabilityProjection.v',
+      'PublishedObservation.v',
       'ContributionMembers.v',
       'ManagedProtocol.v',
       'ContributionBuckets.v',

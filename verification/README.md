@@ -138,12 +138,26 @@ an input fixed for the publication.
 [SealedObservation.v](rocq/SealedObservation.v) pairs a fixed initializer with a
 mutable contribution bag. Reading the initializer commutes with insertion,
 and the product satisfies upstream `ConfHyps` for its stated actions. All runs
-and inverses preserve the initializer. This algebra supplies a spec for a
-startup reader that would observe the captured provider's published input.
+and inverses preserve the initializer. This algebra specifies lookup of the
+captured provider's published input.
 
 Four additional upstream runs check that writing before or after reading yields
 the same value at a fixed generation. They then retire the old provider and show
 that both orders read the replacement's new value and capture its fresh PID.
+
+[PublishedObservation.v](rocq/PublishedObservation.v) and the joint checker require an
+exact staged provision for each seal and every declared member before publication.
+An accepted read comes from the current scoped startup job, uses the captured
+physical provider, and matches the committed member and value. Projected reads
+carry the exact startup-phase grant. Accepted traces preserve each seal, even when
+the provider retires. The executable checker compares recorder-supplied member IDs
+and normalized UTF-16 JSON receipts. The JavaScript source that materialized those
+values and the effect of arbitrary startup code remain implementation obligations.
+
+The [paired Agent Harness fixture](../examples/agent-harness/policy-startup-evidence.ts)
+uses SQLite and actual file leases to check revision capture, superseded startup
+and drain. The joint gate rejects forged payloads, mismatched providers and
+authorities, reads outside the scoped job, and a publication with its seal removed.
 
 Ordered executable members use that same atomic admission batch. The checker
 selects every eligible layer, rejects duplicate priority and key coordinates,

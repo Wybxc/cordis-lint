@@ -7,25 +7,29 @@ import {
   type HostOf,
   type InvocationOf,
   type ServiceProtocolMetadata,
+  type StartupOf,
 } from './service-protocol.js'
 
 declare const projectionIdentity: unique symbol
+
+type ProjectionPhase = 'invoke' | 'activate' | 'startup'
 
 export interface CapabilityProjection<
   Protocol extends AnyServiceProtocol,
   Invoke extends string,
   Activate extends string,
+  Startup extends string = never,
 > {
   readonly [projectionIdentity]: (
-    rights: readonly [Protocol, Invoke, Activate],
-  ) => readonly [Protocol, Invoke, Activate]
+    rights: readonly [Protocol, Invoke, Activate, Startup],
+  ) => readonly [Protocol, Invoke, Activate, Startup]
 }
 
 export type AnyCapabilityProjection = { readonly [projectionIdentity]: unknown }
 export type ServiceAccess = EffectService | AnyCapabilityProjection
 
 export type ProjectionInvocation<Projection extends AnyCapabilityProjection> =
-  Projection extends CapabilityProjection<infer Protocol, infer Invoke, infer _Activate>
+  Projection extends CapabilityProjection<infer Protocol, infer Invoke, infer _Activate, infer _Startup>
     ? Pick<InvocationOf<Protocol>, Extract<Invoke, keyof InvocationOf<Protocol>>>
     : never
 
@@ -34,7 +38,7 @@ export type ProjectionActivation<
   Available extends ServiceAccess,
   Resources extends EffectService,
 > =
-  Projection extends CapabilityProjection<infer Protocol, infer _Invoke, infer Activate>
+  Projection extends CapabilityProjection<infer Protocol, infer _Invoke, infer Activate, infer _Startup>
     ? Pick<
         ActivationOf<Protocol, Available, Resources>,
         Extract<Activate, keyof ActivationOf<Protocol>>
@@ -42,13 +46,19 @@ export type ProjectionActivation<
     : never
 
 export type ProjectionHost<Projection extends AnyCapabilityProjection> =
-  Projection extends CapabilityProjection<infer Protocol, infer Invoke, infer _Activate>
+  Projection extends CapabilityProjection<infer Protocol, infer Invoke, infer _Activate, infer _Startup>
     ? Pick<HostOf<Protocol>, Extract<Invoke, keyof HostOf<Protocol>>>
+    : never
+
+export type ProjectionStartup<Projection extends AnyCapabilityProjection> =
+  Projection extends CapabilityProjection<infer Protocol, infer _Invoke, infer _Activate, infer Startup>
+    ? Pick<StartupOf<Protocol>, Extract<Startup, keyof StartupOf<Protocol>>>
     : never
 
 type ProjectionOptions<Protocol extends AnyServiceProtocol> = {
   readonly invoke?: readonly Extract<keyof InvocationOf<Protocol>, string>[]
   readonly activate?: readonly Extract<keyof ActivationOf<Protocol>, string>[]
+  readonly startup?: readonly Extract<keyof StartupOf<Protocol>, string>[]
 }
 
 type IsUnion<Value, Whole = Value> = Value extends unknown
@@ -68,7 +78,7 @@ type ExactOptions<Options> =
   true extends IsUnion<Options>
     ? never
     : {
-        readonly [Phase in keyof Options]-?: Phase extends 'invoke' | 'activate'
+        readonly [Phase in keyof Options]-?: Phase extends ProjectionPhase
           ? {} extends Pick<Options, Phase>
             ? never
             : true extends IsUnion<Options[Phase]>
@@ -77,7 +87,7 @@ type ExactOptions<Options> =
           : never
       }
 
-type Selected<Options, Phase extends 'invoke' | 'activate'> = [Options] extends [
+type Selected<Options, Phase extends ProjectionPhase> = [Options] extends [
   {
     readonly [Name in Phase]: readonly (infer Member extends string)[]
   },
@@ -89,13 +99,14 @@ interface ProjectionMetadata {
   readonly service: AnyServiceProtocol
   readonly invoke: ReadonlySet<string>
   readonly activate: ReadonlySet<string>
+  readonly startup: ReadonlySet<string>
 }
 
 const projections = new WeakMap<object, ProjectionMetadata>()
 
 function permissions(
   input: unknown,
-  phase: 'invoke' | 'activate',
+  phase: ProjectionPhase,
   protocol: ServiceProtocolMetadata,
 ): ReadonlySet<string> {
   const members = new Set<string>()
@@ -107,7 +118,13 @@ function permissions(
     const descriptor = Object.getOwnPropertyDescriptor(input, String(index))
     const name: unknown = descriptor && Object.hasOwn(descriptor, 'value') && descriptor.value
     const member = typeof name === 'string' ? protocol.members.get(name) : undefined
-    if (typeof name !== 'string' || !member || (phase === 'activate' && member.kind === 'operation')) {
+    if (
+      typeof name !== 'string' ||
+      !member ||
+      (phase === 'startup' && member.kind !== 'published') ||
+      (phase !== 'startup' && member.kind === 'published') ||
+      (phase === 'activate' && member.kind === 'operation')
+    ) {
       throw new TypeError(`Expected a declared ${phase} member name.`)
     }
     if (members.has(name)) throw new TypeError(`Duplicate ${phase} member name.`)
@@ -116,7 +133,7 @@ function permissions(
   return members
 }
 
-/** Selects activation and invocation rights on one existing service protocol. */
+/** Selects phase-specific rights on one existing service protocol. */
 export function select<
   Protocol extends AnyServiceProtocol,
   const Options extends ProjectionOptions<NoInfer<Protocol>>,
@@ -124,7 +141,12 @@ export function select<
   service: Protocol,
   options: Options,
   ...exact: [Options] extends [ExactOptions<Options>] ? [] : [never]
-): CapabilityProjection<Protocol, Selected<Options, 'invoke'>, Selected<Options, 'activate'>>
+): CapabilityProjection<
+  Protocol,
+  Selected<Options, 'invoke'>,
+  Selected<Options, 'activate'>,
+  Selected<Options, 'startup'>
+>
 export function select(service: AnyServiceProtocol, options: unknown): AnyCapabilityProjection {
   const protocol = protocolMetadata(service)
   if (!protocol) throw new TypeError('Expected a service protocol to select from.')
@@ -138,11 +160,11 @@ export function select(service: AnyServiceProtocol, options: unknown): AnyCapabi
   for (const field of Reflect.ownKeys(options)) {
     const property = Object.getOwnPropertyDescriptor(options, field)
     if (
-      (field !== 'invoke' && field !== 'activate') ||
+      (field !== 'invoke' && field !== 'activate' && field !== 'startup') ||
       !property ||
       !Object.hasOwn(property, 'value')
     ) {
-      throw new TypeError('Expected own lists of invocation and activation member names.')
+      throw new TypeError('Expected own lists of projection member names.')
     }
   }
   const invoke = permissions(
@@ -155,8 +177,13 @@ export function select(service: AnyServiceProtocol, options: unknown): AnyCapabi
     'activate',
     protocol,
   )
+  const startup = permissions(
+    Object.getOwnPropertyDescriptor(options, 'startup')?.value,
+    'startup',
+    protocol,
+  )
   const projection = Object.freeze(Object.create(null)) as AnyCapabilityProjection
-  projections.set(projection, { service, invoke, activate })
+  projections.set(projection, { service, invoke, activate, startup })
   return projection
 }
 

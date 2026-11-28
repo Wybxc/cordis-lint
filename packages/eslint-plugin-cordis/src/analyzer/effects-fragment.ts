@@ -23,6 +23,7 @@ export type ProtocolSignature = 'callback' | 'multicast' | 'data' | 'executable'
 export interface ProtocolShape {
   readonly registrations: ReadonlyMap<string, ProtocolRegistration>
   readonly operations: ReadonlySet<string>
+  readonly published: ReadonlySet<string>
   readonly projection?: {
     readonly invocationMembers: ReadonlySet<string>
     readonly hostMembers: ReadonlySet<string>
@@ -90,7 +91,11 @@ type Value =
       readonly identity?: ts.CallExpression
     }
   | { readonly kind: 'startup-driver'; readonly callbacks: ReadonlyMap<string, Closure> }
-  | { readonly kind: 'operation-table'; readonly callbacks: ReadonlyMap<string, Closure> }
+  | {
+      readonly kind: 'operation-table'
+      readonly callbacks: ReadonlyMap<string, Closure>
+      readonly properties: ReadonlyMap<string, DataValue>
+    }
   | { readonly kind: 'scope'; readonly owner: object }
   | {
       readonly kind: 'registration'
@@ -725,7 +730,7 @@ class Fragment {
           [...callbacks.values()].every((callback) => !callback.scoped)
             ? 'startup-driver'
             : 'operation-table'
-        return { kind, callbacks }
+        return kind === 'startup-driver' ? { kind, callbacks } : { kind, callbacks, properties }
       }
       return {
         ...data('plain', this.#owner),
@@ -865,13 +870,21 @@ class Fragment {
       method.name === 'provide' &&
       first?.kind === 'reference' &&
       typeof first.shape === 'object' &&
-      first.shape.operations.size > 0 &&
-      (second?.kind === 'operation-table' || second?.kind === 'startup-driver') &&
+      (first.shape.operations.size > 0 || first.shape.published.size > 0) &&
       args.length === 2
     ) {
+      const properties =
+        second?.kind === 'data' || second?.kind === 'operation-table' ? second.properties : undefined
+      if ([...first.shape.published].some((name) => !properties?.get(name)?.json)) {
+        return outside(node, 'A published member needs inspectable finite immutable data.')
+      }
+      const callbacks =
+        second?.kind === 'operation-table' || second?.kind === 'startup-driver'
+          ? second.callbacks
+          : undefined
       const provided: Closure[] = []
       for (const name of first.shape.operations) {
-        const operation = second.callbacks.get(name)
+        const operation = callbacks?.get(name)
         if (!operation) {
           return outside(node, 'The operational protocol provider lacks an inspectable own method.')
         }
@@ -896,8 +909,11 @@ class Fragment {
         case 'optional':
           return { kind: 'registration', shape: first.shape, owner: this.#owner, optional: true }
         case 'provide':
-          if (typeof first.shape === 'object' && first.shape.operations.size)
-            return outside(node, 'An operational protocol provider needs implementation evidence.')
+          if (
+            typeof first.shape === 'object' &&
+            (first.shape.operations.size || first.shape.published.size)
+          )
+            return outside(node, 'A protocol provider needs implementation evidence for its members.')
           this.#structuralEffect('provide', node, first)
           this.count++
           return data('undefined')

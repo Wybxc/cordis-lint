@@ -1,7 +1,9 @@
 import { AsyncLocalStorage } from 'node:async_hooks'
 import { types } from 'node:util'
+import type { JsonValue } from '../model/program.js'
 import type { EffectService } from './definitions.js'
 import type { ResourceDriver } from './invocation.js'
+import type { ServiceAccess } from './projection.js'
 
 export const startupWork = new AsyncLocalStorage<{
   readonly episode: object
@@ -16,6 +18,8 @@ interface StartupTaskHooks {
   acquire<Value>(driver: ResourceDriver<Value>, canDeliver: () => boolean): Promise<Value>
   provide(service: EffectService, implementation: unknown): void
   implement(body: unknown): unknown
+  snapshotMembers(reference: ServiceAccess): readonly string[]
+  snapshotValue(reference: ServiceAccess, member: string): JsonValue
 }
 
 /** Closing authority and waiting for admitted work are distinct lifecycle transitions. */
@@ -79,6 +83,18 @@ export async function runStartupTask(
         void result.catch(() => {})
         return result
       }
+    },
+    read(reference: ServiceAccess): object {
+      return effect(() => {
+        const facade = Object.create(null) as object
+        for (const member of hooks.snapshotMembers(reference)) {
+          Object.defineProperty(facade, member, {
+            enumerable: true,
+            get: () => effect(() => hooks.snapshotValue(reference, member)),
+          })
+        }
+        return Object.freeze(facade)
+      })
     },
     provide: (service: EffectService, implementation?: unknown) =>
       effect(() => hooks.provide(service, implementation)),

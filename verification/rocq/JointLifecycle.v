@@ -2,7 +2,7 @@
     Owners, provider generations, and readiness come from the direct checker. *)
 From Stdlib Require Import List Bool PeanoNat Permutation.
 Require Import DirectLifecycle InvocationLifetime InvocationReplay StartupLifetime.
-Require CapabilityProjection.
+Require CapabilityProjection PublishedObservation.
 Import ListNotations.
 
 Module JointReplay.
@@ -11,6 +11,7 @@ Module I := Invocation.
 Module C := Checker.
 Module P := Startup.
 Module A := CapabilityProjection.CapabilityProjection.
+Module B := PublishedObservation.SealedReads.
 
 Local Notation "'let?' x ':=' value 'in' body" :=
   (D.then_check value (fun x => body))
@@ -56,7 +57,12 @@ Inductive Command :=
 | ProjectedStartCall (call service provider ticket alias member : nat)
 | ProjectedRoute (request : nat) (caller work : option nat) (service : nat)
     (mode : D.RouteMode) (result : D.RouteResult) (provider : option nat) (alias member : nat)
-| ProjectedObserve (service : nat) (result : D.RouteResult) (provider : option nat) (alias member : nat).
+| ProjectedObserve (service : nat) (result : D.RouteResult) (provider : option nat) (alias member : nat)
+| ProjectionStartup (alias service : nat) (activation invocation startup : list nat)
+| DeclarePublished (component : nat) (row : D.Declaration) (resources : list nat)
+    (grants : option (list nat * list nat)) (published : D.Map (list nat))
+| SnapshotSeal (generation service member : nat) (value : list nat)
+| SnapshotRead (generation job provider service member : nat) (value : list nat) (authority : option (nat * nat)).
 
 Definition authority s g :=
   let? e := (D.episode_at (base s) g) in
@@ -1339,9 +1345,10 @@ Record CombinedState := combined {
   startup_ledger : P.State;
   reservation_tokens : D.Map (list nat);
   pending_ordered : OrderedBook;
-  projection_book : A.Book
+  projection_book : A.Book;
+  snapshots : B.Ledger
 }.
-Definition initial := combined initial_lifecycle P.initial [] empty_ordered A.empty.
+Definition initial := combined initial_lifecycle P.initial [] empty_ordered A.empty B.empty.
 Definition direct s := base (lifecycle s).
 
 Definition startup_dependencies d e :=
@@ -1547,7 +1554,8 @@ Definition projected_owned_event generation token item key :=
 
 Definition plain_command command :=
   match command with
-  | DeclareProjected component row resources _ _ => Declare component row resources
+  | DeclareProjected component row resources _ _ | DeclarePublished component row resources _ _ =>
+      Declare component row resources
   | ProjectedOwn generation token item key _ _ => Lifecycle (projected_owned_event generation token item key)
   | ProjectedStartCall call service provider ticket _ _ => Local call (I.StartCall service provider ticket)
   | ProjectedRoute request caller ticket service mode result provider _ _ =>
@@ -1555,7 +1563,7 @@ Definition plain_command command :=
   | _ => command
   end.
 
-Definition reject_locked_projection s :=
+Definition outside_admission_batch s :=
   match D.active_batch (D.routing_state (direct s)) with
   | None => Some (lifecycle s)
   | Some _ => None
@@ -1565,8 +1573,9 @@ Definition lifecycle_projection s command :=
   match command with
   | StartupEvent _ _ _ => Some (lifecycle s)
   | OrderedNext _ _ call ticket => local_next (lifecycle s) call (I.StartTracked ticket)
-  | OrderedEnter _ _ _ | OrderedDiscard _ _ _ | Projection _ _ _ _ | ProjectedObserve _ _ _ _ _ =>
-      reject_locked_projection s
+  | OrderedEnter _ _ _ | OrderedDiscard _ _ _ | Projection _ _ _ _ | ProjectedObserve _ _ _ _ _
+  | ProjectionStartup _ _ _ _ _ | SnapshotSeal _ _ _ _ | SnapshotRead _ _ _ _ _ _ _ =>
+      outside_admission_batch s
   | _ => next_lifecycle (lifecycle s) (plain_command command)
   end.
 
@@ -1608,7 +1617,10 @@ Definition projection_plan s command :=
   let d := direct s in
   match command with
   | Projection alias service activation invocation => A.declare_alias book alias service activation invocation
-  | DeclareProjected component row _ projections bases =>
+  | ProjectionStartup alias service activation invocation startup =>
+      A.declare_alias_full book alias service activation invocation startup
+  | DeclareProjected component row _ projections bases
+  | DeclarePublished component row _ (Some (projections, bases)) _ =>
       A.declare_grants book component row (A.grant_set projections bases)
   | Lifecycle (D.Own generation _ item | D.OwnOrdered generation _ item _) =>
       let? _ := (direct_owned s generation item) in Some book
@@ -1636,6 +1648,19 @@ Definition projection_plan s command :=
   | _ => Some book
   end.
 
+Definition observation_plan s command :=
+  let l := snapshots s in
+  let d := direct s in
+  match command with
+  | Declare _ row _ | DeclareProjected _ row _ _ _ => B.declare l row []
+  | DeclarePublished _ row _ _ schema => B.declare l row schema
+  | Lifecycle (D.Publish generation) => B.complete l d generation
+  | SnapshotSeal generation service member value => B.seal l d generation service member value
+  | SnapshotRead generation job provider service member value authority =>
+      B.read l (projection_book s) d generation job provider service member value authority
+  | _ => Some l
+  end.
+
 Fixpoint execute_startup ledger actions :=
   match actions with
   | [] => Some ledger
@@ -1646,10 +1671,11 @@ Definition next s command :=
   let? d := (lifecycle_projection s command) in
   let? book := (ordered_plan (lifecycle s) (pending_ordered s) (plain_command command)) in
   let? grants := (projection_plan s command) in
+  let? observations := (observation_plan s command) in
   let? plan := (startup_plan s command) in
   let '(tokens, actions) := plan in
   let? ledger := (execute_startup (startup_ledger s) actions) in
-  Some (combined d ledger tokens book grants).
+  Some (combined d ledger tokens book grants observations).
 
 Definition replay_one s command :=
   match next s command with Some after => (true, after) | None => (false, s) end.
@@ -1664,6 +1690,7 @@ Proof.
   cbn [D.then_check].
   destruct (ordered_plan (lifecycle s) (pending_ordered s) (plain_command command)) as [book|]; [|discriminate].
   cbn [D.then_check]. destruct (projection_plan s command) as [grants|]; [|discriminate].
+  cbn [D.then_check]. destruct (observation_plan s command); [|discriminate].
   cbn [D.then_check]. destruct (startup_plan s command) as [[tokens actions]|]; [|discriminate].
   cbn [D.then_check]. destruct (execute_startup (startup_ledger s) actions); [|discriminate].
   cbn [D.then_check]. intros [= <-]. split; reflexivity.
@@ -1677,9 +1704,88 @@ Proof.
   destruct (ordered_plan (lifecycle s) (pending_ordered s) (plain_command command)) as [ordered|];
     [|discriminate]. cbn [D.then_check].
   destruct (projection_plan s command) as [book|]; [|discriminate]. cbn [D.then_check].
+  destruct (observation_plan s command); [|discriminate]. cbn [D.then_check].
+
   destruct (startup_plan s command) as [[tokens actions]|]; [|discriminate]. cbn [D.then_check].
   destruct (execute_startup (startup_ledger s) actions); [|discriminate].
   cbn [D.then_check]. intros [= <-]. reflexivity.
+Qed.
+
+Lemma accepted_observation_plan s command after :
+  next s command = Some after -> observation_plan s command = Some (snapshots after).
+Proof.
+  unfold next. destruct (lifecycle_projection s command) as [l|]; [|discriminate].
+  cbn [D.then_check].
+  destruct (ordered_plan (lifecycle s) (pending_ordered s) (plain_command command)); [|discriminate].
+  cbn [D.then_check]. destruct (projection_plan s command); [|discriminate].
+  cbn [D.then_check]. destruct (observation_plan s command); [|discriminate].
+  cbn [D.then_check]. destruct (startup_plan s command) as [[tokens actions]|]; [|discriminate].
+  cbn [D.then_check]. destruct (execute_startup (startup_ledger s) actions); [|discriminate].
+  cbn [D.then_check]. intros [= <-]. reflexivity.
+Qed.
+
+Theorem accepted_snapshot_seal_has_exact_staged_owner_and_unoccupied_member
+    s after generation service member value :
+  next s (SnapshotSeal generation service member value) = Some after ->
+  exists e row,
+    D.episode_at (direct s) generation = Some e /\ D.episode_definition (direct s) e = Some row /\
+    B.in_sealing_phase (direct s) e = true /\ D.has (D.provisions row) service = true /\
+    In service (D.staged e) /\ In member (B.shape_of (B.schemas (snapshots s)) service) /\
+    B.sealed_value (snapshots s) generation service member = None /\
+    B.sealed_value (snapshots after) generation service member = Some value.
+Proof.
+  intros Accepted. apply accepted_observation_plan in Accepted.
+  exact (B.seal_records_exact_unoccupied_member _ _ _ _ _ _ _ Accepted).
+Qed.
+
+Theorem accepted_publish_requires_all_published_member_seals s after generation e row :
+  next s (Lifecycle (D.Publish generation)) = Some after ->
+  D.episode_at (direct s) generation = Some e -> D.episode_definition (direct s) e = Some row ->
+  forall service priority member,
+    In (service, priority) (D.provisions row) -> In member (B.shape_of (B.schemas (snapshots s)) service) ->
+    exists value, B.sealed_value (snapshots s) generation service member = Some value.
+Proof.
+  intros Accepted. apply accepted_observation_plan in Accepted.
+  exact (B.publish_requires_all_declared_seals _ _ _ _ _ _ Accepted).
+Qed.
+
+Theorem accepted_snapshot_read_checks_current_captured_provider_and_sealed_answer
+    s after consumer job provider service member value authority :
+  next s (SnapshotRead consumer job provider service member value authority) = Some after ->
+  snapshots after = snapshots s /\ exists e,
+    D.episode_at (direct s) consumer = Some e /\ D.current_startup (direct s) e = true /\
+    D.current_job e job = Some true /\ D.get (D.view e) service = Some provider /\
+    D.active_id (direct s) provider = true /\ B.sealed_value (snapshots s) provider service member = Some value /\
+    B.startup_authority (projection_book s) (direct s) consumer service member authority = Some tt.
+Proof.
+  intros Accepted. apply accepted_observation_plan in Accepted.
+  exact (B.read_checks_current_scope_and_exact_committed_value _ _ _ _ _ _ _ _ _ _ _ Accepted).
+Qed.
+
+Theorem accepted_projected_snapshot_read_uses_scoped_startup_grant_and_seal
+    s after consumer job provider service member value alias claimed :
+  next s (SnapshotRead consumer job provider service member value (Some (alias, claimed))) = Some after ->
+  claimed = member /\
+  B.sealed_value (snapshots s) provider service member = Some value /\
+  exists owner grant p,
+    A.generation_component (direct s) consumer = Some owner /\ D.get (A.component_grants (projection_book s)) owner = Some grant /\
+    D.get (A.known_aliases (projection_book s)) alias = Some p /\ In alias (A.granted_projections grant) /\
+    A.allowed (A.rights p) A.Startup member = true /\ A.base_service p = service.
+Proof.
+  intros Accepted. apply accepted_snapshot_read_checks_current_captured_provider_and_sealed_answer in Accepted
+    as (_ & e & _ & _ & _ & _ & _ & Value & Authority).
+  apply B.projected_startup_read_checks_exact_phase_and_member in Authority as [Member Grant]. tauto.
+Qed.
+
+Corollary stale_or_forged_snapshot_read_is_refused s after consumer e job provider service member value authority :
+  D.episode_at (direct s) consumer = Some e ->
+  (D.current_startup (direct s) e = false \/ D.get (D.view e) service <> Some provider \/
+    B.sealed_value (snapshots s) provider service member <> Some value) ->
+  next s (SnapshotRead consumer job provider service member value authority) <> Some after.
+Proof.
+  intros Episode Guard Accepted. apply accepted_snapshot_read_checks_current_captured_provider_and_sealed_answer in Accepted
+    as (_ & checked & At & Current & _ & Provider & _ & Value & _).
+  assert (checked = e) by congruence. subst checked. intuition congruence.
 Qed.
 
 Theorem projected_declaration_is_fresh_at_exact_handle s after alias service activation invocation :
@@ -1998,6 +2104,8 @@ Proof.
   destruct (ordered_plan (lifecycle s) (pending_ordered s) (plain_command command)) as [book|]; [|discriminate].
   cbn [D.then_check]. destruct (projection_plan s command) as [grants|]; [|discriminate].
   cbn [D.then_check].
+  destruct (observation_plan s command); [|discriminate].
+  cbn [D.then_check].
   destruct (startup_plan s command) as [[tokens actions]|] eqn:Planned; [|discriminate].
   cbn [D.then_check].
   destruct (execute_startup (startup_ledger s) actions) as [ledger|] eqn:Run; [|discriminate].
@@ -2264,23 +2372,12 @@ Proof.
   unfold startup_settled in Settled. now rewrite orb_true_iff, !P.phase_is_spec in Settled.
 Qed.
 
-Lemma get_put_other {A} (rows : D.Map A) key value query :
-  query <> key -> D.get (D.put rows key value) query = D.get rows query.
-Proof.
-  intros Different. unfold D.get, D.put. cbn [find fst].
-  rewrite (proj2 (Nat.eqb_neq _ _) Different).
-  unfold D.drop. induction rows as [|[id entry] rest IH]; [reflexivity|].
-  cbn [filter fst]. destruct (Nat.eqb key id) eqn:Key; cbn [negb find fst].
-  - apply Nat.eqb_eq in Key as <-. rewrite (proj2 (Nat.eqb_neq _ _) Different). exact IH.
-  - destruct (Nat.eqb query id); [reflexivity | exact IH].
-Qed.
-
 Lemma startup_get_same ledger g attempt : P.lookup (P.store ledger g attempt) g = Some attempt.
 Proof. exact (D.get_put_same ledger g attempt). Qed.
 
 Lemma startup_get_other ledger g attempt query :
   query <> g -> P.lookup (P.store ledger g attempt) query = P.lookup ledger query.
-Proof. exact (get_put_other ledger g attempt query). Qed.
+Proof. exact (B.get_put_other ledger g attempt query). Qed.
 
 Lemma owned_attempt_step ledger after g action :
   P.step ledger (P.Perform g action) after ->
@@ -2333,7 +2430,7 @@ Lemma startup_plan_recording s command tokens actions :
   (exists g prior token, D.get (reservation_tokens s) g = Some prior /\
     tokens = D.put (reservation_tokens s) g (prior ++ [token])).
 Proof.
-  destruct command as [event | | | | | g ticket action | | | | | | | | | ]; cbn [startup_plan];
+  destruct command as [event | | | | | g ticket action | | | | | | | | | | | | | ]; cbn [startup_plan];
     try solve [intros Eq; inversion Eq; now left].
   - destruct event; cbn [lifecycle_plan]; try solve [intros Eq; inversion Eq; now left].
     all: try solve [intros Accepted; apply D.guarded_accept in Accepted as [_ Eq]; inversion Eq; now left].
@@ -2373,8 +2470,8 @@ Proof.
   - assert (Different : g <> changed).
     { intros ->. inversion Steps as [|? middle ? ? ? Begin _]; subst.
       inversion Begin; subst; congruence. }
-    now rewrite get_put_other.
-  - destruct (Nat.eq_dec g changed) as [->|Different]; [|now rewrite get_put_other].
+    now rewrite B.get_put_other.
+  - destruct (Nat.eq_dec g changed) as [->|Different]; [|now rewrite B.get_put_other].
     rewrite D.get_put_same. rewrite Before in Indexed. cbn [D.then_check] in *.
     rewrite nth_error_app1; [exact Indexed|apply nth_error_Some; congruence].
 Qed.
@@ -2385,6 +2482,36 @@ Inductive AcceptedTrace : CombinedState -> list Command -> CombinedState -> Prop
     next s command = Some middle ->
     AcceptedTrace middle rest after ->
     AcceptedTrace s (command :: rest) after.
+
+Lemma accepted_action_preserves_every_existing_seal s after command owner service member value :
+  next s command = Some after -> B.sealed_value (snapshots s) owner service member = Some value ->
+  B.sealed_value (snapshots after) owner service member = Some value.
+Proof.
+  intros Accepted Previous. apply accepted_observation_plan in Accepted.
+  destruct command.
+  all: try (lazymatch type of Accepted with
+    | observation_plan _ (Lifecycle ?command) = _ => destruct command
+    end).
+  all: cbn [observation_plan] in Accepted.
+  all: try solve [injection Accepted as <-; exact Previous].
+  all: lazymatch type of Accepted with
+    | B.declare _ _ _ = _ =>
+        apply B.declaring_preserves_seal_cells in Accepted;
+        unfold B.sealed_value, B.fields_at in *; now rewrite Accepted
+    | B.complete _ _ _ = _ => apply B.completes_without_mutating_seals in Accepted as ->; exact Previous
+    | B.seal _ _ _ _ _ _ = _ => eapply B.sealing_preserves_every_existing_value; eassumption
+    | B.read _ _ _ _ _ _ _ _ _ _ = _ =>
+        apply B.read_checks_current_scope_and_exact_committed_value in Accepted as [-> _]; exact Previous
+    end.
+Qed.
+
+Theorem accepted_trace_preserves_each_sealed_generation_value s commands final owner service member value :
+  AcceptedTrace s commands final -> B.sealed_value (snapshots s) owner service member = Some value ->
+  B.sealed_value (snapshots final) owner service member = Some value.
+Proof.
+  induction 1; [auto|]. intros Before. apply IHAcceptedTrace.
+  eapply accepted_action_preserves_every_existing_seal; eassumption.
+Qed.
 
 Lemma accepted_trace_projects_startup_ledger s commands after :
   AcceptedTrace s commands after ->

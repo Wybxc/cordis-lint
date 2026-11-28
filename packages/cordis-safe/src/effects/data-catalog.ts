@@ -1,7 +1,7 @@
-import { Admission } from '../model/admission/validate.js'
-import type { JsonObject, JsonValue } from '../model/program.js'
+import type { JsonValue } from '../model/program.js'
 import { ContributionStore } from './contributions.js'
 import { priorityOf } from './definitions.js'
+import { canonicalJson, normalizeJson } from './json-data.js'
 import type { RegistryKey } from './key-space.js'
 import type { Selection } from './registry.js'
 
@@ -41,53 +41,14 @@ interface Entry<Owner> {
 const absent = Object.freeze({ kind: 'absent' } as const)
 const conflict = Object.freeze({ kind: 'conflict' } as const)
 
-function normalize(data: unknown): JsonValue {
-  const admission = new Admission()
-  const value = admission.json(data, [])
-  const problem = admission.diagnostics[0]
-  if (problem || value === undefined) {
-    throw new TypeError(problem?.message ?? 'Expected a finite JSON contribution.')
-  }
-  return value
-}
-
-/** Encodes normalized data without invoking object or array serialization hooks. */
-function canonical(value: JsonValue): string {
-  const parts: string[] = []
-  function write(current: JsonValue): void {
-    if (current === null || typeof current !== 'object') {
-      parts.push(JSON.stringify(current))
-    } else if (Array.isArray(current)) {
-      parts.push('[')
-      for (let index = 0; index < current.length; index++) {
-        if (index > 0) parts.push(',')
-        write(current[index])
-      }
-      parts.push(']')
-    } else {
-      const record = current as JsonObject
-      parts.push('{')
-      let separator = ''
-      for (const key of Object.keys(record)) {
-        parts.push(separator, JSON.stringify(key), ':')
-        write(record[key])
-        separator = ','
-      }
-      parts.push('}')
-    }
-  }
-  write(value)
-  return parts.join('')
-}
-
 /** Keeps independently owned contributions within one provider generation. */
 export class DataCatalog<Owner> {
   readonly #contributions = new ContributionStore<Entry<Owner>>()
 
   add(key: RegistryKey, owner: Owner, data: unknown, priority?: number): () => void {
     const rank = priorityOf(priority)
-    const value = normalize(data)
-    const entry: Entry<Owner> = { owner, priority: rank, value, code: canonical(value) }
+    const value = normalizeJson(data)
+    const entry: Entry<Owner> = { owner, priority: rank, value, code: canonicalJson(value) }
     return this.#contributions.add(key, entry)
   }
 

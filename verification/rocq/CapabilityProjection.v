@@ -11,22 +11,29 @@ Local Notation "'let?' x ':=' value 'in' body" :=
   (D.then_check value (fun x => body))
   (at level 10, x name, value at level 100, body at level 200).
 
-Inductive Use := Activate | Invoke.
-Record Mask := mask {
+Inductive Use := Activate | Invoke | Startup.
+Record Mask := mask_full {
   active_members : list nat;
-  invocation_members : list nat
+  invocation_members : list nat;
+  startup_members : list nat
 }.
+Definition mask activation invocation := mask_full activation invocation [].
 Record Projection := projection {
   base_service : nat;
   rights : Mask
 }.
 Definition members permission m :=
-  match permission with Activate => active_members m | Invoke => invocation_members m end.
+  match permission with
+  | Activate => active_members m
+  | Invoke => invocation_members m
+  | Startup => startup_members m
+  end.
 Definition allowed m permission member := D.member member (members permission m).
 Definition restrict_members left right := filter (fun member => D.member member right) left.
-Definition meet left right := mask
+Definition meet left right := mask_full
   (restrict_members (active_members left) (active_members right))
-  (restrict_members (invocation_members left) (invocation_members right)).
+  (restrict_members (invocation_members left) (invocation_members right))
+  (restrict_members (startup_members left) (startup_members right)).
 Definition attenuate p narrower := projection (base_service p) (meet (rights p) narrower).
 
 Lemma member_restrict left right member :
@@ -128,10 +135,13 @@ Record Book := book {
 }.
 Definition empty := book [] [] [].
 
-Definition declare_alias before alias service activation invocation :=
-  D.guarded (negb (D.has (known_aliases before) alias) && D.unique_ids activation && D.unique_ids invocation)
-    (book (D.put (known_aliases before) alias (projection service (mask activation invocation)))
+Definition declare_alias_full before alias service activation invocation startup :=
+  D.guarded (negb (D.has (known_aliases before) alias) && D.unique_ids activation &&
+    D.unique_ids invocation && D.unique_ids startup)
+    (book (D.put (known_aliases before) alias (projection service (mask_full activation invocation startup)))
       (component_grants before) (scoped_reads before)).
+Definition declare_alias before alias service activation invocation :=
+  declare_alias_full before alias service activation invocation [].
 
 Definition declare_grants before component row grants :=
   D.guarded (negb (D.has (component_grants before) component) && valid_grant (known_aliases before) row grants)
@@ -172,17 +182,23 @@ Definition projected_host_allowed before witness service :=
     (projection_id witness) Invoke (member_id witness)) in
   D.guarded (Nat.eqb base service) tt.
 
-Theorem declared_projection_is_frozen_at_exact_id before after alias service activation invocation :
-  declare_alias before alias service activation invocation = Some after ->
+Theorem declared_projection_full_is_frozen_at_exact_id before after alias service activation invocation startup :
+  declare_alias_full before alias service activation invocation startup = Some after ->
   D.get (known_aliases before) alias = None /\
-  D.get (known_aliases after) alias = Some (projection service (mask activation invocation)).
+  D.get (known_aliases after) alias = Some (projection service (mask_full activation invocation startup)).
 Proof.
   intros Accepted. apply D.guarded_accept in Accepted as [Guard ->].
-  repeat rewrite andb_true_iff in Guard. destruct Guard as [[Fresh _] _].
+  repeat rewrite andb_true_iff in Guard. destruct Guard as [[[Fresh _] _] _].
   apply negb_true_iff in Fresh. unfold D.has in Fresh.
   destruct (D.get _ _) eqn:At; try discriminate. split; [reflexivity|].
   cbn [known_aliases]. apply D.get_put_same.
 Qed.
+
+Corollary declared_projection_is_frozen_at_exact_id before after alias service activation invocation :
+  declare_alias before alias service activation invocation = Some after ->
+  D.get (known_aliases before) alias = None /\
+  D.get (known_aliases after) alias = Some (projection service (mask activation invocation)).
+Proof. exact (declared_projection_full_is_frozen_at_exact_id before after alias service activation invocation []). Qed.
 
 Theorem checked_projected_use_has_exact_owner_member_and_base before d generation permission witness service :
   projected_allowed before d generation permission witness service = Some tt ->

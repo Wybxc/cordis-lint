@@ -18,6 +18,7 @@ const sourceCodes = {
   EFFECTS_ASYNC_ACTIVATION: 'CL6001',
   EFFECTS_SCOPE_ESCAPE: 'CL6002',
   EFFECTS_AMBIENT: 'CL6003',
+  EFFECTS_STARTUP_AUTHORITY: 'CL6004',
 } as const
 
 export const sourceDiagnosticCatalog: Readonly<Record<string, { title: string; description: string }>> =
@@ -100,6 +101,10 @@ export const sourceDiagnosticCatalog: Readonly<Record<string, { title: string; d
       title: 'Ambient host effect',
       description: 'Route this host effect through an owned resource or an explicit service contract.',
     },
+    CL6004: {
+      title: 'Startup observation exceeds declared authority',
+      description: 'Read a published member through an exact dependency declared for this component.',
+    },
   }
 
 export function sourceDiagnosticCode(rawCode: string): string {
@@ -164,11 +169,15 @@ type ElaborationEvidence =
 type DirectEffectEvidence =
   | {
       readonly kind: 'direct-effect-source'
-      readonly runtimeGate?: 'synchronous-activation' | 'revoked-capability' | 'activation-effect-limit'
+      readonly runtimeGate?:
+        | 'synchronous-activation'
+        | 'revoked-capability'
+        | 'activation-effect-limit'
+        | 'startup-observation'
     }
   | {
       readonly kind: 'static-effect-proof'
-      readonly fragment: 'return-convention' | 'closed-callback'
+      readonly fragment: 'return-convention' | 'closed-callback' | 'declared-startup-observation'
       readonly effectUpperBound?: number
       readonly effectLimit?: number
     }
@@ -197,7 +206,12 @@ interface ElaborationObligation extends AnalysisLocation {
 export interface DirectEffectObligation extends AnalysisLocation {
   readonly kind: 'direct-effects'
   readonly phase: 'activation' | 'handler' | 'operation' | 'local-scope' | 'startup-scope'
-  readonly check: 'synchronous-activation' | 'scope-lifetime' | 'managed-effects' | 'bounded-effects'
+  readonly check:
+    | 'synchronous-activation'
+    | 'scope-lifetime'
+    | 'managed-effects'
+    | 'bounded-effects'
+    | 'startup-read-authority'
   readonly verdict: 'verified' | 'refuted' | 'unknown'
   readonly evidence: DirectEffectEvidence
 }

@@ -166,6 +166,7 @@ export {
   multiset,
   operation,
   priorityRegister,
+  published,
 } from './effects/service-protocol.js'
 export type {
   ActivationOf,
@@ -178,6 +179,8 @@ export type {
   InvocationOf,
   MulticastDescriptor,
   ProviderOf,
+  PublishedDescriptor,
+  StartupOf,
   ServiceProtocol,
 } from './effects/service-protocol.js'
 export type {
@@ -227,5 +230,6 @@ export type {
   ProjectionActivation,
   ProjectionHost,
   ProjectionInvocation,
+  ProjectionStartup,
   ServiceAccess,
 } from './effects/projection.js'

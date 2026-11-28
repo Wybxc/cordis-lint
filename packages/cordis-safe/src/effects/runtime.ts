@@ -1,5 +1,7 @@
 import { AsyncLocalStorage } from 'node:async_hooks'
 import { types } from 'node:util'
+import type { JsonValue } from '../model/program.js'
+import { canonicalJson } from './json-data.js'
 import type { ScopePath, ScopeSegment } from '../runtime/scoped/keys.js'
 import { admitRoots } from './admission.js'
 import {
@@ -14,6 +16,7 @@ import {
   componentMetadata,
   operationTable,
   priorityOf,
+  publishedTable,
   serviceMetadata,
   type ActivationResourceDriver,
   type CallbackProjectors,
@@ -118,6 +121,7 @@ interface Binding {
   readonly episode: Episode
   readonly priority: number | undefined
   operations: ProviderOperationTable
+  published?: ReadonlyMap<string, JsonValue>
   readonly registry: CallbackRegistry<Episode, Callback>
   data?: DataCatalog<Episode>
 }
@@ -1235,6 +1239,32 @@ class DirectRuntime implements LifecycleRuntime {
     return view !== undefined && sameView(view, episode.view)
   }
 
+  #startupBinding(episode: Episode, reference: ServiceAccess): Binding {
+    if (!episode.instance.definition.grants.has(reference)) {
+      throw new TypeError('Service is outside this startup’s declared dependencies.')
+    }
+    const binding = episode.view.get(physicalService(reference))
+    if (!binding || binding.episode.phase !== 'active' || !binding.published) {
+      throw new TypeError('The captured dependency has no active published startup data.')
+    }
+    return binding
+  }
+
+  #recordPublished(binding: Binding): void {
+    const trace = this.#lifecycle
+    if (!trace || !binding.published) return
+    const { service, episode } = binding
+    for (const [name, value] of binding.published) {
+      trace.emit({
+        kind: 'snapshot-seal',
+        generation: episode.id,
+        service: trace.service(service),
+        member: trace.member(service, name),
+        value: canonicalJson(value),
+      })
+    }
+  }
+
   #unsettled(): boolean {
     for (const { episode } of this.#instances) {
       if (episode?.phase === 'starting' || episode?.phase === 'draining') return true
@@ -1517,7 +1547,7 @@ class DirectRuntime implements LifecycleRuntime {
     }
     const provision = (
       service: EffectService,
-      operations: () => ProviderOperationTable,
+      implementation: unknown,
       asynchronous = false,
       job?: number,
     ): Binding => {
@@ -1529,7 +1559,8 @@ class DirectRuntime implements LifecycleRuntime {
         service,
         episode,
         priority: definition.provisions.get(service),
-        operations: operations(),
+        operations: asynchronous ? new Map() : operationTable(service, implementation, episode),
+        published: asynchronous ? undefined : publishedTable(service, implementation),
         registry: new CallbackRegistry(),
       }
       episode.provided.set(service, binding)
@@ -1540,6 +1571,7 @@ class DirectRuntime implements LifecycleRuntime {
             ? { kind: 'provide', generation: episode.id, service: name, asynchronous }
             : { kind: 'startup-provide', generation: episode.id, service: name, job },
         )
+        this.#recordPublished(binding)
       }
       return binding
     }
@@ -1571,9 +1603,40 @@ class DirectRuntime implements LifecycleRuntime {
             },
             provide: (service, implementation) => {
               chargeStartup()
-              provision(service, () => operationTable(service, implementation, episode), false, job)
+              provision(service, implementation, false, job)
             },
             implement: (body) => describeScopedImplementation(episode, body),
+            snapshotMembers: (reference) => {
+              const binding = this.#startupBinding(episode, reference)
+              const projection = projectionMetadata(reference)
+              const names = [...binding.published!.keys()].filter(
+                (name) => !projection || projection.startup.has(name),
+              )
+              if (!names.length) throw new TypeError('No published member is authorized for startup.')
+              return names
+            },
+            snapshotValue: (reference, name) => {
+              const binding = this.#startupBinding(episode, reference)
+              const projection = projectionMetadata(reference)
+              const value = binding.published!.get(name)
+              if (value === undefined || (projection && !projection.startup.has(name))) {
+                throw new TypeError('The published member is outside this startup’s authority.')
+              }
+              if (trace) {
+                const { service } = binding
+                trace.emit({
+                  kind: 'snapshot-read',
+                  generation: episode.id,
+                  job,
+                  provider: binding.episode.id,
+                  service: trace.service(service),
+                  member: trace.member(service, name),
+                  value: canonicalJson(value),
+                  ...(projection && { authority: trace.authority(reference, name) }),
+                })
+              }
+              return value
+            },
           }),
       })
     }
@@ -1603,15 +1666,16 @@ class DirectRuntime implements LifecycleRuntime {
       },
       provide: (service: EffectService, implementation?: unknown) =>
         effect(() => {
-          provision(service, () => operationTable(service, implementation, episode))
+          provision(service, implementation)
         }),
       provideAsync: <Lease>(service: EffectService, driver: StartupProviderDriver<Lease, object>) =>
         effect(() => {
-          if (serviceMetadata(service).methods.length === 0) {
-            throw new TypeError('An async provision requires an operational service.')
+          const metadata = serviceMetadata(service)
+          if (metadata.methods.length === 0 && !metadata.published?.length) {
+            throw new TypeError('An async provision requires operations or published data.')
           }
           const operations = startupOperations(driver)
-          const binding = provision(service, () => new Map(), true)
+          const binding = provision(service, undefined, true)
           reserve(
             startupTicket(driver, (lease) => {
               const projection = { open: true }
@@ -1628,7 +1692,11 @@ class DirectRuntime implements LifecycleRuntime {
                 }
                 return Promise.resolve(implementation).then(invalid, invalid)
               }
-              binding.operations = operationTable(service, implementation, episode)
+              const prepared = operationTable(service, implementation, episode)
+              const sealed = publishedTable(service, implementation)
+              binding.operations = prepared
+              binding.published = sealed
+              this.#recordPublished(binding)
             }),
           )
         }),

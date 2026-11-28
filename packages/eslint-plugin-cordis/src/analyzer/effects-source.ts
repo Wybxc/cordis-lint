@@ -317,6 +317,13 @@ function owned(
     ) {
       const { parent } = declaration.parent
       const name = declaration.propertyName ?? declaration.name
+      if (
+        parent.initializer &&
+        (ts.isIdentifier(name) || ts.isStringLiteral(name)) &&
+        publishedFacade(parent.initializer, owner, provenance)?.has(name.text)
+      ) {
+        return false
+      }
       if (ts.isIdentifier(name) && name.text === 'signal') return false
       return (
         ts.isVariableDeclaration(parent) &&
@@ -329,9 +336,15 @@ function owned(
     return false
   }
   const accessed = member(value)
-  if (accessed)
-    return !signalMember(accessed, provenance) && owned(accessed.base, owner, provenance, seen)
+  if (accessed) {
+    return (
+      !signalMember(accessed, provenance) &&
+      !publishedFacade(accessed.base, owner, provenance)?.has(accessed.name) &&
+      owned(accessed.base, owner, provenance, seen)
+    )
+  }
   if (ts.isCallExpression(value)) {
+    if (startupRead(value, owner, provenance)) return true
     const method = officialMethod(value, provenance)
     if (
       (owner.providerScope || owner.localScope) &&
@@ -613,6 +626,26 @@ function startupScopeCall(
   )
 }
 
+function startupRead(call: ts.CallExpression, owner: Owner, provenance: NativeProvenance): boolean {
+  return (
+    owner.startupScope === true &&
+    officialMethod(call, provenance, 'StartupScope') === 'read' &&
+    methodFromParameter(call.expression, 'read', owner.scope, provenance)
+  )
+}
+
+function publishedFacade(
+  input: ts.Expression,
+  owner: Owner,
+  provenance: NativeProvenance,
+): ReadonlySet<string> | undefined {
+  if (!owner.startupScope) return
+  const read = knownCall(input, provenance)
+  if (!read || !startupRead(read, owner, provenance)) return
+  const reference = constructionReference(read.arguments[0], provenance)
+  if (typeof reference === 'object') return reference.published
+}
+
 function localScopeCall(call: ts.CallExpression, owner: Owner, provenance: NativeProvenance): boolean {
   const authentic =
     officialMethod(call, provenance, 'CallScope') === 'withScope' ||
@@ -830,7 +863,8 @@ function protocolShape(
   if (!table || !ts.isObjectLiteralExpression(table)) return
   const registrations = new Map<string, ProtocolRegistration>(base?.registrations)
   const operations = new Set(base?.operations)
-  const names = new Set([...registrations.keys(), ...operations])
+  const published = new Set(base?.published)
+  const names = new Set([...registrations.keys(), ...operations, ...published])
   for (const item of table.properties) {
     const initial = ts.isPropertyAssignment(item)
       ? item.initializer
@@ -870,6 +904,8 @@ function protocolShape(
       registrations.set(name, 'priority')
     } else if (factory === 'multiset' && descriptor.arguments.length === 0) {
       registrations.set(name, 'multiset')
+    } else if (factory === 'published' && descriptor.arguments.length === 0) {
+      published.add(name)
     } else if (
       directFactory(descriptor.expression, provenance, (node) => {
         const file = node.getSourceFile().fileName
@@ -880,7 +916,7 @@ function protocolShape(
       operations.add(name)
     } else return
   }
-  return { registrations, operations }
+  return { registrations, operations, published }
 }
 
 function projectionOrigin(node: ts.Node): boolean {
@@ -893,26 +929,36 @@ function projectionShape(specification: ts.Expression, base: ProtocolShape): Pro
   if (!ts.isObjectLiteralExpression(policy) || base.projection) return
   const activate = new Set<string>()
   const invoke = new Set<string>()
+  const startup = new Set<string>()
   const seen = new Set<string>()
   for (const field of policy.properties) {
     if (!ts.isPropertyAssignment(field)) return
     const name = field.name
     if (!ts.isIdentifier(name) && !ts.isStringLiteral(name)) return
-    if ((name.text !== 'activate' && name.text !== 'invoke') || seen.has(name.text)) return
+    if (
+      (name.text !== 'activate' && name.text !== 'invoke' && name.text !== 'startup') ||
+      seen.has(name.text)
+    )
+      return
     seen.add(name.text)
     const list = unwrap(field.initializer)
     if (!ts.isArrayLiteralExpression(list)) return
-    const phase = name.text === 'activate' ? activate : invoke
+    const phase = name.text === 'activate' ? activate : name.text === 'invoke' ? invoke : startup
     for (const entry of list.elements) {
       if (!ts.isStringLiteral(entry) || phase.has(entry.text)) return
-      const registered = base.registrations.has(entry.text)
-      if (!registered && (name.text === 'activate' || !base.operations.has(entry.text))) return
+      const exists =
+        name.text === 'startup'
+          ? base.published.has(entry.text)
+          : base.registrations.has(entry.text) ||
+            (name.text === 'invoke' && base.operations.has(entry.text))
+      if (!exists) return
       phase.add(entry.text)
     }
   }
   return {
     registrations: new Map([...base.registrations].filter(([member]) => activate.has(member))),
     operations: new Set(),
+    published: startup,
     projection: {
       invocationMembers: invoke,
       hostMembers: new Set([...invoke].filter((member) => base.registrations.has(member))),
@@ -1002,6 +1048,38 @@ function singletonReference(
   }
 }
 
+function declaredServiceReferences(
+  input: ts.Expression | undefined,
+  provenance: NativeProvenance,
+): ReadonlySet<ts.CallExpression> | undefined {
+  const table = input && unwrap(input)
+  if (!table || !ts.isObjectLiteralExpression(table)) return
+  const references = new Set<ts.CallExpression>()
+  const seen = new Set<string>()
+  for (const field of table.properties) {
+    const name = field.name
+    if (!name || !(ts.isIdentifier(name) || ts.isStringLiteral(name))) return
+    if (name.text !== 'requires' && name.text !== 'optional') continue
+    if (seen.has(name.text) || !ts.isPropertyAssignment(field)) return
+    seen.add(name.text)
+    const values = unwrap(field.initializer)
+    if (!ts.isArrayLiteralExpression(values)) return
+    for (const value of values.elements) {
+      const candidate = unwrap(value)
+      const reference =
+        ts.isCallExpression(candidate) &&
+        !ts.isOptionalChain(candidate) &&
+        directFactory(candidate.expression, provenance, origin) === 'local'
+          ? candidate.arguments[0]
+          : candidate
+      const exact = reference && singletonReference(reference, provenance)
+      if (!exact) return
+      references.add(exact)
+    }
+  }
+  return references
+}
+
 function occurrence(node: ts.Node): SourceOccurrence {
   const source = node.getSourceFile()
   const offset = node.getStart(source)
@@ -1070,6 +1148,7 @@ export function effectDeclarations(program: ts.Program) {
         base,
         activate: [...shape.registrations.keys()],
         invoke: [...shape.projection.invocationMembers],
+        startup: [...shape.published],
       }
     },
     local: (call: ts.CallExpression) =>
@@ -1094,6 +1173,55 @@ function inspectComponent(
   >()
   let localCall: ts.CallExpression | undefined
   let scopedStartup: ts.CallExpression | undefined
+
+  const declaredServices = declaredServiceReferences(call.arguments[0], provenance)
+  function checkStartupRead(node: ts.CallExpression, owner: Owner): void {
+    const target = node.arguments[0]
+    const identity = target && singletonReference(target, provenance)
+    const reference = target && constructionReference(target, provenance)
+    const authentic = startupRead(node, owner, provenance)
+    const hasMember = typeof reference === 'object' && reference.published.size > 0
+    const grant = declaredServices && identity ? declaredServices.has(identity) : undefined
+    const verdict =
+      !authentic || grant === undefined || !reference
+        ? 'unknown'
+        : hasMember && grant
+          ? 'verified'
+          : 'refuted'
+    const location = range(node)
+    obligations.push({
+      kind: 'direct-effects',
+      phase: 'startup-scope',
+      check: 'startup-read-authority',
+      verdict,
+      evidence:
+        verdict === 'verified'
+          ? { kind: 'static-effect-proof', fragment: 'declared-startup-observation' }
+          : { kind: 'direct-effect-source', runtimeGate: 'startup-observation' },
+      ...location,
+    })
+    if (verdict === 'verified') return
+    diagnostics.push(
+      sourceIssue(
+        verdict === 'refuted'
+          ? {
+              code: 'EFFECTS_STARTUP_AUTHORITY',
+              path: [],
+              message: hasMember
+                ? 'Startup reads require the same service or projection reference declared by the component.'
+                : 'This service capability has no published startup members.',
+            }
+          : {
+              code: 'EFFECTS_INCOMPLETE',
+              path: [],
+              message:
+                'Could not establish exact startup scope, dependency identity and observation rights.',
+            },
+        verdict === 'refuted' ? 'refusal' : 'unknown',
+        location,
+      ),
+    )
+  }
   function check(
     phase: Phase,
     target: ts.Node,
@@ -1310,6 +1438,9 @@ function inspectComponent(
         }
       }
       if (!ts.isCallExpression(node)) return
+      if (phase === 'startup-scope' && officialMethod(node, provenance, 'StartupScope') === 'read') {
+        checkStartupRead(node, owner)
+      }
       if (phase === 'activation' || phase === 'startup-scope') inspectImplementation(node, owner)
       if (phase === 'activation' && startupScopeCall(node, owner, provenance)) {
         scopedStartup ??= node
