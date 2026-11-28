@@ -196,6 +196,8 @@ export async function withRocqReference(
           [
             'ScopedFailureLabels.v',
             'ScopedOptionalLabels.v',
+            'ScopedOptionalFailureLabels.v',
+            'ScopedOptionalFailureExamples.v',
             'DirectScopedBegin.v',
             'DirectScopedPremises.v',
             'DirectScopedEndpoint.v',

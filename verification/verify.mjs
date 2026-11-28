@@ -12,6 +12,8 @@ import {
   verifyScopedFailure,
   verifyScopedFailureRecovery,
   verifyScopedOptional,
+  verifyScopedOptionalFailure,
+  verifyScopedOptionalSupersededFailure,
   verifyScopedPendingFailureRestart,
   verifyScopedRetirement,
   verifyScopedSupersededFailure,
@@ -30,6 +32,10 @@ import {
   runScopedOptionalChildEvidence,
   runScopedOptionalEvidence,
 } from './conformance/scoped-optional-evidence.mjs'
+import {
+  runScopedOptionalFailureEvidence,
+  runScopedOptionalSupersededFailureEvidence,
+} from './conformance/scoped-optional-failure-evidence.mjs'
 import { verifyDirectEffects } from './conformance/direct-effects.mjs'
 import { verifyInvocationRuntime } from './conformance/invocation.mjs'
 import { verifyPreparedReads } from './conformance/prepared-reads.mjs'
@@ -98,6 +104,10 @@ await withRocqReference(
     const inheritedOptional = await runScopedOptionalChildEvidence(api)
     const reentrantOptional = await runOptionalInheritedBegin(api, { withFallback: true })
     verifyScopedOptional(directScopedReplay, optional, inheritedOptional, reentrantOptional)
+    const optionalFailure = await runScopedOptionalFailureEvidence(api)
+    verifyScopedOptionalFailure(directScopedReplay, optionalFailure)
+    const optionalSupersededFailure = await runScopedOptionalSupersededFailureEvidence(api)
+    verifyScopedOptionalSupersededFailure(directScopedReplay, optionalSupersededFailure)
     const pendingFailureRestart = await runScopedPendingFailureRestartEvidence(api)
     verifyScopedPendingFailureRestart(directScopedReplay, pendingFailureRestart)
     await verifyDirectLifecycle(api, directReplay, [
@@ -129,6 +139,8 @@ await withRocqReference(
         trace: reentrantOptional,
         note: 'reentrant inherited optional remains absent despite a live fallback',
       },
+      { trace: optionalFailure.trace, note: 'optional selection scopes failure and retry' },
+      { trace: optionalSupersededFailure.trace, note: 'optional publication diverts obsolete startup' },
       { trace: pendingFailureRestart.trace, note: 'restart waits through failed cleanup' },
       {
         trace: await runOptionalInheritedBegin(api),

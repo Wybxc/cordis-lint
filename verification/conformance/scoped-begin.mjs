@@ -83,7 +83,7 @@ function checkedReplies(replay, rows, commands) {
   }
 }
 
-function shadowSchedule(trace, probes) {
+function shadowSchedule(trace, probes, failureCheckpoints = new Map()) {
   const optionalNames = new Map()
   const components = new Map()
   const instances = new Map()
@@ -187,7 +187,7 @@ function shadowSchedule(trace, probes) {
         break
       case 'fault': {
         const instance = generations.get(event.generation)
-        const { view } = instances.get(instance)
+        const view = fullViews.get(instance) ?? instances.get(instance).view
         failures.set(event.generation, view)
         cleaningFailures.set(instance, event.generation)
         fiber(instance)
@@ -225,6 +225,13 @@ function shadowSchedule(trace, probes) {
         fiber(event.instance)
         observe(`failure-view ${event.instance}`, null)
         break
+    }
+    const checkpoint = failureCheckpoints.get(event)
+    if (checkpoint) {
+      const { instance, generation } = checkpoint
+      assert.equal(generations.get(generation), instance)
+      assert.ok(failures.has(generation))
+      observe(`failure-view ${instance}`, failures.get(generation))
     }
   }
   return { commands, instances, bindings }
@@ -626,5 +633,45 @@ export function verifyScopedPendingFailureRestart(replay, evidence) {
   checkedReplies(replay, [...structuralRows(trace).values()].map(rowWire), commands)
   console.log(
     `Rocq Scoped restart during failed cleanup: ${trace.length} direct events and 2 refused early transitions.`,
+  )
+}
+
+export function verifyScopedOptionalFailure(replay, evidence) {
+  const { trace, checkpoints, attempts, failures, required, consumer } = evidence
+  const probe = (begin, view) => ({ ...begin, view })
+  const probes = new Map([
+    [attempts[1], [probe(attempts[1], [required])]],
+    [attempts[2], [probe(attempts[2], attempts[1].view)]],
+    [attempts[3], [probe(attempts[3], attempts[2].view)]],
+    [trace[failures[2].finish], [probe(attempts[3], attempts[2].view)]],
+    [trace[checkpoints.unchangedByLowerPublish.after], [probe(attempts[3], attempts[2].view)]],
+    [trace[checkpoints.unchangedTie.after], [probe(attempts[4], [required])]],
+  ])
+  const observations = new Map(
+    Object.values(checkpoints).map(({ after, generation }) => [
+      trace[after - 1],
+      { instance: consumer, generation },
+    ]),
+  )
+  const { commands } = shadowSchedule(trace, probes, observations)
+  checkedReplies(replay, [...structuralRows(trace).values()].map(rowWire), commands)
+  console.log(
+    `Rocq Scoped optional failure: ${trace.length} direct events, ${failures.length} complete saved views, ${observations.size} settled checks and 6 refused retry probes.`,
+  )
+}
+
+export function verifyScopedOptionalSupersededFailure(replay, evidence) {
+  const { trace, obsolete, current } = evidence
+  const obsoleteBegin = trace[obsolete.begin]
+  const currentBegin = trace[current.begin]
+  assert.equal(obsoleteBegin.instance, currentBegin.instance)
+  const probes = new Map([
+    [trace[obsolete.close], [{ kind: 'fault', generation: obsolete.generation }]],
+    [currentBegin, [{ ...currentBegin, view: obsoleteBegin.view }]],
+  ])
+  const { commands } = shadowSchedule(trace, probes)
+  checkedReplies(replay, [...structuralRows(trace).values()].map(rowWire), commands)
+  console.log(
+    `Rocq Scoped optional superseded startup: ${trace.length} direct events; obsolete attempt diverts with no saved failure, replacement saves its complete view, 2 refused probes.`,
   )
 }

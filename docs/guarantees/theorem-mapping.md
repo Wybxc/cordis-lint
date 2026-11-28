@@ -96,6 +96,14 @@ For optional-only changes, a checked Optional leave or divert authorizes a resta
 required projection. The direct model separately checks provider holds and invocation drain.
 [Optional proof](../../verification/rocq/ScopedOptionalLabels.v) · [HTTP and inherited optional cases](../../verification/conformance/scoped-optional-evidence.mjs)
 
+For a fixed terminal failure, the optional witness checks actual `Optional.PFail` and
+`LUnloaded` before storing the complete physical capture with `ViewFail`. A refreshed
+`VClear` accepts a changed selected scope or PID, including when the required view stays
+fixed and the old provider is still live. A late rejection after optional-only diversion
+leaves no failure mark. These checks apply to the recorded structural profile at its
+captured views.
+[Combined failure proof](../../verification/rocq/ScopedOptionalFailureLabels.v) · [Runtime regressions](../../verification/conformance/scoped-optional-failure-evidence.mjs)
+
 The endpoint proof instantiates `ScopedSpawn.final_agreeX` and `select_corr` for that structural projection. Two accepted
 histories with one certified required-only manifest and matching surviving root slots and component identities
 agree once both pass the quiescence, failure, spawn stack, export candidate and call-drain checks.
@@ -115,7 +123,7 @@ behavior during handover remain separate obligations. [Fallback fixture](../../v
 | Teardown and exact withdrawal | Calls, descendant scopes and dependent episodes hold providers. Closing hides all subtree exports before abort callbacks. Upstream replay withdraws exact PIDs and checks structural child removal before parent undo. | Prove host-driver cleanup contracts and lift root-input properties to the composed scheduler.                          |
 | Progress                      | Ranked child and global dependency graph, an effect budget, and recomputation against the current view. Pending invocations keep their resources.                                                                      | Prove activation termination and eventual drain under stated callback and driver premises.                             |
 | Configuration observation     | Unique top provider and a conservative conflict for multiple eligible top executable registrations. An ineligible registration cannot hide an eligible fallback. Withdrawal restores the surviving exact entry.        | Establish equivalence for closures with an appropriate domain observation and the complete direct transition relation. |
-| Scoped and optional services  | Required handover, terminal failure and teardown use Scoped steps. Optional begin and optional-only retirement have actual Optional witnesses over selected physical keys, including inherited and private bindings.   | Establish a full Optional trace refinement and compose optional bindings with failure and variable terminal outcomes.  |
+| Scoped and optional services  | Required handover, terminal failure and teardown use Scoped steps. Optional begin, retirement and fixed terminal failures have actual label witnesses over the selected physical keys and captured PIDs.               | Establish a single composed Optional and failure execution and handle variable terminal outcomes.                      |
 
 The remaining reference tables describe the extracted kernel and its checked traces.
 

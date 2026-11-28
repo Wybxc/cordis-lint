@@ -185,6 +185,23 @@ A rejection in the replacement generation saves its current PID view. The joint 
 checks release of a prepared listener and retains the startup hold until cleanup can run.
 [Superseded startup scenario](conformance/scoped-failure-evidence.mjs)
 
+For optional dependencies, the required `Scoped` projection and the complete failure capture
+are checked together. A current `PFail` executes `Optional.LStep` with the selected optional
+keys and exact PIDs. After journal unwind, `Optional.LUnloaded` and `ViewFail.VCore` save
+the complete capture. Automatic retry refreshes the optional selection before `ViewFail.VClear`.
+If the required projection still permits the old program but its optional capture has changed,
+an obsolete `PFail` takes `Optional.LDivert` with no error before the projected restart.
+[Optional failure proofs](rocq/ScopedOptionalFailureLabels.v)
+
+The HTTP and listener scenarios check absence, chosen providers, ties, priority replacement
+while the old provider still serves, and late rejection from a superseded startup. A losing
+candidate's publication or departure keeps the full saved view and starts no new attempt.
+Computed Rocq examples also check a new PID at the same physical key and reject an unchanged
+capture or forged PID. These are local witnesses over the required shadow and the retained
+physical capture. A single composed upstream execution for all optional and failure steps
+remains a separate refinement obligation.
+[Live traces](conformance/scoped-optional-failure-evidence.mjs) · [Computed examples](rocq/ScopedOptionalFailureExamples.v)
+
 The reachability theorem uses unrestricted `Scoped.krun`, whose `ODispose` accepts a child fiber.
 Upstream `ScopedDynamic.KDRun` derives disposal inputs from its root ledger. The endpoint
 comparison instead applies upstream `ScopedSpawn.final_agreeX` directly to normalized states.
