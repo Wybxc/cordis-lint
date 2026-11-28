@@ -51,6 +51,14 @@ refused transitions. Driver completion and external cleanup remain host contract
 uses the captured dependencies supplied by the runtime, and full dependency selection refinement
 remains an independent obligation.
 
+[DirectLifecycle.v](../../verification/rocq/DirectLifecycle.v) replays the direct scheduler's
+recorded declarations and actions. The checker recomputes provider choices and captured views,
+verifies the binding of each recorded contribution, and derives cleanup readiness from live
+dependency, child, and call holds. The recorded callback token lets the checker check that
+the admitted call uses an owned registration. Callback key selection, host operation results,
+and the relation between direct subtree retirement and upstream `Scoped.krun` have separate
+proof obligations.
+
 [Direct effects tests](../../tests/integration/lifecycle-effects.test.mjs) ·
 [Settled Rocq observations for direct effects](../../verification/conformance/direct-effects.mjs)
 

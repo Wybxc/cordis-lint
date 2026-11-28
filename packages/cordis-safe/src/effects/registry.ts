@@ -25,6 +25,7 @@ export function selectByPriority<Value>(
 export interface RegistryEntry<Owner, Handler> {
   readonly owner: Owner
   readonly handler: Handler
+  readonly registration?: number
   readonly priority: number
 }
 
@@ -32,9 +33,20 @@ export class CallbackRegistry<Owner, Handler> {
   readonly #keys = new RegistryKeySpace()
   readonly #slots = new Map<string, Set<RegistryEntry<Owner, Handler>>>()
 
-  register(key: RegistryKey, owner: Owner, handler: Handler, priority: number): () => void {
+  register(
+    key: RegistryKey,
+    owner: Owner,
+    handler: Handler,
+    priority: number,
+    registration?: number,
+  ): () => void {
     const code = this.#keys.canonical(key)
-    const entry = Object.freeze({ owner, handler, priority })
+    const entry = Object.freeze({
+      owner,
+      handler,
+      priority,
+      ...(registration !== undefined && { registration }),
+    })
     let slot = this.#slots.get(code)
     if (!slot) {
       slot = new Set()

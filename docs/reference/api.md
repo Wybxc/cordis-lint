@@ -9,6 +9,8 @@
   `ActivationScope.start` and `ActivationScope.provideAsync` reserve async startup leases.
   `StartupProviderDriver` projects the named operations from a private lease.
   `LifecycleRuntime.takeStartupTrace` exposes enabled startup ownership tracing.
+  `LifecycleRuntime.takeLifecycleTrace` reads ordered `LifecycleTraceEvent` batches
+  when `LifecycleOptions.traceLifecycle` is enabled.
   [Direct effects API](../guide/direct-effects.md)
 - `defineService` defines typed contribution methods. `createComponentAuthoring` exposes
   `defineComponent` and `elaboratePlan` for declaring and compiling component functions.

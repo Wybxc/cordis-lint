@@ -183,7 +183,7 @@ export const plan = elaboratePlan(
 export const constructed = createRuntime(plan)
 `,
     'direct.ts': `import { callback, callbackNamespace, createLifecycleRuntime, defineComponent, defineProtocol, extendProtocol, multicast, multiset, operation, priorityRegister, withIdentity } from 'cordis-safe'
-import type { ActivationOf, CallScope, EffectService, InvocationOf, OperationsOf, ProviderOf } from 'cordis-safe'
+import type { ActivationOf, CallScope, EffectService, InvocationOf, LifecycleTraceEvent, OperationsOf, ProviderOf } from 'cordis-safe'
 
 interface Setting { title: string; labels: string[] }
 const catalogId = Symbol('catalog')
@@ -256,7 +256,7 @@ const listener = defineComponent({ name: 'listener', requires: [catalog] }, (ctx
   })
 })
 export async function directSmoke() {
-  const runtime = createLifecycleRuntime({ roots: [provider, listener] })
+  const runtime = createLifecycleRuntime({ roots: [provider, listener], traceLifecycle: true })
   const providerHandle = runtime.install(provider, undefined)
   const owned = runtime.install(listener, { slug: 'help' })
   await runtime.settle()
@@ -291,7 +291,12 @@ export async function directSmoke() {
   const after = [await host.get(['docs', 'help'], '/help'), await host.created({ path: '/missing' }),
     await host.setting('docs'), await host.tags('docs')]
   await runtime.dispose(providerHandle)
-  return [answer, after[0], event, after[1], observed, selected.title, tags, after[2], after[3], providerClosed]
+  const trace: readonly LifecycleTraceEvent[] = runtime.takeLifecycleTrace()
+  const replayFacts = trace.some(({kind}) => kind === 'startup-done')
+    && trace.some((item) => item.kind === 'call' && Number.isInteger(item.registration))
+    && trace.at(-1)?.kind === 'remove'
+    && runtime.takeLifecycleTrace().length === 0
+  return [answer, after[0], event, after[1], observed, selected.title, tags, after[2], after[3], providerClosed, replayFacts]
 
 }
 `,
@@ -309,7 +314,7 @@ assert.deepEqual(await directSmoke(), [
   { kind: 'value', value: 'route:/help' }, { kind: 'absent' },
   { kind: 'delivered', fulfilled: 1, rejected: [] }, { kind: 'absent' }, ['/help'],
   'Help', { kind: 'value', value: [{value: 'reference', count: 2}] },
-  { kind: 'absent' }, { kind: 'value', value: [] }, true,
+  { kind: 'absent' }, { kind: 'value', value: [] }, true, true,
 ])
 
 constructed.install('host')

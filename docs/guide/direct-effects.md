@@ -204,6 +204,14 @@ subsequent batches. The example verifier consumes a complete concatenated trace 
 Use `traceStartup: true` and `runtime.takeStartupTrace()` for numeric startup ownership events,
 including reservation, acquisition, publication and cleanup. [Startup verification](../../verification/README.md)
 
+Use `traceLifecycle: true` and `runtime.takeLifecycleTrace()` to record the direct scheduler's
+component declarations, dependency bindings, provision and child creation, owned effect journal,
+call holds, closure batches, and cleanup. Events are ordered as they happen. Each read returns the
+available batch and keeps its runtime-local identifiers consistent for subsequent batches. The
+trace uses numeric identities for services, component instances, generations, and journal tokens.
+It contains no application configuration, closure contents, or driver values.
+[Lifecycle verification](../../verification/README.md)
+
 The direct runtime enforces ownership and authority at its API boundary. Arbitrary activation
 termination, external effects, capability escape away from guarded facades, driver behavior and
 semantic equivalence of functions each need their own evidence. The direct API executes the callback

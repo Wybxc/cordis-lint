@@ -79,6 +79,7 @@ export async function withRocqReference(
     invocation = false,
     data = false,
     startup = false,
+    direct = false,
   } = {},
 ) {
   const checkoutRoot = resolve(checkout)
@@ -137,6 +138,7 @@ export async function withRocqReference(
       'EventSubscriptions.v',
       'StructuralKeys.v',
       'ScopedSelection.v',
+      'DirectLifecycle.v',
       'ContributionMembers.v',
     ]) {
       copyFileSync(join(verification, 'rocq', proof), join(scratch, proof))
@@ -192,6 +194,9 @@ export async function withRocqReference(
     const startupReplay = startup
       ? extensionReplay([], 'startup-replay.ml', 'startup_reference', 'startup_replay')
       : undefined
+    const directReplay = direct
+      ? extensionReplay([], 'direct-lifecycle-replay.ml', 'direct_reference', 'direct_lifecycle_replay')
+      : undefined
     return await verify((input) => run(executable, [], { input }), {
       executable,
       queueReplay,
@@ -199,6 +204,7 @@ export async function withRocqReference(
       invocationReplay,
       dataReplay,
       startupReplay,
+      directReplay,
     })
   } finally {
     rmSync(scratch, { recursive: true, force: true })

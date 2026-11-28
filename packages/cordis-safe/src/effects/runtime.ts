@@ -27,6 +27,11 @@ import {
 } from './definitions.js'
 import { InvocationScope, type OperationTable, type ResourceDriver } from './invocation.js'
 import type { RegistryKey } from './key-space.js'
+import {
+  LifecycleTrace,
+  type LifecycleTraceEvent,
+  type LifecycleTraceResource,
+} from './lifecycle-trace.js'
 import { memberAlgebras, protocolActivation, type MemberCalls } from './member-algebra.js'
 import { protocolMetadata, type AnyServiceProtocol, type HostOf } from './service-protocol.js'
 import { CallbackRegistry, selectByPriority, type RegistryEntry, type Selection } from './registry.js'
@@ -51,7 +56,8 @@ export interface ComponentHandle {
 }
 
 type Component = ComponentRef<never>
-type Undo = () => void | PromiseLike<void>
+type UndoAction = () => void | PromiseLike<void>
+type Undo = UndoAction | { readonly run: UndoAction; readonly token: number }
 type View = ReadonlyMap<EffectService, Binding>
 type Phase = 'activating' | 'starting' | 'active' | 'draining'
 
@@ -61,6 +67,7 @@ export interface LifecycleOptions {
   readonly roots: readonly Component[]
   readonly traceInvocations?: boolean
   readonly traceStartup?: boolean
+  readonly traceLifecycle?: boolean
 }
 
 export interface InstallOptions {
@@ -74,6 +81,7 @@ export interface DispatchOptions {
 type Callback = RegistryHandler<unknown, unknown>
 
 interface Binding {
+  readonly service: EffectService
   readonly episode: Episode
   readonly priority: number | undefined
   operations: OperationTable
@@ -178,6 +186,7 @@ export interface LifecycleRuntime {
   inspect(): LifecycleInspection
   takeInvocationTrace(): readonly InvocationTraceEvent[]
   takeStartupTrace(): readonly StartupTraceEvent[]
+  takeLifecycleTrace(): readonly LifecycleTraceEvent[]
 }
 
 function sameView(left: View, right: View): boolean {
@@ -196,6 +205,7 @@ function thenable(value: unknown): value is PromiseLike<unknown> {
 class DirectRuntime implements LifecycleRuntime {
   readonly #roots: ReadonlySet<Component>
   readonly #trace?: InvocationTrace
+  readonly #lifecycle?: LifecycleTrace
   #startupTrace?: StartupTraceEvent[]
   readonly #instances = new Set<Instance>()
   readonly #handles = new WeakMap<ComponentHandle, Instance>()
@@ -206,6 +216,8 @@ class DirectRuntime implements LifecycleRuntime {
   #nextInstance = 0
   #nextRoot = 0
   #nextGeneration = 0
+  #nextToken = 0
+  #nextCall = 0
   #pumping = false
   #activating = false
   readonly #memberCalls: MemberCalls<Binding> = {
@@ -221,14 +233,19 @@ class DirectRuntime implements LifecycleRuntime {
     return (binding.data ??= new DataCatalog())
   }
 
-  constructor({ roots, traceInvocations, traceStartup }: LifecycleOptions) {
+  constructor({ roots, traceInvocations, traceStartup, traceLifecycle }: LifecycleOptions) {
     this.#roots = admitRoots(roots)
     if (traceInvocations) this.#trace = new InvocationTrace()
     if (traceStartup) this.#startupTrace = []
+    if (traceLifecycle) this.#lifecycle = new LifecycleTrace()
   }
 
   takeInvocationTrace(): readonly InvocationTraceEvent[] {
     return this.#trace?.take() ?? []
+  }
+
+  takeLifecycleTrace(): readonly LifecycleTraceEvent[] {
+    return this.#lifecycle?.take() ?? []
   }
 
   takeStartupTrace(): readonly StartupTraceEvent[] {
@@ -264,6 +281,8 @@ class DirectRuntime implements LifecycleRuntime {
   dispose(handle: ComponentHandle): Promise<void> {
     this.#assertOrchestration()
     const instance = this.#instance(handle)
+    if (instance.wanted)
+      this.#lifecycle?.emit({ kind: 'request', instance: instance.id, action: 'dispose' })
     instance.wanted = false
     if (instance.episode) this.#close(instance.episode)
     this.#pump()
@@ -274,6 +293,7 @@ class DirectRuntime implements LifecycleRuntime {
     this.#assertOrchestration()
     const instance = this.#instance(handle)
     if (!instance.wanted) throw new TypeError('Cannot restart a disposed instance.')
+    this.#lifecycle?.emit({ kind: 'request', instance: instance.id, action: 'restart' })
     delete instance.failure
     if (instance.episode) this.#close(instance.episode)
     return this.settle()
@@ -424,7 +444,7 @@ class DirectRuntime implements LifecycleRuntime {
 
   async #invoke(
     binding: Binding,
-    { owner, handler }: RegistryEntry<Episode, Callback>,
+    { owner, handler, registration }: RegistryEntry<Episode, Callback>,
     input: unknown,
     signal?: AbortSignal,
     deferBody = false,
@@ -442,6 +462,18 @@ class DirectRuntime implements LifecycleRuntime {
     }
     if ([...pins].some(({ phase }) => phase !== 'active')) return { kind: 'absent' }
     for (const episode of pins) episode.calls++
+    const lifecycle = this.#lifecycle
+    const call = lifecycle ? this.#nextCall++ : undefined
+    if (lifecycle) {
+      lifecycle.emit({
+        kind: 'call',
+        call: call!,
+        owner: owner.id,
+        registry: binding.episode.id,
+        registration: registration!,
+        pins: [...pins].map(({ id }) => id),
+      })
+    }
     try {
       const invocationTrace = trace && this.#traceAdmission(trace, owner, binding, view, ancestors!)
       if (deferBody) await Promise.resolve()
@@ -492,6 +524,7 @@ class DirectRuntime implements LifecycleRuntime {
     } finally {
       view.clear()
       for (const episode of pins) episode.calls--
+      if (call !== undefined) this.#lifecycle?.emit({ kind: 'ack', call })
       this.#pump()
     }
   }
@@ -560,6 +593,15 @@ class DirectRuntime implements LifecycleRuntime {
     }
     this.#instances.add(instance)
     parent?.children.add(instance)
+    const trace = this.#lifecycle
+    if (trace) {
+      const component = trace.component(ref)
+      trace.emit(
+        parent
+          ? { kind: 'spawn', generation: parent.id, instance: instance.id, component, slot: segment[1] }
+          : { kind: 'root', instance: instance.id, component, root: segment[1] },
+      )
+    }
     return instance
   }
 
@@ -608,6 +650,28 @@ class DirectRuntime implements LifecycleRuntime {
     return false
   }
 
+  #own(
+    episode: Episode,
+    run: UndoAction,
+    resource: LifecycleTraceResource,
+    binding?: Binding,
+    token = this.#lifecycle ? this.#nextToken++ : undefined,
+  ): void {
+    const trace = this.#lifecycle
+    if (!trace || token === undefined) {
+      episode.undo.push(run)
+      return
+    }
+    episode.undo.push({ run, token })
+    trace.emit({
+      kind: 'own',
+      generation: episode.id,
+      token,
+      resource,
+      ...(binding && { binding: [trace.service(binding.service), binding.episode.id] }),
+    })
+  }
+
   #publish(episode: Episode): void {
     episode.phase = 'active'
     episode.published = true
@@ -617,6 +681,7 @@ class DirectRuntime implements LifecycleRuntime {
       if (!providers) this.#exports.set(service, (providers = new Set()))
       providers.add(binding)
     }
+    this.#lifecycle?.emit({ kind: 'publish', generation: episode.id })
     if (episode.startup) this.#startupTrace?.push({ kind: 'publish', generation: episode.id })
     this.#trace?.emit({ kind: 'publish', generation: episode.id })
   }
@@ -627,6 +692,7 @@ class DirectRuntime implements LifecycleRuntime {
     startup: PendingStartup,
   ): Promise<void> {
     const current = () => episode.phase === 'starting' && this.#current(episode)
+    let ready = false
     try {
       for (const [index, ticket] of tickets.entries()) {
         const prepared =
@@ -639,13 +705,20 @@ class DirectRuntime implements LifecycleRuntime {
           return
         }
       }
-      if (current()) this.#publish(episode)
-      else this.#close(episode)
+      ready = true
     } catch (error) {
-      if (current()) episode.instance.failure = { error, view: episode.view }
+      if (current()) {
+        episode.instance.failure = { error, view: episode.view }
+        this.#lifecycle?.emit({ kind: 'fault', generation: episode.id })
+      }
       this.#close(episode)
     } finally {
       startup.pending = false
+      this.#lifecycle?.emit({ kind: 'startup-done', generation: episode.id })
+      if (ready) {
+        if (current()) this.#publish(episode)
+        else this.#close(episode)
+      }
       this.#pump()
     }
   }
@@ -678,12 +751,23 @@ class DirectRuntime implements LifecycleRuntime {
     }
     instance.episode = episode
     for (const provider of holds) provider.dependents++
+    const trace = this.#lifecycle
+    if (trace) {
+      trace.emit({
+        kind: 'begin',
+        instance: instance.id,
+        generation: episode.id,
+        view: [...view].map(([service, binding]) => [trace.service(service), binding.episode.id]),
+      })
+    }
     const tickets: StartupTicket[] = []
     const reserve = (ticket: StartupTicket) => {
       const index = tickets.length
       tickets.push(ticket)
-      episode.undo.push(() =>
-        startupWork.run(true, () => ticket.undo(this.#startupTicketTrace(episode, index))),
+      this.#own(
+        episode,
+        () => startupWork.run(true, () => ticket.undo(this.#startupTicketTrace(episode, index))),
+        'startup',
       )
     }
     let remaining = definition.maxEffects
@@ -703,6 +787,7 @@ class DirectRuntime implements LifecycleRuntime {
         if (remaining === 0)
           throw new RangeError(`${definition.name} exceeded its activation effect bound.`)
         remaining--
+        trace?.emit({ kind: 'effect', generation: episode.id })
         return operation()
       })
     const bindingOf = (service: EffectService) => {
@@ -719,7 +804,15 @@ class DirectRuntime implements LifecycleRuntime {
       if (!binding) throw new TypeError('The construction capability is unavailable.')
       const commit = (key: RegistryKey, handler: Callback, priority?: number) => {
         if (typeof handler !== 'function') throw new TypeError('Expected a registration callback.')
-        episode.undo.push(binding.registry.register(key, episode, handler, priorityOf(priority)))
+        const registration = trace ? this.#nextToken++ : undefined
+        const undo = binding.registry.register(
+          key,
+          episode,
+          handler,
+          priorityOf(priority),
+          registration,
+        )
+        this.#own(episode, undo, 'registry', binding, registration)
       }
       const { protocol, registration, projectors } = serviceMetadata(service)
       if (protocol) {
@@ -728,7 +821,12 @@ class DirectRuntime implements LifecycleRuntime {
           {
             register: commit,
             contribute: (key, value, priority) => {
-              episode.undo.push(this.#catalog(binding).add(key, episode, value, priority))
+              this.#own(
+                episode,
+                this.#catalog(binding).add(key, episode, value, priority),
+                'data',
+                binding,
+              )
             },
           },
           effect,
@@ -738,18 +836,29 @@ class DirectRuntime implements LifecycleRuntime {
       if (registration === 'selection') return registryCapability(commit, effect, projectors)
       throw new TypeError('The construction capability is unavailable.')
     }
-    const provision = (service: EffectService, operations: () => OperationTable): Binding => {
+    const provision = (
+      service: EffectService,
+      operations: () => OperationTable,
+      asynchronous = false,
+    ): Binding => {
       const { name } = serviceMetadata(service)
       if (!definition.provisions.has(service) || episode.provided.has(service)) {
         throw new TypeError(`Unexpected provision of ${name} by ${definition.name}.`)
       }
       const binding: Binding = {
+        service,
         episode,
         priority: definition.provisions.get(service),
         operations: operations(),
         registry: new CallbackRegistry(),
       }
       episode.provided.set(service, binding)
+      trace?.emit({
+        kind: 'provide',
+        generation: episode.id,
+        service: trace.service(service),
+        asynchronous,
+      })
       return binding
     }
     const scope = Object.freeze({
@@ -771,7 +880,7 @@ class DirectRuntime implements LifecycleRuntime {
             throw new TypeError('An async provision requires an operational service.')
           }
           const operations = startupOperations(driver)
-          const binding = provision(service, () => new Map())
+          const binding = provision(service, () => new Map(), true)
           reserve(
             startupTicket(driver, (lease) => {
               const implementation = operations(lease)
@@ -803,13 +912,17 @@ class DirectRuntime implements LifecycleRuntime {
               (result) => ({ result }),
               (error: unknown) => ({ error }),
             )
-            episode.undo.push(async () => {
-              const late = await pending
-              if ('result' in late) await release.call(driver, late.result as Value)
-            })
+            this.#own(
+              episode,
+              async () => {
+                const late = await pending
+                if ('result' in late) await release.call(driver, late.result as Value)
+              },
+              'sync-resource',
+            )
             throw new TypeError('An activation resource must be acquired synchronously.')
           }
-          episode.undo.push(() => release.call(driver, value))
+          this.#own(episode, () => release.call(driver, value), 'sync-resource')
           return value
         }),
     })
@@ -829,6 +942,7 @@ class DirectRuntime implements LifecycleRuntime {
         const startup = { controller: new AbortController(), pending: true }
         episode.startup = startup
         episode.phase = 'starting'
+        trace?.emit({ kind: 'starting', generation: episode.id })
         if (this.#startupTrace) {
           const dependencies = new Set([...holds].map(({ id }) => id))
           if (instance.parent) dependencies.add(instance.parent.id)
@@ -845,6 +959,7 @@ class DirectRuntime implements LifecycleRuntime {
       }
     } catch (error) {
       instance.failure = { error, view }
+      trace?.emit({ kind: 'fault', generation: episode.id })
       this.#close(episode)
     } finally {
       this.#activating = false
@@ -865,6 +980,13 @@ class DirectRuntime implements LifecycleRuntime {
         if (child.episode) queued.push(child.episode)
       }
     }
+    if (closed.length !== 0) {
+      this.#lifecycle?.emit({
+        kind: 'close',
+        generation: episode.id,
+        generations: closed.map(({ id }) => id),
+      })
+    }
     // Close the entire subtree before any cancellation listener can run.
     for (const current of closed) {
       const controller = current.startup?.controller
@@ -875,11 +997,19 @@ class DirectRuntime implements LifecycleRuntime {
 
   async #clean(episode: Episode): Promise<void> {
     const { instance } = episode
+    const trace = this.#lifecycle
+    trace?.emit({ kind: 'clean', generation: episode.id })
     while (episode.undo.length) {
+      const undo = episode.undo.pop()!
+      const run = typeof undo === 'function' ? undo : undo.run
+      const token = typeof undo === 'function' ? undefined : undo.token
+      if (token !== undefined) trace?.emit({ kind: 'claim', generation: episode.id, token })
       try {
-        await episode.undo.pop()!()
+        await run()
       } catch (error) {
         this.#cleanupFailures.push({ instance: instance.id, generation: episode.id, error })
+      } finally {
+        if (token !== undefined) trace?.emit({ kind: 'undo', generation: episode.id, token })
       }
     }
     for (const [service, binding] of episode.provided) {
@@ -898,6 +1028,7 @@ class DirectRuntime implements LifecycleRuntime {
     }
     if (episode.startup) this.#startupTrace?.push({ kind: 'dispose', generation: episode.id })
     delete instance.episode
+    trace?.emit({ kind: 'finish', generation: episode.id })
     this.#pump()
   }
 
@@ -934,6 +1065,7 @@ class DirectRuntime implements LifecycleRuntime {
             this.#instances.delete(instance)
             if (instance.parent) instance.parent.children.delete(instance)
             else this.#rootIds.delete(instance.scope[0][1])
+            this.#lifecycle?.emit({ kind: 'remove', instance: instance.id })
             instance.resolveRetired()
             changed = true
           } else {

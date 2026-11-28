@@ -1,0 +1,538 @@
+import assert from 'node:assert/strict'
+
+const absent = { kind: 'absent' }
+const value = (value) => ({ kind: 'value', value })
+const list = (items) => (items.length ? items.join(',') : '-')
+const pair = ([left, right]) => `${left}:${right}`
+const resourceCodes = { registry: 0, data: 1, 'sync-resource': 2, startup: 3 }
+
+function wire(event) {
+  const { kind, component, instance, generation, token } = event
+  switch (kind) {
+    case 'declare':
+      return `declare ${component} ${event.budget} ${list(event.dependencies.map(([service, local, optional]) => `${service}:${Number(local)}:${Number(optional)}`))} ${list(event.provisions.map(([service, priority]) => `${service}:${priority ?? -1}`))} ${list(event.children)}`
+    case 'root':
+      return `root ${instance} ${component} ${event.root}`
+    case 'request':
+      return `request ${instance} ${event.action}`
+    case 'begin':
+      return `begin ${instance} ${generation} ${list(event.view.map(pair))}`
+    case 'provide':
+      return `provide ${generation} ${event.service} ${event.asynchronous ? 'async' : 'sync'}`
+    case 'spawn':
+      return `spawn ${generation} ${instance} ${component} ${event.slot}`
+    case 'own': {
+      const code = resourceCodes[event.resource]
+      assert.ok(code !== undefined)
+      return `own ${generation} ${token} ${code} ${event.binding ? pair(event.binding) : '-'}`
+    }
+    case 'close':
+      return `close ${generation} ${list(event.generations)}`
+    case 'call':
+      return `call ${event.call} ${event.owner} ${event.registry} ${event.registration} ${list(event.pins)}`
+    case 'ack':
+      return `ack ${event.call}`
+    case 'claim':
+    case 'undo':
+      return `${kind} ${generation} ${token}`
+    case 'remove':
+      return `remove ${instance}`
+    case 'effect':
+    case 'fault':
+    case 'starting':
+    case 'startup-done':
+    case 'publish':
+    case 'clean':
+    case 'finish':
+      return `${kind} ${generation}`
+    default:
+      throw new Error(`Unknown direct lifecycle event ${kind}.`)
+  }
+}
+
+function assertReplay(replay, trace, variants, note) {
+  const check = (commands) => {
+    const results = replay(commands.map(({ command }) => command).join('\n') + '\n')
+      .trimEnd()
+      .split('\n')
+      .map(JSON.parse)
+    assert.equal(results.length, commands.length)
+    for (const [index, { command, probe }] of commands.entries()) {
+      assert.equal(
+        results[index].accepted,
+        probe === undefined,
+        `Direct lifecycle ${note} at ${index + 1}: ${probe ?? 'recorded transition'} (${command})`,
+      )
+    }
+    return results
+  }
+  const commands = trace.map((event) => ({ command: wire(event) }))
+  const expected = check(commands)
+  const withProbes = commands.flatMap((command, index) => [...(variants.get(index) ?? []), command])
+  const observed = check(withProbes)
+  assert.deepEqual(
+    observed.filter((_, index) => withProbes[index].probe === undefined),
+    expected,
+  )
+  return withProbes.length - trace.length
+}
+
+function probesFor(trace) {
+  const variants = new Map()
+  function locate(predicate, note) {
+    const index = trace.findIndex(predicate)
+    assert.ok(index >= 0, `Missing trace event for ${note}.`)
+    return index
+  }
+  return {
+    variants,
+    find(predicate, note) {
+      return trace[locate(predicate, note)]
+    },
+    before(predicate, event, probe) {
+      const index = locate(predicate, probe)
+      const commands = variants.get(index) ?? []
+      commands.push({ command: wire(event), probe })
+      variants.set(index, commands)
+    },
+    after(predicate, event, probe) {
+      const index = locate(predicate, probe) + 1
+      assert.ok(index < trace.length, `Missing continuation for ${probe}.`)
+      const commands = variants.get(index) ?? []
+      commands.push({ command: wire(event), probe })
+      variants.set(index, commands)
+    },
+  }
+}
+
+async function runLifecycle(api) {
+  const Routes = api.defineProtocol('public routes', {
+    get: api.callback(),
+    inventory: api.multiset(),
+  })
+  const Clock = api.defineProtocol('clock', { read: api.operation() })
+  const Search = api.defineProtocol('search', { read: api.operation() })
+  const Tenant = api.defineProtocol('private tenant', { read: api.operation() })
+  const entered = Promise.withResolvers()
+  const resume = Promise.withResolvers()
+  const lifetime = []
+  let clockVersion = 0
+  let tenantVersion = 0
+
+  function lease(label) {
+    return {
+      acquire() {
+        lifetime.push(['open', label])
+        return { open: true }
+      },
+      release(state) {
+        assert.ok(state.open)
+        state.open = false
+        lifetime.push(['close', label])
+      },
+    }
+  }
+
+  const Router = api.defineComponent({ name: 'router', exports: [Routes] }, (ctx) => {
+    ctx.provide(Routes)
+  })
+  const Time = api.defineComponent({ name: 'clock', exports: [Clock] }, (ctx) => {
+    const version = ++clockVersion
+    const state = ctx.acquire(lease('clock'))
+    ctx.provide(Clock, {
+      read() {
+        assert.ok(state.open)
+        return version
+      },
+    })
+  })
+  function searchProvider(name, priority) {
+    return api.defineComponent({ name, exports: [{ service: Search, priority }] }, (ctx, label) => {
+      ctx.provide(Search, { read: () => label })
+    })
+  }
+  const Fallback = searchProvider('fallback search', 1)
+  const Preferred = searchProvider('preferred search', 2)
+  const Reader = api.defineComponent(
+    {
+      name: 'reader',
+      requires: [Routes, Clock, api.local(Tenant)],
+      optional: [Search],
+    },
+    (ctx) => {
+      const knowsSearch = ctx.has(Search)
+      ctx.acquire(lease('child head'))
+      ctx.use(Routes).get('notes', async (hold, scope) => {
+        const read = () => ({
+          clock: scope.use(Clock).read(),
+          tenant: scope.use(Tenant).read(),
+          search: knowsSearch ? scope.use(Search).read() : null,
+        })
+        if (!hold) return read()
+        const before = read()
+        entered.resolve(before)
+        await resume.promise
+        return { before, after: read() }
+      })
+      ctx.use(Routes).inventory('reader')
+      ctx.acquire(lease('child tail'))
+    },
+  )
+  const Workspace = api.defineComponent(
+    {
+      name: 'workspace',
+      requires: [Routes, Clock],
+      optional: [Search],
+      provides: [Tenant],
+      children: [Reader],
+    },
+    (ctx) => {
+      const version = ++tenantVersion
+      const state = ctx.acquire(lease('parent head'))
+      ctx.provide(Tenant, {
+        read() {
+          assert.ok(state.open)
+          return version
+        },
+      })
+      ctx.spawn(Reader, undefined)
+      ctx.acquire(lease('parent tail'))
+    },
+  )
+  const Broken = api.defineComponent({ name: 'broken prefix', requires: [Routes] }, (ctx) => {
+    ctx.acquire(lease('failed prefix'))
+    ctx.use(Routes).get('shadow', () => 'unpublished')
+    ctx.use(Routes).inventory('unpublished')
+    throw new Error('injected failure after owned prefix')
+  })
+
+  const runtime = api.createLifecycleRuntime({
+    roots: [Router, Time, Fallback, Preferred, Workspace, Broken],
+    traceLifecycle: true,
+  })
+  const host = runtime.bind(Routes)
+  function instance(component) {
+    const found = runtime.inspect().instances.find((item) => item.component === component)
+    assert.ok(found, `Missing ${component}.`)
+    return found
+  }
+  async function read(search, clock) {
+    const result = await host.get('notes', false)
+    assert.equal(result.kind, 'value')
+    assert.equal(result.value.search, search)
+    assert.equal(result.value.clock, clock)
+    return result.value
+  }
+
+  const workspace = runtime.install(Workspace, undefined)
+  assert.deepEqual(await host.get('notes', false), absent)
+  const router = runtime.install(Router, undefined)
+  const clockRoot = 30
+  const clock = runtime.install(Time, undefined, { instance: clockRoot })
+  await runtime.settle()
+  const initial = {
+    clock: instance('clock'),
+    parent: instance('workspace'),
+    child: instance('reader'),
+  }
+  const oldView = await read(null, 1)
+  assert.deepEqual(await host.inventory(), value([{ value: 'reader', count: 1 }]))
+
+  const held = host.get('notes', true)
+  const checkpoint = lifetime.length
+  let replacement
+  try {
+    assert.deepEqual(await entered.promise, oldView)
+    replacement = runtime.restart(clock)
+    assert.throws(() => runtime.install(Time, undefined, { instance: clockRoot }), /already live/)
+    assert.deepEqual(await host.get('notes', false), absent)
+    assert.deepEqual(lifetime.slice(checkpoint), [])
+    resume.resolve()
+    assert.deepEqual(await held, value({ before: oldView, after: oldView }))
+    await replacement
+  } finally {
+    resume.resolve()
+    await Promise.allSettled([held, replacement])
+  }
+
+  const rebound = {
+    clock: instance('clock'),
+    parent: instance('workspace'),
+    child: instance('reader'),
+  }
+  const newView = await read(null, 2)
+  assert.notEqual(newView.tenant, oldView.tenant)
+  assert.deepEqual(
+    lifetime.slice(checkpoint).filter(([kind]) => kind === 'close'),
+    ['child tail', 'child head', 'parent tail', 'parent head', 'clock'].map((label) => [
+      'close',
+      label,
+    ]),
+  )
+
+  const fallback = runtime.install(Fallback, 'fallback')
+  await runtime.settle()
+  await read('fallback', 2)
+  const withOptional = instance('reader')
+  const primary = runtime.install(Preferred, 'primary')
+  await runtime.settle()
+  await read('primary', 2)
+  const tie = runtime.install(Preferred, 'other')
+  await runtime.settle()
+  await read(null, 2)
+  await runtime.dispose(primary)
+  await runtime.settle()
+  await read('other', 2)
+  await runtime.dispose(tie)
+  await runtime.settle()
+  await read('fallback', 2)
+  await runtime.dispose(fallback)
+  await runtime.settle()
+  await read(null, 2)
+
+  const prefix = lifetime.length
+  const broken = runtime.install(Broken, undefined)
+  await runtime.settle()
+  const failed = instance('broken prefix')
+  assert.equal(failed.phase, 'failed')
+  assert.match(failed.failure.message, /injected failure/)
+  assert.deepEqual(lifetime.slice(prefix), [
+    ['open', 'failed prefix'],
+    ['close', 'failed prefix'],
+  ])
+  assert.deepEqual(await host.get('shadow', false), absent)
+  assert.deepEqual(await host.inventory(), value([{ value: 'reader', count: 1 }]))
+  await runtime.dispose(broken)
+
+  await runtime.dispose(clock)
+  assert.deepEqual(await host.get('notes', false), absent)
+  const reused = runtime.install(Time, undefined, { instance: clockRoot })
+  await runtime.settle()
+  await read(null, 3)
+  await runtime.dispose(workspace)
+  assert.deepEqual(await host.get('notes', false), absent)
+  assert.deepEqual(await host.inventory(), value([]))
+  await runtime.dispose(reused)
+  await runtime.dispose(router)
+  assert.deepEqual(runtime.inspect(), { instances: [], cleanupFailures: [] })
+  const trace = runtime.takeLifecycleTrace()
+  assert.deepEqual(runtime.takeLifecycleTrace(), [])
+  return { trace, clockRoot, initial, rebound, withOptional, failed }
+}
+
+function lifecycleProbes(result) {
+  const { trace, clockRoot, initial, rebound, withOptional, failed } = result
+  const { variants, find, before, after } = probesFor(trace)
+  const generation = (kind, id) => (event) => event.kind === kind && event.generation === id
+  const root = find((event) => event.kind === 'root' && event.root === clockRoot, 'clock root')
+  const allRoots = trace.filter(({ kind }) => kind === 'root')
+  const freshInstance =
+    1 + Math.max(...trace.flatMap((event) => ('instance' in event ? [event.instance] : [])))
+  const freshRoot = 1 + Math.max(...allRoots.map(({ root }) => root))
+  const closeClock = generation('close', initial.clock.generation)
+  after(closeClock, { ...root, instance: freshInstance }, 'root scope reused before retirement')
+  after(closeClock, { ...root, root: freshRoot }, 'fiber instance reused before retirement')
+  after(
+    closeClock,
+    { kind: 'clean', generation: initial.clock.generation },
+    'provider cleanup with dependent pins',
+  )
+
+  const firstChild = find(generation('begin', initial.child.generation), 'initial child begin')
+  const childStart = find(
+    (event) => event.kind === 'spawn' && event.instance === firstChild.instance,
+    'child scope',
+  )
+  const definition = find(
+    (event) => event.kind === 'declare' && event.component === childStart.component,
+    'child declaration',
+  )
+  const [privateService] = definition.dependencies.find(([, local]) => local)
+  const [optionalService] = definition.dependencies.find(([, , optional]) => optional)
+  before(
+    (event) => event === firstChild,
+    { ...firstChild, view: firstChild.view.filter(([service]) => service !== privateService) },
+    'required private binding omitted',
+  )
+  const optionalBegin = find(generation('begin', withOptional.generation), 'optional child begin')
+  assert.ok(optionalBegin.view.some(([service]) => service === optionalService))
+  before(
+    (event) => event === optionalBegin,
+    { ...optionalBegin, view: optionalBegin.view.filter(([service]) => service !== optionalService) },
+    'selected optional binding omitted',
+  )
+
+  const later = find(generation('begin', rebound.child.generation), 'replacement child begin')
+  assert.ok(later.view.some(([, id]) => id === rebound.clock.generation))
+  before(
+    (event) => event === later,
+    {
+      ...later,
+      view: later.view.map(([service, id]) => [
+        service,
+        id === rebound.clock.generation ? initial.clock.generation : id,
+      ]),
+    },
+    'child started with a stale inherited global binding',
+  )
+
+  const childClose = (event) =>
+    event.kind === 'close' && event.generations.includes(initial.child.generation)
+  const owns = trace.filter(generation('own', initial.child.generation))
+  const heldCall = trace
+    .filter((event) => event.kind === 'call' && event.owner === initial.child.generation)
+    .at(-1)
+  assert.ok(heldCall)
+  const ack = find(
+    (event) => event.kind === 'ack' && event.call === heldCall.call,
+    'held call acknowledgment',
+  )
+  assert.ok(trace.indexOf(heldCall) < trace.findIndex(childClose))
+  assert.ok(trace.findIndex(childClose) < trace.indexOf(ack))
+  assert.ok(heldCall.pins.includes(initial.parent.generation))
+  assert.ok(heldCall.pins.includes(initial.clock.generation))
+  after(
+    childClose,
+    { kind: 'clean', generation: initial.child.generation },
+    'callback owner cleanup before request acknowledgement',
+  )
+  before(
+    (event) => event === heldCall,
+    { ...heldCall, pins: heldCall.pins.filter((id) => id !== initial.clock.generation) },
+    'request loses its clock provider pin',
+  )
+  before(
+    (event) => event === heldCall,
+    { ...heldCall, registration: owns[0].token },
+    'resource token substituted for callback registration',
+  )
+  const registration = find(
+    (event) => event.kind === 'own' && event.token === heldCall.registration,
+    'actual callback registration',
+  )
+  assert.ok(registration.binding)
+  before(
+    (event) => event === registration,
+    { ...registration, binding: undefined },
+    'registry ownership without a binding',
+  )
+  const firstClaim = find(generation('claim', initial.child.generation), 'first child inverse')
+  assert.equal(firstClaim.token, owns.at(-1).token)
+  assert.notEqual(firstClaim.token, owns[0].token)
+  before(
+    (event) => event === firstClaim,
+    { ...firstClaim, token: owns[0].token },
+    'claim an older inverse out of LIFO order',
+  )
+  before(
+    (event) => event === firstClaim,
+    { kind: 'undo', generation: firstClaim.generation, token: firstClaim.token },
+    'undo without a claim',
+  )
+
+  const brokenBegin = find(
+    (event) => event.kind === 'begin' && event.instance === failed.instance,
+    'broken prefix begin',
+  )
+  const fault = find(generation('fault', brokenBegin.generation), 'broken prefix failure')
+  assert.ok(trace.some(generation('own', brokenBegin.generation)))
+  after(
+    (event) => event === fault,
+    { kind: 'publish', generation: brokenBegin.generation },
+    'publish a failed owned prefix',
+  )
+  return variants
+}
+
+async function runStartup(api) {
+  const Clock = api.defineProtocol('async clock', { read: api.operation() })
+  const Reports = api.defineProtocol('startup reports', { read: api.callback() })
+  const entered = Promise.withResolvers()
+  const late = Promise.withResolvers()
+  const lifetime = []
+  const Provider = api.defineComponent({ name: 'async clock', exports: [Clock] }, (ctx) => {
+    ctx.provideAsync(Clock, {
+      async acquire() {
+        await Promise.resolve()
+        return 'clock lease'
+      },
+      operations: (lease) => ({ read: () => lease }),
+      release(lease) {
+        lifetime.push(lease)
+      },
+    })
+  })
+  const Worker = api.defineComponent(
+    { name: 'starting reader', requires: [Clock], exports: [Reports] },
+    (ctx) => {
+      ctx.provide(Reports)
+      ctx.use(Reports).read((_, scope) => scope.use(Clock).read())
+      ctx.start({
+        acquire(signal) {
+          signal.addEventListener('abort', () => lifetime.push('aborted'), { once: true })
+          entered.resolve()
+          return late.promise
+        },
+        release(lease) {
+          lifetime.push(lease)
+        },
+      })
+    },
+  )
+  const runtime = api.createLifecycleRuntime({ roots: [Provider, Worker], traceLifecycle: true })
+  const clock = runtime.install(Provider, undefined)
+  const reader = runtime.install(Worker, undefined)
+  const host = runtime.bind(Reports)
+  await entered.promise
+  const worker = runtime.inspect().instances.find(({ component }) => component === 'starting reader')
+  assert.equal(worker.phase, 'starting')
+  assert.deepEqual(await host.read(undefined), absent)
+  const withdrawal = runtime.dispose(clock)
+  const retiring = runtime.dispose(reader)
+  try {
+    assert.deepEqual(await host.read(undefined), absent)
+    assert.deepEqual(lifetime, ['aborted'])
+  } finally {
+    late.resolve('late reader lease')
+    await Promise.all([withdrawal, retiring])
+  }
+  assert.deepEqual(lifetime, ['aborted', 'late reader lease', 'clock lease'])
+  assert.deepEqual(runtime.inspect(), { instances: [], cleanupFailures: [] })
+  const trace = runtime.takeLifecycleTrace()
+  const provider = trace.find((event) => event.kind === 'provide' && event.asynchronous)
+  assert.ok(provider, 'Missing async provision.')
+  return { trace, provider: provider.generation, worker: worker.generation }
+}
+
+function startupProbes({ trace, provider, worker }) {
+  const { variants, find, after } = probesFor(trace)
+  const is =
+    (kind, generation = worker) =>
+    (event) =>
+      event.kind === kind && event.generation === generation
+  const ready = find(is('startup-done', provider), 'async provider ready')
+  const publish = find(is('publish', provider), 'async provider published')
+  assert.ok(trace.indexOf(ready) < trace.indexOf(publish))
+  after(
+    is('starting'),
+    { kind: 'publish', generation: worker },
+    'publish while startup still owns a pending ticket',
+  )
+  after(is('close'), { kind: 'clean', generation: worker }, 'cleanup before late startup settles')
+  const done = find(is('startup-done'), 'startup settled after close')
+  const close = find(is('close'), 'worker closed')
+  assert.ok(trace.indexOf(close) < trace.indexOf(done))
+  return variants
+}
+
+export async function verifyDirectLifecycle(api, replay) {
+  const result = await runLifecycle(api)
+  const refused = assertReplay(replay, result.trace, lifecycleProbes(result), 'providers and calls')
+  const startup = await runStartup(api)
+  const startupRefusals = assertReplay(replay, startup.trace, startupProbes(startup), 'pending startup')
+  const count = result.trace.length + startup.trace.length
+  console.log(
+    `Rocq direct lifecycle replay: ${count} runtime actions across 2 traces, ${refused + startupRefusals} refused probes.`,
+  )
+  return count
+}

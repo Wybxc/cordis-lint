@@ -88,6 +88,21 @@ leaked token ledgers as well as the managed contribution state. Resource acquisi
 has its own runtime tests. The extracted resource scenario covers successful acquisition
 followed by normal or failed cleanup.
 
+[DirectLifecycle.v](rocq/DirectLifecycle.v) checks observations from the direct lifecycle
+scheduler before, during and after activation. It recomputes required and optional dependencies
+using active export selection, nearest private ancestry and inherited global views. Rocq checks
+view equality at begin and publication, declared provision completeness, exact subtree closure,
+live registration tokens and invocation pins, and LIFO claim/completion after cleanup is
+enabled. The export selector uses the upstream Scoped maximum and tie policy. The directly
+recorded close batch and cleanup journal capture eager subtree retirement.
+
+The [direct lifecycle scenarios](conformance/direct-lifecycle.mjs) run public orchestration and
+replay the emitted events. They add refused variants of the same trace for early publication,
+wrong provider or ownership, omitted invocation pins, duplicate scopes and premature cleanup.
+Service identities, the component declarations, callback choice, host faults, and the completion
+of startup driver work enter as observed inputs. The separate startup and invocation replays
+check their own phases and resource accounting.
+
 [StartupLifetime.v](rocq/StartupLifetime.v) checks the direct runtime's asynchronous activation
 traces. The startup ledger shares invocation resource phases and distinguishes a reserved
 ticket from a driver in flight and an acquired lease from a prepared result. Drivers start in
