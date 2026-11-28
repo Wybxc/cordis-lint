@@ -41,6 +41,7 @@ import { verifyDirectEffects } from './conformance/direct-effects.mjs'
 import { verifyInvocationRuntime } from './conformance/invocation.mjs'
 import { runLocalScopeEvidence, verifyLocalScopeProbes } from './conformance/local-scope-evidence.mjs'
 import { runOrderedContinuationEvidence } from './conformance/ordered-continuation-evidence.mjs'
+import { runPublicationCutEvidence } from './conformance/publication-cut-evidence.mjs'
 import { verifyPreparedReads } from './conformance/prepared-reads.mjs'
 import {
   runProviderScopeEvidence,
@@ -131,7 +132,16 @@ await withRocqReference(
     const leaseFreeStartup = await runLeaseFreeStructuredStartupEvidence(api)
     const ordered = await runOrderedContinuationEvidence(api)
     const agentHarness = await runAgentHarnessEvidence()
+    const publicationCuts = await Promise.all(
+      [false, true].map(async (throughRelay) => ({
+        trace: await runPublicationCutEvidence(api, { throughRelay }),
+        note: throughRelay
+          ? 'transitive publication cut before abort reentry'
+          : 'publication cut before abort reentry',
+      })),
+    )
     await verifyDirectLifecycle(api, directReplay, [
+      ...publicationCuts,
       { ...agentHarness, note: 'Agent Harness projections, tools, session persistence and reload' },
       { ...ordered, note: 'ordered HTTP middleware, exact next and SQLite retirement' },
       { ...structuredStartup, note: 'atomic SQLite and index startup during blue-green replacement' },

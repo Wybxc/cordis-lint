@@ -121,6 +121,30 @@ of a service that was declared only through projections. Member identifiers are
 observations from the runtime's protocol table. The external effects and user
 results of a permitted operation follow the operation's own contract.
 
+The [publication cut fixtures](conformance/publication-cut-evidence.mjs) start
+a call, publish a higher-priority provider, and attempt fresh routing from a
+synchronous abort listener. They exercise direct and transitive stale bindings.
+The runtime records each ordinary close before notifying listeners, preserving
+the admitted call's old pins. The fixtures check absence during the handover
+and replay the close and routing sequence until completion.
+
+[StartupReadBoundary.v](rocq/StartupReadBoundary.v) executes two upstream label
+sequences with identical roots, provider generation, captured view and final
+contribution bag. Reading the live bag during startup makes the two quiescent
+reader provisions differ. The witness violates upstream `Covers` and shows why
+copying a live answer into immutable data gives weaker evidence than selecting
+an input fixed for the publication.
+
+[SealedObservation.v](rocq/SealedObservation.v) pairs a fixed initializer with a
+mutable contribution bag. Reading the initializer commutes with insertion,
+and the product satisfies upstream `ConfHyps` for its stated actions. All runs
+and inverses preserve the initializer. This algebra supplies a spec for a
+startup reader that would observe the captured provider's published input.
+
+Four additional upstream runs check that writing before or after reading yields
+the same value at a fixed generation. They then retire the old provider and show
+that both orders read the replacement's new value and capture its fresh PID.
+
 Ordered executable members use that same atomic admission batch. The checker
 selects every eligible layer, rejects duplicate priority and key coordinates,
 and derives the exact order and pins before any body entry. Keys are transmitted

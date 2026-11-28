@@ -1721,6 +1721,10 @@ class DirectRuntime implements LifecycleRuntime {
   }
 
   #close(episode: Episode): void {
+    this.#notifyClosed(this.#markClosed(episode))
+  }
+
+  #markClosed(episode: Episode): readonly Episode[] {
     const queued = [episode]
     const closed: Episode[] = []
     for (const current of queued) {
@@ -1742,7 +1746,10 @@ class DirectRuntime implements LifecycleRuntime {
         generations: closed.map(({ id }) => id),
       })
     }
-    // Close the entire subtree before any cancellation listener can run.
+    return closed
+  }
+
+  #notifyClosed(closed: readonly Episode[]): void {
     for (const current of closed) {
       const controller = current.startup?.controller
       if (controller) startupWork.run({ episode: current }, () => controller.abort())
@@ -1794,15 +1801,21 @@ class DirectRuntime implements LifecycleRuntime {
     try {
       let changed = true
       while (changed) {
-        changed = false
-        for (const instance of this.#instances) {
-          const episode = instance.episode
-          if (episode?.phase !== 'active' && episode?.phase !== 'starting') continue
-          if (!this.#current(episode)) {
-            this.#close(episode)
-            changed = true
+        const stale: Episode[] = []
+        let before: number
+        do {
+          before = stale.length
+          for (const instance of this.#instances) {
+            const episode = instance.episode
+            if (episode?.phase !== 'active' && episode?.phase !== 'starting') continue
+            if (!this.#current(episode)) {
+              for (const closed of this.#markClosed(episode)) stale.push(closed)
+            }
           }
-        }
+        } while (stale.length !== before)
+        changed = stale.length !== 0
+        // Cancellation listeners can reenter. Finish propagating stale views before notifying them.
+        this.#notifyClosed(stale)
         for (const instance of this.#instances) {
           const episode = instance.episode
           if (

@@ -136,6 +136,8 @@ export async function withRocqReference(
       'InvocationLifetime.v',
       'InvocationReplay.v',
       'StartupLifetime.v',
+      'SealedObservation.v',
+      'StartupReadBoundary.v',
       'StartupScopeReservation.v',
       'EventSubscriptions.v',
       'StructuralKeys.v',
