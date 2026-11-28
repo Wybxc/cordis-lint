@@ -1,7 +1,8 @@
 import { Admission } from '../model/admission/validate.js'
 import type { JsonObject, JsonValue } from '../model/program.js'
+import { ContributionStore } from './contributions.js'
 import { priorityOf } from './definitions.js'
-import { RegistryKeySpace, type RegistryKey } from './key-space.js'
+import type { RegistryKey } from './key-space.js'
 import type { Selection } from './registry.js'
 
 type Scalar = string | number | boolean | null
@@ -81,23 +82,13 @@ function canonical(value: JsonValue): string {
 
 /** Keeps independently owned contributions within one provider generation. */
 export class DataCatalog<Owner> {
-  readonly #keys = new RegistryKeySpace()
-  readonly #entries = new Map<string, Set<Entry<Owner>>>()
+  readonly #contributions = new ContributionStore<Entry<Owner>>()
 
   add(key: RegistryKey, owner: Owner, data: unknown, priority?: number): () => void {
     const rank = priorityOf(priority)
     const value = normalize(data)
     const entry: Entry<Owner> = { owner, priority: rank, value, code: canonical(value) }
-    const position = this.#keys.canonical(key)
-    let entries = this.#entries.get(position)
-    if (!entries) {
-      entries = new Set()
-      this.#entries.set(position, entries)
-    }
-    entries.add(entry)
-    return () => {
-      if (entries.delete(entry) && entries.size === 0) this.#entries.delete(position)
-    }
+    return this.#contributions.add(key, entry)
   }
 
   observePriority(
@@ -106,7 +97,7 @@ export class DataCatalog<Owner> {
   ): PriorityObservation<JsonValue> {
     let top: Entry<Owner> | undefined
     let tied = false
-    for (const entry of this.#entries.get(this.#keys.canonical(key)) ?? []) {
+    for (const entry of this.#contributions.entries(key)) {
       if (!isActive(entry.owner)) continue
       if (!top || entry.priority > top.priority) {
         top = entry
@@ -124,7 +115,7 @@ export class DataCatalog<Owner> {
     isActive: (owner: Owner) => boolean,
   ): { readonly kind: 'value'; readonly value: readonly MultisetEntry<JsonValue>[] } {
     const groups = new Map<string, { value: JsonValue; count: number }>()
-    for (const { owner, value, code } of this.#entries.get(this.#keys.canonical(key)) ?? []) {
+    for (const { owner, value, code } of this.#contributions.entries(key)) {
       if (!isActive(owner)) continue
       const group = groups.get(code)
       if (group) group.count++

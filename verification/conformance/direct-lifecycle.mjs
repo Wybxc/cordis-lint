@@ -9,6 +9,8 @@ const value = (value) => ({ kind: 'value', value })
 const list = (items) => (items.length ? items.join(',') : '-')
 const pair = ([left, right]) => `${left}:${right}`
 const optional = (item) => item ?? '-'
+const authorityWire = ({ projection, member }) => `${projection} ${member}`
+const orderWire = (key) => list(Array.from({ length: key.length }, (_, index) => key.charCodeAt(index)))
 const resourceCodes = { registry: 0, data: 1, 'sync-resource': 2, startup: 3 }
 
 function invocationWire(action) {
@@ -31,8 +33,17 @@ function invocationWire(action) {
 export function wireDirectLifecycle(event) {
   const { kind, component, instance, generation, token } = event
   switch (kind) {
-    case 'declare':
-      return `declare ${component} ${event.budget} ${list(event.dependencies.map(([service, local, optional]) => `${service}:${Number(local)}:${Number(optional)}`))} ${list(event.provisions.map(([service, priority]) => `${service}:${priority ?? -1}`))} ${list(event.children)} ${list(event.resources)}`
+    case 'declare': {
+      const declaration = `${component} ${event.budget} ${list(event.dependencies.map(([service, local, optional]) => `${service}:${Number(local)}:${Number(optional)}`))} ${list(event.provisions.map(([service, priority]) => `${service}:${priority ?? -1}`))} ${list(event.children)} ${list(event.resources)}`
+      const grants = event.projectionGrants
+      return grants
+        ? `declare-projected ${declaration} ${list(grants.projections)} ${list(grants.bases)}`
+        : `declare ${declaration}`
+    }
+    case 'projection':
+      return `projection ${event.projection} ${event.service} ${list(event.activate)} ${list(event.invoke)}`
+    case 'projection-observe':
+      return `projection-observe ${event.service} ${event.result} ${optional(event.generation)} ${authorityWire(event.authority)}`
     case 'root':
       return `root ${instance} ${component} ${event.root}`
     case 'request':
@@ -50,15 +61,19 @@ export function wireDirectLifecycle(event) {
       assert.ok(code !== undefined)
       const entry = `${generation} ${token} ${code} ${event.binding ? pair(event.binding) : '-'} ${optional(event.position)} ${optional(event.priority)}`
       const key = event.orderKey
-      if (key === undefined) return `own ${entry}`
-      assert.equal(typeof key, 'string')
-      const units = Array.from({ length: key.length }, (_, index) => key.charCodeAt(index))
-      return `own-ordered ${entry} ${list(units)}`
+      if (event.authority) {
+        return `projection-own ${entry} ${key === undefined ? '-' : orderWire(key)} ${authorityWire(event.authority)}`
+      }
+      return key === undefined ? `own ${entry}` : `own-ordered ${entry} ${orderWire(key)}`
     }
     case 'close':
       return `close ${generation} ${list(event.generations)}`
-    case 'route':
-      return `route ${event.request} ${optional(event.caller)} ${optional(event.work)} ${event.service} ${event.mode} ${event.result} ${optional(event.generation)}`
+    case 'route': {
+      const request = `${event.request} ${optional(event.caller)} ${optional(event.work)} ${event.service} ${event.mode} ${event.result} ${optional(event.generation)}`
+      return event.authority
+        ? `projection-route ${request} ${authorityWire(event.authority)}`
+        : `route ${request}`
+    }
     case 'select':
       return `select ${event.request} ${event.position} ${event.result} ${list(event.registrations)}`
     case 'call':
@@ -77,8 +92,13 @@ export function wireDirectLifecycle(event) {
     case 'routing-complete':
     case 'joint-complete':
       return kind
-    case 'invocation':
-      return `invocation ${event.call} ${invocationWire(event.action)}`
+    case 'invocation': {
+      const action = event.action
+      if (action.kind === 'call-start' && action.authority) {
+        return `projection-start-call ${event.call} ${action.provider.join(' ')} ${action.ticket} ${authorityWire(action.authority)}`
+      }
+      return `invocation ${event.call} ${invocationWire(action)}`
+    }
     case 'startup':
       return `startup ${generation} ${event.ticket} ${event.action}`
     case 'startup-job':

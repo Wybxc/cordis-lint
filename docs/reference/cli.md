@@ -51,6 +51,11 @@ continuation and invocation scope separately. It reports definite authority
 escape or host facade calls from managed code. Opaque ordering and handler
 behavior remain unknown.
 
+Recognized literal capability projections retain separate activation and invocation masks.
+Source assembly ranks their single physical dependency and includes the distinct grants in
+the row. At a genuine projected registration, the analysis can follow the handler and
+report a definite scope escape.
+
 A verified obligation reports the named property under runtime declaration admission and
 ordinary JavaScript semantics. Startup success, graph admission, and arbitrary captured
 configuration remain separate from these source facts. Unknown callees, property access on

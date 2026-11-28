@@ -1,3 +1,4 @@
+import { runAgentHarnessEvidence } from '../examples/agent-harness/acceptance.ts'
 import { compileProject } from '../packages/eslint-plugin-cordis/lib/analyzer/index.js'
 import { verifyCompiledEffects, verifyConstructedEffects } from './conformance/constructed-effects.mjs'
 import { verifyDataMembers } from './conformance/data-members.mjs'
@@ -129,7 +130,9 @@ await withRocqReference(
     const mixedStartup = await runMixedStructuredStartupEvidence(api)
     const leaseFreeStartup = await runLeaseFreeStructuredStartupEvidence(api)
     const ordered = await runOrderedContinuationEvidence(api)
+    const agentHarness = await runAgentHarnessEvidence()
     await verifyDirectLifecycle(api, directReplay, [
+      { ...agentHarness, note: 'Agent Harness projections, tools, session persistence and reload' },
       { ...ordered, note: 'ordered HTTP middleware, exact next and SQLite retirement' },
       { ...structuredStartup, note: 'atomic SQLite and index startup during blue-green replacement' },
       { ...mixedStartup, note: 'mixed legacy and scoped startup order and cleanup' },

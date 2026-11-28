@@ -21,6 +21,12 @@ interface Reference extends SourceOccurrence {
   readonly id: string
 }
 
+interface ProjectionGrant {
+  readonly reference: Reference
+  readonly activate: readonly string[]
+  readonly invoke: readonly string[]
+}
+
 type Step =
   | {
       readonly op: 'provide' | 'provideAsync'
@@ -37,6 +43,8 @@ interface Row {
     readonly service: Reference
     readonly local: boolean
     readonly optional: boolean
+    readonly directAccess?: boolean
+    readonly projections?: readonly ProjectionGrant[]
   }[]
   readonly provisions: readonly { readonly service: Reference; readonly priority: number | null }[]
   readonly declaredChildren: readonly Reference[]
@@ -347,6 +355,9 @@ export function inspectEffectsAssembly(
     const call = declarations.singleton(input)
     if (!call)
       throw new Unknown(input, 'Expected an immutable module-singleton ' + role + ' reference.')
+    if (role === 'service' && declarations.projection(call)) {
+      throw new Unknown(input, 'A projection can only be used as a dependency in this profile.')
+    }
     const ref = reference(call, role)
     if (role === 'component') pending.set(call, ref)
     return ref
@@ -370,36 +381,92 @@ export function inspectEffectsAssembly(
       throw new Unknown(title ?? call, 'Expected a nonempty literal component name for this profile.')
     }
     const budget = natural(data.get('maxEffects'), DEFAULT_ACTIVATION_EFFECT_LIMIT)
-    const requirements: Row['requirements'][number][] = []
     const provisions: Row['provisions'][number][] = []
     const declaredChildren = elements(data.get('children')).map((item) => token(item, 'component'))
     const resources = elements(data.get('resources')).map((item) => token(item, 'service'))
-    const needs = new Set<string>()
+    const grants = new Set<string>()
     const offers = new Set<string>()
+    const dependencies = new Map<
+      string,
+      {
+        service: Reference
+        local: boolean
+        optional: boolean
+        at: ts.Node
+        directAccess: boolean
+        projections: ProjectionGrant[]
+      }
+    >()
     for (const mode of ['requires', 'optional'] as const) {
       for (const item of elements(data.get(mode))) {
         const ref = unwrap(item)
         const local = ts.isCallExpression(ref) && declarations.local(ref)
         if (local && ref.arguments.length !== 1) throw new Unknown(item, 'Expected local(Service).')
-        const service = token(local ? ref.arguments[0] : ref, 'service')
-        if (needs.has(service.id))
+        const input = local ? ref.arguments[0] : ref
+        const constructor = declarations.singleton(input)
+        if (!constructor)
+          throw new Unknown(input, 'Expected an immutable module-singleton service reference.')
+        const access = reference(constructor, 'service')
+        const projection = declarations.projection(constructor)
+        if (projection && !projection.base)
+          throw new Unknown(input, 'Expected a singleton base protocol for this projection.')
+        const service = projection?.base ? reference(projection.base, 'service') : access
+        if (grants.has(access.id)) {
           issues.push({
             check: 'source',
             verdict: 'refused',
             at: site(item),
             message: 'Duplicate dependency identity.',
           })
-        needs.add(service.id)
-        const optional = mode === 'optional'
-        requirements.push({ service, local, optional })
-        if (optional)
+          continue
+        }
+        grants.add(access.id)
+        let dependency = dependencies.get(service.id)
+        if (dependency && dependency.local !== local) {
           issues.push({
-            check: 'requiredOnly',
-            at: site(item),
+            check: 'source',
             verdict: 'refused',
-            message: 'Scoped endpoint agreement requires a manifest with no optional dependencies.',
+            at: site(item),
+            message: 'One base protocol cannot be resolved as both a local and a global dependency.',
           })
+          continue
+        }
+        if (!dependency) {
+          dependency = {
+            service,
+            local,
+            optional: true,
+            at: item,
+            directAccess: false,
+            projections: [],
+          }
+          dependencies.set(service.id, dependency)
+        }
+        dependency.optional &&= mode === 'optional'
+        if (projection) {
+          dependency.projections.push({
+            reference: access,
+            activate: projection.activate,
+            invoke: projection.invoke,
+          })
+        } else dependency.directAccess = true
       }
+    }
+    const requirements: Row['requirements'][number][] = []
+    for (const { service, local, optional, at, directAccess, projections } of dependencies.values()) {
+      requirements.push({
+        service,
+        local,
+        optional,
+        ...(projections.length && { directAccess, projections }),
+      })
+      if (optional)
+        issues.push({
+          check: 'requiredOnly',
+          at: site(at),
+          verdict: 'refused',
+          message: 'Scoped endpoint agreement requires a manifest with no optional dependencies.',
+        })
     }
     for (const mode of ['provides', 'exports'] as const) {
       for (const item of elements(data.get(mode))) {

@@ -2,6 +2,7 @@
     Owners, provider generations, and readiness come from the direct checker. *)
 From Stdlib Require Import List Bool PeanoNat Permutation.
 Require Import DirectLifecycle InvocationLifetime InvocationReplay StartupLifetime.
+Require CapabilityProjection.
 Import ListNotations.
 
 Module JointReplay.
@@ -9,6 +10,7 @@ Module D := DirectReplay.
 Module I := Invocation.
 Module C := Checker.
 Module P := Startup.
+Module A := CapabilityProjection.CapabilityProjection.
 
 Local Notation "'let?' x ':=' value 'in' body" :=
   (D.then_check value (fun x => body))
@@ -47,7 +49,14 @@ Inductive Command :=
 | StartupEvent (generation ticket : nat) (event : TicketEvent)
 | OrderedEnter (request index call : nat)
 | OrderedNext (request index call work : nat)
-| OrderedDiscard (request index call : nat).
+| OrderedDiscard (request index call : nat)
+| Projection (alias service : nat) (activation invocation : list nat)
+| DeclareProjected (component : nat) (row : D.Declaration) (resources projections bases : list nat)
+| ProjectedOwn (generation token : nat) (item : D.Owned) (order_key : option (list nat)) (alias member : nat)
+| ProjectedStartCall (call service provider ticket alias member : nat)
+| ProjectedRoute (request : nat) (caller work : option nat) (service : nat)
+    (mode : D.RouteMode) (result : D.RouteResult) (provider : option nat) (alias member : nat)
+| ProjectedObserve (service : nat) (result : D.RouteResult) (provider : option nat) (alias member : nat).
 
 Definition authority s g :=
   let? e := (D.episode_at (base s) g) in
@@ -324,7 +333,7 @@ Definition next_lifecycle s command :=
       start_route s request caller ticket name mode decision provider
   | Local call action => local_next s call action
   | JointComplete => complete s
-  | StartupEvent _ _ _ | OrderedEnter _ _ _ | OrderedNext _ _ _ _ | OrderedDiscard _ _ _ => None
+  | _ => None
   end.
 
 Definition replay_lifecycle_one s command :=
@@ -1081,7 +1090,7 @@ Qed.
 Theorem joint_next_preserves_lifetime s command after :
   lifetime_safe (invocation s) -> next_lifecycle s command = Some after -> lifetime_safe (invocation after).
 Proof.
-  intros Safe. destruct command; cbn [next_lifecycle].
+  intros Safe. destruct command; cbn [next_lifecycle]; try discriminate.
   - now apply accepted_lifecycle_is_safe.
   - unfold declare. destruct (D.next (base s) (D.Declare component row)); [|discriminate].
     cbn [D.then_check]. intros Accepted. apply D.guarded_accept in Accepted as [_ ->]. exact Safe.
@@ -1094,10 +1103,6 @@ Proof.
     split; [exact Covered|]. eapply I.no_early_disposal; eassumption.
   - intros Accepted. apply joint_complete_has_no_open_route_or_outer_call in Accepted as (_ & _ & _ & ->).
     exact Safe.
-  - discriminate.
-  - discriminate.
-  - discriminate.
-  - discriminate.
 Qed.
 
 Fixpoint replay s commands : list bool * State :=
@@ -1333,9 +1338,10 @@ Record CombinedState := combined {
   lifecycle : State;
   startup_ledger : P.State;
   reservation_tokens : D.Map (list nat);
-  pending_ordered : OrderedBook
+  pending_ordered : OrderedBook;
+  projection_book : A.Book
 }.
-Definition initial := combined initial_lifecycle P.initial [] empty_ordered.
+Definition initial := combined initial_lifecycle P.initial [] empty_ordered A.empty.
 Definition direct s := base (lifecycle s).
 
 Definition startup_dependencies d e :=
@@ -1533,16 +1539,101 @@ Definition startup_plan s command :=
   | _ => Some (quiet_plan s [])
   end.
 
+Definition projected_owned_event generation token item key :=
+  match key with
+  | None => D.Own generation token item
+  | Some order_key => D.OwnOrdered generation token item order_key
+  end.
+
+Definition plain_command command :=
+  match command with
+  | DeclareProjected component row resources _ _ => Declare component row resources
+  | ProjectedOwn generation token item key _ _ => Lifecycle (projected_owned_event generation token item key)
+  | ProjectedStartCall call service provider ticket _ _ => Local call (I.StartCall service provider ticket)
+  | ProjectedRoute request caller ticket service mode result provider _ _ =>
+      Route request caller ticket service mode result provider
+  | _ => command
+  end.
+
+Definition reject_locked_projection s :=
+  match D.active_batch (D.routing_state (direct s)) with
+  | None => Some (lifecycle s)
+  | Some _ => None
+  end.
+
 Definition lifecycle_projection s command :=
   match command with
   | StartupEvent _ _ _ => Some (lifecycle s)
   | OrderedNext _ _ call ticket => local_next (lifecycle s) call (I.StartTracked ticket)
-  | OrderedEnter _ _ _ | OrderedDiscard _ _ _ =>
-      match D.active_batch (D.routing_state (direct s)) with
-      | None => Some (lifecycle s)
+  | OrderedEnter _ _ _ | OrderedDiscard _ _ _ | Projection _ _ _ _ | ProjectedObserve _ _ _ _ _ =>
+      reject_locked_projection s
+  | _ => next_lifecycle (lifecycle s) (plain_command command)
+  end.
+
+Definition with_captured_caller {X : Type} d call (check : nat -> option X) :=
+  let? generation := (A.call_owner d call) in check generation.
+
+Definition direct_owned s generation item :=
+  match D.binding item with
+  | Some (service, _) => A.direct_allowed (projection_book s) (direct s) generation service
+  | None => Some tt
+  end.
+
+Definition direct_route s caller ticket service :=
+  match caller, ticket with
+  | None, None => Some tt
+  | Some call, Some work_ticket =>
+      let? authorized := (with_captured_caller (direct s) call
+        (fun owner => A.direct_allowed (projection_book s) (direct s) owner service)) in
+      match A.stored_stamp (projection_book s) call work_ticket with
+      | None => Some authorized
       | Some _ => None
       end
-  | _ => next_lifecycle (lifecycle s) command
+  | _, _ => None
+  end.
+
+Definition stamped_route s caller ticket service witness :=
+  match caller, ticket with
+  | None, None => A.projected_host_allowed (projection_book s) witness service
+  | Some call, Some work_ticket =>
+      let? authorized := (with_captured_caller (direct s) call
+        (fun generation => A.projected_allowed (projection_book s) (direct s) generation A.Invoke witness service)) in
+      let? prior := (A.stored_stamp (projection_book s) call work_ticket) in
+      D.guarded (A.same_stamp prior witness) authorized
+  | _, _ => None
+  end.
+
+Definition projection_plan s command :=
+  let book := projection_book s in
+  let d := direct s in
+  match command with
+  | Projection alias service activation invocation => A.declare_alias book alias service activation invocation
+  | DeclareProjected component row _ projections bases =>
+      A.declare_grants book component row (A.grant_set projections bases)
+  | Lifecycle (D.Own generation _ item | D.OwnOrdered generation _ item _) =>
+      let? _ := (direct_owned s generation item) in Some book
+  | ProjectedOwn generation _ item _ alias member =>
+      let? binding := (D.binding item) in
+      let? _ := (A.projected_allowed book d generation A.Activate (A.stamp alias member) (fst binding)) in
+      Some book
+  | Local call (I.StartCall service _ _) =>
+      let? _ := (with_captured_caller d call (fun generation => A.direct_allowed book d generation service)) in
+      Some book
+  | ProjectedStartCall call service _ ticket alias member =>
+      let witness := A.stamp alias member in
+      let? _ := (with_captured_caller d call
+        (fun generation => A.projected_allowed book d generation A.Invoke witness service)) in
+      Some (A.mark_read book call ticket witness)
+  | Route _ caller ticket service _ _ _ =>
+      let? _ := (direct_route s caller ticket service) in Some book
+  | ProjectedRoute _ caller ticket service _ _ _ alias member =>
+      let? _ := (stamped_route s caller ticket service (A.stamp alias member)) in Some book
+  | ProjectedObserve service result provider alias member =>
+      let? _ := (A.projected_host_allowed book (A.stamp alias member) service) in
+      let? expected := (D.route_binding d None service) in
+      D.guarded (if D.binding_result_eq (result, provider) expected then true else false) book
+  | Lifecycle (D.Ack call) => Some (A.drop_call book call)
+  | _ => Some book
   end.
 
 Fixpoint execute_startup ledger actions :=
@@ -1553,11 +1644,12 @@ Fixpoint execute_startup ledger actions :=
 
 Definition next s command :=
   let? d := (lifecycle_projection s command) in
-  let? book := (ordered_plan (lifecycle s) (pending_ordered s) command) in
+  let? book := (ordered_plan (lifecycle s) (pending_ordered s) (plain_command command)) in
+  let? grants := (projection_plan s command) in
   let? plan := (startup_plan s command) in
   let '(tokens, actions) := plan in
   let? ledger := (execute_startup (startup_ledger s) actions) in
-  Some (combined d ledger tokens book).
+  Some (combined d ledger tokens book grants).
 
 Definition replay_one s command :=
   match next s command with Some after => (true, after) | None => (false, s) end.
@@ -1565,15 +1657,174 @@ Definition replay_one s command :=
 Lemma accepted_ordered_projection s command after :
   next s command = Some after ->
   lifecycle_projection s command = Some (lifecycle after) /\
-  ordered_plan (lifecycle s) (pending_ordered s) command = Some (pending_ordered after).
+  ordered_plan (lifecycle s) (pending_ordered s) (plain_command command) = Some (pending_ordered after).
 Proof.
   unfold next.
   destruct (lifecycle_projection s command) as [l|]; [|discriminate].
   cbn [D.then_check].
-  destruct (ordered_plan (lifecycle s) (pending_ordered s) command) as [book|]; [|discriminate].
+  destruct (ordered_plan (lifecycle s) (pending_ordered s) (plain_command command)) as [book|]; [|discriminate].
+  cbn [D.then_check]. destruct (projection_plan s command) as [grants|]; [|discriminate].
   cbn [D.then_check]. destruct (startup_plan s command) as [[tokens actions]|]; [|discriminate].
   cbn [D.then_check]. destruct (execute_startup (startup_ledger s) actions); [|discriminate].
   cbn [D.then_check]. intros [= <-]. split; reflexivity.
+Qed.
+
+Lemma accepted_projection_plan s command after :
+  next s command = Some after -> projection_plan s command = Some (projection_book after).
+Proof.
+  unfold next. destruct (lifecycle_projection s command) as [l|]; [|discriminate].
+  cbn [D.then_check].
+  destruct (ordered_plan (lifecycle s) (pending_ordered s) (plain_command command)) as [ordered|];
+    [|discriminate]. cbn [D.then_check].
+  destruct (projection_plan s command) as [book|]; [|discriminate]. cbn [D.then_check].
+  destruct (startup_plan s command) as [[tokens actions]|]; [|discriminate]. cbn [D.then_check].
+  destruct (execute_startup (startup_ledger s) actions); [|discriminate].
+  cbn [D.then_check]. intros [= <-]. reflexivity.
+Qed.
+
+Theorem projected_declaration_is_fresh_at_exact_handle s after alias service activation invocation :
+  next s (Projection alias service activation invocation) = Some after ->
+  D.get (A.known_aliases (projection_book s)) alias = None /\
+  D.get (A.known_aliases (projection_book after)) alias =
+    Some (A.projection service (A.mask activation invocation)).
+Proof.
+  intros Accepted. apply accepted_projection_plan in Accepted.
+  exact (A.declared_projection_is_frozen_at_exact_id _ _ _ _ _ _ Accepted).
+Qed.
+
+Lemma own_projects_to_unannotated_store_mutation d after generation token item key :
+  D.next d (projected_owned_event generation token item key) = Some after ->
+  exists owned, D.next d (D.Own generation token item) = Some owned /\ D.episodes after = D.episodes owned.
+Proof.
+  destruct key as [key|]; [|intros Accepted; exists after; auto].
+  cbn [projected_owned_event D.next]. destruct (D.active_batch (D.routing_state d)); [discriminate|].
+  cbn [D.ordinary_next]. destruct (D.episode_at d generation) as [e|]; [|discriminate].
+  cbn [D.then_check]. unfold D.own_ordered_entry.
+  destruct (D.kind item); try discriminate.
+  destruct (D.own_entry d generation e token item) as [owned|] eqn:Own; [|discriminate].
+  cbn [D.then_check]. intros [= <-]. exists owned. split; [reflexivity|reflexivity].
+Qed.
+
+Theorem projected_own_checks_exact_activation_right_and_physical_write
+    s after generation token item key alias member :
+  next s (ProjectedOwn generation token item key alias member) = Some after ->
+  exists owner granted p before provider,
+    A.generation_component (direct s) generation = Some owner /\
+    D.get (A.component_grants (projection_book s)) owner = Some granted /\
+    D.get (A.known_aliases (projection_book s)) alias = Some p /\ In alias (A.granted_projections granted) /\
+    A.allowed (A.rights p) A.Activate member = true /\
+    D.binding item = Some (A.base_service p, provider) /\
+    D.episode_at (direct s) generation = Some before /\ D.owns_exact_binding before generation item /\
+    ~ In token (D.used_tokens (direct s)) /\
+    D.episode_at (direct after) generation = Some (D.push_owned before token item).
+Proof.
+  intros Accepted. pose proof (accepted_projection_plan _ _ _ Accepted) as Plan.
+  apply accepted_ordered_projection in Accepted as [Base _].
+  cbn [projection_plan] in Plan.
+  destruct (D.binding item) as [[service provider]|] eqn:Bound; [|discriminate].
+  cbn [D.then_check fst] in Plan.
+  destruct (A.projected_allowed _ _ _ _ _ _) as [[]|] eqn:Authority in Plan; [|discriminate].
+  apply A.checked_projected_use_has_exact_owner_member_and_base in Authority
+    as (owner & granted & p & Owner & Grant & Handle & InGrant & Member & Canonical).
+  cbn [lifecycle_projection plain_command next_lifecycle lifecycle_next] in Base.
+  assert (Mutation : exists d, D.next (direct s) (projected_owned_event generation token item key) = Some d /\
+    direct after = d).
+  { unfold direct in *. destruct key as [key|];
+      cbn [projected_owned_event lifecycle_next] in *;
+      match type of Base with
+      | context [D.next ?before ?event] => destruct (D.next before event) as [d|] eqn:Physical
+      end;
+      cbn [D.then_check] in Base; try discriminate; injection Base as <-; eauto. }
+  destruct Mutation as (physical & Mutated & After).
+  apply own_projects_to_unannotated_store_mutation in Mutated as (owned & Wrote & Episodes).
+  apply D.own_records_exact_binding_and_fresh_token in Wrote as (before & Episode & Fresh & Valid & New).
+  exists owner, granted, p, before, provider. cbn [A.projection_id A.member_id] in *.
+  rewrite Canonical, After. unfold D.episode_at in *. rewrite Episodes. tauto.
+Qed.
+
+Theorem projected_start_call_records_exact_owner_and_member_work
+    s after call service provider ticket alias member :
+  C.covers (invocation (lifecycle s)) ->
+  next s (ProjectedStartCall call service provider ticket alias member) = Some after ->
+  exists generation owner granted p,
+    A.call_owner (direct s) call = Some generation /\
+    A.generation_component (direct s) generation = Some owner /\
+    D.get (A.component_grants (projection_book s)) owner = Some granted /\
+    D.get (A.known_aliases (projection_book s)) alias = Some p /\ In alias (A.granted_projections granted) /\
+    A.allowed (A.rights p) A.Invoke member = true /\ A.base_service p = service /\
+    A.stored_stamp (projection_book after) call ticket = Some (A.stamp alias member) /\
+    I.step no_dispatch (fun _ => base_ready (direct s)) (C.model (invocation (lifecycle s)))
+      (I.Perform call (I.StartCall service provider ticket)) (C.model (invocation (lifecycle after))).
+Proof.
+  intros Cover Accepted. pose proof (accepted_projection_plan _ _ _ Accepted) as Plan.
+  apply accepted_ordered_projection in Accepted as [Base _].
+  cbn [projection_plan] in Plan. unfold with_captured_caller in Plan.
+  destruct (A.call_owner (direct s) call) as [generation|] eqn:Generation; [|discriminate].
+  cbn [D.then_check] in Plan.
+  destruct (A.projected_allowed _ _ _ _ _ _) as [[]|] eqn:Authority in Plan; [|discriminate].
+  apply A.checked_projected_use_has_exact_owner_member_and_base in Authority
+    as (owner & granted & p & Owner & Grant & Handle & InGrant & Member & Canonical).
+  cbn [lifecycle_projection plain_command] in Base.
+  apply (accepted_local_checks_lifetime _ _ _ _ Cover) in Base as (_ & Step & _).
+  injection Plan as <-. exists generation, owner, granted, p.
+  assert (Stored : A.stored_stamp (A.mark_read (projection_book s) call ticket (A.stamp alias member))
+    call ticket = Some (A.stamp alias member)).
+  { unfold A.stored_stamp, A.mark_read. cbn [A.scoped_reads]. rewrite D.get_put_same.
+    cbn [D.then_check]. apply D.get_put_same. }
+  cbn [A.projection_id A.member_id] in *. tauto.
+Qed.
+
+Theorem projected_route_reuses_exact_authorized_work_and_captured_generation
+    s after request call ticket name mode result provider alias member :
+  next s (ProjectedRoute request (Some call) (Some ticket) name mode result provider alias member) = Some after ->
+  exists scope job,
+    D.get (D.calls (direct s)) call = Some scope /\
+    D.get (D.captured_view scope) name = provider /\
+    A.projected_allowed (projection_book s) (direct s) (D.handler_owner scope) A.Invoke
+      (A.stamp alias member) name = Some tt /\
+    A.stored_stamp (projection_book s) call ticket = Some (A.stamp alias member) /\
+    work_of (linkage (lifecycle s)) call ticket = Some job /\
+    name = service job /\ provider = Some (generation job).
+Proof.
+  intros Accepted. pose proof (accepted_projection_plan _ _ _ Accepted) as Plan.
+  apply accepted_ordered_projection in Accepted as [Base _].
+  cbn [lifecycle_projection plain_command] in Base.
+  apply scoped_route_requires_exact_provider_work in Base
+    as (scope & job & Scope & Binding & Work & _ & Service & Provider & _).
+  cbn [projection_plan] in Plan. unfold stamped_route, with_captured_caller, A.call_owner in Plan.
+  change (D.get (D.calls (direct s)) call = Some scope) in Scope. rewrite Scope in Plan.
+  cbn [option_map D.then_check] in Plan.
+  destruct (A.projected_allowed _ _ _ _ _ _) as [[]|] eqn:Authority in Plan; [|discriminate].
+  cbn [D.then_check] in Plan. destruct (A.stored_stamp _ _ _) as [prior|] eqn:Stamp in Plan;
+    [|discriminate]. cbn [D.then_check] in Plan.
+  destruct (A.same_stamp prior (A.stamp alias member)) eqn:Same in Plan; [|discriminate].
+  apply A.exact_stamp_keeps_projection_and_member in Same as ->.
+  exists scope, job. repeat split; try assumption. symmetry; assumption.
+Qed.
+
+Theorem projected_host_observation_checks_member_and_real_export s after service result provider alias member :
+  next s (ProjectedObserve service result provider alias member) = Some after ->
+  A.projected_host_allowed (projection_book s) (A.stamp alias member) service = Some tt /\
+  D.route_binding (direct s) None service = Some (result, provider).
+Proof.
+  intros Accepted. apply accepted_projection_plan in Accepted.
+  cbn [projection_plan] in Accepted.
+  destruct (A.projected_host_allowed _ _ _) as [[]|] eqn:Allowed in Accepted; [|discriminate].
+  cbn [D.then_check] in Accepted. destruct (D.route_binding _ _ _) as [export|] eqn:Export in Accepted;
+    [|discriminate]. cbn [D.then_check] in Accepted. apply D.guarded_accept in Accepted as [Guard _].
+  destruct (D.binding_result_eq (result, provider) export) as [<-|Other]; [auto|discriminate].
+Qed.
+
+Theorem projected_only_base_refuses_unmarked_access s generation owner granted row service :
+  A.generation_component (direct s) generation = Some owner ->
+  D.get (D.declarations (direct s)) owner = Some row ->
+  D.get (A.component_grants (projection_book s)) owner = Some granted ->
+  ~ In service (A.granted_bases granted ++ map fst (D.provisions row)) ->
+  A.direct_allowed (projection_book s) (direct s) generation service = None.
+Proof.
+  intros Owner Declared Grant Forbidden. unfold A.direct_allowed. rewrite Owner.
+  cbn [D.then_check]. rewrite Declared, Grant. cbn [D.then_check].
+  apply D.member_false_spec in Forbidden. now rewrite Forbidden.
 Qed.
 
 Lemma checked_ordered_slot book request index call chain receipt :
@@ -1609,7 +1860,7 @@ Theorem ordered_admission_reserves_actual_call_at_next_slot s after request call
   D.get (ordered_location (pending_ordered after)) call = Some (request, index).
 Proof.
   intros Chain Accepted. apply accepted_ordered_projection in Accepted as [_ Book].
-  cbn [ordered_plan] in Book. unfold reserve_ordered in Book. rewrite Chain in Book.
+  cbn [plain_command ordered_plan] in Book. unfold reserve_ordered in Book. rewrite Chain in Book.
   apply D.guarded_accept in Book as [_ ->]. unfold ordered_chain_at.
   cbn [ordered_chains ordered_location]. now rewrite !D.get_put_same.
 Qed.
@@ -1641,7 +1892,7 @@ Theorem ordered_entry_needs_exact_reservation_and_live_authority s after request
     prefix_allows (lifecycle s) chain index = true.
 Proof.
   intros Accepted. apply accepted_ordered_projection in Accepted as [_ Book].
-  cbn [ordered_plan] in Book. unfold enter_ordered in Book.
+  cbn [plain_command ordered_plan] in Book. unfold enter_ordered in Book.
   destruct (order_slot (pending_ordered s) request index call) as [[chain receipt]|] eqn:Slot in Book;
     [|discriminate]. cbn [D.then_check] in Book.
   apply D.guarded_accept in Book as [Guard _].
@@ -1667,10 +1918,10 @@ Theorem ordered_next_starts_fresh_work_and_is_one_shot s after request index cal
   forall state other, forward_ordered state (pending_ordered after) request index call other = None.
 Proof.
   intros Cover Accepted. apply accepted_ordered_projection in Accepted as [Base Book].
-  cbn [lifecycle_projection] in Base. change (next_lifecycle (lifecycle s) (Local call (I.StartTracked ticket)) =
+  cbn [lifecycle_projection plain_command] in Base. change (next_lifecycle (lifecycle s) (Local call (I.StartTracked ticket)) =
     Some (lifecycle after)) in Base.
   apply (accepted_local_checks_lifetime _ _ _ _ Cover) in Base as (_ & Step & _). split; [exact Step|].
-  cbn [ordered_plan] in Book. unfold forward_ordered in Book.
+  cbn [plain_command ordered_plan] in Book. unfold forward_ordered in Book.
   destruct (order_slot (pending_ordered s) request index call) as [[chain receipt]|] eqn:Slot in Book;
     [|discriminate]. cbn [D.then_check] in Book.
   destruct (body_phase receipt), (forwarded_work receipt) in Book; try discriminate.
@@ -1687,7 +1938,7 @@ Theorem discarded_ordered_slot_cannot_enter s after request index call :
   forall state, enter_ordered state (pending_ordered after) request index call = None.
 Proof.
   intros Accepted. apply accepted_ordered_projection in Accepted as [_ Book].
-  cbn [ordered_plan] in Book. unfold discard_ordered in Book.
+  cbn [plain_command ordered_plan] in Book. unfold discard_ordered in Book.
   destruct (order_slot (pending_ordered s) request index call) as [[chain receipt]|] eqn:Slot in Book;
     [|discriminate]. cbn [D.then_check] in Book.
   apply D.guarded_accept in Book as [_ ->].
@@ -1705,7 +1956,7 @@ Theorem ordered_work_finish_requires_exact_child_outer_ack s after call ticket i
   D.get (D.calls (direct s)) (ordered_call child) = None.
 Proof.
   intros Slot Ticket Child Accepted. apply accepted_ordered_projection in Accepted as [_ Book].
-  cbn [ordered_plan] in Book. apply D.guarded_accept in Book as [Guard _].
+  cbn [plain_command ordered_plan] in Book. apply D.guarded_accept in Book as [Guard _].
   unfold ordered_local_allowed in Guard.
   assert (Located : exists place, D.get (ordered_location (pending_ordered s)) call = Some place).
   { unfold slot_for_call in Slot. destruct (D.get _ _) as [found|] eqn:At; [eauto|discriminate]. }
@@ -1744,7 +1995,8 @@ Proof.
   unfold next.
   destruct (lifecycle_projection s command) as [d|] eqn:Base; [|discriminate].
   cbn [D.then_check].
-  destruct (ordered_plan (lifecycle s) (pending_ordered s) command) as [book|]; [|discriminate].
+  destruct (ordered_plan (lifecycle s) (pending_ordered s) (plain_command command)) as [book|]; [|discriminate].
+  cbn [D.then_check]. destruct (projection_plan s command) as [grants|]; [|discriminate].
   cbn [D.then_check].
   destruct (startup_plan s command) as [[tokens actions]|] eqn:Planned; [|discriminate].
   cbn [D.then_check].
@@ -1789,7 +2041,7 @@ Theorem accepted_ticket_checks_base_and_ledger s after g ticket event :
     P.step (startup_ledger s) (P.Perform g (ticket_action ticket event)) (startup_ledger after).
 Proof.
   intros Accepted. apply accepted_startup_projection in Accepted as (Base & actions & Plan & Steps).
-  cbn [lifecycle_projection] in Base. injection Base as Base.
+  cbn [lifecycle_projection plain_command] in Base. injection Base as Base.
   cbn [startup_plan] in Plan. unfold ticket_plan in Plan.
   destruct (D.active_batch (D.routing_state (direct s))); [discriminate|].
   destruct (D.episode_at (direct s) g) as [e|] eqn:At; [|discriminate].
@@ -1977,7 +2229,7 @@ Theorem startup_finish_projects_terminal_disposal s after g :
     P.phase disposed = P.Disposed /\ Forall P.terminal (P.tickets disposed).
 Proof.
   intros Tracked Accepted. apply accepted_startup_projection in Accepted as (Base & actions & Plan & Steps).
-  cbn [lifecycle_projection next_lifecycle lifecycle_next] in Base.
+  cbn [lifecycle_projection plain_command next_lifecycle lifecycle_next] in Base.
   destruct (D.next (base (lifecycle s)) (D.Finish g)) as [d|] eqn:Finished; [|discriminate].
   cbn [D.then_check] in Base.
   destruct (finish_published (base (lifecycle s)) g (invocation (lifecycle s))); [|discriminate].
@@ -2002,7 +2254,7 @@ Theorem combined_complete_has_no_unsettled_startup s after :
     P.phase attempt = P.Published \/ P.phase attempt = P.Disposed).
 Proof.
   intros Accepted. apply accepted_startup_projection in Accepted as (Base & actions & Plan & _).
-  cbn [lifecycle_projection] in Base.
+  cbn [lifecycle_projection plain_command] in Base.
   apply joint_complete_has_no_open_route_or_outer_call in Base as (Batch & Routes & Calls & _).
   cbn [startup_plan] in Plan. apply D.guarded_accept in Plan as [Settled _].
   repeat split; try assumption.
@@ -2081,7 +2333,8 @@ Lemma startup_plan_recording s command tokens actions :
   (exists g prior token, D.get (reservation_tokens s) g = Some prior /\
     tokens = D.put (reservation_tokens s) g (prior ++ [token])).
 Proof.
-  destruct command as [event | | | | | g ticket action | | | ]; cbn [startup_plan].
+  destruct command as [event | | | | | g ticket action | | | | | | | | | ]; cbn [startup_plan];
+    try solve [intros Eq; inversion Eq; now left].
   - destruct event; cbn [lifecycle_plan]; try solve [intros Eq; inversion Eq; now left].
     all: try solve [intros Accepted; apply D.guarded_accept in Accepted as [_ Eq]; inversion Eq; now left].
     + destruct (D.episode_at (direct s) generation0) as [e|]; [|discriminate].
@@ -2098,9 +2351,6 @@ Proof.
     + destruct (worker_done s generation0); [|discriminate].
       cbn [D.then_check]. intros Accepted. apply D.guarded_accept in Accepted as [_ Eq].
       inversion Eq; now left.
-  - intros Eq; inversion Eq; now left.
-  - intros Eq; inversion Eq; now left.
-  - intros Eq; inversion Eq; now left.
   - intros Accepted; apply D.guarded_accept in Accepted as [_ Eq]. inversion Eq; now left.
   - unfold ticket_plan.
     destruct (D.active_batch (D.routing_state (direct s))); [discriminate|].
@@ -2108,9 +2358,6 @@ Proof.
     cbn [D.then_check]. destruct (ticket_token s g ticket); [|discriminate].
     cbn [D.then_check]. intros Accepted; apply D.guarded_accept in Accepted as [_ Eq].
     inversion Eq; now left.
-- intros Eq; inversion Eq; now left.
-  - intros Eq; inversion Eq; now left.
-  - intros Eq; inversion Eq; now left.
 Qed.
 
 Lemma checked_attempt_preserves_ticket_token s command after g prior ticket token :

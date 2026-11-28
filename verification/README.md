@@ -88,6 +88,15 @@ leaked token ledgers as well as the managed contribution state. Resource acquisi
 has its own runtime tests. The extracted resource scenario covers successful acquisition
 followed by normal or failed cleanup.
 
+[ContributionBuckets.v](rocq/ContributionBuckets.v) represents the shared runtime store
+as ordered key buckets over upstream `Contrib`. A registration extends one bucket with
+a fresh token. Withdrawal removes that token, including one of two equal values, and
+preserves other positions. The erased observations preserve occurrence counts and
+the policy's ties. Broadcast retains insertion order, and middleware applies its own
+stable order. The differential gate reads the actual built store and compares token
+order, cross-key behavior and stale withdrawal after reinsertion with the extracted
+bucket observer. [Data and store conformance](conformance/data-members.mjs)
+
 [DirectLifecycle.v](rocq/DirectLifecycle.v) checks the observed actions of the direct scheduler.
 It recomputes required and optional dependencies using active exports, nearest private ancestry,
 and inherited global views. It checks publication, effect budgets and nested effect frames, atomic
@@ -101,6 +110,16 @@ tokens from the ownership journals and the active phases of all required pins. S
 the unique maximum under the upstream ranking policy. Multicast takes the complete ordered
 audience, admits the exact calls and pins as one batch, and requires that batch to end before
 the next scheduler or routing action. The completed-trace check also rejects an open request.
+
+[CapabilityProjection.v](rocq/CapabilityProjection.v) models phase-specific member
+permissions on the same physical service. The joint checker derives a call's grants
+from its actual owner, preserves that owner for local child scopes, and changes it
+for provider-owned scopes. A stamped activation effect must target the authorized
+binding. A projected route must consume the same member receipt as its real caller
+work ticket and use its captured generation. The checker refuses an unstamped use
+of a service that was declared only through projections. Member identifiers are
+observations from the runtime's protocol table. The external effects and user
+results of a permitted operation follow the operation's own contract.
 
 Ordered executable members use that same atomic admission batch. The checker
 selects every eligible layer, rejects duplicate priority and key coordinates,

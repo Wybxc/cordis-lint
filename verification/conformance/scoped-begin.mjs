@@ -5,6 +5,8 @@ const list = (values) => (values.length ? values.join(',') : '-')
 const jointOnly = ({ kind }) =>
   kind === 'invocation' ||
   kind === 'startup' ||
+  kind === 'projection' ||
+  kind === 'projection-observe' ||
   kind === 'ordered-enter' ||
   kind === 'ordered-discard' ||
   kind === 'ordered-next'

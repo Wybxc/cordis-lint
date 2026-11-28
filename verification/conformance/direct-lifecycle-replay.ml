@@ -157,6 +157,22 @@ let command = function
   | ["declare"; component; budget; deps; provisions; children; resources] ->
       JointReplay.Declare
         (nat component, declaration budget deps provisions children, csv nat resources)
+  | ["declare-projected"; component; budget; deps; provisions; children; resources; projections; bases] ->
+      JointReplay.DeclareProjected
+        (nat component, declaration budget deps provisions children, csv nat resources,
+          csv nat projections, csv nat bases)
+  | ["projection"; alias; base; activate; invoke] ->
+      JointReplay.Projection (nat alias, nat base, csv nat activate, csv nat invoke)
+  | ["projection-own"; generation; token; code; binding; position; priority; key; alias; member] ->
+      JointReplay.ProjectedOwn (nat generation, nat token, owned code binding position priority,
+        optional (csv nat) key, nat alias, nat member)
+  | ["projection-start-call"; call; service; generation; ticket; alias; member] ->
+      JointReplay.ProjectedStartCall (nat call, nat service, nat generation, nat ticket, nat alias, nat member)
+  | ["projection-route"; request; caller; work; service; dispatch; observed; generation; alias; member] ->
+      JointReplay.ProjectedRoute (nat request, optional nat caller, optional nat work,
+        nat service, mode dispatch, result observed, optional nat generation, nat alias, nat member)
+  | ["projection-observe"; service; observed; generation; alias; member] ->
+      JointReplay.ProjectedObserve (nat service, result observed, optional nat generation, nat alias, nat member)
   | ["route"; request; caller; work; service; dispatch; observed; generation] ->
       JointReplay.Route (nat request, optional nat caller, optional nat work,
         nat service, mode dispatch, result observed, optional nat generation)
@@ -195,11 +211,17 @@ let body_effect word =
   | _ -> invalid_arg ("invalid observed startup effect " ^ word)
 
 let shadow_command = function
-  | ["declare"; component; budget; deps; provisions; children; _resources] ->
+  | ["declare"; component; budget; deps; provisions; children; _resources]
+  | ["declare-projected"; component; budget; deps; provisions; children; _resources; _; _] ->
       Declare (nat component, declaration budget deps provisions children)
-  | ["route"; request; caller; _work; service; dispatch; observed; generation] ->
+  | ["route"; request; caller; _work; service; dispatch; observed; generation]
+  | ["projection-route"; request; caller; _work; service; dispatch; observed; generation; _; _] ->
       Route (nat request, optional nat caller, nat service, mode dispatch,
         result observed, optional nat generation)
+  | ["projection-own"; generation; token; code; binding; position; priority; "-"; _; _] ->
+      Own (nat generation, nat token, owned code binding position priority)
+  | ["projection-own"; generation; token; code; binding; position; priority; key; _; _] ->
+      OwnOrdered (nat generation, nat token, owned code binding position priority, csv nat key)
   | words -> lifecycle_command words
 
 let json_list encode entries = "[" ^ String.concat "," (List.map encode entries) ^ "]"

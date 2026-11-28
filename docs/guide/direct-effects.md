@@ -87,6 +87,36 @@ A legacy homogeneous registry remains available with `defineRegistryService<Key,
 For legacy named callbacks, two methods share a namespace only with `inCallbackNamespace`.
 Raw registry calls have a separate namespace from named callback members.
 
+## Member-level permissions
+
+Use `select` to declare a view of an existing protocol. Activation and invocation
+permissions are independent. The same component can hold several views of one
+service, and every view uses that component's captured provider generation.
+
+```ts
+const Reader = select(Notes, { invoke: ['list'] })
+const Observer = select(Notes, { activate: ['created'] })
+
+const Audit = defineComponent({ name: 'audit', requires: [Reader, Observer] }, (ctx) => {
+  ctx.use(Observer).created((note, scope) => {
+    recordAudit(scope.use(Reader).list(note.tenant))
+  })
+})
+```
+
+Declare the exact projection object under `requires` or `optional`. Use
+`local(Reader)` for a private provider. Several views collapse to one dependency
+and one set of generation holds. Pass the original protocol to a provider's
+`provide`, or when declaring a resource. For a host entry point, `runtime.bind`
+can narrow the protocol's host-dispatch members using the same projection.
+
+The runtime exposes only selected members and checks the exact declared reference.
+With the declarations above, `created` is a subscription on the activation façade
+and `list` is the only member of the read view. Emitting `created` uses a separate
+invocation permission. Projections constrain named operations. Members that
+explicitly share a callback namespace also share the registry behind those names.
+[Agent Harness example](../../examples/agent-harness)
+
 ## Owned data members
 
 Use a priority register for an override and a multiset for contributions that should coexist.

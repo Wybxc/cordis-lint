@@ -1,4 +1,5 @@
-import { RegistryKeySpace, type RegistryKey } from './key-space.js'
+import { ContributionStore } from './contributions.js'
+import type { RegistryKey } from './key-space.js'
 
 export type Selection<Value> =
   { readonly kind: 'absent' | 'conflict' } | { readonly kind: 'value'; readonly value: Value }
@@ -31,8 +32,7 @@ export interface RegistryEntry<Owner, Handler> {
 }
 
 export class CallbackRegistry<Owner, Handler> {
-  readonly #keys = new RegistryKeySpace()
-  readonly #slots = new Map<string, Set<RegistryEntry<Owner, Handler>>>()
+  readonly #contributions = new ContributionStore<RegistryEntry<Owner, Handler>>()
 
   register(
     key: RegistryKey,
@@ -43,8 +43,6 @@ export class CallbackRegistry<Owner, Handler> {
     observePosition?: (canonical: string) => void,
     orderKey?: string,
   ): () => void {
-    const code = this.#keys.canonical(key)
-    observePosition?.(code)
     const entry = Object.freeze({
       owner,
       handler,
@@ -52,15 +50,7 @@ export class CallbackRegistry<Owner, Handler> {
       ...(orderKey !== undefined && { orderKey }),
       ...(registration !== undefined && { registration }),
     })
-    let slot = this.#slots.get(code)
-    if (!slot) {
-      slot = new Set()
-      this.#slots.set(code, slot)
-    }
-    slot.add(entry)
-    return () => {
-      if (slot.delete(entry) && slot.size === 0) this.#slots.delete(code)
-    }
+    return this.#contributions.add(key, entry, observePosition)
   }
 
   activeEntries(
@@ -68,9 +58,7 @@ export class CallbackRegistry<Owner, Handler> {
     isActive: (owner: Owner) => boolean,
     observePosition?: (canonical: string) => void,
   ): readonly RegistryEntry<Owner, Handler>[] {
-    const code = this.#keys.canonical(key)
-    observePosition?.(code)
-    return [...(this.#slots.get(code) ?? [])].filter(({ owner }) => isActive(owner))
+    return [...this.#contributions.entries(key, observePosition)].filter(({ owner }) => isActive(owner))
   }
 
   select(
@@ -78,9 +66,7 @@ export class CallbackRegistry<Owner, Handler> {
     isActive: (owner: Owner) => boolean,
     observePosition?: (canonical: string) => void,
   ): Selection<RegistryEntry<Owner, Handler>> {
-    const code = this.#keys.canonical(key)
-    observePosition?.(code)
-    return selectByPriority(this.#slots.get(code) ?? [], ({ owner, priority }) =>
+    return selectByPriority(this.#contributions.entries(key, observePosition), ({ owner, priority }) =>
       isActive(owner) ? priority : -1,
     )
   }

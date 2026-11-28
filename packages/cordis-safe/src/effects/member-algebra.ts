@@ -8,8 +8,8 @@ import type { Selection } from './registry.js'
 import type { ProtocolMember, ServiceProtocolMetadata } from './service-protocol.js'
 
 interface ActivationEffects {
-  readonly register: Register
-  contribute(key: RegistryKey, value: unknown, priority?: number): void
+  register(member: string, ...args: Parameters<Register>): void
+  contribute(member: string, key: RegistryKey, value: unknown, priority?: number): void
 }
 
 export interface MemberCalls<Binding, Context> {
@@ -43,7 +43,7 @@ export interface MemberCalls<Binding, Context> {
 
 export interface MemberAlgebra {
   readonly routing?: LifecycleTraceDispatchMode
-  activate(effects: ActivationEffects, args: unknown[]): void
+  activate(effects: ActivationEffects, args: unknown[], member: string): void
   call<Binding, Context>(
     calls: MemberCalls<Binding, Context>,
     binding: Binding,
@@ -91,10 +91,10 @@ function priorityInput(input: unknown): { value: unknown; priority?: number } {
 function callbackAlgebra(member: Extract<ManagedMember, { kind: 'callback' }>): MemberAlgebra {
   return {
     routing: 'selection',
-    activate(effects, args) {
+    activate(effects, args, name) {
       const handler = lastHandler(args)
       const { key, priority } = callbackPosition(member, args)
-      effects.register(key, handler, priority)
+      effects.register(name, key, handler, priority)
     },
     call(calls, binding, args, signal, request, context) {
       if (args.length === 0) throw new TypeError('Expected a callback request.')
@@ -107,10 +107,10 @@ function callbackAlgebra(member: Extract<ManagedMember, { kind: 'callback' }>): 
 function multicastAlgebra(namespace: IdentityKey): MemberAlgebra {
   return {
     routing: 'broadcast',
-    activate(effects, args) {
+    activate(effects, args, name) {
       const handler = lastHandler(args)
       if (args.length !== 0) throw new TypeError('Expected one listener.')
-      effects.register(namespace, handler)
+      effects.register(name, namespace, handler)
     },
     call(calls, binding, args, signal, request, context) {
       if (args.length !== 1) throw new TypeError('Expected one event payload.')
@@ -122,10 +122,11 @@ function multicastAlgebra(namespace: IdentityKey): MemberAlgebra {
 function executableAlgebra(namespace: IdentityKey): MemberAlgebra {
   return {
     routing: 'ordered',
-    activate(effects, args) {
+    activate(effects, args, name) {
       const layer = lastHandler(args) as unknown as ExecutableHandler<unknown, unknown>
       const { key, priority } = executableOrder(args.pop())
       effects.register(
+        name,
         dataPosition(namespace, args),
         (input, scope, next) => {
           if (!next) throw new TypeError('Executable registration requires a continuation owner.')
@@ -145,11 +146,11 @@ function executableAlgebra(namespace: IdentityKey): MemberAlgebra {
 
 function dataAlgebra({ namespace, policy }: Extract<ManagedMember, { kind: 'data' }>): MemberAlgebra {
   return {
-    activate(effects, args) {
+    activate(effects, args, name) {
       if (args.length === 0) throw new TypeError('Expected a data contribution.')
       const payload = args.pop()
       const { value, priority } = policy === 'priority' ? priorityInput(payload) : { value: payload }
-      effects.contribute(dataPosition(namespace, args), value, priority)
+      effects.contribute(name, dataPosition(namespace, args), value, priority)
     },
     async call(calls, binding, args, signal) {
       signal?.throwIfAborted()
@@ -190,10 +191,12 @@ export function protocolActivation(
   protocol: ServiceProtocolMetadata,
   effects: ActivationEffects,
   effect: (operation: () => void) => void,
+  permissions?: ReadonlySet<string>,
 ): object {
   const activation: Record<string, (...args: unknown[]) => void> = Object.create(null)
   for (const [name, member] of memberAlgebras(protocol)) {
-    activation[name] = (...args) => effect(() => member.activate(effects, args))
+    if (permissions && !permissions.has(name)) continue
+    activation[name] = (...args) => effect(() => member.activate(effects, args, name))
   }
   return Object.freeze(activation)
 }

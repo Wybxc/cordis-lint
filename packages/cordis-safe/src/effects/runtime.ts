@@ -38,6 +38,7 @@ import {
 import type { RegistryKey } from './key-space.js'
 import {
   LifecycleTrace,
+  type LifecycleProjectionAuthority,
   type LifecycleTraceDispatchMode,
   type LifecycleTraceEvent,
   type LifecycleTraceResource,
@@ -48,6 +49,13 @@ import {
   type MemberAlgebra,
   type MemberCalls,
 } from './member-algebra.js'
+import {
+  physicalService,
+  projectionMetadata,
+  type AnyCapabilityProjection,
+  type ProjectionHost,
+  type ServiceAccess,
+} from './projection.js'
 import {
   describeScopedImplementation,
   type ProviderOperationTable,
@@ -238,6 +246,10 @@ export interface LifecycleRuntime {
     input: NoInfer<Events[Topic]>,
     options?: DispatchOptions,
   ): Promise<EmissionResult>
+  bind<Projection extends AnyCapabilityProjection>(
+    reference: Projection,
+    options?: DispatchOptions,
+  ): ProjectionHost<Projection>
   bind<Protocol extends AnyServiceProtocol>(
     service: Protocol,
     options?: DispatchOptions,
@@ -434,64 +446,104 @@ class DirectRuntime implements LifecycleRuntime {
       : selected
   }
 
+  bind<Projection extends AnyCapabilityProjection>(
+    reference: Projection,
+    options?: DispatchOptions,
+  ): ProjectionHost<Projection>
   bind<Protocol extends AnyServiceProtocol>(
     service: Protocol,
+    options?: DispatchOptions,
+  ): HostOf<Protocol>
+  bind(
+    reference: AnyServiceProtocol | AnyCapabilityProjection,
     { signal }: DispatchOptions = {},
-  ): HostOf<Protocol> {
+  ): object {
     this.#assertHostDispatch()
+    const projection = projectionMetadata(reference)
+    const service = projection?.service ?? (reference as AnyServiceProtocol)
     const protocol = protocolMetadata(service)
-    if (!protocol) throw new TypeError('Expected a service protocol.')
+    if (!protocol) throw new TypeError('Expected a service protocol or projection.')
     const facade: Record<string, (...args: unknown[]) => unknown> = Object.create(null)
+    const trace = this.#lifecycle
     for (const [name, member] of memberAlgebras(protocol)) {
+      if (projection && !projection.invoke.has(name)) continue
       facade[name] = async (...args) => {
         this.#assertHostDispatch()
         const selected = this.#selectExport(service)
-        const request = member.routing && this.#traceHostRoute(service, member.routing, selected)
+        const authority = projection && trace?.authority(reference, name)
+        const request =
+          member.routing && this.#traceHostRoute(service, member.routing, selected, authority)
+        if (trace && authority && !member.routing) {
+          trace.emit({
+            kind: 'projection-observe',
+            authority,
+            service: trace.service(service),
+            result: selected.kind,
+            ...(selected.kind === 'value' && { generation: selected.value.episode.id }),
+          })
+        }
         if (selected.kind !== 'value') return selected
         return this.#callMember(member, selected.value, args, signal, request)
       }
     }
-    return Object.freeze(facade) as HostOf<Protocol>
+    return Object.freeze(facade)
   }
 
   #invocationOperations(
-    service: EffectService,
+    reference: ServiceAccess,
     binding: Binding,
     signal: AbortSignal,
     caller: number | undefined,
     path?: ProviderPath,
   ): InvocationOperationTable {
+    const { service } = binding
+    const lifecycle = this.#lifecycle
+    const projection = projectionMetadata(reference)
     const methods = new Map<string, InvocationOperation>()
     for (const [member, operation] of binding.operations) {
-      methods.set(
-        member,
-        typeof operation === 'function'
-          ? operation
-          : {
-              run: (work, args) =>
-                this.#invokeProvider(binding, operation, args, signal, caller, work, path),
-            },
-      )
+      if (projection && !projection.invoke.has(member)) continue
+      const authority = projection && lifecycle?.authority(reference, member)
+      if (typeof operation !== 'function') {
+        methods.set(member, {
+          authority,
+          run: (work, args) =>
+            this.#invokeProvider(binding, operation, args, signal, caller, work, path),
+        })
+      } else {
+        methods.set(
+          member,
+          authority ? { authority, run: (_work, args) => operation(...args) } : operation,
+        )
+      }
     }
     const protocol = protocolMetadata(service)
     if (!protocol) return methods
-    const lifecycle = this.#lifecycle
     for (const [name, member] of memberAlgebras(protocol)) {
+      if (projection && !projection.invoke.has(name)) continue
       const mode = member.routing
+      const authority = projection && lifecycle?.authority(reference, name)
       if (lifecycle && mode) {
         methods.set(name, {
+          authority,
           run: (work, args) => {
-            const request = lifecycle.route(service, mode, 'value', binding.episode.id, {
-              caller: caller!,
-              work,
-            })
+            const request = lifecycle.route(
+              service,
+              mode,
+              'value',
+              binding.episode.id,
+              {
+                caller: caller!,
+                work,
+              },
+              authority,
+            )
             return this.#callMember(member, binding, args, signal, request, path)
           },
         })
       } else {
-        methods.set(name, (...args: unknown[]) =>
-          this.#callMember(member, binding, args, signal, undefined, path),
-        )
+        const invoke = (...args: unknown[]) =>
+          this.#callMember(member, binding, args, signal, undefined, path)
+        methods.set(name, authority ? { authority, run: (_work, args) => invoke(...args) } : invoke)
       }
     }
     return methods
@@ -519,12 +571,15 @@ class DirectRuntime implements LifecycleRuntime {
     service: EffectService,
     mode: LifecycleTraceDispatchMode,
     selected: Selection<Binding>,
+    authority?: LifecycleProjectionAuthority,
   ): number | undefined {
     return this.#lifecycle?.route(
       service,
       mode,
       selected.kind,
       selected.kind === 'value' ? selected.value.episode.id : undefined,
+      undefined,
+      authority,
     )
   }
 
@@ -823,7 +878,7 @@ class DirectRuntime implements LifecycleRuntime {
           const { environment, execution } = item
           return item.handler(
             input,
-            this.#callFacade(scope, environment.view, execution.call, environment.path) as CallScope,
+            this.#callFacade(scope, environment, execution.call) as CallScope,
             continueOnce(
               scope,
               input,
@@ -880,13 +935,16 @@ class DirectRuntime implements LifecycleRuntime {
     { pins, ancestors, call, signal, reportCleanupFailure }: InvocationExecution,
   ): InvocationScope {
     const { owner, registry, view, path } = environment
+    const { grants, provisions } = owner.instance.definition
     const trace = this.#traceAdmission(owner, registry, view, pins !== undefined, ancestors, call)
     const invocation: InvocationScope = new InvocationScope(
       (reference) => {
-        const service = reference as EffectService
+        const access = reference as ServiceAccess
+        if (!grants.has(access) && !provisions.has(access as EffectService)) return undefined
+        const service = physicalService(access)
         const found = view.get(service)
         if (!found || serviceMetadata(service).registration) return undefined
-        return this.#invocationOperations(service, found, invocation.signal, call, path)
+        return this.#invocationOperations(access, found, invocation.signal, call, path)
       },
       {
         signal,
@@ -923,13 +981,10 @@ class DirectRuntime implements LifecycleRuntime {
     execution: InvocationExecution,
     body: (facade: object) => T | PromiseLike<T>,
   ): Promise<T> {
-    const { view, path, own } = environment
     try {
       const invocation = this.#createInvocation(environment, execution)
       if (execution.deferBody) await Promise.resolve()
-      return await invocation.run((scope) =>
-        body(this.#callFacade(scope, view, execution.call, path, own)),
-      )
+      return await invocation.run((scope) => body(this.#callFacade(scope, environment, execution.call)))
     } finally {
       this.#endInvocation(environment, execution)
     }
@@ -937,13 +992,16 @@ class DirectRuntime implements LifecycleRuntime {
 
   #callFacade(
     scope: InvocationScope,
-    view: View,
+    { owner, view, path, own }: InvocationEnvironment,
     call: number | undefined,
-    path?: ProviderPath,
-    own?: number,
   ): object {
-    const available = (service: EffectService) => {
-      const destination = view.get(service)
+    const { grants, provisions } = owner.instance.definition
+    const available = (reference: ServiceAccess) => {
+      const service = physicalService(reference)
+      const destination =
+        grants.has(reference) || provisions.has(reference as EffectService)
+          ? view.get(service)
+          : undefined
       if (destination && destination.episode.id !== own) return destination
       throw new TypeError('Service is outside this invocation’s pinned bindings.')
     }
@@ -955,7 +1013,7 @@ class DirectRuntime implements LifecycleRuntime {
         }
         return scope.fork(body)
       },
-      use: (service: EffectService) => {
+      use: (service: ServiceAccess) => {
         available(service)
         return scope.use(service)
       },
@@ -968,12 +1026,13 @@ class DirectRuntime implements LifecycleRuntime {
           return scope.use(service)
         },
       }),
-      dispatch: (service: EffectService, target: RegistryKey, request: unknown) =>
-        scope.track((work) => {
-          const destination = available(service)
-          if (serviceMetadata(service).registration !== 'selection') {
-            throw new TypeError('Expected a registry service.')
-          }
+      dispatch: (service: EffectService, target: RegistryKey, request: unknown) => {
+        scope.assertOpen()
+        const destination = available(service)
+        if (serviceMetadata(service).registration !== 'selection') {
+          throw new TypeError('Expected a registry service.')
+        }
+        return scope.track((work) => {
           const route = this.#lifecycle?.route(service, 'selection', 'value', destination.episode.id, {
             caller: call!,
             work,
@@ -986,19 +1045,22 @@ class DirectRuntime implements LifecycleRuntime {
             route,
             path,
           )
-        }, service),
-      emit: (service: EffectService, topic: string, payload: unknown) =>
-        scope.track((work) => {
-          const destination = available(service)
-          if (serviceMetadata(service).registration !== 'broadcast') {
-            throw new TypeError('Expected an event service.')
-          }
+        }, service)
+      },
+      emit: (service: EffectService, topic: string, payload: unknown) => {
+        scope.assertOpen()
+        const destination = available(service)
+        if (serviceMetadata(service).registration !== 'broadcast') {
+          throw new TypeError('Expected an event service.')
+        }
+        return scope.track((work) => {
           const route = this.#lifecycle?.route(service, 'broadcast', 'value', destination.episode.id, {
             caller: call!,
             work,
           })
           return this.#emit(destination, topic, payload, scope.signal, route, path)
-        }, service),
+        }, service)
+      },
     })
   }
 
@@ -1069,20 +1131,20 @@ class DirectRuntime implements LifecycleRuntime {
       })
       targets.push({
         legacy: true,
-        service: (reference) => legacy.service(reference),
+        service: (reference) => legacy.service(physicalService(reference as ServiceAccess)),
         emit: (action) => legacy.emit({ invocation, ...action }),
       })
     }
     const lifecycle = this.#lifecycle
     if (lifecycle) {
       targets.push({
-        service: (reference) => lifecycle.service(reference),
-        emit: (action) => lifecycle.invocation(call!, action),
+        service: (reference) => lifecycle.service(physicalService(reference as ServiceAccess)),
+        emit: (action, authority) => lifecycle.invocation(call!, action, authority),
       })
     }
     return invocationTraceScope(
       targets,
-      (reference) => view.get(reference as EffectService)?.episode.id,
+      (reference) => view.get(physicalService(reference as ServiceAccess))?.episode.id,
     )
   }
 
@@ -1187,6 +1249,7 @@ class DirectRuntime implements LifecycleRuntime {
     binding?: Binding,
     token = this.#lifecycle ? this.#nextToken++ : undefined,
     registration?: { readonly position: number; readonly priority: number; readonly orderKey?: string },
+    authority?: LifecycleProjectionAuthority,
   ): void {
     const trace = this.#lifecycle
     if (!trace || token === undefined) {
@@ -1201,6 +1264,7 @@ class DirectRuntime implements LifecycleRuntime {
       resource,
       ...(binding && { binding: [trace.service(binding.service), binding.episode.id] }),
       ...registration,
+      ...(authority && { authority }),
     })
   }
 
@@ -1377,19 +1441,25 @@ class DirectRuntime implements LifecycleRuntime {
           trace.emit({ kind: 'effect-end', generation: episode.id, successful })
         }
       })
-    const bindingOf = (service: EffectService) => {
+    const bindingOf = (reference: ServiceAccess) => {
+      const service = physicalService(reference)
       const meta = serviceMetadata(service)
-      if (
-        !definition.provisions.has(service) &&
-        !definition.dependencies.some(({ service: dependency }) => dependency === service)
-      ) {
+      if (!definition.grants.has(reference) && !definition.provisions.has(reference as EffectService)) {
         throw new TypeError(`${definition.name} has no capability for ${meta.name}.`)
       }
       return episode.provided.get(service) ?? view.get(service)
     }
-    const capability = (service: EffectService, binding: Binding | undefined) => {
+    const capability = (reference: ServiceAccess, binding: Binding | undefined) => {
       if (!binding) throw new TypeError('The construction capability is unavailable.')
-      const commit = (key: RegistryKey, handler: Callback, priority?: number, orderKey?: string) => {
+      const projection = projectionMetadata(reference)
+      const authority = projection && trace && ((member: string) => trace.authority(reference, member))
+      const commit = (
+        key: RegistryKey,
+        handler: Callback,
+        priority?: number,
+        orderKey?: string,
+        member?: string,
+      ) => {
         if (typeof handler !== 'function') throw new TypeError('Expected a registration callback.')
         const registration = trace ? this.#nextToken++ : undefined
         const rank = priorityOf(priority)
@@ -1415,24 +1485,30 @@ class DirectRuntime implements LifecycleRuntime {
           position === undefined
             ? undefined
             : { position, priority: rank, ...(orderKey !== undefined && { orderKey }) },
+          member === undefined ? undefined : authority?.(member),
         )
       }
-      const { protocol, registration, projectors } = serviceMetadata(service)
+      const { protocol, registration, projectors } = serviceMetadata(binding.service)
       if (protocol) {
         return protocolActivation(
           protocol,
           {
-            register: commit,
-            contribute: (key, value, priority) => {
+            register: (member, key, handler, priority, orderKey) =>
+              commit(key, handler, priority, orderKey, member),
+            contribute: (member, key, value, priority) => {
               this.#own(
                 episode,
                 this.#catalog(binding).add(key, episode, value, priority),
                 'data',
                 binding,
+                undefined,
+                undefined,
+                authority?.(member),
               )
             },
           },
           effect,
+          projection?.activate,
         )
       }
       if (registration === 'broadcast') return eventCapability(commit, effect)
@@ -1503,13 +1579,13 @@ class DirectRuntime implements LifecycleRuntime {
     }
     const scope = Object.freeze({
       signal: episode.stop.signal,
-      use: (service: EffectService) => guarded(() => capability(service, bindingOf(service))),
-      optional: (service: EffectService) =>
+      use: (service: ServiceAccess) => guarded(() => capability(service, bindingOf(service))),
+      optional: (service: ServiceAccess) =>
         guarded(() => {
           const binding = bindingOf(service)
           return binding && capability(service, binding)
         }),
-      has: (service: EffectService) => guarded(() => bindingOf(service) !== undefined),
+      has: (service: ServiceAccess) => guarded(() => bindingOf(service) !== undefined),
       implement: (body: unknown) => {
         const work = startupWork.getStore()
         if (

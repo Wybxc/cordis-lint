@@ -1,3 +1,4 @@
+import type { ServiceAccess } from './projection.js'
 import { types } from 'node:util'
 import type {
   ImmutableData,
@@ -114,7 +115,7 @@ export type ProviderOf<Protocol extends AnyServiceProtocol> = {
   ]: MembersOf<Protocol>[Name] extends MethodDescriptor<infer Signature> ? Signature : never
 }
 
-type RegistrationMember<Member, Available extends EffectService, Resources extends EffectService> =
+type RegistrationMember<Member, Available extends ServiceAccess, Resources extends EffectService> =
   Member extends ExecutableDescriptor<infer Keys, infer Input, infer Output>
     ? (
         ...args: [
@@ -142,7 +143,7 @@ type RegistrationMember<Member, Available extends EffectService, Resources exten
 
 export type ActivationOf<
   Protocol extends AnyServiceProtocol,
-  Available extends EffectService = Protocol,
+  Available extends ServiceAccess = Protocol,
   Resources extends EffectService = never,
 > = {
   readonly [

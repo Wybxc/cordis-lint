@@ -1,3 +1,4 @@
+import type { ServiceAccess } from './projection.js'
 import { types } from 'node:util'
 import type { CallScope, EffectService } from './definitions.js'
 import type { InvocationScope } from './invocation.js'
@@ -28,7 +29,7 @@ export type Continuation<Input, Output> = (...args: [] | [Input]) => Promise<Sel
 export type ExecutableHandler<
   Input,
   Output,
-  Available extends EffectService = EffectService,
+  Available extends ServiceAccess = EffectService,
   Resources extends EffectService = EffectService,
 > = (
   input: Input,

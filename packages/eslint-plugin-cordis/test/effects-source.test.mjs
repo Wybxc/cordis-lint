@@ -1118,6 +1118,90 @@ const Unselected = defineComponent({ name: 'not a root' }, () => { throw new Err
   }
 })
 
+test('source assembly ranks distinct projection grants on one physical dependency', (context) => {
+  const item = fixture(
+    context,
+    `
+import { defineComponent, defineService, local, multicast, multiset, select } from 'cordis-safe'
+const Notes = defineService('notes', { tags: multiset<[], string>(), created: multicast<string>() })
+const Reader = select(Notes, { invoke: ['tags'] })
+const Observer = select(Notes, { activate: ['created'] })
+const ObserverAlias = Observer
+const Provider = defineComponent({ name: 'notes', exports: [Notes] }, ctx => ctx.provide(Notes))
+const Consumer = defineComponent({
+  name: 'consumer', requires: [Reader], optional: [ObserverAlias],
+}, () => {})
+const Duplicate = defineComponent({ name: 'duplicate', requires: [Observer, ObserverAlias] }, () => {})
+const Ambiguous = defineComponent({ name: 'ambiguous', requires: [Reader, local(Observer)] }, () => {})
+export const roots = Object.freeze([Provider, Consumer])
+export const duplicate = Object.freeze([Provider, Duplicate])
+export const ambiguous = Object.freeze([Provider, Ambiguous])
+`,
+  )
+  assert.deepEqual(ts.getPreEmitDiagnostics(item.program), [])
+  const inspect = (exportName) =>
+    inspectEffectsAssembly(item.config, { entry: 'effects.ts', exportName })
+  const result = inspect()
+  assert.equal(result.status, 'candidate', JSON.stringify(result.issues))
+  assert.equal(result.checks.requiredOnly, 'verified')
+  const [provider, consumer] = result.rows
+  assert.equal(consumer.requirements.length, 1)
+  const [dependency] = consumer.requirements
+  assert.equal(dependency.service.id, provider.provisions[0].service.id)
+  assert.equal(dependency.optional, false)
+  assert.equal(dependency.directAccess, false)
+  assert.deepEqual(
+    dependency.projections.map(({ invoke, activate }) => [invoke, activate]),
+    [
+      [['tags'], []],
+      [[], ['created']],
+    ],
+  )
+  assert.equal(new Set(dependency.projections.map(({ reference }) => reference.id)).size, 2)
+  assert.ok(
+    inspect('duplicate').issues.some(({ message }) => /Duplicate dependency identity/.test(message)),
+  )
+  assert.ok(
+    inspect('ambiguous').issues.some(({ message }) => /both a local and a global/.test(message)),
+  )
+})
+
+test('known member projections retain distinct activation and invoked host authority', (context) => {
+  const item = fixture(
+    context,
+    preamble +
+      `
+import { createLifecycleRuntime, defineService, multicast, operation, select } from 'cordis-safe'
+const Notes = defineService('notes', {
+  created: multicast<string>(),
+  list: operation<() => string[]>(),
+})
+const Subscribe = select(Notes, { activate: ['created'] })
+const subscription = Subscribe
+const Emit = select(Notes, { invoke: ['created'] })
+const host = createLifecycleRuntime({ roots: [] }).bind(Emit)
+component({ name: 'subscriber', requires: [subscription] }, (ctx) => {
+  const notes = ctx.use(subscription)
+  const { created } = notes
+  created(() => {
+    ctx.has(subscription)
+  })
+  created(async (note) => {
+    await host.created(note)
+  })
+})
+`,
+  )
+  assert.deepEqual(ts.getPreEmitDiagnostics(item.program), [])
+  const result = analyzeEffectsSource(item.program, item.source)
+  assert.equal(result.obligations.filter(({ phase }) => phase === 'handler').length, 6)
+  const findings = refused(result)
+  assert.deepEqual(
+    findings.map(({ stableCode }) => stableCode),
+    ['CL6002', 'CL6003'],
+  )
+})
+
 test('ordered executable handlers track continuation and invocation authority separately', (context) => {
   const item = fixture(
     context,

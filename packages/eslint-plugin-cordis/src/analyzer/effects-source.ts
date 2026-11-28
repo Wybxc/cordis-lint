@@ -649,8 +649,14 @@ function fromActivationCapability(
       }
       const result = checker.getReturnTypeOfSignature(signature)
       const candidates = result.isUnion() ? result.types : [result]
+      const reference = constructionReference(value.arguments[0], provenance)
+      const projected =
+        typeof reference === 'object' &&
+        !!reference.projection &&
+        reference.registrations.has(methodAccess.name)
       return candidates.some((type) => {
-        if (!(type.aliasSymbol ?? type.getSymbol())?.declarations?.some(capabilityMatches)) return false
+        const authentic = (type.aliasSymbol ?? type.getSymbol())?.declarations?.some(capabilityMatches)
+        if (!authentic && !(projected && signatureMatches)) return false
         if (!signatureMatches) return true
         const member = checker.getPropertyOfType(type, methodAccess.name)
         if (!member) return false
@@ -807,7 +813,10 @@ function hostProtocolCall(call: ts.CallExpression, provenance: NativeProvenance)
   const host = member && knownCall(member.base, provenance)
   if (!host || !knownHostBind(host, provenance)) return
   const protocol = constructionReference(host.arguments[0], provenance)
-  if (typeof protocol === 'object' && protocol.registrations.has(member.name)) {
+  if (
+    typeof protocol === 'object' &&
+    (protocol.projection?.hostMembers ?? protocol.registrations).has(member.name)
+  ) {
     return 'bound host protocol member ' + JSON.stringify(member.name)
   }
 }
@@ -874,6 +883,43 @@ function protocolShape(
   return { registrations, operations }
 }
 
+function projectionOrigin(node: ts.Node): boolean {
+  const file = node.getSourceFile().fileName
+  return /(?:^|[/\\])effects[/\\]projection\.(?:d\.)?ts$/.test(file) && inInstalledPackage(file)
+}
+
+function projectionShape(specification: ts.Expression, base: ProtocolShape): ProtocolShape | undefined {
+  const policy = unwrap(specification)
+  if (!ts.isObjectLiteralExpression(policy) || base.projection) return
+  const activate = new Set<string>()
+  const invoke = new Set<string>()
+  const seen = new Set<string>()
+  for (const field of policy.properties) {
+    if (!ts.isPropertyAssignment(field)) return
+    const name = field.name
+    if (!ts.isIdentifier(name) && !ts.isStringLiteral(name)) return
+    if ((name.text !== 'activate' && name.text !== 'invoke') || seen.has(name.text)) return
+    seen.add(name.text)
+    const list = unwrap(field.initializer)
+    if (!ts.isArrayLiteralExpression(list)) return
+    const phase = name.text === 'activate' ? activate : invoke
+    for (const entry of list.elements) {
+      if (!ts.isStringLiteral(entry) || phase.has(entry.text)) return
+      const registered = base.registrations.has(entry.text)
+      if (!registered && (name.text === 'activate' || !base.operations.has(entry.text))) return
+      phase.add(entry.text)
+    }
+  }
+  return {
+    registrations: new Map([...base.registrations].filter(([member]) => activate.has(member))),
+    operations: new Set(),
+    projection: {
+      invocationMembers: invoke,
+      hostMembers: new Set([...invoke].filter((member) => base.registrations.has(member))),
+    },
+  }
+}
+
 function constructionReference(
   input: ts.Expression | undefined,
   provenance: NativeProvenance,
@@ -899,6 +945,13 @@ function constructionReference(
       return 'component'
     case 'withIdentity':
       return constructionReference(expression.arguments[1], provenance, seen)
+  }
+  if (
+    expression.arguments.length === 2 &&
+    directFactory(expression.expression, provenance, projectionOrigin) === 'select'
+  ) {
+    const base = constructionReference(expression.arguments[0], provenance, seen)
+    if (typeof base === 'object') return projectionShape(expression.arguments[1], base)
   }
   const factory = directFactory(expression.expression, provenance, protocolOrigin)
   if (factory === 'defineService' || factory === 'defineProtocol') {
@@ -1009,6 +1062,16 @@ export function effectDeclarations(program: ts.Program) {
   return {
     singleton: (input: ts.Expression) => singletonReference(input, provenance),
     kind: (call: ts.CallExpression) => constructionReference(call, provenance),
+    projection: (call: ts.CallExpression) => {
+      const shape = constructionReference(call, provenance)
+      if (typeof shape !== 'object' || !shape.projection) return
+      const base = call.arguments[0] && singletonReference(call.arguments[0], provenance)
+      return {
+        base,
+        activate: [...shape.registrations.keys()],
+        invoke: [...shape.projection.invocationMembers],
+      }
+    },
     local: (call: ts.CallExpression) =>
       !ts.isOptionalChain(call) && directFactory(call.expression, provenance, origin) === 'local',
     activation: (call: ts.CallExpression) => activationProof(call, provenance),

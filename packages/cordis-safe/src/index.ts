@@ -202,6 +202,7 @@ export type { ResourceDriver as InvocationResourceDriver } from './effects/invoc
 export type { StartupProviderDriver, StartupTicketAction } from './effects/startup.js'
 export type { InvocationTraceEvent, StartupTraceEvent } from './effects/trace.js'
 export type {
+  LifecycleProjectionAuthority,
   LifecycleTraceBinding,
   LifecycleTraceDispatchMode,
   LifecycleTraceEvent,
@@ -218,3 +219,13 @@ export type {
   ExecutableOrder,
   OrderedContinuations,
 } from './effects/executable.js'
+
+export { select } from './effects/projection.js'
+export type {
+  AnyCapabilityProjection,
+  CapabilityProjection,
+  ProjectionActivation,
+  ProjectionHost,
+  ProjectionInvocation,
+  ServiceAccess,
+} from './effects/projection.js'

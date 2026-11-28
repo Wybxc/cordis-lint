@@ -30,6 +30,19 @@ independent withdrawal of owned registration tokens and permutation equivalence 
 audience after successful additions. The audience observation excludes the order and business results
 of arbitrary listener code.
 
+[ContributionBuckets.v](../../verification/rocq/ContributionBuckets.v) relates exact
+key-bucket insertion and withdrawal to upstream `Contrib`. The built store's bucket
+observer is compared with extracted Rocq after repeated equal registrations, key
+mutation, complete withdrawal, reinsertion and stale withdrawal.
+[Data and store conformance](../../verification/conformance/data-members.mjs)
+
+[CapabilityProjection.v](../../verification/rocq/CapabilityProjection.v) and
+[JointLifecycle.v](../../verification/rocq/JointLifecycle.v) check membership in the
+actual owner's phase grant and reuse of the exact associated binding and call work.
+Projection keeps one physical dependency. The guarantee covers direct named
+member access, with shared callback namespaces and user operation behavior governed
+by their own semantics.
+
 [MiddlewareOrder.v](../../verification/rocq/MiddlewareOrder.v) connects the
 priority and UTF-16 coordinate order to upstream `ContribOrder.chain`. It
 establishes permutation-invariant conflicts and exact ordered admissions for

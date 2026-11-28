@@ -32,6 +32,10 @@ Send `POST /alpha/notes` with `{"text":"hello"}` to `http://127.0.0.1:4174`, the
 The application combines a SQLite database prepared in an async startup scope, native async
 request handlers, scoped child services, optional search, and an owned event listener and worker. [Run the application](examples/lifecycle-effects)
 
+The Agent Harness runs real file tools and persists SQLite session history. Its two backends
+run the same workflow on Cordis Safe and native Cordis, including tool replacement during an
+active session and the completion of work holding the old file lease. [Run the Agent Harness](examples/agent-harness)
+
 ## Construction API
 
 Define components and service identities in ordinary TypeScript. A component callback runs when

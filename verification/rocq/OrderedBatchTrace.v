@@ -25,7 +25,7 @@ Proof.
   - cbn [map app] in Run.
     inversion Run as [|? ? ? middle ? Accepted End]; subst; inversion End; subst.
     apply J.accepted_ordered_projection in Accepted as [_ Book].
-    cbn [J.ordered_plan] in Book. unfold J.seal_ordered in Book. rewrite Chain in Book.
+    cbn [J.plain_command J.ordered_plan] in Book. unfold J.seal_ordered in Book. rewrite Chain in Book.
     injection Book as <-. unfold J.update_ordered, J.ordered_chain_at.
     cbn [J.ordered_chains J.ordered_receipts reserved_bodies flat_map].
     now rewrite D.get_put_same, app_nil_r.

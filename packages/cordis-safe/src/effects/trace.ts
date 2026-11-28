@@ -1,3 +1,4 @@
+import type { LifecycleProjectionAuthority } from './lifecycle-trace.js'
 import type { StartupTicketAction } from './startup.js'
 
 export type TracedProvider = readonly [service: number, generation: number]
@@ -44,7 +45,7 @@ export type TracedProviders = readonly TracedProvider[]
 export interface InvocationTraceScope {
   emit(action: Exclude<InvocationAction, { kind: 'call-start' | 'reserve' }>): void
   providers(service: object): TracedProviders | undefined
-  startWork(ticket: number, providers?: TracedProviders): void
+  startWork(ticket: number, providers?: TracedProviders, authority?: LifecycleProjectionAuthority): void
   startNestedWork(ticket: number): void
   reserve(ticket: number, resource: object): void
 }
@@ -52,7 +53,7 @@ export interface InvocationTraceScope {
 export interface InvocationTraceTarget {
   readonly legacy?: boolean
   service(reference: object): number
-  emit(action: InvocationAction): void
+  emit(action: InvocationAction, authority?: LifecycleProjectionAuthority): void
 }
 
 export function invocationTraceScope(
@@ -69,13 +70,14 @@ export function invocationTraceScope(
         ? undefined
         : targets.map((target) => [target.service(service), generation])
     },
-    startWork(ticket, providers) {
+    startWork(ticket, providers, authority) {
       for (const [index, target] of targets.entries()) {
         const provider = providers?.[index]
         target.emit(
           provider
             ? { kind: 'call-start', ticket, provider: [provider[0], provider[1]] }
             : { kind: 'operation-start', ticket },
+          authority,
         )
       }
     },

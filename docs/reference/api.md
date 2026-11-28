@@ -4,6 +4,8 @@
   `priorityRegister`, `multiset` and `executable` as direct service protocols.
   `orderedContinuations` supplies the deterministic middleware policy for an executable member.
   `defineProtocol` is an alias for `defineService`.
+  `select(Service, { invoke, activate })` narrows named members on the existing service identity.
+  `ProjectionInvocation`, `ProjectionActivation` and `ProjectionHost` expose the narrowed types.
   `ProviderOf`, `ActivationOf`, `InvocationOf`, and `OperationsOf` derive phase-specific interfaces.
   `defineComponent`, `local`, and `createLifecycleRuntime` admit and execute the declared service graph.
   A bound host facade resolves the current public export for each call. A scope facade uses pinned

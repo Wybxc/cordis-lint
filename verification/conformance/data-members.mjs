@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { ContributionStore } from '../../packages/cordis-safe/lib/effects/contributions.js'
 import { internKey, makeInterner } from './runtime.mjs'
 
 const setting = 'setting'
@@ -308,7 +309,53 @@ async function runDataSchedule(api, replay, order) {
   return { snapshots, count: observed.length }
 }
 
+function verifyOwnedBuckets(replay) {
+  const store = new ContributionStore()
+  const encode = keyEncoder()
+  const commands = ['provider 0 0']
+  const observed = []
+  const add = (key, id, value, owner) => {
+    commands.push(`put 0 ${owner} ${id} 0 ${encode(key)} 0 ${value}`)
+    const remove = store.add(key, { id, value, owner })
+    return () => {
+      remove()
+      commands.push(`withdraw ${id}`)
+    }
+  }
+  const observe = (key) => {
+    commands.push(`bucket 0 0 ${encode(key)}`)
+    observed.push([...store.entries(key)].map(({ id }) => id))
+  }
+  const dialect = included()
+  const retireFirst = add(dialect, 0, 42, 0)
+  const retireSecond = add(equivalent(), 1, 42, 0)
+  const retireOther = add(distinct(), 2, 42, 1)
+  dialect[1][1] = 'changed'
+  observe(dialect)
+  observe(equivalent())
+  observe(distinct())
+  retireFirst()
+  observe(equivalent())
+  retireSecond()
+  observe(equivalent())
+  const retireReplacement = add(equivalent(), 3, 42, 2)
+  retireSecond()
+  observe(equivalent())
+  observe(distinct())
+  retireOther()
+  retireReplacement()
+  observe(equivalent())
+  observe(distinct())
+  const expected = replay(commands.join('\n') + '\n')
+    .trimEnd()
+    .split('\n')
+    .map(JSON.parse)
+  assert.deepEqual(observed, expected)
+  console.log(`Rocq shared contribution store: ${expected.length} matching ordered buckets.`)
+}
+
 export async function verifyDataMembers(api, replay) {
+  verifyOwnedBuckets(replay)
   const forward = await runDataSchedule(api, replay, ['left', 'right'])
   const reverse = await runDataSchedule(api, replay, ['right', 'left'])
   for (const label of ['equal top', 'different top', 'one token withdrawn', 'fresh contribution']) {

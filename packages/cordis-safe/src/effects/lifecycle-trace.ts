@@ -1,4 +1,5 @@
 import { componentMetadata, type ComponentMetadata, type ComponentRef } from './definitions.js'
+import { projectionMetadata } from './projection.js'
 import type { StartupTicketAction } from './startup.js'
 import type { InvocationAction } from './trace.js'
 
@@ -17,8 +18,17 @@ export type LifecycleTraceDispatchMode = 'selection' | 'broadcast' | 'ordered'
 
 export type LifecycleTraceSelectionResult = 'value' | 'absent' | 'conflict'
 
+export interface LifecycleProjectionAuthority {
+  readonly projection: number
+  readonly member: number
+}
+
 export type LifecycleTraceInvocationAction =
-  Exclude<InvocationAction, { kind: 'ack' }> | { readonly kind: 'scope-closed' }
+  | Exclude<InvocationAction, { kind: 'ack' | 'call-start' }>
+  | (Extract<InvocationAction, { kind: 'call-start' }> & {
+      readonly authority?: LifecycleProjectionAuthority
+    })
+  | { readonly kind: 'scope-closed' }
 
 interface RouteOrigin {
   readonly caller: number
@@ -34,6 +44,24 @@ export type LifecycleTraceEvent =
       readonly provisions: readonly TraceProvision[]
       readonly children: readonly number[]
       readonly resources: readonly number[]
+      readonly projectionGrants?: {
+        readonly projections: readonly number[]
+        readonly bases: readonly number[]
+      }
+    }
+  | {
+      readonly kind: 'projection'
+      readonly projection: number
+      readonly service: number
+      readonly activate: readonly number[]
+      readonly invoke: readonly number[]
+    }
+  | {
+      readonly kind: 'projection-observe'
+      readonly service: number
+      readonly result: LifecycleTraceSelectionResult
+      readonly generation?: number
+      readonly authority: LifecycleProjectionAuthority
     }
   | {
       readonly kind: 'root'
@@ -106,6 +134,7 @@ export type LifecycleTraceEvent =
       readonly position?: number
       readonly priority?: number
       readonly orderKey?: string
+      readonly authority?: LifecycleProjectionAuthority
     }
   | {
       readonly kind: 'fault' | 'starting' | 'startup-done' | 'publish' | 'clean' | 'finish'
@@ -125,6 +154,7 @@ export type LifecycleTraceEvent =
       readonly mode: LifecycleTraceDispatchMode
       readonly result: LifecycleTraceSelectionResult
       readonly generation?: number
+      readonly authority?: LifecycleProjectionAuthority
     }
   | {
       readonly kind: 'select'
@@ -194,10 +224,13 @@ type DeclarationFrame =
 export class LifecycleTrace {
   readonly #components = new WeakMap<Component, number>()
   readonly #services = new WeakMap<object, number>()
+  readonly #projections = new WeakMap<object, number>()
+  readonly #members = new WeakMap<object, Map<string, number>>()
   readonly #positions = new WeakMap<object, Map<string, number>>()
   #nextRequest = 0
   #nextComponent = 0
   #nextService = 0
+  #nextProjection = 0
   #events: LifecycleTraceEvent[] = []
 
   service(reference: object): number {
@@ -206,6 +239,43 @@ export class LifecycleTrace {
     const service = this.#nextService++
     this.#services.set(reference, service)
     return service
+  }
+
+  #member(service: object, name: string): number {
+    let members = this.#members.get(service)
+    if (!members) {
+      members = new Map()
+      this.#members.set(service, members)
+    }
+    const known = members.get(name)
+    if (known !== undefined) return known
+    const member = members.size
+    members.set(name, member)
+    return member
+  }
+
+  #projection(reference: object): number {
+    const known = this.#projections.get(reference)
+    if (known !== undefined) return known
+    const { service, activate, invoke } = projectionMetadata(reference)!
+    const projection = this.#nextProjection++
+    this.#projections.set(reference, projection)
+    this.emit({
+      kind: 'projection',
+      projection,
+      service: this.service(service),
+      activate: [...activate].map((member) => this.#member(service, member)),
+      invoke: [...invoke].map((member) => this.#member(service, member)),
+    })
+    return projection
+  }
+
+  authority(reference: object, name: string): LifecycleProjectionAuthority {
+    const { service } = projectionMetadata(reference)!
+    return Object.freeze({
+      projection: this.#projection(reference),
+      member: this.#member(service, name),
+    })
   }
 
   position(registry: object, canonical: string): number {
@@ -227,6 +297,7 @@ export class LifecycleTrace {
     result: LifecycleTraceSelectionResult,
     generation?: number,
     origin?: RouteOrigin,
+    authority?: LifecycleProjectionAuthority,
   ): number {
     const request = this.#nextRequest++
     this.emit({
@@ -238,15 +309,21 @@ export class LifecycleTrace {
       mode,
       result,
       ...(generation !== undefined && { generation }),
+      ...(authority && { authority }),
     })
     return request
   }
 
-  invocation(call: number, action: InvocationAction): void {
+  invocation(call: number, action: InvocationAction, authority?: LifecycleProjectionAuthority): void {
     this.emit({
       kind: 'invocation',
       call,
-      action: action.kind === 'ack' ? { kind: 'scope-closed' } : action,
+      action:
+        action.kind === 'ack'
+          ? { kind: 'scope-closed' }
+          : action.kind === 'call-start' && authority
+            ? { ...action, authority }
+            : action,
     })
   }
 
@@ -260,6 +337,16 @@ export class LifecycleTrace {
       const frame = pending.pop()!
       if ('metadata' in frame) {
         const { component, metadata } = frame
+        const projections: number[] = []
+        const bases: number[] = []
+        for (const reference of metadata.grants) {
+          if (projectionMetadata(reference)) projections.push(this.#projection(reference))
+        }
+        if (projections.length > 0) {
+          for (const reference of metadata.grants) {
+            if (!projectionMetadata(reference)) bases.push(this.service(reference))
+          }
+        }
         this.emit({
           kind: 'declare',
           component,
@@ -275,6 +362,7 @@ export class LifecycleTrace {
           ]),
           children: [...metadata.children].map((child) => this.#components.get(child)!),
           resources: [...metadata.resources].map((service) => this.service(service)),
+          ...(projections.length > 0 && { projectionGrants: { projections, bases } }),
         })
       } else if (!this.#components.has(frame.reference)) {
         const metadata = componentMetadata(frame.reference)

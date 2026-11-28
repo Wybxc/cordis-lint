@@ -86,8 +86,13 @@ let () =
               Hashtbl.add inverses id (fun () -> binding.entries <- undo binding.entries))
     | ["withdraw"; identifier] ->
         let id = nat identifier in
-        Hashtbl.find inverses id ();
+        if not (Hashtbl.mem tokens id) then invalid_arg "unknown contribution token";
+        Option.iter (fun undo -> undo ()) (Hashtbl.find_opt inverses id);
         Hashtbl.remove inverses id
+    | ["bucket"; generation; member; key] ->
+        let { entries; _ } = binding generation in
+        let ids = List.map string_of_int (bucket_tokens entries (path member key)) in
+        Printf.printf "[%s]\n" (String.concat "," ids)
     | ["observe"; mode; member; key] -> print_endline (observed mode (path member key))
     | words -> invalid_arg ("unknown data command " ^ String.concat " " words)
   in

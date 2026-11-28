@@ -20,6 +20,14 @@ import {
   type ScopedImplementation,
   type ScopedOperation,
 } from './provider-operation.js'
+import {
+  physicalService,
+  projectionMetadata,
+  type AnyCapabilityProjection,
+  type ProjectionActivation,
+  type ProjectionInvocation,
+  type ServiceAccess,
+} from './projection.js'
 import type { DispatchResult } from './runtime.js'
 import {
   protocolMetadata,
@@ -93,7 +101,7 @@ export type CallbackCapabilities<
   Methods extends CallbackProjectors,
   Request,
   Response,
-  Available extends EffectService = EffectService,
+  Available extends ServiceAccess = EffectService,
   Resources extends EffectService = EffectService,
 > = {
   readonly [Method in keyof Methods & string]: (
@@ -108,7 +116,7 @@ type AnyRegistry = EffectService & { readonly [registryTypes]: unknown }
 type AnyEvent = EffectService & { readonly [eventTypes]: unknown }
 type AnyOperationalService = EffectService & { readonly [operationTypes]: unknown }
 
-export interface LocalServiceDependency<Service extends EffectService = EffectService> {
+export interface LocalServiceDependency<Service extends ServiceAccess = ServiceAccess> {
   readonly [localType]: Service
 }
 
@@ -126,8 +134,8 @@ export interface ServiceExport {
 
 export interface EffectComponentDeclaration {
   readonly name: string
-  readonly requires?: readonly (EffectService | LocalServiceDependency)[]
-  readonly optional?: readonly (EffectService | LocalServiceDependency)[]
+  readonly requires?: readonly (ServiceAccess | LocalServiceDependency)[]
+  readonly optional?: readonly (ServiceAccess | LocalServiceDependency)[]
   readonly provides?: readonly EffectService[]
   readonly exports?: readonly (EffectService | ServiceExport)[]
   readonly children?: readonly AnyComponent[]
@@ -136,7 +144,7 @@ export interface EffectComponentDeclaration {
 }
 
 export interface CallScope<
-  Available extends EffectService = EffectService,
+  Available extends ServiceAccess = EffectService,
   Resources extends EffectService = EffectService,
 > {
   readonly [invocationAuthority]: (
@@ -147,6 +155,9 @@ export interface CallScope<
   withScope<Result>(
     body: (child: CallScope<Available, Resources>) => Result | PromiseLike<Result>,
   ): Promise<Result>
+  use<Projection extends AnyCapabilityProjection & Available>(
+    service: Projection,
+  ): ProjectionInvocation<Projection>
   use<Protocol extends AnyServiceProtocol & Available>(service: Protocol): InvocationOf<Protocol>
   use<Operations extends object>(service: OperationalService<Operations> & Available): Operations
   dispatch<Request, Response, Key extends RegistryKey>(
@@ -170,7 +181,7 @@ export interface CallScope<
 }
 
 export interface ProviderScope<
-  Available extends EffectService = EffectService,
+  Available extends ServiceAccess = EffectService,
   Provisions extends EffectService = EffectService,
   Resources extends EffectService = EffectService,
 > extends CallScope<Available, Resources> {
@@ -185,14 +196,14 @@ export interface ProviderScope<
 export type RegistryHandler<
   Request,
   Response,
-  Available extends EffectService = EffectService,
+  Available extends ServiceAccess = EffectService,
   Resources extends EffectService = EffectService,
 > = (request: Request, scope: CallScope<Available, Resources>) => Response | PromiseLike<Response>
 
 export interface RegistryCapability<
   Request,
   Response,
-  Available extends EffectService = EffectService,
+  Available extends ServiceAccess = EffectService,
   Resources extends EffectService = EffectService,
   Key extends RegistryKey = string,
 > {
@@ -205,13 +216,13 @@ export interface RegistryCapability<
 
 export type EventHandler<
   Payload,
-  Available extends EffectService = EffectService,
+  Available extends ServiceAccess = EffectService,
   Resources extends EffectService = EffectService,
 > = RegistryHandler<Payload, void, Available, Resources>
 
 export interface EventCapability<
   Events extends object,
-  Available extends EffectService = EffectService,
+  Available extends ServiceAccess = EffectService,
   Resources extends EffectService = EffectService,
 > {
   on<Topic extends keyof Events & string>(
@@ -226,7 +237,7 @@ export interface ActivationResourceDriver<Value> {
 }
 
 export interface StartupScope<
-  Available extends EffectService = EffectService,
+  Available extends ServiceAccess = EffectService,
   Provisions extends EffectService = EffectService,
   Resources extends EffectService = EffectService,
 > extends Pick<ActivationScope<Available, Provisions, never, Resources>, 'provide' | 'implement'> {
@@ -235,12 +246,15 @@ export interface StartupScope<
 }
 
 export interface ActivationScope<
-  Available extends EffectService = EffectService,
+  Available extends ServiceAccess = EffectService,
   Provisions extends EffectService = EffectService,
   Children extends AnyComponent = AnyComponent,
   Resources extends EffectService = EffectService,
 > {
   readonly signal: AbortSignal
+  use<Projection extends AnyCapabilityProjection & Available>(
+    service: Projection,
+  ): ProjectionActivation<Projection, Available, Resources>
   use<Protocol extends AnyServiceProtocol & Available>(
     service: Protocol,
   ): ActivationOf<Protocol, Available, Resources>
@@ -253,6 +267,9 @@ export interface ActivationScope<
   use<Events extends object>(
     service: EventService<Events> & Available,
   ): EventCapability<Events, Available, Resources>
+  optional<Projection extends AnyCapabilityProjection & Available>(
+    service: Projection,
+  ): ProjectionActivation<Projection, Available, Resources> | undefined
   optional<Protocol extends AnyServiceProtocol & Available>(
     service: Protocol,
   ): ActivationOf<Protocol, Available, Resources> | undefined
@@ -309,7 +326,7 @@ type Entry<Declaration, Key extends keyof EffectComponentDeclaration> = Key exte
     : never
   : never
 
-type ServiceOf<Item> = Item extends EffectService
+type ServiceOf<Item> = Item extends ServiceAccess
   ? Item
   : Item extends LocalServiceDependency<infer Service>
     ? Service
@@ -317,12 +334,15 @@ type ServiceOf<Item> = Item extends EffectService
       ? Service
       : never
 
-type Provisions<Declaration> = ServiceOf<Entry<Declaration, 'provides' | 'exports'>>
+type Provisions<Declaration> = Extract<
+  ServiceOf<Entry<Declaration, 'provides' | 'exports'>>,
+  EffectService
+>
 type ScopedActivation<Declaration> = ActivationScope<
   ServiceOf<Entry<Declaration, 'requires' | 'optional'>> | Provisions<Declaration>,
   Provisions<Declaration>,
   Extract<Entry<Declaration, 'children'>, AnyComponent>,
-  ServiceOf<Entry<Declaration, 'resources'>>
+  Extract<ServiceOf<Entry<Declaration, 'resources'>>, EffectService>
 >
 
 interface ServiceMetadata {
@@ -347,6 +367,7 @@ export interface DependencyMetadata {
 export interface ComponentMetadata {
   readonly name: string
   readonly dependencies: readonly DependencyMetadata[]
+  readonly grants: ReadonlySet<ServiceAccess>
   readonly provisions: ReadonlyMap<EffectService, number | undefined>
   readonly children: ReadonlySet<AnyComponent>
   readonly resources: ReadonlySet<EffectService>
@@ -355,7 +376,7 @@ export interface ComponentMetadata {
 }
 
 const services = new WeakMap<EffectService, ServiceMetadata>()
-const locals = new WeakMap<object, EffectService>()
+const locals = new WeakMap<object, ServiceAccess>()
 const components = new WeakMap<AnyComponent, ComponentMetadata>()
 
 function identity<Reference extends object>(): Reference {
@@ -372,13 +393,15 @@ export type WithIdentity<Reference, Identity extends symbol> = Reference & {
 /** Associates a stable static symbol with an already-opaque reference. */
 export function withIdentity<
   const Identity extends symbol,
-  Reference extends EffectService | AnyComponent,
+  Reference extends ServiceAccess | AnyComponent,
 >(id: Identity, reference: Reference): WithIdentity<Reference, Identity> {
   if (
     typeof id !== 'symbol' ||
-    (!lookupService(reference as EffectService) && !components.has(reference as AnyComponent))
+    (!lookupService(reference as EffectService) &&
+      !projectionMetadata(reference) &&
+      !components.has(reference as AnyComponent))
   ) {
-    throw new TypeError('Expected a symbol and a Cordis service or component reference.')
+    throw new TypeError('Expected a symbol and a Cordis service, projection or component reference.')
   }
   const previous = nominalReferences.get(reference)
   const existing = namedIdentities.get(id)?.deref()
@@ -528,10 +551,10 @@ export function defineCallbackService<Request, Response>() {
   }
 }
 
-export function local<Service extends EffectService>(
+export function local<Service extends ServiceAccess>(
   service: Service,
 ): LocalServiceDependency<Service> {
-  serviceMetadata(service)
+  serviceMetadata(physicalService(service))
   const dependency = identity<LocalServiceDependency<Service>>()
   locals.set(dependency, service)
   return dependency
@@ -590,16 +613,23 @@ export function defineComponent<const Declaration extends EffectComponentDeclara
   if (!Number.isSafeInteger(maxEffects) || maxEffects < 0) {
     throw new TypeError(`Expected a nonnegative safe integer effect limit for ${name}.`)
   }
-  const dependencies: DependencyMetadata[] = []
-  const keys = new Set<EffectService>()
+  const dependencies = new Map<EffectService, DependencyMetadata>()
+  const grants = new Set<ServiceAccess>()
   for (const mode of ['requires', 'optional'] as const) {
     for (const input of declaration[mode] ?? []) {
-      const privateService = locals.get(input)
-      const service = privateService ?? (input as EffectService)
+      const privateAccess = locals.get(input)
+      const reference = privateAccess ?? (input as ServiceAccess)
+      const service = physicalService(reference)
       const { name: serviceName } = serviceMetadata(service)
-      if (keys.has(service)) throw new TypeError(`Duplicate dependency ${serviceName} for ${name}.`)
-      keys.add(service)
-      dependencies.push({ service, local: privateService !== undefined, optional: mode === 'optional' })
+      if (grants.has(reference)) throw new TypeError(`Duplicate dependency ${serviceName} for ${name}.`)
+      grants.add(reference)
+      const local = privateAccess !== undefined
+      const previous = dependencies.get(service)
+      if (previous && previous.local !== local) {
+        throw new TypeError(`Ambiguous local and global dependency ${serviceName} for ${name}.`)
+      }
+      const optional = mode === 'optional' && previous?.optional !== false
+      dependencies.set(service, { service, local, optional })
     }
   }
   const provisions = new Map<EffectService, number | undefined>()
@@ -629,7 +659,8 @@ export function defineComponent<const Declaration extends EffectComponentDeclara
   const component = identity<ComponentRef<Config>>()
   components.set(component, {
     name,
-    dependencies,
+    dependencies: [...dependencies.values()],
+    grants,
     provisions,
     children,
     resources,

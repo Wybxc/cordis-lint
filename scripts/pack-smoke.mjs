@@ -186,8 +186,8 @@ export const plan = elaboratePlan(
 )
 export const constructed = createRuntime(plan)
 `,
-    'direct.ts': `import { callback, callbackNamespace, createLifecycleRuntime, defineComponent, defineService, executable, extendProtocol, multicast, multiset, operation, orderedContinuations, priorityRegister, withIdentity } from 'cordis-safe'
-import type { ActivationOf, CallScope, EffectService, InvocationOf, LifecycleTraceEvent, OperationsOf, ProviderOf } from 'cordis-safe'
+    'direct.ts': `import { callback, callbackNamespace, createLifecycleRuntime, defineComponent, defineService, executable, extendProtocol, multicast, multiset, operation, orderedContinuations, priorityRegister, select, withIdentity } from 'cordis-safe'
+import type { ActivationOf, CallScope, EffectService, LifecycleTraceEvent, OperationsOf, ProviderOf } from 'cordis-safe'
 
 interface Setting { title: string; labels: string[] }
 const catalogId = Symbol('catalog')
@@ -315,9 +315,12 @@ const provider = defineComponent({ name: 'provider', exports: [catalog] }, (ctx)
     ctx.provideAsync(external, { acquire: () => '', operations: (text: string) => ({ read: () => text }), release() {} })
   })
 })
+const Contribute = select(catalog, { activate: ['created', 'get', 'setting', 'tags', 'request'] })
+const Read = select(catalog, { invoke: ['read'] })
+const Host = select(catalog, { invoke: ['created', 'get', 'setting', 'tags', 'request'] })
 const observed: string[] = []
-const listener = defineComponent({ name: 'listener', requires: [catalog] }, (ctx, config: { slug: string }) => {
-  const activation: ActivationOf<typeof catalog> = ctx.use(catalog)
+const listener = defineComponent({ name: 'listener', requires: [Contribute, Read] }, (ctx, config: { slug: string }) => {
+  const activation = ctx.use(Contribute)
   void (() => {
     // @ts-expect-error Annotation cannot widen activation authority.
     const unrestricted: ActivationOf<typeof catalog, EffectService> = activation
@@ -336,11 +339,15 @@ const listener = defineComponent({ name: 'listener', requires: [catalog] }, (ctx
     return result.kind === 'value' ? { kind: 'value', value: result.value + ':outer' } : result
   })
   activation.request('docs', { key: 'end' }, (path, _next, scope) => ({
-    kind: 'value', value: scope.use(catalog).read(path),
+    kind: 'value', value: scope.use(Read).read(path),
   }))
   activation.get(['docs', config.slug], (path, scope) => {
-    const business: InvocationOf<typeof catalog> = scope.use(catalog)
+    const business = scope.use(Read)
     void (() => {
+      // @ts-expect-error Capturing the physical generation does not grant the base capability.
+      scope.use(catalog)
+      // @ts-expect-error The read projection cannot emit events.
+      void business.created({ path })
       // @ts-expect-error The separate same-name protocol is outside this invocation's authority.
       scope.use(external)
       // @ts-expect-error Annotation cannot widen invocation authority.
@@ -355,7 +362,7 @@ export async function directSmoke() {
   const providerHandle = runtime.install(provider, undefined)
   const owned = runtime.install(listener, { slug: 'help' })
   await runtime.settle()
-  const host = runtime.bind(catalog)
+  const host = runtime.bind(Host)
   void (() => {
     // @ts-expect-error An event payload must match the member declaration.
     void host.created({ path: 123 })
@@ -411,6 +418,9 @@ export async function directSmoke() {
       && item.successful)
     && trace.filter((item) => item.kind === 'ordered-enter').length === 2
     && trace.filter((item) => item.kind === 'ordered-next').length === 1
+    && trace.some((item) => item.kind === 'own' && item.authority)
+    && trace.some((item) => item.kind === 'projection-observe' && item.authority)
+    && trace.some((item) => item.kind === 'invocation' && item.action.kind === 'call-start' && item.action.authority)
     && trace.at(-1)?.kind === 'remove'
     && runtime.takeLifecycleTrace().length === 0
   return [answer, after[0], event, after[1], observed, selected.title, tags, after[2], after[3], providerClosed, replayFacts]
@@ -494,7 +504,7 @@ const [admitted, refused, authored, configured, direct] = await eslint.lintFiles
 assert.deepEqual(admitted.messages, [])
 assert.equal(refused.errorCount, 1)
 assert.match(refused.messages[0].message, /^CL1013 /)
-assert.equal(authored.errorCount, 2)
+assert.equal(authored.errorCount, 2, JSON.stringify(authored.messages))
 assert.ok(authored.messages.every((message) => /^CL5001 /.test(message.message)))
 assert.deepEqual(configured.messages, [])
 assert.deepEqual(direct.messages, [])

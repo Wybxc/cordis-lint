@@ -38,6 +38,9 @@ Definition priority_register active path state :=
 Definition selected_callback active path state :=
   selection (resolve_path (visible_entries active state) 0 path).
 
+Definition bucket_tokens state path :=
+  map (fun entry => fst (fst entry)) (rev (entries_at (fun _ => true) path state)).
+
 Definition values_at active path state :=
   map (fun entry => snd (snd entry)) (entries_at active path state).
 Definition counted (values : list nat) : list (nat * nat) :=
@@ -196,4 +199,5 @@ Set Extraction Output Directory ".".
 Extraction "data_reference.ml"
   StructuralKey.decode StructuralKey.method_path
   ContributionMember.put ContributionMember.priority_register
-  ContributionMember.multiset ContributionMember.selected_callback ContributionMember.provider.
+  ContributionMember.multiset ContributionMember.selected_callback ContributionMember.provider
+  ContributionMember.bucket_tokens.

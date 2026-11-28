@@ -1,5 +1,6 @@
 import { AsyncLocalStorage } from 'node:async_hooks'
 import { addAbortListener } from 'node:events'
+import type { LifecycleProjectionAuthority } from './lifecycle-trace.js'
 import type { CleanupReason, InvocationTraceScope, TracedProviders } from './trace.js'
 
 const businessWork = new AsyncLocalStorage<true>()
@@ -40,7 +41,12 @@ export type Operation = (...args: never[]) => unknown
 
 export type OperationTable = ReadonlyMap<string, Operation>
 
-export type InvocationOperation = Operation | { readonly run: (work: number, args: never[]) => unknown }
+export type InvocationOperation =
+  | Operation
+  | {
+      readonly run: (work: number, args: never[]) => unknown
+      readonly authority?: LifecycleProjectionAuthority
+    }
 
 export type InvocationOperationTable = ReadonlyMap<string, InvocationOperation>
 export type InvocationOperations = Readonly<Record<string, Operation>>
@@ -152,6 +158,10 @@ export class InvocationScope {
     this.#requireOpen()
     this.#capabilities.set(service, capability)
     return capability
+  }
+
+  assertOpen(): void {
+    this.#requireOpen()
   }
 
   track<T>(operation: (work: number) => T, service?: object): T {
@@ -272,7 +282,11 @@ export class InvocationScope {
           trace?.startNestedWork(ticket)
           start(ticket)
         } else {
-          trace?.startWork(ticket, providers)
+          trace?.startWork(
+            ticket,
+            providers,
+            typeof operation === 'object' ? operation.authority : undefined,
+          )
         }
         const result =
           typeof operation === 'function' ? operation(...args) : operation!.run(ticket, args)

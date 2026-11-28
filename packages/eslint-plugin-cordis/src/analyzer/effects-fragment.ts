@@ -23,6 +23,10 @@ export type ProtocolSignature = 'callback' | 'multicast' | 'data' | 'executable'
 export interface ProtocolShape {
   readonly registrations: ReadonlyMap<string, ProtocolRegistration>
   readonly operations: ReadonlySet<string>
+  readonly projection?: {
+    readonly invocationMembers: ReadonlySet<string>
+    readonly hostMembers: ReadonlySet<string>
+  }
 }
 
 type RegistrationShape = 'registry' | 'event' | ProtocolShape
@@ -809,6 +813,14 @@ class Fragment {
       return data('undefined')
     }
     const [first, second, third] = args
+    if (
+      (method.name === 'provide' || method.name === 'provideAsync') &&
+      first?.kind === 'reference' &&
+      typeof first.shape === 'object' &&
+      first.shape.projection
+    ) {
+      return outside(node, 'A capability projection is a dependency, rather than a service provision.')
+    }
     if (method.target.kind === 'registration') {
       const allowedPriority =
         method.target.shape === 'registry' &&
