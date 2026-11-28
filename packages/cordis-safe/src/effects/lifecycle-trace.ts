@@ -52,6 +52,32 @@ export type LifecycleTraceEvent =
       readonly generation: number
       readonly view: LifecycleTraceView
     }
+  | {
+      readonly kind: 'startup-job'
+      readonly generation: number
+      readonly job: number
+      readonly mode: 'legacy' | 'scope'
+    }
+  | { readonly kind: 'startup-job-start'; readonly generation: number; readonly job: number }
+  | {
+      readonly kind: 'startup-lease'
+      readonly generation: number
+      readonly job: number
+      readonly ticket: number
+      readonly token: number
+    }
+  | {
+      readonly kind: 'startup-provide'
+      readonly generation: number
+      readonly job: number
+      readonly service: number
+    }
+  | {
+      readonly kind: 'startup-job-end'
+      readonly generation: number
+      readonly job: number
+      readonly successful: boolean
+    }
   | { readonly kind: 'effect'; readonly generation: number }
   | {
       readonly kind: 'effect-end'

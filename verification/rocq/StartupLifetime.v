@@ -37,6 +37,7 @@ Definition prepared slots := Forall (fun slot => slot = Prepared) slots.
 
 Inductive Action :=
 | Reserve (ticket : nat)
+| ReserveLater (ticket : nat)
 | Start (ticket : nat)
 | Acquired (ticket : nat)
 | Refused (ticket : nat)
@@ -51,6 +52,9 @@ Inductive local_step : Attempt -> Action -> Attempt -> Prop :=
 | reserve s :
     phase s = Reserving ->
     local_step s (Reserve (length (tickets s))) (with_tickets s (tickets s ++ [Reserved]))
+| reserve_later s :
+    phase s = Starting -> prepared (tickets s) ->
+    local_step s (ReserveLater (length (tickets s))) (with_tickets s (tickets s ++ [Reserved]))
 | start s t :
     may_start s -> nth_error (tickets s) t = Some Reserved ->
     prepared (firstn t (tickets s)) ->
@@ -168,6 +172,10 @@ Definition local_next s action :=
   match action with
   | Reserve t =>
       accept (phase_is s Reserving && Nat.eqb t (length (tickets s)))
+        (with_tickets s (tickets s ++ [Reserved]))
+  | ReserveLater t =>
+      accept (phase_is s Starting && forallb (fun slot => matches ticket_eq_dec slot Prepared) (tickets s) &&
+        Nat.eqb t (length (tickets s)))
         (with_tickets s (tickets s ++ [Reserved]))
   | Start t =>
       accept (may_startb s && ticket_is s t Reserved &&
@@ -317,6 +325,8 @@ Proof.
     try solve [exists slot; split; [exact At|lia]].
   - exists slot; split; [|lia]. cbn [with_tickets tickets].
     rewrite nth_error_app1; [exact At|apply nth_error_Some; congruence].
+  - exists slot; split; [|lia]. cbn [with_tickets tickets].
+    rewrite nth_error_app1; [exact At|apply nth_error_Some; congruence].
   - change (exists current,
       nth_error (tickets (mark s t (ResourceTicket Invocation.Awaiting))) query = Some current /\
       ticket_rank slot <= ticket_rank current).
@@ -418,7 +428,7 @@ Definition dependent (state : State) generation :=
 
 Definition current_guard state action a :=
   match action with
-  | Start _ | Prepare _ | Publish => ready_dependencies state (dependencies a)
+  | ReserveLater _ | Start _ | Prepare _ | Publish => ready_dependencies state (dependencies a)
   | _ => True
   end.
 Definition removal_guard state generation action :=
@@ -473,7 +483,7 @@ Qed.
 
 Definition current_guardb state action a :=
   match action with
-  | Start _ | Prepare _ | Publish => forallb (known_availableb state) (dependencies a)
+  | ReserveLater _ | Start _ | Prepare _ | Publish => forallb (known_availableb state) (dependencies a)
   | _ => true
   end.
 Lemma current_guardb_spec state action a :

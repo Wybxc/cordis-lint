@@ -11,9 +11,10 @@
   `ProviderScope.self` gives access to that generation's own provisions.
   `CallScope.withScope` and `ProviderScope.withScope` create a child that inherits the captured
   authority and retains its own temporary resources.
-  `ActivationScope.start` and `ActivationScope.provideAsync` reserve async startup leases.
-  `StartupProviderDriver` projects the named operations from a private lease.
-  `LifecycleRuntime.takeStartupTrace` exposes enabled startup ownership tracing.
+  `ActivationScope.start(body)` runs a `StartupScope` for sequential preparation and staged provision.
+  `ActivationScope.start(driver)` and `ActivationScope.provideAsync` support single-driver jobs.
+  `StartupProviderDriver` projects named operations from a private lease.
+  `LifecycleRuntime.takeStartupTrace` exposes the standalone driver trace.
   `LifecycleRuntime.takeLifecycleTrace` reads ordered `LifecycleTraceEvent` batches
   when `LifecycleOptions.traceLifecycle` is enabled.
   [Direct effects API](../guide/direct-effects.md)

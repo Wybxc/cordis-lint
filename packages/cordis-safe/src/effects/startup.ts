@@ -33,6 +33,22 @@ function driverMethod<Driver extends object, Name extends keyof Driver>(
   throw new TypeError(`A startup driver requires a ${String(name)} method.`)
 }
 
+/** A callable legacy driver remains a driver; an ordinary function schedules a task. */
+export function isStartupBody(value: unknown): value is (...args: never[]) => unknown {
+  if (typeof value !== 'function' || types.isProxy(value) || types.isGeneratorFunction(value)) {
+    return false
+  }
+  for (let prototype: object | null = value; prototype; prototype = Object.getPrototypeOf(prototype)) {
+    if (
+      types.isProxy(prototype) ||
+      Object.hasOwn(prototype, 'acquire') ||
+      Object.hasOwn(prototype, 'release')
+    )
+      return false
+  }
+  return true
+}
+
 export function startupOperations<Lease, Operations>(
   driver: StartupProviderDriver<Lease, Operations>,
 ): (lease: Lease) => Operations {

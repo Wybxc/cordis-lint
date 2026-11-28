@@ -48,6 +48,11 @@ import { verifyFailureConfluence } from './conformance/failures.mjs'
 import { verifyResourceAccounting } from './conformance/resources.mjs'
 import { verifyRuntime } from './conformance/runtime.mjs'
 import { verifyStartupRuntime } from './conformance/startup.mjs'
+import {
+  runLeaseFreeStructuredStartupEvidence,
+  runMixedStructuredStartupEvidence,
+  runStructuredStartupEvidence,
+} from './conformance/structured-startup-evidence.mjs'
 import { verifyScopedCompiledEffects, verifyScopedReference } from './conformance/scoped-reference.mjs'
 import { verifyQueuedRuntime } from './conformance/queue.mjs'
 import { kernelProtocol, rocqRevision, withRocqReference } from './extraction/build-reference.mjs'
@@ -119,7 +124,13 @@ await withRocqReference(
     verifyProviderScopeProbes(directReplay, providerScope)
     const localScope = await runLocalScopeEvidence(api)
     verifyLocalScopeProbes(directReplay, localScope)
+    const structuredStartup = await runStructuredStartupEvidence(api)
+    const mixedStartup = await runMixedStructuredStartupEvidence(api)
+    const leaseFreeStartup = await runLeaseFreeStructuredStartupEvidence(api)
     await verifyDirectLifecycle(api, directReplay, [
+      { ...structuredStartup, note: 'atomic SQLite and index startup during blue-green replacement' },
+      { ...mixedStartup, note: 'mixed legacy and scoped startup order and cleanup' },
+      { ...leaseFreeStartup, note: 'resource-free scoped jobs and complete provision' },
       ...invocationScenarios,
       ...startupScenarios,
       { trace: localScope.trace, note: 'structured HTTP export child scopes and file cleanup' },

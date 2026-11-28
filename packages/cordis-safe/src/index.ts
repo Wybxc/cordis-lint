@@ -144,6 +144,7 @@ export type {
   OperationalService,
   OperationsOf,
   ProviderScope,
+  StartupScope,
   RegistryCapability,
   RegistryHandler,
   RegistryService,

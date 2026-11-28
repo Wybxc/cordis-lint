@@ -1118,6 +1118,76 @@ const Unselected = defineComponent({ name: 'not a root' }, () => { throw new Err
   }
 })
 
+test('startup scope authority is inspected separately and arbitrary work remains unknown', (context) => {
+  const item = fixture(
+    context,
+    preamble +
+      `
+import { defineService, operation } from 'cordis-safe'
+const Managed = defineService('managed', { probe: operation<() => Promise<boolean>>() })
+let external: unknown
+component({ name: 'startup escape' }, ({ start }) => {
+  const schedule = start
+  schedule(async (startup) => {
+    const alias = startup
+    external = alias.provide
+    await Promise.resolve()
+  })
+})
+component({ name: 'stale activation', requires: [Registry] }, (ctx) => {
+  ctx.start(async (startup) => {
+    ctx.has(Registry)
+    await startup.acquire({
+      acquire: () => null,
+      release: () => { startup.acquire({ acquire: () => 1, release: () => {} }) },
+    })
+  })
+})
+component({ name: 'detached startup' }, (ctx) => {
+  ctx.start(async () => {
+    void Promise.resolve().then(() => {})
+  })
+})
+component({ name: 'local impostor' }, (ctx) => {
+  const fake = { start(_body: unknown) {} } as unknown as typeof ctx
+  fake.start(async (startup) => { external = startup })
+})
+component({ name: 'owned startup lease', exports: [Host] }, (ctx) => {
+  ctx.start(async (startup) => {
+    const lease = await startup.acquire({
+      acquire: () => ({ prefix: 'owned:' }),
+      release: () => {},
+    })
+    startup.provide(Host, { send: (value) => lease.prefix + value })
+  })
+})
+component({ name: 'retained startup authority', exports: [Managed] }, (ctx) => {
+  ctx.start(async (startup) => {
+    startup.provide(Managed, {
+      probe: startup.implement(async () => Boolean(startup)),
+    })
+  })
+})
+`,
+  )
+  assert.deepEqual(ts.getPreEmitDiagnostics(item.program), [])
+  const result = analyzeEffectsSource(item.program, item.source)
+  const bounds = result.obligations.filter(({ phase }) => phase === 'startup-scope')
+  assert.equal(bounds.length, 15)
+  assert.equal(bounds.filter(({ verdict }) => verdict === 'refuted').length, 2)
+  assert.ok(bounds.every(({ verdict }) => verdict !== 'verified'))
+  const findings = refused(result)
+  assert.equal(findings.length, 4, JSON.stringify(findings))
+  assert.ok(
+    findings.some(({ message }) => /startup computation captures activation authority/.test(message)),
+  )
+  assert.ok(
+    findings.some(({ message }) => /cleanup runs after this effect scope has closed/.test(message)),
+  )
+  assert.ok(findings.some(({ message }) => /operation captures startup authority/.test(message)))
+  assert.ok(result.diagnostics.some(({ message }) => /startup scope termination/i.test(message)))
+})
+
 test('startup driver registration proves its activation bound and leaves driver contracts unknown', (context) => {
   const item = fixture(
     context,

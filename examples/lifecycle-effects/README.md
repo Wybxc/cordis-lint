@@ -27,12 +27,11 @@ fresh tuple for each request. A scalar string and a tuple are separate keys.
 The two notebooks instantiate one component with distinct tenant and route settings.
 The `Notes` protocol declares the SQLite operations `generation`, `list` and
 `insert`, tenant contributions `policy` and `tags`, and the `created` multicast.
-One provider publishes these members in the same generation. It uses
-`ctx.provideAsync` to create the database directory and acquire a SQLite
-connection. Its driver builds the operation table from the lease and closes that
-connection on retirement. Dependent routes and note subscriptions become available
-once the provider is ready. Cancelling a pending generation signals its driver,
-and the runtime closes any lease that subsequently arrives.
+One provider publishes these members in the same generation. Its async startup
+scope acquires a SQLite connection, prepares statements and stages the operation
+table. Dependent routes and note subscriptions become available once the provider
+publishes. Cancelling a pending generation signals its driver, and the runtime
+closes any lease that subsequently arrives.
 
 The handlers call these methods through `scope.use(Notes)`. Try `/alpha/notes/tenant` or
 `/beta/notes/tenant` to see a child route use the private service of its own notebook.
@@ -71,11 +70,11 @@ database when a policy or tag changes.
 
 ## Note creation in the SQLite generation
 
-Listeners subscribe with `ctx.use(Notes).created(handler)`. A POST uses one
-invocation facade to write the note with `notes.insert(tenant, text)` and await
-`notes.created(note)`. An external host can emit with
-`runtime.bind(Notes).created(note)`. The delivery result reports successful and
-failed listeners. A committed SQLite write survives listener failures.
+Listeners subscribe with `ctx.use(Notes).created(handler)`. The POST handler
+awaits `notes.insert(tenant, text)`. The insert operation writes the note and
+emits `await scope.self(Notes).created(note)` from the provider's own invocation
+scope. The database retains ownership of the event and the SQLite generation
+through delivery. A committed SQLite write survives listener failures.
 
 Restarting the SQLite provider also recreates its subscriptions. When an event
 handler is already running, its database reads retain the old generation until

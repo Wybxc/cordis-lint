@@ -635,7 +635,7 @@ Definition next s command :=
   | D.Declare c reported => D.guarded (declarations_match s c reported) (with_direct s d)
   | D.Root instance component slot => root_step s d instance component slot
   | D.Begin instance _ captured => begin_with_failure_step s d instance captured
-  | D.Provide g name _ => stage_step s d g name
+  | D.Provide g name _ | D.StartupProvide g _ name => stage_step s d g name
   | D.Spawn g instance component slot => spawn_step s d g instance component slot
   | D.Publish g => publish_step s d g
   | D.Request i which => request_step s d i which
@@ -643,6 +643,7 @@ Definition next s command :=
   | D.Finish g => finish_step s d g
   | D.Remove i => remove_step s d i
   | D.Effect _ | D.EffectEnd _ _ | D.Own _ _ _ | D.StartingEvent _ | D.StartupDone _ |
+    D.StartupJob _ _ _ | D.StartupJobStart _ _ | D.StartupLease _ _ _ _ | D.StartupJobEnd _ _ _ |
     D.Route _ _ _ _ _ _ | D.Select _ _ _ _ | D.CallEvent _ _ _ _ _ _ | D.ProviderCall _ _ _ _ _ _ |
     D.LocalScope _ _ _ | D.RouteEnd _ _ |
     D.Ack _ | D.Clean _ | D.Claim _ _ | D.Undo _ _ | D.RoutingComplete => Some (with_direct s d)
@@ -1567,6 +1568,23 @@ Proof.
   apply D.get_drop_same.
 Qed.
 
+Lemma stage_step_projects_scoped s d generation service after :
+  stage_step s d generation service = Some after ->
+  manifest after = manifest s /\
+  exists labels, Forall non_reaction labels /\
+    Scoped.krun Nat.eq_dec Sigma (table (manifest s)) (shadow s) labels = Some (shadow after).
+Proof.
+  unfold stage_step. destruct (generation_link s generation) as [entry|]; [|discriminate].
+  cbn [D.then_check]. destruct (Calculus.fibers Sigma (shadow s) (fiber_id entry)) as [f|]; [|discriminate].
+  cbn [D.then_check]. destruct (Calculus.life Sigma f) as [|program acc view| |]; try discriminate.
+  destruct program; try discriminate.
+  destruct (Scoped.key_eq_dec Nat.eq_dec (scope_path entry, service) k); [|discriminate].
+  destruct (scoped_step s (LStep (fiber_id entry))) as [after_step|] eqn:Step; [|discriminate].
+  cbn [D.then_check]. destruct (Calculus.binds Sigma after_step (scope_path entry, service)); [|discriminate].
+  cbn [D.then_check]. intros Accepted. apply D.guarded_accept in Accepted as [_ ->].
+  split; [reflexivity|]. eapply reference_progress; [|exact Step]; unfold non_reaction; discriminate.
+Qed.
+
 Lemma scoped_prefix_step s command after :
   next s command = Some after ->
   manifest after = manifest s /\
@@ -1578,6 +1596,7 @@ Proof.
     | |- context [D.next _ ?event] => destruct (D.next (direct s) event) as [d|]; [cbn [D.then_check]|discriminate]
     end;
     try discriminate.
+  all: try solve [apply stage_step_projects_scoped].
   all: try solve [intros Equal; inversion Equal; subst after; split; [reflexivity | now exists []]].
   - intros Accepted. apply D.guarded_accept in Accepted as [_ ->]. split; [reflexivity | now exists []].
   - unfold root_step.
@@ -1616,15 +1635,6 @@ Proof.
     + apply Forall_app. split; [exact Safe|]. repeat constructor. unfold non_reaction; discriminate.
     + eapply scoped_run_append; [exact Reset|].
       unfold scoped_step in Step. rewrite Rows in Step. cbn [Scoped.krun]. now rewrite Step.
-  - unfold stage_step. destruct (generation_link s generation) as [entry|]; [|discriminate].
-    cbn [D.then_check]. destruct (Calculus.fibers Sigma (shadow s) (fiber_id entry)) as [f|]; [|discriminate].
-    cbn [D.then_check]. destruct (Calculus.life Sigma f) as [|program acc view| |]; try discriminate.
-    destruct program; try discriminate.
-    destruct (Scoped.key_eq_dec Nat.eq_dec (scope_path entry, service) k); [|discriminate].
-    destruct (scoped_step s (LStep (fiber_id entry))) as [after_step|] eqn:Step; [|discriminate].
-    cbn [D.then_check]. destruct (Calculus.binds Sigma after_step (scope_path entry, service)); [|discriminate].
-    cbn [D.then_check]. intros Accepted. apply D.guarded_accept in Accepted as [_ ->].
-    split; [reflexivity|]. eapply reference_progress; [|exact Step]; unfold non_reaction; discriminate.
   - unfold spawn_step. destruct (generation_link s generation) as [entry|]; [|discriminate].
     cbn [D.then_check]. destruct (Calculus.fibers Sigma (shadow s) (fiber_id entry)) as [f|]; [|discriminate].
     cbn [D.then_check]. destruct (Calculus.life Sigma f) as [|program acc view| |]; try discriminate.

@@ -45,6 +45,11 @@ after unload. During SQLite restart, an admitted subscriber can finish reading i
 The retiring generation accepts neither new events nor new HTTP calls. After replacement, fresh
 requests and their subscribers use the new service generation and see the persisted rows.
 
+The [structured startup and handover fixture](../../tests/integration/structured-startup-evidence.test.mjs)
+takes the report's A′ and C2 observations as acceptance criteria. It checks both route
+identities and actual resource use while a replacement fails, becomes obsolete, and
+finally publishes. It uses a controlled HTTP application with real SQLite and files.
+
 These fixtures isolate host contracts and observable behavior from the report. The report's
 application reproductions and its rejected stubs are separate evidence. Run the product
 fixtures with `pnpm test:integration`.

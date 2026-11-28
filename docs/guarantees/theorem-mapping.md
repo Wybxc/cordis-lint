@@ -67,15 +67,19 @@ generation and its eligible registrations. The mixed runtime fixture supplies fi
 that correspondence during withdrawal and replacement. Arbitrary business results and the full
 TypeScript simulation remain separate obligations.
 
-Asynchronous startup reserves resource tickets before calling drivers, retains its captured
-dependencies until compensation finishes, and publishes only after preparation succeeds.
-[JointLifecycle.v](../../verification/rocq/JointLifecycle.v) derives the dependency view and
-FIFO ticket order, matches compensation to its exact scheduler undo token, and checks
-disposal against [StartupLifetime.v](../../verification/rocq/StartupLifetime.v). The
-[parent and child startup regression](../../verification/conformance/startup-intersection.mjs)
-checks actual file closure and distinguishes atomic retirement from abort delivery. The gate
-uses recorded driver outcomes. External cleanup and the correspondence of all direct
-transitions to the upstream calculus remain separate obligations.
+Asynchronous startup queues legacy drivers and scoped bodies in registration order.
+The runtime publishes their staged services together after all tasks succeed and their
+captured view remains current. [JointLifecycle.v](../../verification/rocq/JointLifecycle.v)
+checks FIFO job order, capability bounds, the captured view and exact scheduler undo
+tokens against [StartupLifetime.v](../../verification/rocq/StartupLifetime.v).
+[StartupScopeReservation.v](../../verification/rocq/StartupScopeReservation.v) proves that
+moving sequential on-demand reservations to the beginning of the execution preserves the
+terminal ledger without changing any acquisition or cleanup indices.
+The [blue-green HTTP fixture](../../verification/conformance/structured-startup-evidence.mjs)
+checks partial failure, atomic service publication, real late-file release and reverse
+cleanup across mixed drivers. Driver outcomes and callback settlement are observed inputs.
+External cleanup correctness and end-to-end simulation of arbitrary TypeScript remain
+separate obligations.
 
 [DirectLifecycle.v](../../verification/rocq/DirectLifecycle.v) replays the direct scheduler's
 recorded declarations, lifecycle actions, and dispatch admissions. It recomputes public and

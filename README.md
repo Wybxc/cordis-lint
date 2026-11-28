@@ -29,8 +29,8 @@ pnpm --filter @cordis-lint/example-lifecycle-effects start
 
 Send `POST /alpha/notes` with `{"text":"hello"}` to `http://127.0.0.1:4174`, then read
 `GET /alpha/notes`. The two notebooks use the same component with independent configuration.
-The application combines a durable database, native async request handlers, scoped child
-services, optional search, and an owned event listener and worker. [Run the application](examples/lifecycle-effects)
+The application combines a SQLite database prepared in an async startup scope, native async
+request handlers, scoped child services, optional search, and an owned event listener and worker. [Run the application](examples/lifecycle-effects)
 
 ## Construction API
 

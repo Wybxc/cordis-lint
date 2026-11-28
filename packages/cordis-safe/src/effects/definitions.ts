@@ -225,6 +225,15 @@ export interface ActivationResourceDriver<Value> {
   release(value: Value): void | PromiseLike<void>
 }
 
+export interface StartupScope<
+  Available extends EffectService = EffectService,
+  Provisions extends EffectService = EffectService,
+  Resources extends EffectService = EffectService,
+> extends Pick<ActivationScope<Available, Provisions, never, Resources>, 'provide' | 'implement'> {
+  readonly signal: AbortSignal
+  acquire<Lease>(driver: ResourceDriver<Lease>): Promise<Lease>
+}
+
 export interface ActivationScope<
   Available extends EffectService = EffectService,
   Provisions extends EffectService = EffectService,
@@ -282,6 +291,12 @@ export interface ActivationScope<
   provideAsync<Service extends AnyOperationalService & Provisions, Lease>(
     service: Service & (keyof OperationsOf<Service> extends never ? never : unknown),
     driver: StartupProviderDriver<Lease, NoInfer<ProviderImplementation<OperationsOf<Service>>>>,
+  ): void
+  start(
+    body: (
+      this: void,
+      startup: StartupScope<Available, Provisions, Resources>,
+    ) => void | PromiseLike<void>,
   ): void
   start<Value>(driver: ResourceDriver<Value>): void
   spawn<Config>(component: ComponentRef<Config> & Children, config: NoInfer<Config>): void

@@ -468,9 +468,9 @@ export async function runScopedSupersededFailureEvidence(api) {
           [preparedTicket, 'released'],
         ],
       )
-      const ownership = episode.filter(({ kind }) => kind === 'own')
+      const ownership = episode.filter(({ kind }) => kind === 'own' || kind === 'startup-lease')
       assert.deepEqual(
-        ownership.map(({ resource }) => resource),
+        ownership.map(({ kind, resource }) => (kind === 'startup-lease' ? 'startup' : resource)),
         ['registry', 'registry', 'startup', 'startup'],
       )
       const tokens = ownership.map(({ token }) => token)

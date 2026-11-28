@@ -288,25 +288,37 @@ disposal of its captured startup generation. The Rocq checker proves acceptance 
 against these rules. `represented_cleanup_records_upstream_outcome` projects the host outcome
 to `Resource.rstep` when the corresponding acquire is the exact enabled managed undo.
 
-The joint checker derives startup dependencies from the scheduler's captured view and immediate
-parent, and reserves tickets in the chronological order of the owned undo journal. Start and
-preparation require the current view, including optional dependency changes. Driver acquisition
-may finish after the scheduler closes the attempt. A tracked startup fault requires a refused
-acquire or an acquired, unprepared lease, with no acquire still pending. For an acquired
-lease, the checker matches
-claim and outcome to the same base undo token and waits for the outcome before accepting that
-undo. Finishing a tracked generation projects startup disposal after its tickets are terminal.
-`acquired_startup_ticket_has_exact_token_outcome` proves that the original token still identifies
-the acquired ticket at disposal, with its recorded released or leaked outcome.
+The joint checker derives startup dependencies from the scheduler's captured view and
+immediate parent. It checks a single FIFO queue for scoped tasks, standalone drivers and
+provider drivers. A queued job has no physical lease. An actual acquisition appends a
+fresh ticket and its exact scheduler undo token. Scoped acquisitions and staged provisions
+draw on the component's budget. Staged provisions stay invisible until the queue and
+all declared provisions are complete and the captured view is still current.
+
+A stale generation can still receive an in-flight acquisition result. The checker waits
+for that driver to settle, requires reverse-order cleanup, and matches each outcome to its
+claimed undo token. `acquired_startup_ticket_has_exact_token_outcome` links the original
+ticket to the released or leaked outcome at disposal.
+`startup_reservations_normalize` maps a finite run with sequential on-demand reservations
+to an upfront-reservation run of the same ledger, preserving ticket indices, operational
+order and the final state. [Joint replay proof](rocq/JointLifecycle.v) · [Reservation proof](rocq/StartupScopeReservation.v)
 
 The [startup scenarios](conformance/startup.mjs) replay staged publication, retirement with an
 in-flight acquire, a late leak, stale refusal, projection failure and retry. The
 [startup intersection scenario](conformance/startup-intersection.mjs) holds a real file lease
-across a parent and child close, tests the distinction between scheduler closure and delivery of
-the child abort signal, and releases the parent only after the late child lease closes. It also
-replays rollback of a startup reservation made by an activation that threw synchronously. The
-standalone startup checker remains available and consumes the observed dependency IDs from
-`takeStartupTrace()`.
+across a parent and child close, and releases the parent after the late child lease closes.
+It also checks that a synchronous failure before a queued driver's start creates no lease.
+`takeStartupTrace()` emits the standalone driver projection for dependency-closed legacy
+attempts. `takeLifecycleTrace()` includes all startup jobs.
+
+The [structured startup scenarios](conformance/structured-startup-evidence.mjs) compose SQLite,
+a file index and a real listener during blue-green HTTP replacement. They check that both
+routes switch together after readiness, an admitted Blue request keeps its resources, and a
+superseded Green attempt closes its late file before the SQLite connection. A mixed queue
+also checks that a trailing legacy driver can still use its scoped prerequisite during
+release. Replay supplies driver outcomes and callback settlement as observations. General
+TypeScript execution, arbitrary driver behavior and the full upstream simulation remain
+separate proof obligations.
 
 [InvocationLifetime.v](rocq/InvocationLifetime.v) models invocation lifetimes in the direct
 scheduler. Admission checks and pins the handler owner, dispatch registry, captured provider

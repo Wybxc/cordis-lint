@@ -433,7 +433,8 @@ Proof.
   all: try (destruct (D.active_batch (D.routing_state s)) eqn:Batch in Accepted;
     [discriminate|]).
   all: cbv [D.ordinary_next D.declare D.install D.request D.begin_generation D.charge_effect
-    D.end_effect D.stage_provision D.spawn_child D.own_entry D.note_fault D.mark_starting
+    D.end_effect D.stage_provision D.spawn_child D.own_entry D.note_fault D.mark_starting D.schedule_startup
+    D.start_startup_job D.reserve_startup_lease D.provide_from_startup D.end_startup_job
     D.mark_startup_done D.publish_generation D.close_generation D.start_route D.select_registrations
     D.routing_complete D.admit_routed_call D.admit_call D.admit_provider_call D.admit_local_scope D.finish_route D.cleanup D.claim_entry
     D.complete_undo D.finish D.remove] in Accepted.

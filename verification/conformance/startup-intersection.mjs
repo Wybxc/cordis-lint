@@ -193,21 +193,23 @@ export async function runStartupIntersection(api) {
         [activeTicket, 'released'],
       ],
     )
-    const childTokens = childEvents
-      .filter(({ kind, resource }) => kind === 'own' && resource === 'startup')
-      .map(({ token }) => token)
-    assert.equal(childTokens.length, 2)
+    const childLeases = childEvents.filter(({ kind }) => kind === 'startup-lease')
     assert.deepEqual(
-      childEvents
-        .filter(({ kind }) => kind === 'undo')
-        .slice(0, 2)
-        .map(({ token }) => token),
-      [childTokens[skippedTicket], childTokens[activeTicket]],
+      childLeases.map(({ ticket }) => ticket),
+      [activeTicket],
+    )
+    const childRegistrations = childEvents
+      .filter(({ kind, resource }) => kind === 'own' && resource === 'registry')
+      .map(({ token }) => token)
+    assert.equal(childRegistrations.length, 1)
+    assert.deepEqual(
+      childEvents.filter(({ kind }) => kind === 'undo').map(({ token }) => token),
+      [...childLeases.map(({ token }) => token), ...childRegistrations],
     )
     const faulted = trace.find(({ kind }) => kind === 'fault').generation
     const faultedEvents = trace.filter((event) => event.generation === faulted)
-    assert.ok(faultedEvents.some(({ kind, resource }) => kind === 'own' && resource === 'startup'))
-    assert.ok(!faultedEvents.some(({ kind }) => kind === 'starting' || kind === 'startup'))
+    assert.ok(faultedEvents.some(({ kind }) => kind === 'startup-job'))
+    assert.ok(!faultedEvents.some(({ kind }) => kind === 'starting' || kind === 'startup-lease'))
     return {
       trace,
       parent: parent.generation,
@@ -215,7 +217,6 @@ export async function runStartupIntersection(api) {
       faulted,
       activeTicket,
       skippedTicket,
-      childTokens,
     }
   } finally {
     try {

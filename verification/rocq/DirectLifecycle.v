@@ -72,6 +72,16 @@ Definition root_scope x :=
   match placement x with AtRoot slot => Some slot | _ => None end.
 Definition parent_generation x :=
   match placement x with AtSpawn parent _ => Some parent | _ => None end.
+Record StartupQueue := startup_queue {
+  scheduled_jobs : list bool;
+  job_cursor : nat;
+  job_running : bool;
+  job_leases : nat;
+  lease_cursor : nat;
+  job_failed : bool
+}.
+Definition empty_startup_queue := startup_queue [] 0 false 0 0 false.
+
 Record Episode := episode {
   owner_instance : nat;
   view : View;
@@ -84,7 +94,8 @@ Record Episode := episode {
   journal : Map Owned;
   claimed : option nat;
   retire : bool;
-  startup_pending : bool
+  startup_pending : bool;
+  startup_jobs : StartupQueue
 }.
 Record Call := call {
   handler_owner : nat;
@@ -163,33 +174,33 @@ Definition instance_update x wanted generation failure :=
   instance (component x) (placement x) wanted generation failure.
 Definition mark_unwanted x := instance_update x false (current_generation x) (failed_view x).
 
-Definition new_episode i v budget := episode i v Activating budget [] false [] 0 [] None false false.
+Definition new_episode i v budget := episode i v Activating budget [] false [] 0 [] None false false empty_startup_queue.
 Definition set_phase e p pending := episode (owner_instance e) (view e) p (remaining e)
-  (effect_frames e) (effect_failed e) (staged e) (spawn_slot e) (journal e) (claimed e) (retire e) pending.
+  (effect_frames e) (effect_failed e) (staged e) (spawn_slot e) (journal e) (claimed e) (retire e) pending (startup_jobs e).
 Definition request_retire e := episode (owner_instance e) (view e) (phase e) (remaining e)
-  (effect_frames e) (effect_failed e) (staged e) (spawn_slot e) (journal e) (claimed e) true (startup_pending e).
+  (effect_frames e) (effect_failed e) (staged e) (spawn_slot e) (journal e) (claimed e) true (startup_pending e) (startup_jobs e).
 Definition debit e := episode (owner_instance e) (view e) (phase e) (pred (remaining e))
   (Fresh :: effect_frames e) (effect_failed e) (staged e) (spawn_slot e)
-  (journal e) (claimed e) (retire e) (startup_pending e).
+  (journal e) (claimed e) (retire e) (startup_pending e) (startup_jobs e).
 Definition finish_frame e rest successful := episode (owner_instance e) (view e) (phase e) (remaining e)
   rest (effect_failed e || negb successful) (staged e) (spawn_slot e)
-  (journal e) (claimed e) (retire e) (startup_pending e).
+  (journal e) (claimed e) (retire e) (startup_pending e) (startup_jobs e).
 
 (** A commit only changes the current frame. An inner call cannot spend its
     caller's authorization, even if it throws after beginning an effect. *)
 Definition replace_frame e frame := frame :: tl (effect_frames e).
 Definition provide e s (async : bool) := episode (owner_instance e) (view e) (phase e) (remaining e)
   (replace_frame e (if async then ProvidedForStartup else Spent)) (effect_failed e)
-  (s :: staged e) (spawn_slot e) (journal e) (claimed e) (retire e) (startup_pending e).
+  (s :: staged e) (spawn_slot e) (journal e) (claimed e) (retire e) (startup_pending e) (startup_jobs e).
 Definition allocate_child e := episode (owner_instance e) (view e) (phase e) (remaining e)
   (replace_frame e Spent) (effect_failed e) (staged e) (S (spawn_slot e))
-  (journal e) (claimed e) (retire e) (startup_pending e).
+  (journal e) (claimed e) (retire e) (startup_pending e) (startup_jobs e).
 Definition push_owned e t item := episode (owner_instance e) (view e) (phase e) (remaining e)
   (replace_frame e Spent) (effect_failed e) (staged e) (spawn_slot e)
-  ((t, item) :: journal e) (claimed e) (retire e) (startup_pending e).
+  ((t, item) :: journal e) (claimed e) (retire e) (startup_pending e) (startup_jobs e).
 Definition set_journal e items in_flight := episode (owner_instance e) (view e) (phase e)
   (remaining e) (effect_frames e) (effect_failed e) (staged e) (spawn_slot e)
-  items in_flight (retire e) (startup_pending e).
+  items in_flight (retire e) (startup_pending e) (startup_jobs e).
 
 Definition activating e := match phase e with Activating => true | _ => false end.
 Definition starting e := match phase e with Starting => true | _ => false end.
@@ -457,6 +468,11 @@ Inductive Command :=
 | Own (generation token : nat) (item : Owned)
 | Fault (generation : nat)
 | StartingEvent (generation : nat)
+| StartupJob (generation job : nat) (scoped : bool)
+| StartupJobStart (generation job : nat)
+| StartupLease (generation job ticket token : nat)
+| StartupProvide (generation job service : nat)
+| StartupJobEnd (generation job : nat) (successful : bool)
 | StartupDone (generation : nat)
 | Publish (generation : nat)
 | Close (generation : nat) (newly_closed : list nat)
@@ -542,16 +558,100 @@ Definition note_fault s e :=
     return set_instance s (owner_instance e)
       (instance_update x (is_wanted x) (current_generation x) (Some (view e))).
 
+Definition update_startup e queue budget frames provided entries :=
+  episode (owner_instance e) (view e) (phase e) budget frames (effect_failed e)
+    provided (spawn_slot e) entries (claimed e) (retire e) (startup_pending e) queue.
+
+Definition set_startup_queue e queue :=
+  update_startup e queue (remaining e) (effect_frames e) (staged e) (journal e).
+
+Definition has_startup_jobs e := nonempty (scheduled_jobs (startup_jobs e)).
+
+Definition queue_ready e :=
+  let q := startup_jobs e in
+  negb (job_running q) && negb (job_failed q) && Nat.eqb (job_cursor q) (length (scheduled_jobs q)).
+
+Definition current_startup s e :=
+  starting e && startup_pending e && current s e && fault_free s e.
+
+Definition current_job e reported :=
+  let q := startup_jobs e in
+  if job_running q && Nat.eqb reported (job_cursor q)
+  then nth_error (scheduled_jobs q) reported
+  else None.
+
+Definition can_schedule_startup e scoped :=
+  match effect_frames e with
+  | Fresh :: _ => true
+  | ProvidedForStartup :: _ => negb scoped
+  | _ => false
+  end.
+
+Definition schedule_startup s g e id scoped :=
+  let q := startup_jobs e in
+  guard (may_effect s e && can_schedule_startup e scoped &&
+    negb (startup_owned e) && Nat.eqb id (length (scheduled_jobs q)))
+    return set_episode s g (update_startup e
+      (startup_queue (scheduled_jobs q ++ [scoped]) 0 false 0 0 false)
+      (remaining e) (replace_frame e Spent) (staged e) (journal e)).
+
+Definition start_startup_job s g e id :=
+  let q := startup_jobs e in
+  let? mode := (nth_error (scheduled_jobs q) id) in
+  guard (current_startup s e && negb (job_running q) && negb (job_failed q) &&
+    Nat.eqb id (job_cursor q))
+    return set_episode s g (set_startup_queue e
+      (startup_queue (scheduled_jobs q) id true 0 (lease_cursor q) false)).
+
+Definition reserve_startup_lease s g e job ticket token :=
+  let q := startup_jobs e in
+  let? scoped := (current_job e job) in
+  guard (current_startup s e && Nat.eqb ticket (lease_cursor q) && negb (member token (used_tokens s)) &&
+    (if scoped then 0 <? remaining e else Nat.eqb (job_leases q) 0))
+    return add_token s g (update_startup e
+      (startup_queue (scheduled_jobs q) job true (S (job_leases q)) (S (lease_cursor q)) false)
+      (if scoped then pred (remaining e) else remaining e) (effect_frames e)
+      (staged e) ((token, owned Startup None None None) :: journal e)) token.
+
+Definition provide_from_startup s g e job name :=
+  let? scoped := (current_job e job) in
+  let? d := (episode_definition s e) in
+  guard (current_startup s e && scoped && (0 <? remaining e) &&
+    has (provisions d) name && negb (member name (staged e)))
+    return set_episode s g (update_startup e (startup_jobs e) (pred (remaining e))
+      (effect_frames e) (name :: staged e) (journal e)).
+
+Definition end_startup_job s g e job successful :=
+  let q := startup_jobs e in
+  let? scoped := (current_job e job) in
+  guard (startup_pending e && (starting e || draining e) &&
+    (negb successful || (current_startup s e && (scoped || Nat.eqb (job_leases q) 1))))
+    return set_episode s g (set_startup_queue e
+      (startup_queue (scheduled_jobs q) (S job) false 0 (lease_cursor q) (negb successful))).
+
 Definition mark_starting s g e :=
-  guard (activating e && valid_finish_stage s e && startup_owned e)
+  guard (activating e &&
+    if has_startup_jobs e
+    then current s e && fault_free s e && frames_empty e && negb (effect_failed e) && negb (startup_owned e)
+    else valid_finish_stage s e && startup_owned e)
     return set_episode s g (set_phase e Starting true).
 
+Definition can_finish_startup s e :=
+  if has_startup_jobs e
+  then negb (job_running (startup_jobs e)) &&
+    (draining e || (starting e && queue_ready e && completed_provisions s e))
+  else negb (cleaning e).
+
 Definition mark_startup_done s g e :=
-  guard (startup_pending e && negb (cleaning e))
+  guard (startup_pending e && can_finish_startup s e)
     return set_episode s g (set_phase e (phase e) false).
 
+Definition publish_phase e :=
+  if has_startup_jobs e then starting e && queue_ready e
+  else starting e || (activating e && negb (startup_owned e)).
+
 Definition publish_generation s g e :=
-  guard ((starting e || (activating e && negb (startup_owned e))) && valid_finish_stage s e && negb (startup_pending e))
+  guard (publish_phase e && valid_finish_stage s e && negb (startup_pending e))
     return set_episode s g (set_phase e Active (startup_pending e)).
 
 Definition close_generation s g e reported :=
@@ -749,6 +849,11 @@ Definition ordinary_next s command :=
   | Own g token item => let? e := (episode_at s g) in own_entry s g e token item
   | Fault g => let? e := (episode_at s g) in note_fault s e
   | StartingEvent g => let? e := (episode_at s g) in mark_starting s g e
+  | StartupJob g id scoped => let? e := (episode_at s g) in schedule_startup s g e id scoped
+  | StartupJobStart g id => let? e := (episode_at s g) in start_startup_job s g e id
+  | StartupLease g id ticket token => let? e := (episode_at s g) in reserve_startup_lease s g e id ticket token
+  | StartupProvide g id name => let? e := (episode_at s g) in provide_from_startup s g e id name
+  | StartupJobEnd g id ok => let? e := (episode_at s g) in end_startup_job s g e id ok
   | StartupDone g => let? e := (episode_at s g) in mark_startup_done s g e
   | Publish g => let? e := (episode_at s g) in publish_generation s g e
   | Close g reported => let? e := (episode_at s g) in close_generation s g e reported
@@ -950,6 +1055,53 @@ Proof.
   exists e, x, d. repeat split; try assumption.
   rewrite forallb_forall in Provided. intros key priority HasKey.
   apply member_spec. exact (Provided (key, priority) HasKey).
+Qed.
+
+Theorem queued_startup_done_requires_complete_provisions s after g e :
+  episode_at s g = Some e ->
+  starting e = true -> has_startup_jobs e = true ->
+  next s (StartupDone g) = Some after ->
+  queue_ready e = true /\ completed_provisions s e = true.
+Proof.
+  intros At Starting Queued. cbn [next].
+  destruct (active_batch (routing_state s)); [discriminate|].
+  cbn [ordinary_next]. rewrite At. cbn [then_check].
+  unfold mark_startup_done, can_finish_startup. rewrite Queued, Starting.
+  assert (NotDraining : draining e = false).
+  { unfold starting, draining in *. now destruct (phase e). }
+  rewrite NotDraining. cbn [orb andb].
+  intros Accepted. apply guarded_accept in Accepted as [Guard _].
+  now rewrite !andb_true_iff in Guard; tauto.
+Qed.
+
+Theorem startup_provide_stages_declared_service_while_invisible s after g job name :
+  next s (StartupProvide g job name) = Some after ->
+  exists e definition staged_episode,
+    episode_at s g = Some e /\ episode_definition s e = Some definition /\
+    current_startup s e = true /\ current_job e job = Some true /\
+    has (provisions definition) name = true /\ ~ In name (staged e) /\
+    0 < remaining e /\ episode_at after g = Some staged_episode /\
+    phase staged_episode = Starting /\ staged staged_episode = name :: staged e /\
+    journal staged_episode = journal e.
+Proof.
+  cbn [next]. destruct (active_batch (routing_state s)); [discriminate|].
+  cbn [ordinary_next]. destruct (episode_at s g) as [e|] eqn:At; [|discriminate].
+  cbn [then_check]. unfold provide_from_startup.
+  destruct (current_job e job) as [[|]|] eqn:Job; [| |discriminate];
+    cbn [then_check]; destruct (episode_definition s e) as [definition|] eqn:Def;
+    [|discriminate| |discriminate].
+  - cbn [then_check]. intros Accepted. apply guarded_accept in Accepted as [Guard ->].
+    rewrite !andb_true_iff, negb_true_iff, member_false_spec, Nat.ltb_lt in Guard.
+    destruct Guard as [[[[Current _] Budget] Declared] Fresh].
+    assert (Starting : phase e = Starting).
+    { unfold current_startup in Current. rewrite !andb_true_iff in Current.
+      unfold starting in Current. now destruct (phase e). }
+    exists e, definition, (update_startup e (startup_jobs e) (pred (remaining e))
+      (effect_frames e) (name :: staged e) (journal e)).
+    repeat split; try assumption; try reflexivity.
+    unfold episode_at, set_episode. cbn [with_episodes episodes]. apply get_put_same.
+  - cbn [then_check]. intros Accepted. apply guarded_accept in Accepted as [Guard _].
+    rewrite !andb_true_iff in Guard. intuition discriminate.
 Qed.
 
 Theorem atomic_close_checks_exact_tree s after g reported :

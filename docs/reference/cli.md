@@ -41,6 +41,10 @@ primitive configuration and a known component reference. Registered callbacks mu
 plain data and their own scope. The checker counts a conservative upper bound across
 branches and compares activation counts with the declared runtime limit. A synchronous
 return convention can be verified independently of the other obligations.
+Recognized startup scope callbacks get separate obligations. The checker can
+report stale activation authority, an escaped startup scope or a release driver
+capturing that scope. It leaves general startup termination, detached work and
+driver contracts unknown.
 
 A verified obligation reports the named property under runtime declaration admission and
 ordinary JavaScript semantics. Startup success, graph admission, and arbitrary captured

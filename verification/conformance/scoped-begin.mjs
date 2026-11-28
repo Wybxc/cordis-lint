@@ -25,6 +25,7 @@ function structuralRows(trace) {
         attempts.set(event.generation, { component: components.get(event.instance), body: [] })
         break
       case 'provide':
+      case 'startup-provide':
         put(event, `p:${event.service}`)
         break
       case 'spawn':
@@ -163,7 +164,8 @@ function shadowSchedule(trace, probes, failureCheckpoints = new Map()) {
         observe(`failure-view ${event.instance}`, null)
         break
       }
-      case 'provide': {
+      case 'provide':
+      case 'startup-provide': {
         const owned = bindings.get(event.generation) ?? new Map()
         bindings.set(event.generation, owned)
         owned.set(event.service, next)

@@ -293,19 +293,19 @@ void (() => {
 })
 let providerClosed = false
 const provider = defineComponent({ name: 'provider', exports: [catalog] }, (ctx) => {
-  ctx.provideAsync(catalog, {
-    async acquire(signal) {
-      signal.throwIfAborted()
-      return { prefix: 'route:' }
-    },
-    operations(lease) {
-      const implementation: ProviderOf<typeof catalog> = { read: path => lease.prefix + path }
-      const projected: OperationsOf<typeof catalog> = implementation
-      return projected
-    },
-    release(lease) {
-      providerClosed = lease.prefix === 'route:'
-    },
+  ctx.start(async startup => {
+    const lease = await startup.acquire({
+      async acquire(signal) {
+        signal.throwIfAborted()
+        return { prefix: 'route:' }
+      },
+      release(lease) {
+        providerClosed = lease.prefix === 'route:'
+      },
+    })
+    const implementation: ProviderOf<typeof catalog> = { read: path => lease.prefix + path }
+    const projected: OperationsOf<typeof catalog> = implementation
+    startup.provide(catalog, projected)
   })
   void (() => {
     // @ts-expect-error A projected operation must return the protocol's declared result.
@@ -384,8 +384,11 @@ export async function directSmoke() {
     && item.call === admission?.call && item.action.kind === 'scope-closed')
   const schedulerAck = trace.findIndex((item) => item.kind === 'ack' && item.call === admission?.call)
   const startupPrepared = trace.findIndex((item) => item.kind === 'startup' && item.action === 'prepared')
+  const startupLease = trace.findIndex((item) => item.kind === 'startup-lease')
+  const startupProvision = trace.findIndex((item) => item.kind === 'startup-provide')
   const startupDone = trace.findIndex((item) => item.kind === 'startup-done')
-  const replayFacts = startupPrepared >= 0 && startupDone > startupPrepared
+  const replayFacts = startupLease >= 0 && startupPrepared > startupLease
+    && startupProvision > startupPrepared && startupDone > startupProvision
     && trace.some((item) => item.kind === 'startup' && item.action === 'released')
     && admission !== undefined
     && scopeClosed >= 0 && schedulerAck > scopeClosed

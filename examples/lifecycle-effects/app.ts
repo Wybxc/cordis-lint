@@ -53,7 +53,7 @@ export const Notes = withIdentity(
   defineService('notes database', {
     generation: operation<() => number>(),
     list: operation<(tenant: string) => Note[]>(),
-    insert: operation<(tenant: string, text: string) => Note>(),
+    insert: operation<(tenant: string, text: string) => Promise<Note>>(),
     created: multicast<Note>(),
     policy: priorityRegister<[tenant: string], NotePolicy>(),
     tags: multiset<[tenant: string], NoteTag>(),
@@ -89,42 +89,42 @@ const Database = defineComponent(
       config.onClose?.(generation)
     }
 
-    ctx.provideAsync(Notes, {
-      async acquire(signal) {
-        const generation = config.nextGeneration()
-        if (config.filename !== ':memory:' && config.filename !== '') {
-          await mkdir(dirname(config.filename), { recursive: true })
-        }
-        signal.throwIfAborted()
-        const connection = new DatabaseSync(config.filename)
-        const lease = { connection, generation }
-        try {
-          connection.exec(
-            'CREATE TABLE IF NOT EXISTS notes (id INTEGER PRIMARY KEY, tenant TEXT NOT NULL, text TEXT NOT NULL)',
-          )
-          config.onOpen?.(generation)
-          await config.beforeReady?.(generation, signal)
-          return lease
-        } catch (error) {
-          release(lease)
-          throw error
-        }
-      },
-      operations({ connection, generation }) {
-        const select = connection.prepare('SELECT id, text FROM notes WHERE tenant = ? ORDER BY id')
-        const insert = connection.prepare('INSERT INTO notes (tenant, text) VALUES (?, ?)')
-        return {
-          generation: () => generation,
-          list: (tenant: string) =>
-            select.all(tenant).map((row) => ({ id: Number(row.id), tenant, text: String(row.text) })),
-          insert: (tenant: string, text: string) => ({
-            id: Number(insert.run(tenant, text).lastInsertRowid),
-            tenant,
-            text,
-          }),
-        }
-      },
-      release,
+    ctx.start(async (startup) => {
+      const { connection, generation } = await startup.acquire({
+        async acquire(signal) {
+          const generation = config.nextGeneration()
+          if (config.filename !== ':memory:' && config.filename !== '') {
+            await mkdir(dirname(config.filename), { recursive: true })
+          }
+          signal.throwIfAborted()
+          const connection = new DatabaseSync(config.filename)
+          const lease = { connection, generation }
+          try {
+            connection.exec(
+              'CREATE TABLE IF NOT EXISTS notes (id INTEGER PRIMARY KEY, tenant TEXT NOT NULL, text TEXT NOT NULL)',
+            )
+            config.onOpen?.(generation)
+            await config.beforeReady?.(generation, signal)
+            return lease
+          } catch (error) {
+            release(lease)
+            throw error
+          }
+        },
+        release,
+      })
+      const select = connection.prepare('SELECT id, text FROM notes WHERE tenant = ? ORDER BY id')
+      const insert = connection.prepare('INSERT INTO notes (tenant, text) VALUES (?, ?)')
+      startup.provide(Notes, {
+        generation: () => generation,
+        list: (tenant) =>
+          select.all(tenant).map((row) => ({ id: Number(row.id), tenant, text: String(row.text) })),
+        insert: startup.implement(async (scope, tenant: string, text: string) => {
+          const note = { id: Number(insert.run(tenant, text).lastInsertRowid), tenant, text }
+          await scope.self(Notes).created(note)
+          return note
+        }),
+      })
     })
   },
 )
@@ -238,8 +238,7 @@ const Notebook = defineComponent(
           body: { error: 'text exceeds tenant limit', maxLength: policy.value.maxLength },
         }
       }
-      const note = notes.insert(config.tenant, value)
-      await notes.created(note)
+      const note = await notes.insert(config.tenant, value)
       return { status: 201, body: note }
     })
   },

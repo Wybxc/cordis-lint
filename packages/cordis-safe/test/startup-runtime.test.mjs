@@ -1,5 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
+import { fileURLToPath } from 'node:url'
+import ts from 'typescript'
 import {
   callback,
   createLifecycleRuntime,
@@ -369,4 +371,223 @@ test('a current refusal rolls back the prepared prefix and requires a retry trig
     'release second',
     'release first',
   ])
+})
+
+test('a structured startup faults overlap, drains the admitted lease, and compensates it exactly once', async () => {
+  const entered = Promise.withResolvers()
+  const late = Promise.withResolvers()
+  const refused = Promise.withResolvers()
+  let conflictingStarts = 0
+  const released = []
+  const App = defineComponent({ name: 'sequential startup', maxEffects: 3 }, (ctx) => {
+    ctx.start(async (startup) => {
+      const first = startup.acquire({
+        acquire() {
+          entered.resolve()
+          return late.promise
+        },
+        release(lease) {
+          released.push(lease)
+        },
+      })
+      await entered.promise
+      await assert.rejects(
+        startup.acquire({
+          acquire() {
+            conflictingStarts++
+          },
+          release() {},
+        }),
+        /Await the current startup acquisition/,
+      )
+      refused.resolve()
+      await assert.rejects(first)
+    })
+  })
+  const runtime = createLifecycleRuntime({ roots: [App], traceLifecycle: true })
+  const handle = runtime.install(App, undefined)
+  await refused.promise
+  assert.equal(runtime.inspect().instances[0].phase, 'starting')
+  assert.equal(conflictingStarts, 0)
+  assert.deepEqual(released, [])
+  late.resolve('owned')
+  await runtime.settle()
+  assert.equal(runtime.inspect().instances[0].phase, 'failed')
+  assert.deepEqual(released, ['owned'])
+  const trace = runtime.takeLifecycleTrace()
+  assert.deepEqual(
+    trace.filter(({ kind }) => kind === 'startup-lease').map(({ job, ticket }) => [job, ticket]),
+    [[0, 0]],
+  )
+  assert.equal(trace.find(({ kind }) => kind === 'startup-job-end').successful, false)
+  assert.equal(
+    trace.some(({ kind }) => kind === 'publish'),
+    false,
+  )
+  await runtime.dispose(handle)
+  assert.deepEqual(released, ['owned'])
+})
+
+test('mixed jobs publish only after ordered late provisions and withdraw actual leases newest first', async () => {
+  const Service = defineProtocol('late provider', { read: callback(), value: operation() })
+  const order = []
+  let escaped
+  const driver = (name) => ({
+    acquire() {
+      order.push('acquire ' + name)
+      return name
+    },
+    release(lease) {
+      order.push('release ' + lease)
+    },
+  })
+  const entry = Promise.withResolvers()
+  const resume = Promise.withResolvers()
+  const Provider = defineComponent(
+    { name: 'mixed startup', exports: [Service], maxEffects: 6 },
+    (ctx) => {
+      ctx.start(driver('first'))
+      ctx.start(async (startup) => {
+        escaped = startup
+        entry.resolve()
+        await resume.promise
+        const lease = await startup.acquire(driver('middle'))
+        startup.provide(Service, {
+          value: startup.implement(async () => lease),
+        })
+      })
+      ctx.start(driver('last'))
+    },
+  )
+  const Read = defineComponent({ name: 'reader', requires: [Service] }, (ctx) => {
+    ctx.use(Service).read((_, scope) => scope.use(Service).value())
+  })
+  const runtime = createLifecycleRuntime({
+    roots: [Provider, Read],
+    traceLifecycle: true,
+    traceStartup: true,
+  })
+  const provider = runtime.install(Provider, undefined)
+  const reader = runtime.install(Read, undefined)
+  await entry.promise
+  const read = runtime.bind(Service).read
+  assert.deepEqual(await read(undefined), absent)
+  assert.throws(() => escaped.implement(async () => {}), /another task/)
+  resume.resolve()
+  await runtime.settle()
+  assert.deepEqual(await read(undefined), { kind: 'value', value: 'middle' })
+  assert.throws(() => escaped.implement(async () => {}), /closed/)
+  const trace = runtime.takeLifecycleTrace()
+  assert.deepEqual(
+    trace.filter(({ kind }) => kind === 'startup-job').map(({ job, mode }) => [job, mode]),
+    [
+      [0, 'legacy'],
+      [1, 'scope'],
+      [2, 'legacy'],
+    ],
+  )
+  const leases = trace.filter(({ kind }) => kind === 'startup-lease')
+  assert.deepEqual(
+    leases.map(({ job, ticket }) => [job, ticket]),
+    [
+      [0, 0],
+      [1, 1],
+      [2, 2],
+    ],
+  )
+  assert.equal(trace.find(({ kind }) => kind === 'startup-provide').job, 1)
+  assert.ok(
+    trace.findIndex(({ kind }) => kind === 'startup-provide') <
+      trace.findIndex(({ kind }) => kind === 'publish'),
+  )
+  await runtime.dispose(reader)
+  await runtime.dispose(provider)
+  assert.deepEqual(order, [
+    'acquire first',
+    'acquire middle',
+    'acquire last',
+    'release last',
+    'release middle',
+    'release first',
+  ])
+  assert.deepEqual(
+    runtime
+      .takeLifecycleTrace()
+      .filter(({ kind }) => kind === 'claim')
+      .map(({ token }) => token)
+      .slice(-3),
+    leases.map(({ token }) => token).reverse(),
+  )
+  assert.deepEqual(runtime.takeStartupTrace(), [])
+})
+
+test('standalone startup trace omits structured scopes and legacy jobs depending on them', async () => {
+  const Service = defineProtocol('structured dependency', {})
+  const Structured = defineComponent({ name: 'structured', exports: [Service] }, (ctx) => {
+    ctx.start((startup) => startup.provide(Service))
+  })
+  const Legacy = defineComponent({ name: 'dependent legacy', requires: [Service] }, (ctx) => {
+    ctx.start({ acquire() {}, release() {} })
+  })
+  const Independent = defineComponent({ name: 'independent legacy' }, (ctx) => {
+    ctx.start({ acquire() {}, release() {} })
+  })
+  const runtime = createLifecycleRuntime({
+    roots: [Structured, Legacy, Independent],
+    traceLifecycle: true,
+    traceStartup: true,
+  })
+  const structured = runtime.install(Structured, undefined)
+  const legacy = runtime.install(Legacy, undefined)
+  const independent = runtime.install(Independent, undefined)
+  await runtime.settle()
+  const trace = runtime.takeLifecycleTrace()
+  const late = trace.find(({ kind }) => kind === 'startup-provide')
+  const captured = trace.find(
+    (event) =>
+      event.kind === 'begin' &&
+      event.view.some(
+        ([service, generation]) => service === late.service && generation === late.generation,
+      ),
+  )
+  assert.ok(captured)
+  await runtime.dispose(legacy)
+  await runtime.dispose(structured)
+  await runtime.dispose(independent)
+  const standalone = runtime.takeStartupTrace()
+  assert.deepEqual(
+    standalone.map(({ kind }) => kind),
+    [
+      'begin',
+      'reserve',
+      'start',
+      'acquired',
+      'prepared',
+      'publish',
+      'close',
+      'claim',
+      'released',
+      'dispose',
+    ],
+  )
+  assert.ok(standalone.every(({ generation }) => generation === standalone[0].generation))
+  assert.notEqual(standalone[0].generation, late.generation)
+  assert.notEqual(standalone[0].generation, captured.generation)
+})
+
+test('startup scope types admit only declared provisions and retain provider dependency types', () => {
+  const source = fileURLToPath(new URL('./startup-scope.types.ts', import.meta.url))
+  const program = ts.createProgram([source], {
+    module: ts.ModuleKind.NodeNext,
+    target: ts.ScriptTarget.ES2022,
+    noEmit: true,
+    strict: true,
+    skipLibCheck: true,
+  })
+  assert.deepEqual(
+    ts
+      .getPreEmitDiagnostics(program)
+      .map(({ messageText }) => ts.flattenDiagnosticMessageText(messageText, '\n')),
+    [],
+  )
 })

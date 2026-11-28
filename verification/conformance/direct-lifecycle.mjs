@@ -71,6 +71,17 @@ export function wireDirectLifecycle(event) {
       return `invocation ${event.call} ${invocationWire(event.action)}`
     case 'startup':
       return `startup ${generation} ${event.ticket} ${event.action}`
+    case 'startup-job':
+      assert.ok(event.mode === 'legacy' || event.mode === 'scope')
+      return `${kind} ${generation} ${event.job} ${Number(event.mode === 'scope')}`
+    case 'startup-job-start':
+      return `${kind} ${generation} ${event.job}`
+    case 'startup-lease':
+      return `${kind} ${generation} ${event.job} ${event.ticket} ${event.token}`
+    case 'startup-provide':
+      return `${kind} ${generation} ${event.job} ${event.service}`
+    case 'startup-job-end':
+      return `${kind} ${generation} ${event.job} ${Number(event.successful)}`
     case 'ack':
       return `ack ${event.call}`
     case 'claim':
@@ -883,7 +894,34 @@ function startupOutcomeProbes(trace) {
     { kind: 'fault', generation: firstTicket.generation },
     'report startup failure while acquisition is still pending',
   )
+  const firstLease = find(
+    (event) =>
+      event.kind === 'startup-lease' &&
+      event.generation === firstTicket.generation &&
+      event.ticket === firstTicket.ticket,
+    'first startup lease admission',
+  )
+  before(
+    (event) => event === firstLease,
+    {
+      kind: 'startup-job-end',
+      generation: firstLease.generation,
+      job: firstLease.job,
+      successful: false,
+    },
+    'report a current legacy driver failure before its actual lease admission',
+  )
   const prepared = find(startup('prepared'), 'first startup preparation')
+  const preparedJob = find(
+    (event) =>
+      event.kind === 'startup-job-end' && event.generation === prepared.generation && event.successful,
+    'first prepared driver outcome',
+  )
+  before(
+    (event) => event === preparedJob,
+    { ...preparedJob, successful: false },
+    'report a current legacy driver failure after its lease is successfully prepared',
+  )
   after(
     (event) => event.kind === 'startup-done' && event.generation === prepared.generation,
     { kind: 'fault', generation: prepared.generation },
@@ -898,10 +936,10 @@ function startupOutcomeProbes(trace) {
   const leak = find(startup('leaked'), 'late lease with failed compensation')
   const { generation, ticket } = leak
   const reservations = trace.filter(
-    (event) => event.kind === 'own' && event.resource === 'startup' && event.generation === generation,
+    (event) => event.kind === 'startup-lease' && event.generation === generation,
   )
-  const { token } = reservations[ticket]
-  assert.equal(reservations.length, 2)
+  const { token } = reservations.find((entry) => entry.ticket === ticket)
+  assert.equal(reservations.length, 1)
   after(
     (event) => event.kind === 'close' && event.generations.includes(generation),
     { kind: 'startup-done', generation },
@@ -914,7 +952,7 @@ function startupOutcomeProbes(trace) {
   )
   before(
     (event) => startup('claim')(event) && event.generation === generation,
-    { ...leak, ticket: (ticket + 1) % reservations.length, action: 'claim' },
+    { ...leak, ticket: ticket + 1, action: 'claim' },
     'attach compensation to an unstarted ticket',
   )
   before(
@@ -1018,11 +1056,18 @@ export async function verifyDirectLifecycle(api, replay, additionalScenarios = [
     checkLocalActions,
     checkStartupOutcomes,
     checkStartupFreshness,
+    probes = [],
   } of others) {
     let variants = new Map()
     if (checkLocalActions) variants = jointInvocationProbes(trace)
     if (checkStartupOutcomes) variants = startupOutcomeProbes(trace)
     if (checkStartupFreshness) variants = startupFaultProbes(trace)
+    for (const { index, event, reason } of probes) {
+      assert.ok(Number.isInteger(index) && index >= 0 && index <= trace.length)
+      const commands = variants.get(index) ?? []
+      commands.push({ command: wireDirectLifecycle(event), probe: reason })
+      variants.set(index, commands)
+    }
     additionalRefusals += assertReplay(replay, trace, variants, note)
     if (checkStartupFreshness) additionalRefusals += verifyReplacedStartupView(replay, trace)
   }

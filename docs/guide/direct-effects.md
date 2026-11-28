@@ -154,9 +154,33 @@ observation, and arbitrary listener side effects follow the business code's own 
 
 ## Managed startup resources
 
-Activation remains synchronous. Use `ctx.start(driver)` for a startup lease that the
-component owns. Use `ctx.provideAsync(Service, driver)` for a declared provider whose
-operational methods depend on a private lease.
+Activation remains synchronous. Use `ctx.start(async (startup) => { … })` to prepare a
+sequence of dependent resources and stage services for one generation.
+
+```ts
+const database = defineComponent({ name: 'database', exports: [Database] }, (ctx) => {
+  ctx.start(async (startup) => {
+    const connection = await startup.acquire({
+      acquire: openConnection,
+      release: (lease) => lease.close(),
+    })
+    const cache = await startup.acquire({
+      acquire: (signal) => buildCache(connection, signal),
+      release: (lease) => lease.close(),
+    })
+    startup.provide(Database, { query: (sql) => cache.query(sql) })
+  })
+})
+```
+
+Await each acquisition before starting the next. Startup scopes have their own authority
+while their callback runs. Use `startup.provide` for services the component declares and
+`startup.implement` to define an asynchronous provider operation with a provider invocation
+scope. A published provider can close over a prepared lease because the same generation owns
+both. The startup scope itself expires when the body settles.
+
+Use `ctx.start(driver)` for a single lease. Use `ctx.provideAsync(Service, driver)` when a
+declared service's operational methods depend on a single private lease.
 
 ```ts
 const database = defineComponent({ name: 'database', exports: [Database] }, (ctx) => {
@@ -174,16 +198,19 @@ const database = defineComponent({ name: 'database', exports: [Database] }, (ctx
 })
 ```
 
-Each reservation consumes one effect. Once the activation scope closes, the runtime starts
-the reserved drivers in order. Their promises can overlap work in other components. Callers
-can see `starting` in `runtime.inspect()` and await `runtime.settle()`. The runtime publishes
-the generation only after every driver succeeds and the exact dependency view remains current.
+Jobs start in the order registered by activation. Registration, scoped acquisition and
+scoped provision share the component's effect budget. Pending work can overlap work in
+other components. Callers can see `starting` in `runtime.inspect()` and await
+`runtime.settle()`. All the generation's declared provisions become visible together
+after preparation succeeds and the exact dependency view is still current.
 
-Closing a pending generation prevents publication and signals its drivers. The runtime waits
-for the drivers to settle. It releases any late lease it receives and retains the captured
-dependencies until cleanup finishes. Cleanup follows reverse reservation order. A rejection in
-a current activation records a failure for that view. A changed dependency view can make
-the component eligible again. The caller can also request an explicit restart.
+Closing a pending generation revokes startup authority and signals its drivers. The runtime
+waits for the body and any in-flight managed acquisition to settle. It releases any late
+lease it receives and retains the captured dependencies until cleanup finishes. Cleanup
+follows the reverse order of acquisition. A rejection in a current generation records a
+failure for that view. A changed dependency view can make the component eligible again.
+The caller can also request an explicit restart. Staged publication covers framework-managed
+services. Host I/O follows the driver's own failure and release contract.
 
 `operations` projects the callable interface synchronously from the private lease. The driver
 owns any internal resources until its `acquire` fulfills with that lease. If it rejects after

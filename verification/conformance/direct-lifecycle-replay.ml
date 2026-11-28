@@ -86,6 +86,14 @@ let lifecycle_command = function
       })
   | ["fault"; generation] -> Fault (nat generation)
   | ["starting"; generation] -> StartingEvent (nat generation)
+  | ["startup-job"; generation; job; scoped] -> StartupJob (nat generation, nat job, boolean scoped)
+  | ["startup-job-start"; generation; job] -> StartupJobStart (nat generation, nat job)
+  | ["startup-lease"; generation; job; ticket; token] ->
+      StartupLease (nat generation, nat job, nat ticket, nat token)
+  | ["startup-provide"; generation; job; service] ->
+      StartupProvide (nat generation, nat job, nat service)
+  | ["startup-job-end"; generation; job; successful] ->
+      StartupJobEnd (nat generation, nat job, boolean successful)
   | ["startup-done"; generation] -> StartupDone (nat generation)
   | ["publish"; generation] -> Publish (nat generation)
   | ["close"; generation; ids] -> Close (nat generation, csv nat ids)

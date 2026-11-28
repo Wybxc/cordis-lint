@@ -28,6 +28,7 @@ interface Owner {
   readonly scope?: ts.ParameterDeclaration
   readonly providerScope?: boolean
   readonly localScope?: boolean
+  readonly startupScope?: boolean
 }
 
 const cache = new WeakMap<ts.Program, WeakMap<ts.SourceFile, AnalysisReport>>()
@@ -489,7 +490,7 @@ function ambientCall(
   if (!name || !ambientFunctions.has(name) || !declaration) return
   const source = declaration.getSourceFile()
   if (!nodeOrigin && !program.isSourceFileDefaultLibrary(source)) return
-  if (phase === 'activation') return name
+  if (phase === 'activation' || phase === 'startup-scope') return name
   // A directly installed repeating timer persists beyond the call. A timer
   // iterator and ordinary awaited business I/O stay within the callback contract.
   if (name === 'setInterval' && !/(^|[/\\])promises\.d\.ts$/.test(source.fileName)) {
@@ -513,9 +514,14 @@ function officialMethod(
   )
     return
   if (
-    ['ActivationScope', 'CallScope', 'ProviderScope', 'RegistryCapability', 'EventCapability'].includes(
-      declaration.parent.name.text,
-    )
+    [
+      'ActivationScope',
+      'StartupScope',
+      'CallScope',
+      'ProviderScope',
+      'RegistryCapability',
+      'EventCapability',
+    ].includes(declaration.parent.name.text)
   ) {
     return declaration.name.text
   }
@@ -587,8 +593,24 @@ function implementationCall(
   owner: Owner,
   provenance: NativeProvenance,
 ): boolean {
-  if (officialMethod(node, provenance, 'ActivationScope') !== 'implement') return false
+  const method = officialMethod(node, provenance, 'ActivationScope')
+  if (method !== 'implement') return false
   return methodFromParameter(node.expression, 'implement', owner.scope, provenance)
+}
+
+function startupScopeCall(
+  call: ts.CallExpression,
+  owner: Owner,
+  provenance: NativeProvenance,
+): boolean {
+  const argument = call.arguments[0]
+  return (
+    !!argument &&
+    officialMethod(call, provenance, 'ActivationScope') === 'start' &&
+    methodFromParameter(call.expression, 'start', owner.scope, provenance) &&
+    (provenance.checker.getTypeAtLocation(argument).getCallSignatures().length > 0 ||
+      !!callbackOf(argument, provenance, undefined, false))
+  )
 }
 
 function localScopeCall(call: ts.CallExpression, owner: Owner, provenance: NativeProvenance): boolean {
@@ -992,6 +1014,7 @@ function inspectComponent(
   const firstObligation = obligations.length
   const tested = new Map<Callback, Set<Phase | 'scoped-operation' | 'provider-local-scope'>>()
   let localCall: ts.CallExpression | undefined
+  let scopedStartup: ts.CallExpression | undefined
   function check(
     phase: Phase,
     target: ts.Node,
@@ -1007,7 +1030,10 @@ function inspectComponent(
     const complete =
       phase === 'activation'
         ? proof.complete
-        : phase !== 'local-scope' && !providerScope && !!(callback && callbacks.get(callback)?.complete)
+        : phase !== 'local-scope' &&
+          phase !== 'startup-scope' &&
+          !providerScope &&
+          !!(callback && callbacks.get(callback)?.complete)
     for (const obligation of tests) {
       let verified = complete
       if (phase === 'activation' && obligation === 'synchronous-activation')
@@ -1091,6 +1117,7 @@ function inspectComponent(
       scope: parameter,
       providerScope,
       localScope: phase === 'local-scope',
+      startupScope: phase === 'startup-scope',
     }
     const issues = new Set<Check>()
     const reject = (kind: Check, node: ts.Node, code: string, message: string) => {
@@ -1126,12 +1153,14 @@ function inspectComponent(
       )
       if (retained) {
         issues.add('scope-lifetime')
-        scopeIssue(
-          retained,
-          phase === 'operation'
-            ? 'This operation captures activation authority, which closes before the operation runs.'
-            : 'This handler captures activation authority, which closes before dispatch. Use its invocation scope.',
-        )
+        const authority = outer.startupScope ? 'startup' : 'activation'
+        const message =
+          phase === 'startup-scope'
+            ? 'This startup computation captures activation authority, which closes before startup runs.'
+            : phase === 'operation'
+              ? `This operation captures ${authority} authority, which closes before the operation runs.`
+              : 'This handler captures activation authority, which closes before dispatch. Use its invocation scope.'
+        scopeIssue(retained, message)
       }
     }
     const startupCaptures = new Set<ts.Node>()
@@ -1171,7 +1200,11 @@ function inspectComponent(
       if (phase === 'activation' && ts.isAwaitExpression(node)) synchronous(node)
       if (ts.isReturnStatement(node) && node.expression) returns(node.expression)
       const written = writeTarget(node)
-      if (phase === 'activation' && written && globalTarget(written, provenance)) {
+      if (
+        (phase === 'activation' || phase === 'startup-scope') &&
+        written &&
+        globalTarget(written, provenance)
+      ) {
         reject(
           'managed-effects',
           written,
@@ -1189,8 +1222,17 @@ function inspectComponent(
         }
       }
       if (!ts.isCallExpression(node)) return
-      if (phase === 'activation') inspectImplementation(node, owner)
-      else if (localScopeCall(node, owner, provenance)) {
+      if (phase === 'activation' || phase === 'startup-scope') inspectImplementation(node, owner)
+      if (phase === 'activation' && startupScopeCall(node, owner, provenance)) {
+        scopedStartup ??= node
+        const body = callbackOf(node.arguments[0], provenance, undefined, false)
+        if (body) inspect(body, 'startup-scope', 0, owner)
+        else check('startup-scope', node, new Set())
+      } else if (
+        phase !== 'activation' &&
+        phase !== 'startup-scope' &&
+        localScopeCall(node, owner, provenance)
+      ) {
         localCall ??= node
         const child = callbackOf(node.arguments[0], provenance, undefined, false)
         if (child) inspect(child, 'local-scope', 0, undefined, owner.providerScope)
@@ -1198,7 +1240,12 @@ function inspectComponent(
       }
       const host = hostProtocolCall(node, provenance)
       if (host) {
-        const scope = phase === 'activation' ? 'activation scope' : 'invocation scope'
+        const scope =
+          phase === 'startup-scope'
+            ? 'startup scope'
+            : phase === 'activation'
+              ? 'activation scope'
+              : 'invocation scope'
         reject(
           'managed-effects',
           node,
@@ -1233,7 +1280,7 @@ function inspectComponent(
         const handler = callbackOf(node.arguments[1], provenance)
         if (handler) inspect(handler, 'handler', 1, owner)
       }
-      if (phase === 'activation' && name === 'provide') {
+      if ((phase === 'activation' || phase === 'startup-scope') && name === 'provide') {
         const reference = node.arguments[0] && constructionReference(node.arguments[0], provenance)
         if (typeof reference === 'object' || reference === 'operational') {
           // A named binding may be reassigned before a mixed provider captures it.
@@ -1267,7 +1314,8 @@ function inspectComponent(
         }
       }
       if (name === 'acquire') {
-        for (const method of methodsOf(node.arguments[phase === 'activation' ? 0 : 1], provenance)) {
+        const index = phase === 'activation' || phase === 'startup-scope' ? 0 : 1
+        for (const method of methodsOf(node.arguments[index], provenance)) {
           if (method.name !== 'release') continue
           const captured = captures(method.callback, owner, provenance)
           if (captured) {
@@ -1311,6 +1359,8 @@ function inspectComponent(
           message:
             (localCall &&
               'Local scope body work requires separate evidence, including detached promises.') ??
+            (scopedStartup &&
+              'Startup scope termination, release contracts and detached work require independent evidence.') ??
             incomplete?.reason ??
             (driver
               ? 'Managed startup driver termination and host effects require independent evidence.'
@@ -1319,7 +1369,7 @@ function inspectComponent(
                 : 'The activation callback could not be resolved for direct effect auditing.'),
         },
         'unknown',
-        range(localCall ?? incomplete?.node ?? driver?.node ?? activation ?? call),
+        range(localCall ?? scopedStartup ?? incomplete?.node ?? driver?.node ?? activation ?? call),
       ),
     )
   }
