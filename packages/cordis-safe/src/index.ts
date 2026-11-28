@@ -72,6 +72,7 @@ export type {
   ScopedComponentDeclaration,
   ScopedDependency,
   ScopedInstruction,
+  ScopedLiveness,
   ScopedPlan,
   ScopedPlanDeclaration,
   ScopedPlanDescription,

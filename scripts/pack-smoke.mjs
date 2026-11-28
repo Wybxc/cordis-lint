@@ -99,6 +99,7 @@ function createConsumer(directory, tarballs) {
       files: ['consumer.ts', 'refused.ts', 'authored.ts'],
     }),
     'tsconfig.cordis.json': JSON.stringify({ extends: './tsconfig.json', files: ['standalone.ts'] }),
+    'tsconfig.authored.json': JSON.stringify({ extends: './tsconfig.json', files: ['authored.ts'] }),
     'standalone.ts': `import { definePlan } from 'cordis-safe'
 import { analyzePlan } from 'eslint-plugin-cordis/analyzer'
 
@@ -144,6 +145,7 @@ const scopedPlan = defineScopedPlan({
 })
 export const scoped = createScopedRuntime(scopedPlan)
 export const strict = plugin.configs.strict
+export const compiledPreset = plugin.configs.compiled
 `,
     'authored.ts': `import { createComponentAuthoring, createRuntime, defineService } from 'cordis-safe'
 const menu = defineService('menu', {
@@ -154,10 +156,11 @@ const host = defineComponent({ provides: ['menu'] }, (ctx) => ctx.provide('menu'
 const help = defineComponent({ requires: ['menu'] }, (ctx) => {
   ctx.use('menu').register('help', '/help')
 })
-export const constructed = createRuntime(elaboratePlan(
+export const plan = elaboratePlan(
   { config: null, components: { host, help } },
   { trust: 'execute-render-callbacks' },
-))
+)
+export const constructed = createRuntime(plan)
 `,
     'refused.ts': `import { definePlan } from 'cordis-safe'
 export const plan = definePlan(${JSON.stringify(rejected)})
@@ -165,7 +168,7 @@ export const plan = definePlan(${JSON.stringify(rejected)})
     'smoke.mjs': `import assert from 'node:assert/strict'
 import { ESLint } from 'eslint'
 import parser from '@typescript-eslint/parser'
-import { analysis, description, releases, resources, runtime, scoped, strict } from './out/consumer.js'
+import { analysis, compiledPreset, description, releases, resources, runtime, scoped, strict } from './out/consumer.js'
 import { constructed } from './out/authored.js'
 
 constructed.install('host')
@@ -211,6 +214,8 @@ const eslint = new ESLint({
   overrideConfig: [{
     ...strict, files: ['*.ts'],
     languageOptions: { parser, parserOptions: { project: './tsconfig.json', tsconfigRootDir: process.cwd() } },
+  }, {
+    ...compiledPreset, files: ['authored.ts'],
   }],
 })
 const [admitted, refused, authored] = await eslint.lintFiles(['consumer.ts', 'refused.ts', 'authored.ts'])
@@ -277,6 +282,15 @@ function smoke(directory) {
   assert.equal(typeCheck.version, '2.1.0')
   assert.equal(typeCheck.runs[0].properties.verdict, 'admitted')
   assert.deepEqual(typeCheck.runs[0].results, [])
+  const compiled = JSON.parse(
+    invoke('compile', '--project', 'tsconfig.authored.json', '--entry', 'authored.ts'),
+  )
+  assert.equal(compiled.verdict, 'admitted')
+  assert.equal(compiled.evidence.kind, 'interpreted-elaboration')
+  assert.deepEqual(
+    compiled.plan.components.help.program.map(({ slot, value }) => [slot, value]),
+    [['help', '/help']],
+  )
 
   const consumerManifestPath = join(directory, 'package.json')
   const consumer = JSON.parse(readFileSync(consumerManifestPath, 'utf8'))

@@ -119,7 +119,12 @@ export async function withRocqReference(
       }
     }
 
-    for (const proof of ['Extract.v', 'FailureConfluence.v', 'ScopedSelection.v']) {
+    for (const proof of [
+      'Extract.v',
+      'FailureConfluence.v',
+      'EffectElaboration.v',
+      'ScopedSelection.v',
+    ]) {
       copyFileSync(join(verification, 'rocq', proof), join(scratch, proof))
       run('rocq', ['compile', ...namespaces, proof], { cwd: scratch })
     }

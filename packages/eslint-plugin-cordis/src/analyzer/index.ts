@@ -37,3 +37,13 @@ export function analyzePlan(input: unknown): AnalysisReport {
 export function analyzeScopedPlan(input: unknown): AnalysisReport {
   return analyzeDeclaration(input, 'checkScopedPlan')
 }
+
+export {
+  compileProject,
+  compileSource,
+  type CompileOptions,
+  type SourceCompileOptions,
+  type CompilationResult,
+  type ElaborationEvidence,
+} from './compile.js'
+export type { EvaluationLimits } from './evaluation.js'

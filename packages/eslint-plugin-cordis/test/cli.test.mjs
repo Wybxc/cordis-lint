@@ -7,6 +7,8 @@ import { dirname, join } from 'node:path'
 import { test } from 'node:test'
 import { fileURLToPath } from 'node:url'
 
+import { compileProject } from 'eslint-plugin-cordis/analyzer'
+
 const executable = fileURLToPath(new URL('../bin/cordis-lint.mjs', import.meta.url))
 const dependencies = createRequire(executable)
 const simple = { components: { host: { requires: [], provides: [], program: [] } } }
@@ -261,6 +263,8 @@ test('scoped JSON and typed plans use the same checker and source diagnostic', (
   )
   assert.deepEqual(inspection.roots, ['parent'])
   assert.deepEqual(inspection.bounds, { program: 2, rank: 1 })
+  assert.equal(inspection.liveness.eligible, true)
+  assert.equal(inspection.liveness.rankBound, 1)
 
   const invalid = { ...valid, roots: ['child'] }
   work.file('bad.json', invalid)
@@ -282,4 +286,170 @@ test('scoped JSON and typed plans use the same checker and source diagnostic', (
   assert.deepEqual(checked.diagnostics[0].path, ['components', 'child', 'requires', 0, 'key'])
   assert.deepEqual(checked.diagnostics[0].path, expected.path)
   assert.ok(checked.diagnostics[0].line > 1)
+})
+
+test('compile interprets imported typed helpers and finite higher-order array methods', (context) => {
+  const work = fixture(context)
+  project(work)
+  work.file(
+    'pages.ts',
+    `export const pages = [
+  { path: 'home', visible: true },
+  { path: 'draft', visible: false },
+  { path: 'help', visible: true },
+] as const
+export function enabledPaths(prefix: string) {
+  return pages.filter(page => page.visible).map(page => \`\${prefix}/\${page.path}\`)
+}
+`,
+  )
+  work.file(
+    'module.ts',
+    `import { createComponentAuthoring, defineService } from 'cordis-safe'
+import { enabledPaths } from './pages.js'
+const menu = defineService('menu', {
+  register: (path: string) => ({ slot: path, value: path }),
+})
+const build = createComponentAuthoring({ menu })
+const host = build.defineComponent({ provides: ['menu'] }, ctx => ctx.provide('menu'))
+const pages = build.defineComponent({ requires: ['menu'] }, (ctx, config: { prefix: string }) => {
+  const capability = ctx.use('menu')
+  enabledPaths(config.prefix).forEach(path => capability.register(path))
+})
+export const plan = build.elaboratePlan(
+  { config: { prefix: '/docs' }, components: { host, pages } },
+  { trust: 'execute-render-callbacks' },
+)
+`,
+  )
+  const input = ['compile', '--project', 'tsconfig.json', '--entry', 'module.ts']
+  const report = JSON.parse(success(work.run(...input)))
+  assert.equal(report.verdict, 'admitted')
+  assert.deepEqual(
+    report.plan.components.pages.program.map(({ slot }) => slot),
+    ['/docs/home', '/docs/help'],
+  )
+  assert.match(report.evidence.compiler, /^\d+\.\d+\.\d+/)
+  assert.match(report.evidence.planSha256, /^[a-f0-9]{64}$/)
+  assert.match(report.evidence.sourcesSha256, /^[a-f0-9]{64}$/)
+})
+
+test('compile leaves captured writes unknown and committed output untouched', (context) => {
+  const work = fixture(context)
+  project(work)
+  work.file(
+    'module.ts',
+    `import { createComponentAuthoring } from 'cordis-safe'
+const paths: string[] = []
+const build = createComponentAuthoring({})
+const plugin = build.defineComponent({}, () => {
+  paths.push('escaped')
+})
+export const plan = build.elaboratePlan(
+  { config: null, components: { plugin } },
+  { trust: 'execute-render-callbacks' },
+)
+`,
+  )
+  work.file('previous.json', { previous: true })
+  const refused = work.run(
+    'compile',
+    '--project',
+    'tsconfig.json',
+    '--entry',
+    'module.ts',
+    '--output',
+    'previous.json',
+  )
+  assert.equal(refused.status, 1)
+  const report = JSON.parse(refused.stdout)
+  assert.equal(report.verdict, 'unknown')
+  assert.equal(report.diagnostics[0].code, 'CL5101')
+  assert.equal(report.plan, undefined)
+  assert.equal(readFileSync(join(work.cwd, 'previous.json'), 'utf8'), '{"previous":true}')
+})
+
+test('the bounded elaboration stops a nonterminating render before producing IR', (context) => {
+  const work = fixture(context)
+  project(work)
+  work.file(
+    'module.ts',
+    `import { createComponentAuthoring } from 'cordis-safe'
+const build = createComponentAuthoring({})
+const plugin = build.defineComponent({}, () => {
+  while (true) {}
+})
+export const plan = build.elaboratePlan(
+  { config: null, components: { plugin } },
+  { trust: 'execute-render-callbacks' },
+)
+`,
+  )
+  const compiled = compileProject(join(work.cwd, 'tsconfig.json'), {
+    entry: join(work.cwd, 'module.ts'),
+    limits: { fuel: 250 },
+  })
+  assert.equal(compiled.verdict, 'unknown')
+  assert.equal(compiled.diagnostics[0].stableCode, 'CL5101')
+  assert.match(compiled.diagnostics[0].message, /fuel exhausted/i)
+})
+
+test('compile authenticates the actual TypeScript import, including an ambient shadow', (context) => {
+  const work = fixture(context)
+  project(work)
+  work.file(
+    'ambient.d.ts',
+    "declare module 'cordis-safe' { export const createComponentAuthoring: any }",
+  )
+  work.file(
+    'module.ts',
+    `import { createComponentAuthoring } from 'cordis-safe'
+const build = createComponentAuthoring({})
+export const plan = build.elaboratePlan(
+  { config: null, components: {} },
+  { trust: 'execute-render-callbacks' },
+)
+`,
+  )
+  const result = work.run('compile', '--project', 'tsconfig.json', '--entry', 'module.ts')
+  assert.equal(result.status, 1)
+  const report = JSON.parse(result.stdout)
+  assert.equal(report.verdict, 'unknown')
+  assert.equal(report.diagnostics[0].code, 'CL5101')
+  assert.match(report.diagnostics[0].message, /cordis-safe/)
+  assert.equal(report.plan, undefined)
+})
+
+test('successful compilation protects the sources and configuration it reads', (context) => {
+  const work = fixture(context)
+  project(work)
+  work.file('tsconfig.base.json', readFileSync(join(work.cwd, 'tsconfig.json'), 'utf8'))
+  work.file('tsconfig.json', { extends: './tsconfig.base.json', files: ['module.ts'] })
+  work.file('helper.ts', 'export const config = null\n')
+  work.file(
+    'module.ts',
+    `import { createComponentAuthoring } from 'cordis-safe'
+import { config } from './helper.js'
+const build = createComponentAuthoring({})
+export const plan = build.elaboratePlan(
+  { config, components: {} },
+  { trust: 'execute-render-callbacks' },
+)
+`,
+  )
+  const command = ['compile', '--project', 'tsconfig.json', '--entry', 'module.ts']
+  for (const file of ['helper.ts', 'tsconfig.base.json', 'package.json']) {
+    const path = join(work.cwd, file)
+    const before = readFileSync(path, 'utf8')
+    const result = work.run(...command, '--output', file)
+    assert.equal(result.status, 2, result.stdout || result.stderr)
+    assert.match(result.stderr, /output cannot replace an input/)
+    assert.equal(readFileSync(path, 'utf8'), before)
+  }
+
+  work.file('generated.json', 'previous generated artifact\n')
+  success(work.run(...command, '--output', 'generated.json'))
+  assert.deepEqual(JSON.parse(readFileSync(join(work.cwd, 'generated.json'), 'utf8')), {
+    components: {},
+  })
 })

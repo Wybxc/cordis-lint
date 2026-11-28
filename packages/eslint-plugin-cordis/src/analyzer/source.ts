@@ -1,6 +1,3 @@
-import { readFileSync, realpathSync } from 'node:fs'
-import { createRequire } from 'node:module'
-import { dirname, isAbsolute, relative, resolve, sep } from 'node:path'
 import { checkPlan, checkScopedPlan } from 'cordis-safe'
 import {
   modelIssue,
@@ -14,7 +11,8 @@ import {
 import ts from 'typescript'
 import { inspectRenderSources } from './render-source.js'
 
-const PLAN_PACKAGE = 'cordis-safe'
+import { inInstalledPackage, PLAN_PACKAGE } from './model-origin.js'
+
 const constructorsByName = { definePlan: 'checkPlan', defineScopedPlan: 'checkScopedPlan' } as const
 const checkers = { checkPlan, checkScopedPlan }
 
@@ -43,41 +41,11 @@ interface SourceCheck {
   readonly diagnostics: readonly SourceDiagnostic[]
 }
 
-let installedRoot: string | undefined
-
-function installedPackageRoot(): string {
-  if (installedRoot) return installedRoot
-  let directory = dirname(realpathSync(createRequire(import.meta.url).resolve(PLAN_PACKAGE)))
-  for (;;) {
-    try {
-      const manifest = JSON.parse(readFileSync(resolve(directory, 'package.json'), 'utf8')) as {
-        name?: unknown
-      }
-      if (manifest.name === PLAN_PACKAGE) {
-        installedRoot = directory
-        return directory
-      }
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error
-    }
-    const parent = dirname(directory)
-    if (parent === directory) throw new Error('cannot locate the installed ' + PLAN_PACKAGE)
-    directory = parent
-  }
-}
-
-function inInstalledPackage(file: ts.SourceFile): boolean {
-  try {
-    const path = relative(installedPackageRoot(), realpathSync(file.fileName))
-    return path !== '..' && !path.startsWith('..' + sep) && !isAbsolute(path)
-  } catch {
-    return false
-  }
-}
-
 function installedConstructor(symbol: ts.Symbol | undefined): ConstructorName | undefined {
   if (!symbol || !isConstructorName(symbol.name)) return
-  const installed = symbol.declarations?.some((decl) => inInstalledPackage(decl.getSourceFile()))
+  const installed = symbol.declarations?.some((decl) =>
+    inInstalledPackage(decl.getSourceFile().fileName),
+  )
   return installed ? symbol.name : undefined
 }
 
@@ -416,7 +384,9 @@ export function analyzeSource(program: ts.Program, source: ts.SourceFile): Analy
 
   const checker = program.getTypeChecker()
   const inspected = checkPlanSource(source, checker)
-  const renders = inspectRenderSources(source, checker, inInstalledPackage)
+  const renders = inspectRenderSources(source, checker, (definition) =>
+    inInstalledPackage(definition.fileName),
+  )
   const at = (node: ts.Node) => {
     const point = source.getLineAndCharacterOfPosition(node.getStart(source))
     return { file, line: point.line + 1, column: point.character + 1 }

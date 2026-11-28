@@ -34,6 +34,14 @@ elaboration obligation (CL5001) or a recognized ambient process operation or glo
 write (CL5002 or CL5003). An admitted lifecycle plan and a verified component
 elaboration are separate obligations.
 
+### `compiled-plan`
+
+Use `cordis.configs.compiled` on TypeScript files that export an authored plan. This rule
+uses the same bounded interpreter as `cordis-lint compile` and reports refused or unknown
+elaboration. It looks up the export `plan` by default. Configure the rule with
+`{ exportName: 'sitePlan' }` to select a different export. Supply the TypeScript parser
+services as for `closed-plan`.
+
 ### `native-lifecycle`
 
 For native Cordis plugin files, use `cordis.configs.native` with the same TypeScript
@@ -76,6 +84,7 @@ cordis-lint init
 cordis-lint check cordis.plan.json --strict
 cordis-lint check --project tsconfig.plans.json --format sarif
 cordis-lint check --project tsconfig.json --native --format json
+cordis-lint compile --project tsconfig.json --entry src/plan.ts --output plan.json
 cordis-lint explain CL1012
 ```
 

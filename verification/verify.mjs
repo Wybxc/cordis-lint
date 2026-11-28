@@ -1,3 +1,5 @@
+import { compileProject } from '../packages/eslint-plugin-cordis/lib/analyzer/index.js'
+import { verifyCompiledEffects, verifyConstructedEffects } from './conformance/constructed-effects.mjs'
 import { verifyPreparedReads } from './conformance/prepared-reads.mjs'
 import { verifyFailureConfluence } from './conformance/failures.mjs'
 import { verifyResourceAccounting } from './conformance/resources.mjs'
@@ -24,6 +26,8 @@ await withRocqReference(
       throw new Error('The extracted kernel version disagrees with verification/rocq.lock.json.')
     }
     verifyRuntime(api, run)
+    verifyConstructedEffects(api, run)
+    verifyCompiledEffects(api, compileProject, run)
     verifyPreparedReads(api, run)
     verifyFailureConfluence(api, run)
     await verifyResourceAccounting(api, run)

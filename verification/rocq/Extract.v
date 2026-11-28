@@ -153,6 +153,47 @@ Definition rprovide k initial (p : RProg) : RProg :=
 Definition rcomponent (requires provides reactions : list nat) (p : RProg) : RComponent :=
   mkComponent requires provides p reactions.
 
+(** One completed recording after names and values have been interned.
+    Acquisition is a managed contribution with its resource accounting tag. *)
+Inductive RecordedEffect : Type :=
+| RecordProvide : nat -> list (nat * nat) -> RecordedEffect
+| RecordContribute : nat -> Put -> RecordedEffect
+| RecordSpawn : nat -> RecordedEffect
+| RecordFail : RecordedEffect.
+
+Fixpoint compile_effects (effects : list RecordedEffect) : RProg :=
+  match effects with
+  | [] => rdone
+  | RecordProvide k initial :: tail => rprovide k initial (compile_effects tail)
+  | RecordContribute k op :: tail =>
+      let more := compile_effects tail in POp (Σ := reference_service) k op (fun _ => more)
+  | RecordSpawn child :: tail => rspawn child (compile_effects tail)
+  | RecordFail :: _ => rfail
+  end.
+
+Definition key_in (key : nat) (keys : list nat) : bool := existsb (Nat.eqb key) keys.
+
+(** [available] contains required and present optional keys plus keys
+    provided earlier. [remaining] is the set of unconsumed declarations. *)
+Fixpoint check_effects (available remaining : list nat) (effects : list RecordedEffect) : bool :=
+  match effects with
+  | [] => match remaining with [] => true | _ :: _ => false end
+  | RecordProvide k _ :: tail =>
+      key_in k remaining && check_effects (k :: available) (remove Nat.eq_dec k remaining) tail
+  | RecordContribute k _ :: tail => key_in k available && check_effects available remaining tail
+  | RecordSpawn _ :: tail => check_effects available remaining tail
+  | RecordFail :: tail => match tail with [] => true | _ :: _ => false end
+  end.
+
+Definition certify_effects (limit : nat) (available remaining : list nat)
+    (effects : list RecordedEffect) : bool :=
+  Nat.leb (length effects) limit && check_effects available remaining effects.
+
+Definition compile_checked_effects limit available remaining effects : option RProg :=
+  if certify_effects limit available remaining effects
+  then Some (compile_effects effects)
+  else None.
+
 Definition recovery_meet : Op reference_service -> Op reference_service -> Prop :=
   fun _ _ => True.
 
@@ -425,6 +466,7 @@ Extraction Inline Resource.rinit Resource.rstep.
 Set Extraction Output Directory ".".
 Extraction "reference.ml"
   rinit rstep renabled rdone rfail rspawn rput rprovide rcomponent rfibers rbindings next
+  compile_checked_effects
   rxinit rxstep rxenabled rxfibers rxcomponent
   rsstep rsenabled rvinit rvcore rvstep rvclear rvclears rvfibers
   ricomponent ristep rireact rienabled

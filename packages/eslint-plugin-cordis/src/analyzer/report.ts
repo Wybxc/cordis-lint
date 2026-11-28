@@ -12,6 +12,8 @@ const sourceCodes = {
   RENDER_UNVERIFIED: 'CL5001',
   RENDER_HOST_EFFECT: 'CL5002',
   RENDER_GLOBAL_WRITE: 'CL5003',
+  ELABORATION_UNSUPPORTED: 'CL5101',
+  ELABORATION_CONSTRUCTION: 'CL5102',
 } as const
 
 export const sourceDiagnosticCatalog: Readonly<Record<string, { title: string; description: string }>> =
@@ -66,6 +68,15 @@ export const sourceDiagnosticCatalog: Readonly<Record<string, { title: string; d
     CL5003: {
       title: 'Ambient global write in a component render',
       description: 'Represent the state change as a managed contribution or an owned resource.',
+    },
+    CL5101: {
+      title: 'Unsupported bounded elaboration',
+      description:
+        'The selected declaration graph uses an operation outside the interpreter or exceeds an evaluation limit.',
+    },
+    CL5102: {
+      title: 'Component construction refused',
+      description: 'The interpreted construction failed the shared model contract.',
     },
   }
 

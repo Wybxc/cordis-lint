@@ -41,6 +41,15 @@ test('scoped admission tracks bounded ranks, finite declarations and opaque desc
       { component: 'parent', rank: 0 },
       { component: 'consumer', rank: 1 },
     ],
+    liveness: {
+      eligible: true,
+      rankBound: 1,
+      ranks: [
+        { component: 'provider', rank: 0 },
+        { component: 'parent', rank: 0 },
+        { component: 'consumer', rank: 1 },
+      ],
+    },
   })
   assert.throws(() => description.roots.push('consumer'), TypeError)
   assert.throws(() => (description.ranks[0].rank = 10), TypeError)
@@ -80,4 +89,26 @@ test('scoped rank cycles preserve the original dependency path across mixed loca
   const { code, path } = checkScopedPlan(declaration)[0]
   assert.equal(code, 'rank-cycle')
   assert.deepEqual(path, ['components', 'A', 'requires', 1, 'key'])
+})
+
+test('a scoped plan can admit a shadowing child without satisfying the name-level liveness rank', () => {
+  const declaration = {
+    roots: ['base'],
+    components: {
+      base: parent('shadow'),
+      shadow: component({
+        requires: [local('scope')],
+        private: ['scope'],
+        program: [provide('scope')],
+      }),
+    },
+  }
+  assert.deepEqual(checkScopedPlan(declaration), [])
+  const description = describeScopedPlan(defineScopedPlan(declaration))
+  assert.equal(description.rankBound, 1)
+  assert.equal(description.liveness.eligible, false)
+  const [{ code, path }] = description.liveness.diagnostics
+  assert.equal(code, 'rank-cycle')
+  assert.deepEqual(path, ['components', 'shadow', 'requires', 0, 'key'])
+  assert.ok(Object.isFrozen(path))
 })

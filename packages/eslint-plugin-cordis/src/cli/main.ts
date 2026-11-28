@@ -1,10 +1,11 @@
-import { existsSync, readFileSync, writeFileSync } from 'node:fs'
-import { relative, resolve } from 'node:path'
+import { existsSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
+import { dirname, join, relative, resolve } from 'node:path'
 import { parseArgs } from 'node:util'
 import {
   analyzePlan,
   analyzeProject,
   analyzeScopedPlan,
+  compileProject,
   type AnalysisReport,
 } from '../analyzer/index.js'
 import {
@@ -55,12 +56,13 @@ const version = (
   }
 ).version
 const defaultPlan = 'cordis.plan.json'
-const help = `Usage\n  cordis-lint check [<plan.json> ... | --project <tsconfig>] [--native | --scoped] [--strict] [--format terminal|json|sarif]\n  cordis-lint explain [<CL code>] [--format terminal|json]\n  cordis-lint inspect [<plan.json>] [--scoped] [--format terminal|json]\n  cordis-lint init [<new-plan.json>]\n  cordis-lint --version\n\nWithout an explicit input, check uses tsconfig.json first, then cordis.plan.json.\nRefused checks and native findings exit 1. Unknown checks exit 1 under --strict. Usage and I/O errors exit 2.\n`
+const help = `Usage\n  cordis-lint check [<plan.json> ... | --project <tsconfig>] [--native | --scoped] [--strict] [--format terminal|json|sarif]\n  cordis-lint compile --project <tsconfig> --entry <source.ts> [--export <name>] [--output <plan.json>] [--format json|terminal]\n  cordis-lint explain [<CL code>] [--format terminal|json]\n  cordis-lint inspect [<plan.json>] [--scoped] [--format terminal|json]\n  cordis-lint init [<new-plan.json>]\n  cordis-lint --version\n\nWithout an explicit input, check uses tsconfig.json first, then cordis.plan.json.\nRefused checks and native findings exit 1. Unknown checks exit 1 under --strict. Incomplete or refused compilation exits 1. Usage and I/O errors exit 2.\n`
 
 class UsageError extends Error {}
 
 const supportedFlags = {
   check: ['project', 'native', 'scoped', 'strict', 'format'],
+  compile: ['project', 'entry', 'export', 'output', 'format'],
   explain: ['format'],
   inspect: ['format', 'scoped'],
   init: [],
@@ -167,6 +169,63 @@ function check(
   return exitStatus(report)
 }
 
+interface CompileArguments {
+  readonly project?: string
+  readonly entry?: string
+  readonly export?: string
+  readonly output?: string
+}
+
+function writeArtifact(target: string, contents: string): void {
+  const staging = mkdtempSync(join(dirname(target), '.cordis-compile-'))
+  try {
+    const file = join(staging, 'plan.json')
+    writeFileSync(file, contents, { flag: 'wx', encoding: 'utf8' })
+    renameSync(file, target)
+  } finally {
+    rmSync(staging, { recursive: true, force: true })
+  }
+}
+
+function compile(args: CompileArguments, format: Format, io: Io, cwd: string): number {
+  if (!args.project || !args.entry) throw new UsageError('Compile requires --project and --entry.')
+  if (args.export === '' || args.output === '') {
+    throw new UsageError('--export and --output require nonempty arguments.')
+  }
+  const project = resolve(cwd, args.project)
+  const entry = resolve(cwd, args.entry)
+  const output = args.output === undefined ? undefined : resolve(cwd, args.output)
+  const result = compileProject(project, { entry, exportName: args.export, output })
+  if (result.verdict === 'admitted' && output !== undefined) {
+    writeArtifact(output, JSON.stringify(result.plan, null, 2) + '\n')
+  }
+  if (format === 'json') {
+    printJson(io, {
+      ...result,
+      diagnostics: result.diagnostics.map(({ file, code, stableCode, ...issue }) => ({
+        ...issue,
+        code: stableCode,
+        rule: code,
+        file: file === undefined ? undefined : relative(cwd, file),
+      })),
+    })
+  } else if (result.verdict === 'admitted') {
+    io.out(
+      output === undefined
+        ? 'Component elaboration admitted.\n'
+        : `Wrote admitted lifecycle IR to ${relative(cwd, output)}.\n`,
+    )
+  } else {
+    for (const issue of result.diagnostics) {
+      const file = issue.file === undefined ? args.entry : relative(cwd, issue.file)
+      const location = issue.line === undefined ? file : `${file}:${issue.line}:${issue.column ?? 1}`
+      io.err(`${location} ${issue.stableCode} ${issue.message}\n`)
+    }
+    io.out(`Component elaboration ${result.verdict}.\n`)
+  }
+  return result.verdict === 'admitted' ? 0 : 1
+}
+
 function explain(code: string | undefined, format: Format, io: Io): number {
   const id = code?.toUpperCase()
   if (id !== undefined && !rules.has(id))
@@ -211,6 +270,15 @@ function inspect(path: string, scoped: boolean, format: Format, io: Io, cwd: str
     )
     if ('roots' in description) {
       for (const root of description.roots) io.out(`Root ${root}\n`)
+      const { liveness } = description
+      if (liveness.eligible) {
+        io.out(`Upstream liveness rank bound ${liveness.rankBound}\n`)
+      } else {
+        io.out('Upstream liveness rank premise is unmet.\n')
+        for (const { path, message } of liveness.diagnostics) {
+          io.out(`  ${JSON.stringify(path)} ${message}\n`)
+        }
+      }
       for (const { component, rank } of description.ranks) io.out(`${component} rank ${rank}\n`)
       return 0
     }
@@ -258,6 +326,9 @@ export function main(
       allowPositionals: true,
       options: {
         project: { type: 'string' },
+        entry: { type: 'string' },
+        export: { type: 'string' },
+        output: { type: 'string' },
         strict: { type: 'boolean' },
         native: { type: 'boolean' },
         scoped: { type: 'boolean' },
@@ -283,7 +354,8 @@ export function main(
     }
     if (command !== 'check' && inputs.length > 1)
       throw new UsageError(`${command} accepts one argument.`)
-    const format = formatOf(values.format, command)
+    if (command === 'compile' && inputs.length) throw new UsageError('Compile accepts named options.')
+    const format = formatOf(values.format ?? (command === 'compile' ? 'json' : undefined), command)
     switch (command) {
       case 'check':
         return check(
@@ -298,6 +370,8 @@ export function main(
           io,
           cwd,
         )
+      case 'compile':
+        return compile(values, format, io, cwd)
       case 'explain':
         return explain(inputs[0], format, io)
       case 'inspect':

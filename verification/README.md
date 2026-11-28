@@ -47,6 +47,22 @@ covers corresponding fibers, active and failed status, and managed observations 
 endpoints. The failure scenarios replay early failure with child rollback, late failure and
 static assembly through the extracted transition function.
 
+[EffectElaboration.v](rocq/EffectElaboration.v) proves the boundary between one completed
+effect recording and the core program. The extracted native loader checks the instruction
+sequence for each linear base program and optional presence case, then uses the proved
+constructor fold. A successful certificate gives a finite program bound, the declared
+one-shot provisions, and every declared provision on paths to successful completion. The
+proof identifies exactly the managed contributions and child spawns in the lowered program.
+Each contribution can use a required or present optional key, or a key provided earlier in
+that recording. Acquisition keeps its accounting tag in the managed operation.
+
+The [constructed-effect scenarios](conformance/constructed-effects.mjs) replay a plan
+from trusted public authoring and the checked IR produced by compiling the shipped TypeScript
+example. They exercise optional presence changes, child teardown, and failure rollback. The
+proof assumes a completed sequence of interned instructions. Source evaluation, finite
+interpreter fuel, unknown analysis results, interning, and host resource callbacks have their
+own boundaries.
+
 The [prepared-read scenarios](conformance/prepared-reads.mjs) give the JavaScript admission
 checker the source declaration and send the source instructions and each component's fixed world
 separately to the Rocq oracle. The oracle constructs upstream `Async.EExt` continuations and
@@ -76,8 +92,18 @@ The pinned `ScopedSafety.si_reachable` preserves unique scopes, and `insert_enab
 and ownership of a binding at the fiber's own scope. Each reaction scope records the handler
 index and the freshly allocated child identifier. `kstep_conservative` specializes states with
 no global dependencies and empty selections to the renamed core table using functional
-extensionality. Scoped progress, termination, confluence, and composition with other profiles
-remain open.
+extensionality.
+
+`ScopedTerm.ktermination_reachable` proves termination of lifecycle-only runs from reachable
+states under a common program bound and a bounded rank increasing along the upstream
+`KAbove` edges. Under the rank premise, `ScopedProgress.kquiet_settled_reachable` makes a
+quiet reachable state settled. For a live, non-disposed fiber with no begin target,
+`bt_none_reason` identifies an absent export candidate, a top-priority tie, or an invisible
+dependency key. The upstream
+rank relation includes all same-name private and exported providers paired with local and
+global dependencies, plus spawn and handler edges. This is a stronger condition than
+validating the resolved ancestry of scoped TypeScript plans. Scoped confluence and
+composition with other profiles remain open.
 
 [`ScopedSelection.v`](rocq/ScopedSelection.v) proves that the one-pass maximum and top-candidate
 update matches upstream selection and tie detection for every finite sequence of candidates
@@ -121,5 +147,6 @@ The later scoped-key proof was introduced at
 [upstream `6487e8b`](https://github.com/alpha-beta-eta/cordis-rocq/commit/6487e8bc1af9ede9106d022bf0d3f68b7efe471c).
 [Upstream `18ca757`](https://github.com/alpha-beta-eta/cordis-rocq/commit/18ca7576fd5032e1f04b2a749ece1a9a72e9a5b8)
 adds the scoped safety proof and allocates a distinct scope for each reaction firing. The locked
-[upstream `67711c9`](https://github.com/alpha-beta-eta/cordis-rocq/commit/67711c916a180d61fc05a0233a915a283bdb694d)
-shares the same proof sources. Upstream visualization files have no role in the verification build.
+[upstream `dbec61e`](https://github.com/alpha-beta-eta/cordis-rocq/commit/dbec61ee35139c4fecaa0dc0c5d93223025beb3e)
+adds scoped progress and termination with the same executable rules. Upstream visualization files
+have no role in the verification build.

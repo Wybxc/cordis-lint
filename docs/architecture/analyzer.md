@@ -16,3 +16,9 @@ The ESLint rule projects findings to source warnings.
 A resolved `ComponentAuthoring.defineComponent` call creates an elaboration obligation.
 The frontend recognizes specific direct ambient effects in the callback and leaves other
 elaboration results unknown. The TypeScript frontend reads the source without executing it.
+
+The compile command interprets the selected export through an isolated TypeScript declaration
+graph. Its construction imports are authenticated against the installed model. Approved
+built-ins delegate to the same service, capability and plan construction code as the
+runtime API. The interpreter ties writes to the current invocation and bounds computation.
+The emitted artifact is the ordinary admitted lifecycle IR.

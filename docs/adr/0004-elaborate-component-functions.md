@@ -39,11 +39,10 @@ at an explicit host boundary. The callback receives copied configuration and a s
 recorder. Instruction and optional-presence budgets constrain the output of elaboration.
 The host remains responsible for termination and ambient effects in this mode.
 
-Source certification needs a checked execution model for TypeScript. Its admissible
+The bounded compiler supplies a checked execution model for the selected declaration graph. Its admissible
 operations include local mutation, deterministic expressions, and loops whose
 iteration range is proven finite. A helper call requires a checked implementation or
-a matched trusted operation summary. The evidence must name the source, input domain
-and elaboration semantics it covers. Ordinary source analysis must produce an unknown
+a matched trusted operation summary. The report names the source graph, fixed input and elaboration semantics it covers. Ordinary source analysis must produce an unknown
 elaboration obligation when evidence is incomplete. An unknown obligation fails strict
 certification. A verified IR can still be inspected and replayed independently.
 

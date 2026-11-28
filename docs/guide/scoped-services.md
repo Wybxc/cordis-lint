@@ -64,3 +64,12 @@ pnpm --filter @cordis-lint/example-plugin-system start:scoped
 ```
 
 [Guarantee matrix](../guarantees/theorem-mapping.md) · [HTTP integration](../../tests/integration/scoped-services.test.mjs)
+
+## Check the upstream liveness premise
+
+`describeScopedPlan(plan).liveness` records whether the declaration supplies the rank
+required by upstream scoped termination and progress. That rank compares every
+provider and consumer that mention the same name, including unrelated private scopes,
+as well as every child and handler edge. A legal isolated use of a private name can
+therefore have structural admission and an unmet liveness premise. Inspect the same
+result with `cordis-lint inspect --scoped`.

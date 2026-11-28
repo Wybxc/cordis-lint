@@ -15,12 +15,12 @@ import {
 import { analyzeSource } from './source.ts'
 import { analyzeNativeSource } from './native.ts'
 
-function parseProject(config: string): ts.ParsedCommandLine {
-  const input = ts.readConfigFile(config, ts.sys.readFile)
+export function parseProject(config: string, readFile = ts.sys.readFile): ts.ParsedCommandLine {
+  const input = ts.readConfigFile(config, readFile)
   if (input.error) throw new Error(ts.flattenDiagnosticMessageText(input.error.messageText, '\n'))
   const parsed = ts.parseJsonConfigFileContent(
     input.config,
-    ts.sys,
+    { ...ts.sys, readFile },
     dirname(config),
     { noEmit: true },
     config,
@@ -33,7 +33,7 @@ function parseProject(config: string): ts.ParsedCommandLine {
   return parsed
 }
 
-function position(source: ts.SourceFile, offset: number): AnalysisLocation {
+export function position(source: ts.SourceFile, offset: number): AnalysisLocation {
   const point = source.getLineAndCharacterOfPosition(offset)
   return { file: source.fileName, line: point.line + 1, column: point.character + 1 }
 }

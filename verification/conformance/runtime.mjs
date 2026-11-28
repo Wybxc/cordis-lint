@@ -260,9 +260,12 @@ export function actualState(runtime, ids) {
   }
 }
 
-export function recordScenario(api, { name, plan, script, model = 'core', profile }) {
-  const ids = encodePlan(plan, model)
-  const runtime = api.createRuntime(api.definePlan(plan), profile ? { profile } : undefined)
+export function recordScenario(api, { name, plan, admittedPlan, script, model = 'core', profile }) {
+  const ids = encodePlan(plan ?? { components: api.componentsOf(admittedPlan) }, model)
+  const runtime = api.createRuntime(
+    admittedPlan ?? api.definePlan(plan),
+    profile ? { profile } : undefined,
+  )
   const states = [{ command: 'new', accepted: true, state: actualState(runtime, ids) }]
   const capture = (words, accepted) => {
     states.push({ command: `apply ${words.join(' ')}`, accepted, state: actualState(runtime, ids) })

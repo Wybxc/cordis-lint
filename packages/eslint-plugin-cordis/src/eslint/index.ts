@@ -1,6 +1,7 @@
 import {
   analyzeNativeSource,
   analyzeSource,
+  compileSource,
   renderDiagnostic,
   sourceDiagnosticCode,
 } from '../analyzer/index.js'
@@ -23,7 +24,12 @@ interface SourceDiagnostic {
 function sourceRule(
   name: string,
   description: string,
-  analyze: (program: ts.Program, source: ts.SourceFile) => readonly SourceDiagnostic[],
+  analyze: (
+    program: ts.Program,
+    source: ts.SourceFile,
+    options: readonly unknown[],
+  ) => readonly SourceDiagnostic[],
+  schema: Rule.RuleMetaData['schema'] = [],
 ): Rule.RuleModule {
   return {
     meta: {
@@ -33,7 +39,7 @@ function sourceRule(
         url: `https://github.com/Wybxc/cordis-lint/tree/main/packages/eslint-plugin-cordis#${name}`,
       },
       messages: { diagnostic: '{{detail}}' },
-      schema: [],
+      schema,
     },
     create(context) {
       return {
@@ -54,7 +60,11 @@ function sourceRule(
             return
           }
 
-          for (const { detail, line, column, endLine, endColumn } of analyze(program, source)) {
+          for (const { detail, line, column, endLine, endColumn } of analyze(
+            program,
+            source,
+            context.options,
+          )) {
             const messageId = 'diagnostic'
             const data = { detail }
             if (line === undefined || column === undefined) {
@@ -94,6 +104,29 @@ const nativeLifecycle = sourceRule(
     })),
 )
 
+const compiledPlan = sourceRule(
+  'compiled-plan',
+  'Interpret a named component plan and check its generated lifecycle IR.',
+  (program, source, options) => {
+    const settings = options[0] as { readonly exportName?: string } | undefined
+    const result = compileSource(program, source, { exportName: settings?.exportName })
+    return result.diagnostics.map((issue) => {
+      const detail = renderDiagnostic(issue)
+      if (issue.file === source.fileName) return { ...issue, detail }
+      const location =
+        issue.file === undefined ? '' : `${issue.file}:${issue.line ?? 1}:${issue.column ?? 1} `
+      return { detail: location + detail }
+    })
+  },
+  [
+    {
+      type: 'object',
+      properties: { exportName: { type: 'string', minLength: 1 } },
+      additionalProperties: false,
+    },
+  ],
+)
+
 const strict: Linter.Config = {
   name: 'cordis/strict',
   linterOptions: { noInlineConfig: true },
@@ -105,11 +138,22 @@ const native: Linter.Config = {
   rules: { 'cordis/native-lifecycle': 'warn' },
 }
 
-export const rules = { 'closed-plan': closedPlan, 'native-lifecycle': nativeLifecycle } as const
-export const configs: { readonly strict: Linter.Config; readonly native: Linter.Config } = {
-  strict,
-  native,
+const compiled: Linter.Config = {
+  name: 'cordis/compiled',
+  linterOptions: { noInlineConfig: true },
+  rules: { 'cordis/compiled-plan': 'error' },
 }
+
+export const rules = {
+  'closed-plan': closedPlan,
+  'compiled-plan': compiledPlan,
+  'native-lifecycle': nativeLifecycle,
+} as const
+export const configs: {
+  readonly strict: Linter.Config
+  readonly compiled: Linter.Config
+  readonly native: Linter.Config
+} = { strict, compiled, native }
 
 interface CordisLintPlugin {
   readonly meta: { readonly name: string; readonly version: string }
@@ -123,6 +167,7 @@ const plugin: CordisLintPlugin = {
   configs,
 }
 strict.plugins = { cordis: plugin }
+compiled.plugins = { cordis: plugin }
 native.plugins = { cordis: plugin }
 
 export default plugin

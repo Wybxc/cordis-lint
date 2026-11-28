@@ -5,7 +5,7 @@ Build the packages with `pnpm build`, then run an example with
 
 | Example                            | Behavior                                                                                 |
 | ---------------------------------- | ---------------------------------------------------------------------------------------- |
-| [basic](basic)                     | Install a provider and remove one contribution.                                          |
+| [basic](basic)                     | Install a provider or compile a TypeScript plan and serve its HTTP routes.               |
 | [http-server](http-server)         | Serve managed routes and report conflicts through HTTP.                                  |
 | [plugin-system](plugin-system)     | Dispatch finite payload reactions or run a scoped provider handover with `start:scoped`. |
 | [hot-reload](hot-reload)           | Replace a provider after its consumers drain.                                            |

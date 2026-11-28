@@ -57,7 +57,34 @@ for required and provided keys and `ctx.optional` for the keys listed as optiona
 `ctx.fail` records a startup failure, and `ctx.acquire` records an owned resource operation.
 Use the compatible runtime for the admitted profile.
 
-## Trust and static analysis
+## Compile a component declaration graph
+
+Export the admitted plan expression from a TypeScript source and pass its name to
+`cordis-lint compile`. The compiler interprets its supported declarations, service mappers
+and render functions using fixed capability operations. It reads TypeScript source
+through the project configuration. The selector is the entry file and named export.
+
+```sh
+cordis-lint compile --project examples/basic/tsconfig.certified.json \
+  --entry examples/basic/certified.ts --export sitePlan --output /tmp/site-plan.json
+```
+
+The output file contains lifecycle IR accepted by the shared model. Pass the parsed file
+to `definePlan` and give the admitted plan to the runtime. The JSON report records the
+interpreter version, source fingerprint and IR digest for this compilation. Moving to
+a different configuration or source requires a new compilation.
+
+The supported declaration graph uses immutable module bindings. Component functions and
+helpers can create and mutate local arrays or records, use conditions and finite
+iteration, and call supported higher-order array operations. Render calls and service
+mappers cannot write to previously captured state. Computation outside this model or
+beyond its limits produces CL5101 and leaves the output destination untouched.
+Ordinary module statements outside the declaration graph are outside the compilation
+scope. The compiler checks the generated IR independently of host drivers.
+
+[Standalone HTTP example](../../examples/basic/README.md)
+
+## Trusted callbacks and static analysis
 
 Elaboration runs synchronous application callbacks at the explicit trusted boundary.
 It copies and freezes configuration, enumerates optional presence projections and checks the
@@ -67,10 +94,9 @@ their callback completes.
 
 The instruction and projection limits constrain recorded output. Application-owned callbacks
 and service mappers must terminate and avoid ambient effects. The linter rejects recognized
-direct process operations and global writes inside component renders. Other render functions
-receive an unknown elaboration verdict unless independent evidence establishes their semantics.
-Strict source checking requires that evidence even when the generated plan passes runtime
-admission.
+direct process operations and global writes inside component renders. A source check of an
+arbitrary callback preserves an unknown elaboration verdict. To obtain an interpreted plan,
+use the explicit compile command on a supported declaration graph.
 
 The same API has executable tests with HTTP routes, late optional services and an owned
 file handle acquired only during lifecycle execution.

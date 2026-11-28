@@ -18,13 +18,11 @@ let pairs word =
   if word = "-" then [] else List.map pair (String.split_on_char ',' word)
 
 let parse_op = function
-  | [ "provide"; k; initial ] -> rprovide (integer k) (pairs initial)
-  | [ "put"; k; slot; priority; value ] ->
-      rput (integer k) (integer slot) (integer priority) (integer value)
-  | [ "acquire"; k; slot; priority; value ] ->
-      racquire (integer k) (integer slot) (integer priority) (integer value)
-  | [ "spawn"; c ] -> rspawn (integer c)
-  | [ "fail" ] -> fun _ -> rfail
+  | [ "provide"; k; initial ] -> RecordProvide (integer k, pairs initial)
+  | [ ("put" | "acquire" as kind); k; slot; priority; value ] ->
+      RecordContribute (integer k, (kind = "acquire", (integer slot, (integer priority, integer value))))
+  | [ "spawn"; c ] -> RecordSpawn (integer c)
+  | [ "fail" ] -> RecordFail
   | op -> invalid_arg ("invalid instruction " ^ String.concat " " op)
 
 let world_answers word =
@@ -155,8 +153,11 @@ let main () =
           [] (rfibers core) (rbindings !keys core)
   in
   let read_instructions count = List.init (integer count) (fun _ -> fields (input_line stdin)) in
-  let read_program count =
-    List.fold_right (fun instruction rest -> parse_op instruction rest) (read_instructions count) rdone
+  let read_program available provided count =
+    let effects = List.map parse_op (read_instructions count) in
+    match compile_checked_effects (integer count) available provided effects with
+    | Some program -> program
+    | None -> invalid_arg "linear program violates declared access, provision, or failure order"
   in
   let read_prepared_program count =
     match fields (input_line stdin) with
@@ -165,9 +166,11 @@ let main () =
         raunfold (world_answers outcomes) source
     | _ -> invalid_arg "expected a prepared component world"
   in
-  let read_variant () =
+  let read_variant required provided =
     match fields (input_line stdin) with
-    | [ "variant"; presence; count ] -> (ints presence, read_program count)
+    | [ "variant"; presence; count ] ->
+        let present = ints presence in
+        (present, read_program (required @ present) provided count)
     | _ -> invalid_arg "expected a presence variant"
   in
   let payload code = if code = 0 then None else Some (code - 1) in
@@ -202,19 +205,20 @@ let main () =
          | [ "component"; id; required; optional; provided; handlers; count; variant_count ] ->
              declare ();
              let families = List.init (integer handlers) (fun _ -> read_family ()) in
+             let required_keys, provided_keys = (ints required, ints provided) in
              let body =
                if !model = PreparedReads then begin
                  if optional <> "-" || variant_count <> "0" then
                    invalid_arg "prepared-read replay uses core components";
                  read_prepared_program count
-               end else read_program count
+               end else read_program required_keys provided_keys count
              in
-             let variants = List.init (integer variant_count) (fun _ -> read_variant ()) in
-             Hashtbl.add core_components (integer id) (rcomponent (ints required) (ints provided) (List.map plain families) body);
+             let variants = List.init (integer variant_count) (fun _ -> read_variant required_keys provided_keys) in
+             Hashtbl.add core_components (integer id) (rcomponent required_keys provided_keys (List.map plain families) body);
              Hashtbl.add opt_components (integer id)
-               (rxcomponent (ints required) (ints optional) (ints provided) (List.map plain families) body variants);
+               (rxcomponent required_keys (ints optional) provided_keys (List.map plain families) body variants);
              Hashtbl.add intersection_components (integer id)
-               (ricomponent (ints required) (ints provided) body families)
+               (ricomponent required_keys provided_keys body families)
          | [ "new" ] -> declare (); started := true; respond true
          | [ "apply"; "clear-failure"; id ] ->
              require_initialized ();

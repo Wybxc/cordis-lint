@@ -27,11 +27,20 @@ export interface ScopedPlanDeclaration {
   readonly components: Readonly<Record<string, ScopedComponentDeclaration>>
 }
 
-export interface ScopedPlanDescription {
-  readonly roots: readonly string[]
-  readonly programBound: number
+interface ScopedRanking {
   readonly rankBound: number
   readonly ranks: readonly { readonly component: string; readonly rank: number }[]
+}
+
+export type ScopedLiveness =
+  | ({ readonly eligible: true } & ScopedRanking)
+  | { readonly eligible: false; readonly diagnostics: readonly Diagnostic[] }
+
+export interface ScopedPlanDescription extends ScopedRanking {
+  readonly roots: readonly string[]
+  readonly programBound: number
+  /** Checks the name-level rank premise of ScopedTerm, separately from admission. */
+  readonly liveness: ScopedLiveness
 }
 
 interface PreparedScopedPlan {
@@ -178,22 +187,23 @@ function checkAncestries(
   }
 }
 
-function checkRanks(
-  admission: Admission,
+function scopedRanks(
   components: Readonly<Record<string, ScopedComponentDeclaration>>,
-  roots: readonly string[],
   spawns: ReadonlyMap<string, readonly SpawnSite[]>,
+  mode: 'admission' | 'liveness',
+  report: (code: string, path: Path, message: string) => void,
 ): ReadonlyMap<string, number> {
   const projected = new Map<string, Component>()
   const sourceIndices = new Map<string, readonly number[]>()
   for (const [name, component] of Object.entries(components)) {
     const positions = component.requires.flatMap(({ kind }, index) =>
-      kind === 'global' ? [index] : [],
+      mode === 'liveness' || kind === 'global' ? [index] : [],
     )
+    const exports = Object.keys(component.exports)
     sourceIndices.set(name, positions)
     projected.set(name, {
       requires: positions.map((index) => component.requires[index].key),
-      provides: Object.keys(component.exports),
+      provides: mode === 'liveness' ? [...component.private, ...exports] : exports,
       program: component.program,
       reactions: component.reactions,
     })
@@ -205,13 +215,38 @@ function checkRanks(
         ? sourceIndices.get(name)?.[index]
         : undefined
     const site = sourceIndex === undefined ? path : [...path.slice(0, 3), sourceIndex, 'key']
-    admission.report(code, site, message)
+    report(code, site, message)
   })
-  if (!admission.diagnostics.length) checkAncestries(admission, components, roots, spawns, ranks)
   return ranks
 }
 
-function validateScoped(input: unknown): {
+function describeRanks(table: ReadonlyMap<string, number>): ScopedRanking {
+  const ranks = [...table]
+    .sort(([, a], [, b]) => a - b)
+    .map(([component, rank]) => Object.freeze({ component, rank }))
+  return {
+    rankBound: ranks.reduce((bound, item) => Math.max(bound, item.rank), 0),
+    ranks: Object.freeze(ranks),
+  }
+}
+
+function scopedLiveness(
+  components: Readonly<Record<string, ScopedComponentDeclaration>>,
+  spawns: ReadonlyMap<string, readonly SpawnSite[]>,
+): ScopedLiveness {
+  const diagnostics: Diagnostic[] = []
+  const ranks = scopedRanks(components, spawns, 'liveness', (code, path, message) => {
+    diagnostics.push(Object.freeze({ code, path: Object.freeze([...path]), message }))
+  })
+  return diagnostics.length
+    ? Object.freeze({ eligible: false, diagnostics: Object.freeze(diagnostics) })
+    : Object.freeze({ eligible: true, ...describeRanks(ranks) })
+}
+
+function validateScoped(
+  input: unknown,
+  prepare: boolean,
+): {
   diagnostics: readonly Diagnostic[]
   prepared?: PreparedScopedPlan
 } {
@@ -244,18 +279,20 @@ function validateScoped(input: unknown): {
       }
     }
     if (admission.diagnostics.length) return { diagnostics: admission.diagnostics }
-    const rankTable = checkRanks(admission, components, roots, spawns)
-    if (admission.diagnostics.length) return { diagnostics: admission.diagnostics }
+    const rankTable = scopedRanks(components, spawns, 'admission', (code, path, message) =>
+      admission.report(code, path, message),
+    )
+    if (!admission.diagnostics.length) {
+      checkAncestries(admission, components, roots, spawns, rankTable)
+    }
+    if (admission.diagnostics.length || !prepare) return { diagnostics: admission.diagnostics }
 
     const rootNames = Object.freeze(roots)
-    const ranks = [...rankTable]
-      .sort(([, a], [, b]) => a - b)
-      .map(([component, rank]) => Object.freeze({ component, rank }))
     const description: ScopedPlanDescription = Object.freeze({
       roots: rootNames,
       programBound: admission.programBound,
-      rankBound: ranks.reduce((bound, item) => Math.max(bound, item.rank), 0),
-      ranks: Object.freeze(ranks),
+      ...describeRanks(rankTable),
+      liveness: scopedLiveness(components, spawns),
     })
     return {
       diagnostics: admission.diagnostics,
@@ -275,11 +312,11 @@ function validateScoped(input: unknown): {
 }
 
 export function checkScopedPlan(input: unknown): readonly Diagnostic[] {
-  return validateScoped(input).diagnostics
+  return validateScoped(input, false).diagnostics
 }
 
 export function defineScopedPlan(input: ScopedPlanDeclaration): ScopedPlan {
-  const { diagnostics, prepared } = validateScoped(input)
+  const { diagnostics, prepared } = validateScoped(input, true)
   if (!prepared) throw new PlanRejected(diagnostics)
   const plan = Object.freeze(Object.create(null)) as ScopedPlan
   admitted.set(plan, prepared)

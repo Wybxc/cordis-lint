@@ -9,7 +9,9 @@
   declaration, diagnostic, lifecycle, resource driver, transition and inspection types.
 - `eslint-plugin-cordis` exports the ESLint flat config and plan rule. Its
   `eslint-plugin-cordis/analyzer` subpath exports independent plan, source and project
-  analysis entry points and report types. The package ships the `cordis-lint` binary.
+  analysis entry points and report types. `compileProject` and `compileSource` interpret
+  a selected authored plan and return admitted IR or source diagnostics. The package
+  ships the `cordis-lint` binary.
   See [CLI](cli.md).
 
 The [runtime package guide](../../packages/cordis-safe/README.md) details input rejection,

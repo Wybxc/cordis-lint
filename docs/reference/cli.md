@@ -5,6 +5,7 @@ Its TypeScript mode reads compiler bindings and inline declarations without exec
 
 ```sh
 cordis-lint init
+cordis-lint compile --project tsconfig.json --entry src/plan.ts --export plan --output plan.json
 cordis-lint check cordis.plan.json --strict
 cordis-lint check a.plan.json b.plan.json --strict --format json
 cordis-lint check scoped.plan.json --scoped --strict
@@ -44,6 +45,15 @@ diagnostic `code` is a stable `CL` identifier and `rule` names its underlying ch
 rule identifiers and source locations. A JSON plan diagnosis without a source coordinate links to
 the document's first line and carries the semantic key path in its properties.
 [SARIF 2.1.0 standard](https://docs.oasis-open.org/sarif/sarif/v2.1.0/os/sarif-v2.1.0-os.html)
+
+`compile` interprets a named export from a TypeScript project and admits the recorded IR.
+The default export name to look up is `plan`. Its JSON report contains the verdict,
+diagnostics, and the IR and elaboration evidence on success. `--output` writes just the IR
+and replaces the destination only after successful compilation. The destination can
+be a previous artifact and must be outside the compilation inputs. Unknown or refused
+input exits 1 and leaves the destination untouched. JSON diagnostics use the same
+stable `code` and underlying `rule` fields as `check`. The paths supplied to
+`--project`, `--entry` and `--output` resolve from the current directory.
 
 `explain` prints a diagnostic's meaning and remedy. With no code it lists the catalog. `inspect`
 reports startup bounds, per-component ranks and extension eligibility for an admitted JSON plan. It also lists

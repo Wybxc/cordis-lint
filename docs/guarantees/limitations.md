@@ -4,9 +4,10 @@ The closed plan language can express declarations, priority contributions, requi
 dependencies, children, finite event families, fixed external inputs, owned resources, explicit
 failure and queued replacement. The strict analyzer establishes admission of the declarations.
 Native resource drivers and arbitrary host effects rely on their own contracts and tests.
-A trusted TypeScript component function produces an admitted IR. Its own termination and
-ambient effects require separate evidence, and the checker preserves that unknown outcome.
-[Elaboration boundary](../guide/component-functions.md#trust-and-static-analysis)
+Trusted TypeScript callbacks require a host contract for termination and ambient effects.
+The bounded compiler gives an admitted IR for the selected declaration graph and its
+fixed configuration. Computation outside its supported semantics remains unknown.
+[Elaboration boundary](../guide/component-functions.md#compile-a-component-declaration-graph)
 
 The proof and test layers use different observations. Service results erase operation tokens.
 Audit traces can distinguish those tokens and observe intermediate states. Confluence

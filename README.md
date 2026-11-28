@@ -31,8 +31,8 @@ produce HTTP 409. Removing a contributor makes the surviving route available. Se
 ## Construction API
 
 Use [component functions](docs/guide/component-functions.md) to write domain effects with
-ordinary TypeScript functions, branches and loops. They elaborate to the lifecycle IR and
-use the same admission checker. The [engineering goal](docs/GOAL.md) defines the source
+ordinary TypeScript functions, branches and loops. `cordis-lint compile` interprets a
+supported declaration graph and writes lifecycle IR checked by the same admission code. The [engineering goal](docs/GOAL.md) defines the source
 certification boundary.
 
 The low-level IR is also accepted as data for tooling and replay.
