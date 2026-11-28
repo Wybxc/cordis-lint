@@ -730,8 +730,10 @@ class DirectRuntime implements LifecycleRuntime {
     let selection: ReturnType<typeof orderExecutables<Episode, Callback>>
     try {
       if (signal !== undefined) {
+        // Some Node versions accept an AbortSignal-shaped object in any().
+        if (types.isProxy(signal)) throw new TypeError('Expected an AbortSignal, not a proxy.')
+        AbortSignal.prototype.throwIfAborted.call(signal)
         signal = AbortSignal.any([signal])
-        signal.throwIfAborted()
       }
       const available = this.#activeLineage(binding.episode)
       const eligible = binding.registry.activeEntries(
