@@ -6,7 +6,12 @@ import {
   runOptionalInheritedBegin,
   runScopedBeginEvidence,
 } from './conformance/scoped-begin-evidence.mjs'
-import { verifyScopedBegin } from './conformance/scoped-begin.mjs'
+import { verifyScopedBegin, verifyScopedRetirement } from './conformance/scoped-begin.mjs'
+import {
+  runScopedCutEvidence,
+  runScopedUnbegunChildEvidence,
+} from './conformance/scoped-cut-evidence.mjs'
+import { runScopedRetirementEvidence } from './conformance/scoped-retirement-evidence.mjs'
 import { verifyDirectEffects } from './conformance/direct-effects.mjs'
 import { verifyInvocationRuntime } from './conformance/invocation.mjs'
 import { verifyPreparedReads } from './conformance/prepared-reads.mjs'
@@ -61,10 +66,19 @@ await withRocqReference(
     const startupScenarios = await verifyStartupRuntime(api, startupReplay)
     const scopedBegin = await runScopedBeginEvidence(api)
     verifyScopedBegin(directScopedReplay, directReplay, scopedBegin)
+    const retirement = await runScopedRetirementEvidence(api)
+    const cut = await runScopedCutEvidence(api)
+    const unbegun = await runScopedUnbegunChildEvidence(api)
+    verifyScopedRetirement(directScopedReplay, { ...retirement, cut, unbegun })
     await verifyDirectLifecycle(api, directReplay, [
       ...invocationScenarios,
       ...startupScenarios,
       { trace: scopedBegin.trace, note: 'scoped inheritance and provider handover' },
+      { trace: retirement.leaf.trace, note: 'root restart and root slot reuse' },
+      { trace: retirement.held.trace, note: 'scoped retirement with a pending dependent call' },
+      { trace: retirement.nested.trace, note: 'atomic retirement of nested scoped providers' },
+      { trace: cut.trace, note: 'retired child export falls back while its parent is pinned' },
+      { trace: unbegun.trace, note: 'retirement removes a child that never began' },
       {
         trace: await runOptionalInheritedBegin(api),
         note: 'optional view during reentrant retirement',

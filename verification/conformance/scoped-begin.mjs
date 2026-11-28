@@ -3,7 +3,7 @@ import { wireDirectLifecycle } from './direct-lifecycle.mjs'
 
 const list = (values) => (values.length ? values.join(',') : '-')
 
-function startupRows(prefix) {
+function publishedRows(trace) {
   const rows = new Map()
   const components = new Map()
   const attempts = new Map()
@@ -12,7 +12,7 @@ function startupRows(prefix) {
     assert.ok(attempt, 'An observed startup effect needs a generation.')
     attempt.body.push(instruction)
   }
-  for (const event of prefix) {
+  for (const event of trace) {
     switch (event.kind) {
       case 'declare':
         rows.set(event.component, { declaration: event })
@@ -34,14 +34,14 @@ function startupRows(prefix) {
         const { component, body } = attempts.get(event.generation)
         const row = rows.get(component)
         if (row.body)
-          assert.deepEqual(body, row.body, 'The published prefix uses one body per declaration.')
+          assert.deepEqual(body, row.body, 'Published generations use one body per declaration.')
         else row.body = body
         attempts.delete(event.generation)
         break
       }
     }
   }
-  assert.equal(attempts.size, 0, 'The chosen prefix ends after publication.')
+  assert.equal(attempts.size, 0, 'The checked trace supplies a body for each begun generation.')
   return rows
 }
 
@@ -58,23 +58,40 @@ function checkedReplies(replay, rows, commands) {
     .map(JSON.parse)
   assert.equal(replies.length, commands.length)
   for (const [index, { command, expected }] of commands.entries()) {
-    assert.deepEqual(replies[index], expected, `Scoped startup prefix step ${index + 1} (${command})`)
+    assert.deepEqual(replies[index], expected, `Scoped replay step ${index + 1} (${command})`)
   }
 }
 
-function shadowSchedule(prefix, probes) {
+function shadowSchedule(trace, probes) {
   const instances = new Map()
   const generations = new Map()
   const bindings = new Map()
   const commands = []
   const accepted = { accepted: true }
   let next = 0
+  function observe(command, observation) {
+    commands.push({ command, expected: { observation } })
+  }
   function fiber(instance) {
     const row = instances.get(instance)
-    assert.ok(row)
-    commands.push({ command: `fiber ${instance}`, expected: { observation: { ...row } } })
+    observe(`fiber ${instance}`, row ? { ...row } : null)
   }
-  for (const event of prefix) {
+  function liveBinding(instance, service, binding) {
+    observe(`live-binding ${instance} ${service}`, binding)
+  }
+  function ownedBindings(generation, phase) {
+    const instance = generations.get(generation)
+    const row = instances.get(instance)
+    assert.ok(row)
+    for (const [service, pid] of bindings.get(generation) ?? []) {
+      const binding =
+        phase === 'finished' ? null : { fiber: row.fiber, pid, visible: phase === 'active' }
+      liveBinding(instance, service, binding)
+    }
+  }
+  for (const event of trace) {
+    // The joint checker also handles the local invocation and startup ticket transitions.
+    if (event.kind === 'invocation' || event.kind === 'startup') continue
     for (const probe of probes.get(event) ?? []) {
       commands.push({ command: wireDirectLifecycle(probe), expected: { accepted: false } })
     }
@@ -107,14 +124,35 @@ function shadowSchedule(prefix, probes) {
         const owned = bindings.get(event.generation) ?? new Map()
         bindings.set(event.generation, owned)
         owned.set(event.service, next)
-        commands.push({
-          command: `binding ${event.generation} ${event.service}`,
-          expected: { observation: next++ },
+        const instance = generations.get(event.generation)
+        liveBinding(instance, event.service, {
+          fiber: instances.get(instance).fiber,
+          pid: next,
+          visible: false,
         })
+        observe(`binding ${event.generation} ${event.service}`, next++)
         break
       }
       case 'publish':
         fiber(generations.get(event.generation))
+        ownedBindings(event.generation, 'active')
+        break
+      case 'close':
+        for (const generation of event.generations) {
+          fiber(generations.get(generation))
+          ownedBindings(generation, 'draining')
+        }
+        break
+      case 'finish': {
+        const instance = generations.get(event.generation)
+        instances.get(instance).view = []
+        fiber(instance)
+        ownedBindings(event.generation, 'finished')
+        break
+      }
+      case 'remove':
+        instances.delete(event.instance)
+        fiber(event.instance)
         break
     }
   }
@@ -169,7 +207,7 @@ function verifyStaleInheritedBegin(replay, { scopedPrefix, initial }) {
 export function verifyScopedBegin(replay, directReplay, evidence) {
   const { scopedPrefix, initial } = evidence
   verifyStaleInheritedBegin(directReplay, evidence)
-  const rows = startupRows(scopedPrefix)
+  const rows = publishedRows(scopedPrefix)
   const probes = new Map()
   function refuse(event, altered) {
     assert.ok(event)
@@ -230,8 +268,78 @@ export function verifyScopedBegin(replay, directReplay, evidence) {
     [{ command: wireDirectLifecycle(declaration), expected: { accepted: false } }],
   )
 
+  const { commands: handover } = shadowSchedule(evidence.trace, new Map())
+  checkedReplies(replay, [...publishedRows(evidence.trace).values()].map(rowWire), handover)
   const begins = scopedPrefix.filter(({ kind }) => kind === 'begin').length
   console.log(
-    `Rocq Scoped startup bridge: ${begins} LBegin views, ${scopedPrefix.length} direct events, 4 refused bridge probes and 1 stale direct Begin refusal.`,
+    `Rocq Scoped startup and handover: ${begins} initial LBegin views, ${evidence.trace.length} direct events through replacement and teardown, 4 refused bridge probes and 1 stale direct Begin refusal.`,
+  )
+}
+
+export function verifyScopedRetirement(replay, { leaf, held, nested, cut, unbegun }) {
+  let refused = 0
+  function run(trace, probes) {
+    const { commands, ...expected } = shadowSchedule(trace, probes)
+    checkedReplies(replay, [...publishedRows(trace).values()].map(rowWire), commands)
+    for (const rejected of probes.values()) refused += rejected.length
+    return expected
+  }
+
+  const { initial, restarted, reused } = leaf.checkpoints
+  const [old, replacement, newInstance] = [initial, restarted, reused].map(
+    ({ instances }) => instances[0],
+  )
+  const reuse = leaf.trace.find(
+    (event) => event.kind === 'root' && event.instance === newInstance.instance,
+  )
+  const remove = leaf.trace.find((event) => event.kind === 'remove' && event.instance === old.instance)
+  assert.ok(reuse && remove)
+  const leafRun = run(leaf.trace, new Map([[remove, [reuse]]]))
+  const pids = [old, replacement, newInstance].flatMap(({ generation }) =>
+    leaf.services.map((service) => leafRun.bindings.get(generation).get(service)),
+  )
+  assert.equal(new Set(pids).size, pids.length, 'Restart and slot reuse allocate fresh scoped PIDs.')
+
+  const ack = held.trace.find((event) => event.kind === 'ack' && event.call === held.heldCall.call)
+  const consumerFinish = held.trace.find(
+    (event) => event.kind === 'finish' && event.generation === held.consumer.generation,
+  )
+  const providerClean = held.trace.find(
+    (event) => event.kind === 'clean' && event.generation === held.provider.generation,
+  )
+  assert.ok(ack && consumerFinish && providerClean)
+  run(
+    held.trace,
+    new Map([
+      [ack, [providerClean]],
+      [consumerFinish, [providerClean]],
+    ]),
+  )
+
+  const nestedClose = nested.trace[nested.firstClose]
+  run(
+    nested.trace,
+    new Map([[nestedClose, [{ ...nestedClose, generations: nestedClose.generations.slice(0, -1) }]]]),
+  )
+
+  const fallbackBegin = cut.trace[cut.checkpoints.fallbackBegin]
+  const [[service]] = fallbackBegin.view
+  run(
+    cut.trace,
+    new Map([[fallbackBegin, [{ ...fallbackBegin, view: [[service, cut.old.child.generation]] }]]]),
+  )
+
+  const childRemoval = unbegun.trace[unbegun.checkpoints.childRemoval]
+  run(
+    unbegun.trace,
+    new Map([
+      [unbegun.trace[unbegun.checkpoints.ancestorClose], [childRemoval]],
+      [childRemoval, [unbegun.trace[unbegun.checkpoints.ancestorClean]]],
+    ]),
+  )
+
+  const count = [leaf, held, nested, cut, unbegun].reduce((total, item) => total + item.trace.length, 0)
+  console.log(
+    `Rocq Scoped retirement: ${count} direct events, ${pids.length} fresh PIDs across restart and slot reuse, ${refused} refused retirement probes.`,
   )
 }

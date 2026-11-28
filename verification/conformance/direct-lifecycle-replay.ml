@@ -174,6 +174,9 @@ let body_effect word =
 let shadow_command = function
   | ["declare"; component; budget; deps; provisions; children; _resources] ->
       Declare (nat component, declaration budget deps provisions children)
+  | ["route"; request; caller; _work; service; dispatch; observed; generation] ->
+      Route (nat request, optional nat caller, nat service, mode dispatch,
+        result observed, optional nat generation)
   | words -> lifecycle_command words
 
 let json_list encode entries = "[" ^ String.concat "," (List.map encode entries) ^ "]"
@@ -189,6 +192,9 @@ let json_view = json_list (fun ((scope, service), provision) ->
 let json_observation ((fiber, scope), view) =
   Printf.sprintf "{\"fiber\":%d,\"scope\":%s,\"view\":%s}"
     fiber (json_scope scope) (json_view view)
+
+let json_binding ((fiber, pid), visible) =
+  Printf.sprintf "{\"fiber\":%d,\"pid\":%d,\"visible\":%b}" fiber pid visible
 
 let print_observation encode value =
   let observation = match value with None -> "null" | Some item -> encode item in
@@ -208,7 +214,7 @@ let run_shadow () =
   for_lines (function
     | ["row"; component; budget; deps; provisions; children; body] ->
         (match !state with
-         | Some _ -> invalid_arg "reference rows precede the direct startup prefix"
+         | Some _ -> invalid_arg "reference rows precede the direct trace"
          | None ->
              let row : DirectScopedBegin.coq_Row = {
                declaration = declaration budget deps provisions children;
@@ -220,6 +226,9 @@ let run_shadow () =
     | ["binding"; generation; service] ->
         print_observation string_of_int
           (DirectScopedBegin.binding_pid (current ()) (nat generation) (nat service))
+    | ["live-binding"; instance; service] ->
+        print_observation json_binding
+          (DirectScopedBegin.observed_binding (current ()) (nat instance) (nat service))
     | words ->
         let accepted, next = DirectScopedBegin.replay_one (current ()) (shadow_command words) in
         state := Some next;

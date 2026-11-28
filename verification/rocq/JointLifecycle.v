@@ -1291,4 +1291,4 @@ Extraction Language OCaml.
 Set Extraction Output Directory ".".
 Extraction "joint_reference.ml" JointReplay.initial JointReplay.replay_one
   DirectScopedBegin.initial DirectScopedBegin.replay_one DirectScopedBegin.observe
-  DirectScopedBegin.binding_pid.
+  DirectScopedBegin.binding_pid DirectScopedBegin.observed_binding.

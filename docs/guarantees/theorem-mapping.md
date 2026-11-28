@@ -60,25 +60,29 @@ checks the unique maximum or the complete multicast audience against the exact c
 and pins. The routing theorems check origin, batch order and completeness, and the active pin
 prerequisites. Cleanup readiness still follows from live dependencies, children and invocation
 holds. The trace supplies the canonical positions, registration priorities, and request mode.
-Projector and key encoder refinement, external operation results, and the relation between
-direct subtree retirement and upstream `Scoped.krun` are separate proof obligations.
+Projector and key encoder refinement, external operation results, and the transport of
+root-input confluence to direct subtree retirement are separate proof obligations.
 
-[DirectScopedBegin.v](../../verification/rocq/DirectScopedBegin.v) connects the required-dependency
-publication prefix to upstream `Scoped.kstep`. It links root and spawn slots to the reference
-scopes and takes each service PID from the reference provision step. Accepted `LBegin` steps
-resolve the reported direct view to those scoped PIDs. The complete handover, including
-teardown and replacement, is replayed in the joined direct model.
+[DirectScopedBegin.v](../../verification/rocq/DirectScopedBegin.v) connects required-dependency
+publication, handover and teardown to upstream `Scoped.kstep` under a fixed observed
+provision/spawn manifest. It links root and spawn slots to the reference scopes and resolves
+each accepted `LBegin` view to actual provision PIDs. The bridge proves that accepted provision
+undo removes the exact recorded, unheld binding and preserves unrelated scoped keys.
+Spawn undo requires the child fiber to be absent. Every accepted prefix entails the upstream
+well-formedness and scoped invariants. The retirement witness uses generated child disposals in unrestricted
+`Scoped.krun`. Relating those disposals to `ScopedDynamic.KDRun` is required to transport its
+root-input confluence and static assembly theorems.
 
 [Direct effects tests](../../tests/integration/lifecycle-effects.test.mjs) ·
 [Settled Rocq observations for direct effects](../../verification/conformance/direct-effects.mjs)
 
-| Property                      | Engineering evidence                                                                                                                                                                                                      | Remaining proof boundary                                                                                               |
-| ----------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------- |
-| Authority and well-formedness | Typed declarations, exact runtime identities, generation-bound method facades, and sticky refusal of an illegal activation effect.                                                                                        | General refinement of TypeScript execution and static provenance through arbitrary aliases.                            |
-| Teardown and exact withdrawal | Calls, descendant scopes and dependent episodes hold providers. Closing hides all subtree exports before abort callbacks. The journal reverses owned contributions and cleans resources, including after partial startup. | Prove host-driver cleanup contracts and transport the composed scheduler to the upstream model.                        |
-| Progress                      | Ranked child and global dependency graph, an effect budget, and recomputation against the current view. Pending invocations keep their resources.                                                                         | Prove activation termination and eventual drain under stated callback and driver premises.                             |
-| Configuration observation     | Unique top provider and a conservative conflict for multiple eligible top executable registrations. An ineligible registration cannot hide an eligible fallback. Withdrawal restores the surviving exact entry.           | Establish equivalence for closures with an appropriate domain observation and the complete direct transition relation. |
-| Scoped and optional services  | Independent configured instances, inherited global choices and private ancestors. The required publication prefix uses Scoped steps, with changing optional dependencies tested in direct replay.                         | Reconcile these combinations and failures with an upstream reference semantics under composition.                      |
+| Property                      | Engineering evidence                                                                                                                                                                                                   | Remaining proof boundary                                                                                               |
+| ----------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------- |
+| Authority and well-formedness | Typed declarations, exact runtime identities, generation-bound method facades, and sticky refusal of an illegal activation effect.                                                                                     | General refinement of TypeScript execution and static provenance through arbitrary aliases.                            |
+| Teardown and exact withdrawal | Calls, descendant scopes and dependent episodes hold providers. Closing hides all subtree exports before abort callbacks. Upstream replay withdraws exact PIDs and checks structural child removal before parent undo. | Prove host-driver cleanup contracts and lift root-input properties to the composed scheduler.                          |
+| Progress                      | Ranked child and global dependency graph, an effect budget, and recomputation against the current view. Pending invocations keep their resources.                                                                      | Prove activation termination and eventual drain under stated callback and driver premises.                             |
+| Configuration observation     | Unique top provider and a conservative conflict for multiple eligible top executable registrations. An ineligible registration cannot hide an eligible fallback. Withdrawal restores the surviving exact entry.        | Establish equivalence for closures with an appropriate domain observation and the complete direct transition relation. |
+| Scoped and optional services  | Independent configured instances, inherited global choices and private ancestors. Required-dependency handover and teardown use Scoped steps. Direct replay exercises changing optional dependencies.                  | Relate optional bindings and failures to the upstream reference semantics under composition.                           |
 
 The remaining reference tables describe the extracted kernel and its checked traces.
 

@@ -116,7 +116,7 @@ JavaScript key encoder, arbitrary business results and the general simulation to
 `Scoped.krun`.
 
 [DirectScopedBegin.v](rocq/DirectScopedBegin.v) advances a reference state with the pinned
-`Scoped.kstep` while replaying a required-dependency startup prefix. It reads the manifest
+`Scoped.kstep` while replaying required dependencies, publication, and retirement. It reads the manifest
 from the observed declaration and its published order of provisions and spawns. Each root slot
 has its own upstream insertion alias. Spawn slots extend the ancestor path, while instance
 identity stays separate from activation generation. Each provision PID comes from the
@@ -128,15 +128,37 @@ provider scopes, with the reference candidates. It checks inherited global selec
 keys and exact visible PIDs before executing the upstream step.
 `accepted_begin_commits_exact_scoped_view` proves that the upstream step commits that same
 view. `checked_prefix_reaches_upstream_scoped` proves reachability from the pinned calculus's
-initial state for every accepted prefix under the fixed manifest. The
+initial state for every accepted prefix under the fixed manifest. This yields the upstream
+well-formedness and scoped invariants in `accepted_scoped_prefix_is_well_formed_and_hygienic`. The
 [shared scenario](conformance/scoped-begin-evidence.mjs) checks duplicate mounts, nearest and
-grandparent private bindings, and two inherited public services supplied by one generation.
-Its complete sequence, including higher-priority replacement and fallback, runs through the
-joint checker. The upstream bridge covers the publication prefix with required dependencies
-and a stable observed provision/spawn body per declaration. Optional bindings, contribution
-values and teardown remain outside that bridge. The same fixture module tests a reentrant
-retirement in which an optional child begins with an empty view. This remains an accepted
-case in direct replay. A required inherited service whose current winner has changed is refused.
+grandparent private bindings, and two inherited public services supplied by one generation,
+including their complete handover to a fallback and then a replacement.
+
+A direct `Close` is atomic at host observation boundaries. The bridge unfolds it into
+reference disposal and close steps in the order derived from the direct state. It gives an
+upstream `ODispose` to each newly unwanted descendant, including an allocated child that has
+yet to begin. The accepted batch preserves the physical binding table while hiding the
+matched owners. At `Finish`, actual `LUndo` steps must match the generation's recorded
+binding PIDs and may undo a spawn only after the child fiber has been removed. The underlying
+reference step also checks that the provision is unheld and preserves all other scoped keys.
+`LUnloaded` and `LRemove` end each
+retirement. A restart retains its fiber and allocates fresh PIDs. Reusing a root slot after
+removal allocates a new fiber.
+
+The [retirement scenarios](conformance/scoped-retirement-evidence.mjs) check hidden yet retained
+bindings, drain order, and exact withdrawal. The [cut and fallback scenarios](conformance/scoped-cut-evidence.mjs)
+check that a new root resolves the fallback before an accepted call releases its hold on the
+old parent, and that an unbegun child is removed. Both the scoped projection and the joint
+checker replay these traces. The scoped projection checks structural state and managed binding
+identities. The joint checker also checks invocation tickets, startup tickets, and owned effects.
+
+The reachability theorem uses unrestricted `Scoped.krun`, whose `ODispose` accepts a child fiber.
+Upstream `ScopedDynamic.KDRun` derives disposal inputs from its root ledger, so transporting
+root-input confluence and static assembly requires a separate correspondence for generated child
+disposals. The upstream projection uses required dependencies and a stable observed
+provision/spawn body per declaration. Optional dependencies, arbitrary business effects, and
+failure remain separate obligations. Direct replay accepts a reentrant optional child beginning
+with an empty view and refuses a required inherited service whose current winner has changed.
 
 [JointLifecycle.v](rocq/JointLifecycle.v) checks the base transitions and invocation effects in
 one event stream. It derives the invocation snapshot from the admitted handler's owner, provider
