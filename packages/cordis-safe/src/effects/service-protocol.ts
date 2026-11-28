@@ -53,14 +53,14 @@ type MemberTable<Members> = {
 }
 
 export interface ServiceProtocol<Members = unknown> extends EffectService {
-  readonly [protocolType]: Members
+  readonly [protocolType]: (members: Members) => Members
 }
 
-export type AnyServiceProtocol = ServiceProtocol
+export type AnyServiceProtocol = EffectService & { readonly [protocolType]: unknown }
 
 type MembersOf<Protocol> = Protocol extends ServiceProtocol<infer Members> ? Members : never
 
-export type ProviderOf<Protocol extends ServiceProtocol> = {
+export type ProviderOf<Protocol extends AnyServiceProtocol> = {
   readonly [
     Name in keyof MembersOf<Protocol> as MembersOf<Protocol>[Name] extends AnyOperation
       ? MemberName<Name>
@@ -76,7 +76,7 @@ type RegistrationMember<Member, Available extends EffectService, Resources exten
       : never
 
 export type ActivationOf<
-  Protocol extends ServiceProtocol,
+  Protocol extends AnyServiceProtocol,
   Available extends EffectService = Protocol,
   Resources extends EffectService = never,
 > = {
@@ -99,7 +99,7 @@ type HostMember<Member> =
       ? (payload: Payload) => Promise<EmissionResult>
       : never
 
-export type HostOf<Protocol extends ServiceProtocol> = {
+export type HostOf<Protocol extends AnyServiceProtocol> = {
   readonly [
     Name in keyof MembersOf<Protocol> as MembersOf<Protocol>[Name] extends AnyCallback | AnyMulticast
       ? MemberName<Name>
@@ -107,7 +107,7 @@ export type HostOf<Protocol extends ServiceProtocol> = {
   ]: HostMember<MembersOf<Protocol>[Name]>
 }
 
-export type InvocationOf<Protocol extends ServiceProtocol> = ProviderOf<Protocol> & HostOf<Protocol>
+export type InvocationOf<Protocol extends AnyServiceProtocol> = ProviderOf<Protocol> & HostOf<Protocol>
 
 export interface CallbackOptions<Keys extends readonly RegistryKey[], Input, Output> {
   readonly key?: (...keys: Keys) => RegistryKey | CallbackRegistration

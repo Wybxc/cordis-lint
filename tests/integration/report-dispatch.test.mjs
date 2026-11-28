@@ -1,12 +1,13 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import {
+  callback,
   createLifecycleRuntime,
   createRuntime,
   defineComponent,
-  defineEventService,
   definePlan,
-  defineRegistryService,
+  defineProtocol,
+  multicast,
 } from 'cordis-safe'
 
 const index = 'desktop.index'
@@ -108,25 +109,28 @@ test('the index dispatch contributes one owned entry with or without webServer',
 /** @typedef {{ append(row: IndexRow): void }} IndexAssembly */
 
 test('P4 direct index assemblies receive one widget row per emission without webServer', async () => {
-  /** @type {import('cordis-safe').EventService<{ 'index-inject': IndexAssembly }>} */
-  const IndexEvents = defineEventService(index)
-  const HttpRoutes = defineRegistryService(web)
+  /** @type {import('cordis-safe').MulticastDescriptor<IndexAssembly>} */
+  const inject = multicast()
+  /** @type {import('cordis-safe').CallbackDescriptor<[], undefined, string>} */
+  const status = callback()
+  const IndexEvents = defineProtocol('desktop index', { inject })
+  const HttpRoutes = defineProtocol(web, { status })
   /** @type {IndexRow} */
   const desktop = { name: 'desktop', target: '/home' }
   const Index = defineComponent({ name: index, exports: [IndexEvents] }, (ctx) => {
     ctx.provide(IndexEvents)
   })
   const BuiltIn = defineComponent({ name: 'builtin entry', requires: [IndexEvents] }, (ctx) => {
-    ctx.use(IndexEvents).on(event, ({ append }) => append(desktop))
+    ctx.use(IndexEvents).inject(({ append }) => append(desktop))
   })
   const WebServer = defineComponent({ name: web, exports: [HttpRoutes] }, (ctx) => {
     ctx.provide(HttpRoutes)
-    ctx.use(HttpRoutes).register('GET /status', () => 'running')
+    ctx.use(HttpRoutes).status(() => 'running')
   })
   const Widget = defineComponent(
     { name: 'desktop widget', requires: [IndexEvents] },
     (ctx, /** @type {string} */ target) => {
-      ctx.use(IndexEvents).on(event, ({ append }) => append({ name: 'widget', target }))
+      ctx.use(IndexEvents).inject(({ append }) => append({ name: 'widget', target }))
     },
   )
 
@@ -141,11 +145,12 @@ test('P4 direct index assemblies receive one widget row per emission without web
     runtime.inspect().instances.find(({ component }) => component === index)?.generation
   const generation = indexGeneration()
   assert.ok(generation !== undefined)
-  const httpStatus = () => runtime.dispatch(HttpRoutes, 'GET /status', undefined)
+  const http = runtime.bind(HttpRoutes)
+  const indexHost = runtime.bind(IndexEvents)
   async function assemble() {
     /** @type {IndexRow[]} */
     const rows = []
-    const delivery = await runtime.emit(IndexEvents, event, {
+    const delivery = await indexHost.inject({
       append: (row) => {
         rows.push(row)
       },
@@ -155,7 +160,7 @@ test('P4 direct index assemblies receive one widget row per emission without web
     return rows.sort((left, right) => left.name.localeCompare(right.name))
   }
 
-  assert.deepEqual(await httpStatus(), { kind: 'value', value: 'running' })
+  assert.deepEqual(await http.status(undefined), { kind: 'value', value: 'running' })
   const mounted = await assemble()
   assert.deepEqual(mounted, [desktop, { name: 'widget', target: '/first-widget' }])
   assert.deepEqual(await assemble(), mounted)
@@ -164,11 +169,12 @@ test('P4 direct index assemblies receive one widget row per emission without web
   const unloaded = await assemble()
   assert.deepEqual(unloaded, [desktop])
   await runtime.dispose(webServer)
-  assert.deepEqual(await httpStatus(), absent)
+  assert.deepEqual(await http.status(undefined), absent)
   assert.deepEqual(await assemble(), unloaded)
 
   const replacement = runtime.install(Widget, '/replacement-widget')
   await runtime.settle()
+  assert.deepEqual(await http.status(undefined), absent)
   const withoutWeb = await assemble()
   assert.deepEqual(withoutWeb, [desktop, { name: 'widget', target: '/replacement-widget' }])
   assert.deepEqual(await assemble(), withoutWeb)
@@ -180,7 +186,7 @@ test('P4 direct index assemblies receive one widget row per emission without web
   await runtime.dispose(replacement)
   assert.deepEqual(await assemble(), [desktop])
   await runtime.dispose(builtin)
-  assert.deepEqual(await runtime.emit(IndexEvents, event, { append() {} }), absent)
+  assert.deepEqual(await indexHost.inject({ append() {} }), absent)
   assert.equal(indexGeneration(), generation)
   await runtime.dispose(indexProvider)
 })

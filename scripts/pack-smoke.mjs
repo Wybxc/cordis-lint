@@ -194,6 +194,13 @@ const members = {
 }
 const catalog = withIdentity(catalogId, defineProtocol('catalog', members))
 const external = withIdentity(externalId, defineProtocol('catalog', members))
+const messages = defineProtocol('messages', { sent: multicast<{ body: string }>() })
+const extended = extendProtocol(messages, 'queued messages', { deleted: multicast<{ id: number }>() })
+void (() => {
+  // @ts-expect-error The extended protocol is a separate reference with a different interface.
+  const mistaken: typeof messages = extended
+  return mistaken
+})
 const provider = defineComponent({ name: 'provider', exports: [catalog] }, (ctx) => {
   const implementation: ProviderOf<typeof catalog> = { read: path => 'route:' + path }
   const operations: OperationsOf<typeof catalog> = implementation
@@ -234,6 +241,8 @@ export async function directSmoke() {
     void host.get('docs:help', '/help')
     // @ts-expect-error Shared callback namespaces require matching request and response types.
     callback<[string], number, string>({ namespace: callbackNamespace<string, string>('shared') })
+    // @ts-expect-error The second member has a distinct payload type.
+    void runtime.bind(extended).deleted({ body: 'sent' })
     // @ts-expect-error Extensions cannot replace a declared operation.
     extendProtocol(catalog, 'invalid', { read: operation<() => void>() })
   })

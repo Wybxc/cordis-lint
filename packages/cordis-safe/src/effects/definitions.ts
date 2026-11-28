@@ -17,9 +17,9 @@ import type { DispatchResult } from './runtime.js'
 import {
   protocolMetadata,
   type ActivationOf,
+  type AnyServiceProtocol,
   type InvocationOf,
   type ProviderOf,
-  type ServiceProtocol,
   type ServiceProtocolMetadata,
 } from './service-protocol.js'
 
@@ -122,7 +122,7 @@ export interface EffectComponentDeclaration {
   readonly provides?: readonly EffectService[]
   readonly exports?: readonly (EffectService | ServiceExport)[]
   readonly children?: readonly AnyComponent[]
-  readonly resources?: readonly (AnyOperationalService | ServiceProtocol<object>)[]
+  readonly resources?: readonly (AnyOperationalService | AnyServiceProtocol)[]
   readonly maxEffects?: number
 }
 
@@ -135,7 +135,7 @@ export interface CallScope<
     resources: Resources,
   ) => readonly [Available, Resources]
   readonly signal: AbortSignal
-  use<Protocol extends ServiceProtocol<object> & Available>(service: Protocol): InvocationOf<Protocol>
+  use<Protocol extends AnyServiceProtocol & Available>(service: Protocol): InvocationOf<Protocol>
   use<Operations extends object>(service: OperationalService<Operations> & Available): Operations
   dispatch<Request, Response, Key extends RegistryKey>(
     service: RegistryService<Request, Response, Key> & Available,
@@ -147,7 +147,7 @@ export interface CallScope<
     topic: Topic,
     input: NoInfer<Events[Topic]>,
   ): Promise<EmissionResult>
-  acquire<Protocol extends ServiceProtocol<object> & Resources>(
+  acquire<Protocol extends AnyServiceProtocol & Resources>(
     service: Protocol,
     driver: ResourceDriver<ProviderOf<Protocol>>,
   ): Promise<ProviderOf<Protocol>>
@@ -207,7 +207,7 @@ export interface ActivationScope<
   Resources extends EffectService = EffectService,
 > {
   readonly signal: AbortSignal
-  use<Protocol extends ServiceProtocol<object> & Available>(
+  use<Protocol extends AnyServiceProtocol & Available>(
     service: Protocol,
   ): ActivationOf<Protocol, Available, Resources>
   use<Request, Response, Methods extends CallbackProjectors>(
@@ -219,7 +219,7 @@ export interface ActivationScope<
   use<Events extends object>(
     service: EventService<Events> & Available,
   ): EventCapability<Events, Available, Resources>
-  optional<Protocol extends ServiceProtocol<object> & Available>(
+  optional<Protocol extends AnyServiceProtocol & Available>(
     service: Protocol,
   ): ActivationOf<Protocol, Available, Resources> | undefined
   optional<Request, Response, Methods extends CallbackProjectors>(
@@ -232,7 +232,7 @@ export interface ActivationScope<
     service: EventService<Events> & Available,
   ): EventCapability<Events, Available, Resources> | undefined
   has(service: Available): boolean
-  provide<Protocol extends ServiceProtocol<object> & Provisions>(
+  provide<Protocol extends AnyServiceProtocol & Provisions>(
     service: Protocol,
     ...implementation: keyof ProviderOf<Protocol> extends never
       ? []
@@ -368,12 +368,11 @@ export function componentMetadata(component: AnyComponent): ComponentMetadata {
   return metadata
 }
 
-export type OperationsOf<Service> =
-  Service extends ServiceProtocol<object>
-    ? ProviderOf<Service>
-    : Service extends OperationalService<infer Operations>
-      ? Operations
-      : never
+export type OperationsOf<Service> = Service extends AnyServiceProtocol
+  ? ProviderOf<Service>
+  : Service extends OperationalService<infer Operations>
+    ? Operations
+    : never
 
 export function defineOperationalService<const Methods extends MethodDescriptorTable<Methods>>(
   name: string,

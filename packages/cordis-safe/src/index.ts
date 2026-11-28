@@ -161,6 +161,7 @@ export {
 } from './effects/service-protocol.js'
 export type {
   ActivationOf,
+  AnyServiceProtocol,
   CallbackDescriptor,
   CallbackOptions,
   HostOf,
