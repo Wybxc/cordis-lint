@@ -97,8 +97,10 @@ Rocq 在实际 Calculus 中给出同 PID 的观测变化和修订擦除，并把
 
 时序回放使用实际派生 provision、贡献键位置和原子可见性切点，从仍活跃的所有权重建完整观察桶。
 相邻键的写入不触发修订，嵌套贡献者在一个切点撤回只产生一次修订。回放在每次草稿开始时用上游优先级解析器
-核对缺席、冲突或规范化值。证据依赖运行时按实际调度边界生成的记录，宿主驱动与一般响应式进展仍须独立验证。
-[时序观测定理](../verification/rocq/ChronologicalBucketCut.v) · [实际优先级回归](../verification/conformance/chronological-priority-evidence.mjs)
+核对缺席、冲突或规范化值。回放按实例插入顺序重建完整失效扫描。两个等优先级的提供者先后变为不可见时，
+中途会短暂出现唯一候选。真实运行因此关闭捕获缺席的观察者。门禁拒绝省略这次关闭，也拒绝拆分一次扫描后虚构修订。
+Rocq 证明受检扫描会终止于固定点。调度器的进入记录仍依赖宿主，驱动释放与一般响应式进展须独立验证。
+[时序观测定理](../verification/rocq/ChronologicalBucketCut.v) · [扫描定理](../verification/rocq/SchedulerSweep.v) · [可选依赖与重入回归](../verification/conformance/scheduler-origin-evidence.mjs)
 
 调用确认记录仍先于清理。只有退役代际失去最后一个调用持有时，确认路径才再次推进退役调度。
 Realm Agent Harness 基准分别测量无 I/O 调用、实际文件与 SQLite 工作，以及撤回后排空。

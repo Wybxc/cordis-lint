@@ -33,6 +33,9 @@ export function wireChronological(receipt) {
         return `reactive attempt ${watch} ${revision} ${draft} ${observation.kind} ${value}`
       }
       return 'reactive ' + wireManagedUpdate(event)
+    case 'close-origin':
+      assert.equal(receipt.mode, 'sweep')
+      return 'close-origin sweep -'
     case 'visibility-cut':
       return `visibility-cut ${receipt.action} ${list(receipt.generations)}`
     case 'visibility-end':
@@ -66,13 +69,17 @@ function closeOfCut(trace, start) {
   return end
 }
 
+function changedReplies(replay, prefix, changed) {
+  const accepted = replayReceipts(replay, [...prefix, ...changed].map(wireChronological))
+  assert.ok(accepted.slice(0, prefix.length).every(Boolean), 'The unmodified prefix must replay.')
+  return accepted.slice(prefix.length)
+}
+
 function rejectVariant(replay, trace, index, through, replacements, reason) {
   assert.ok(index >= 0 && through >= index, reason)
-  const prefix = trace.slice(0, index).map(wireChronological)
-  const changed = [...replacements, ...trace.slice(index + 1, through + 1)].map(wireChronological)
-  const accepted = replayReceipts(replay, [...prefix, ...changed])
-  assert.ok(accepted.slice(0, prefix.length).every(Boolean), 'The unmodified prefix must replay.')
-  assert.ok(accepted.slice(prefix.length).includes(false), `Accepted invalid evidence: ${reason}`)
+  const suffix = [...replacements, ...trace.slice(index + 1, through + 1)]
+  const accepted = changedReplies(replay, trace.slice(0, index), suffix)
+  assert.ok(accepted.includes(false), 'Accepted invalid evidence: ' + reason)
 }
 
 function reactive(kind) {
@@ -164,7 +171,121 @@ function verifyPossibleMisreports(replay, trace) {
   )
 }
 
-export function verifyChronologicalManagedUpdates(replay, dynamic, staticAssembly, batch, priority) {
+function verifySplitSweep(replay, trace) {
+  const cut = trace.findIndex(
+    (entry, index) =>
+      entry.kind === 'visibility-cut' &&
+      entry.action === 'close' &&
+      entry.generations.length === 2 &&
+      trace[index - 1]?.event?.kind === 'close' &&
+      trace[index - 2]?.event?.kind === 'close',
+  )
+  assert.ok(cut >= 3)
+  const origin = cut - 3
+  const marker = trace[origin]
+  assert.deepEqual(marker, { kind: 'close-origin', mode: 'sweep' })
+  const [first, second] = trace[cut].generations
+  const end = closeOfCut(trace, cut)
+  const prior = trace.slice(0, cut).findLast(reactive('revision')).event
+  const update = trace[cut + 1]
+  assert.equal(end, cut + 2)
+  assert.equal(update.kind, 'reactive')
+  assert.equal(update.event.kind, 'revision')
+  assert.deepEqual(update.event.tokens, [])
+  const owners = new Map(trace.filter(dataOwn).map(({ event }) => [event.token, event.generation]))
+  assert.deepEqual(
+    prior.tokens.map((token) => owners.get(token)),
+    [first, second],
+  )
+
+  const onlySecond = prior.tokens.filter((token) => owners.get(token) === second)
+  function shift(receipt) {
+    const { kind, event } = receipt
+    return kind === 'reactive' && event.watch === update.event.watch && event.revision !== undefined
+      ? withEvent(receipt, { revision: event.revision + 1 })
+      : receipt
+  }
+  const split = [
+    { ...trace[cut], generations: [first] },
+    withEvent(update, { tokens: onlySecond }),
+    trace[end],
+    marker,
+    trace[cut - 1],
+    { ...trace[cut], generations: [second] },
+    shift(update),
+    trace[end],
+    ...trace.slice(end + 1).map(shift),
+  ]
+  const replies = changedReplies(replay, trace.slice(0, cut - 1), split)
+  assert.equal(replies[0], false, 'A forged close cut split an unfinished scheduler sweep.')
+
+  rejectVariant(replay, trace, origin, origin + 1, [], 'emit a stale close with no scheduler origin')
+}
+
+function verifySchedulerOrigins(replay, evidence) {
+  const {
+    chronologicalTrace: trace,
+    gateRequest,
+    origin,
+    cut,
+    end,
+    observerGeneration,
+    reentryRequest,
+  } = evidence
+  verifyChronology(replay, trace, 'scheduler optional tie and abort reentry')
+  assert.deepEqual(
+    changedReplies(replay, trace.slice(0, gateRequest), [trace[origin]]),
+    [false],
+    'A new sweep with an empty stale plan was admitted before Gate retirement.',
+  )
+  const omitted = trace.findIndex(
+    (entry, index) =>
+      index > origin &&
+      index < cut &&
+      entry.kind === 'lifecycle' &&
+      entry.event.kind === 'close' &&
+      entry.event.generation === observerGeneration,
+  )
+  assert.ok(omitted > origin)
+  const withoutObserver = [
+    ...trace.slice(omitted + 1, cut),
+    {
+      ...trace[cut],
+      generations: trace[cut].generations.filter((generation) => generation !== observerGeneration),
+    },
+    trace[end],
+  ]
+  const accepted = changedReplies(replay, trace.slice(0, omitted), withoutObserver)
+  assert.ok(accepted.includes(false), 'A transient optional winner required closing the old observer.')
+
+  assert.equal(reentryRequest, end + 1)
+  rejectVariant(
+    replay,
+    trace,
+    end,
+    reentryRequest,
+    [],
+    'run the real abort-triggered dispose request before the enclosing sweep ends',
+  )
+  const explicitClose = reentryRequest + 1
+  rejectVariant(
+    replay,
+    trace,
+    explicitClose,
+    explicitClose,
+    [{ kind: 'close-origin', mode: 'sweep' }, trace[explicitClose]],
+    'label the request-owned close as a scheduler sweep',
+  )
+}
+
+export function verifyChronologicalManagedUpdates(
+  replay,
+  dynamic,
+  staticAssembly,
+  batch,
+  priority,
+  scheduler,
+) {
   verifyChronology(replay, dynamic.chronologicalTrace, 'dynamic prompt')
   verifyChronology(replay, staticAssembly.chronologicalTrace, 'fresh prompt')
   verifyPossibleMisreports(replay, dynamic.chronologicalTrace)
@@ -178,6 +299,8 @@ export function verifyChronologicalManagedUpdates(replay, dynamic, staticAssembl
   assert.ok(cut >= 0)
   const observations = priority.chronologicalTrace
   verifyChronology(replay, observations, 'canonical priority observations')
+  verifySplitSweep(replay, observations)
+  verifySchedulerOrigins(replay, scheduler)
   const projected = observations.findIndex(
     (entry) => deriveProvide(entry) && entry.event.derive.authority,
   )
@@ -205,7 +328,8 @@ export function verifyChronologicalManagedUpdates(replay, dynamic, staticAssembl
       dynamic.chronologicalTrace.length +
       staticAssembly.chronologicalTrace.length +
       trace.length +
-      priority.chronologicalTrace.length
-    } receipts and 9 rejected variants.`,
+      observations.length +
+      scheduler.chronologicalTrace.length
+    } receipts and 15 rejected variants.`,
   )
 }

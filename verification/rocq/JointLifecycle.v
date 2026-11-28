@@ -2732,9 +2732,75 @@ Definition can_watch state generation service authority :=
 Definition adapter : @X.Adapter J.CombinedState J.Command :=
   X.adapter J.initial J.direct J.next physical_label physical_complete physical_own physical_provide can_watch.
 
+Lemma physical_close_keeps_direct_step s command root children after :
+  physical_label command = Some (D.Close root children) ->
+  J.next s command = Some after ->
+  D.next (J.direct s) (D.Close root children) = Some (J.direct after).
+Proof.
+  intros Label Accepted.
+  assert (IsClose : command = J.Lifecycle (D.Close root children)).
+  { unfold physical_label in Label.
+    destruct command; cbn [J.plain_command] in Label; try discriminate.
+    - now inversion Label.
+    - unfold J.projected_owned_event in Label. destruct order_key; discriminate. }
+  subst command. apply J.accepted_ordered_projection in Accepted as [Step _].
+  change (D.then_check (D.next (J.direct s) (D.Close root children)) (fun direct =>
+    D.then_check (J.close_published (J.direct s) children (J.invocation (J.lifecycle s)))
+      (fun scopes => Some (J.with_invocation (J.lifecycle s) direct scopes))) =
+    Some (J.lifecycle after)) in Step.
+  destruct (D.next (J.direct s) (D.Close root children)) as [direct|]; cbn [D.then_check] in Step;
+    [|discriminate].
+  destruct (J.close_published (J.direct s) children (J.invocation (J.lifecycle s))) as [scopes|];
+    cbn [D.then_check] in Step; [|discriminate].
+  injection Step as Lifecycle. unfold J.direct. now rewrite <- Lifecycle.
+Qed.
+
+Lemma joined_close_word_projects_direct before commands marks after :
+  X.run adapter before (map X.Lifecycle commands) = Some after ->
+  X.close_marks adapter commands = Some marks ->
+  X.Sweep.direct_replay (J.direct (X.base before)) marks = Some (J.direct (X.base after)).
+Proof.
+  revert before marks. induction commands as [|command rest IH]; intros before marks Trace Labels.
+  - cbn [map X.run X.close_marks] in *. inversion Trace; inversion Labels; reflexivity.
+  - cbn [map X.run X.close_marks] in Trace, Labels.
+    destruct (X.next adapter before (X.Lifecycle command)) as [middle|] eqn:Transition; [|discriminate].
+    change (match physical_label command with
+      | Some (D.Close g members) => option_map (cons (g, members)) (X.close_marks adapter rest)
+      | _ => None
+      end = Some marks) in Labels.
+    destruct (physical_label command) as [event|] eqn:Label; [destruct event|]; try discriminate.
+    destruct (X.close_marks adapter rest) as [marks'|] eqn:Tail; [|discriminate].
+    cbn [option_map] in Labels. inversion Labels; subst marks.
+    cbn [X.Sweep.direct_replay D.then_check] in Trace |- *.
+    pose proof (X.accepted_close_keeps_physical_step adapter _ _ _ _ _ Label Transition) as Step.
+    pose proof (physical_close_keeps_direct_step _ _ _ _ _ Label Step) as Direct.
+    rewrite Direct. now apply IH.
+Qed.
+
+Theorem completed_joined_sweep_reaches_model_fixed_point s started commands before reported :
+  X.next adapter s X.StartSweep = Some started ->
+  X.run adapter started (map X.Lifecycle commands) = Some before ->
+  X.frame before = X.Pending (X.Closed reported) ->
+  J.direct (X.base before) = X.Sweep.settled (J.direct (X.base s)) /\
+  X.Sweep.no_stale (J.direct (X.base before)) /\
+  exists marks, X.close_marks adapter commands = Some marks /\
+    Forall2 X.Sweep.same_close (X.Sweep.plan (J.direct (X.base s))) marks.
+Proof.
+  intros Start Trace Frame.
+  pose proof (X.accepted_sweep_consumes_exact_recomputed_roots _ _ _ _ _ _ Start Trace Frame)
+    as (marks & Labels & Roots & _).
+  pose proof (joined_close_word_projects_direct _ _ _ _ Trace Labels) as Run.
+  rewrite (X.sweep_origin_preserves_base _ _ _ Start) in Run.
+  apply (X.Sweep.accepted_root_itinerary_reaches_exact_fixed_point _ _ _ Roots) in Run as [Final Exact].
+  split; [exact Final|]. split.
+  - rewrite Final. apply X.Sweep.settled_has_no_stale_instances.
+  - exists marks. now split.
+Qed.
+
 Definition initial := X.initial adapter.
 Definition replay_one := X.replay_one adapter.
 End ChronologicalReplay.
+Print Assumptions ChronologicalReplay.completed_joined_sweep_reaches_model_fixed_point.
 Require Import DirectScopedBegin.
 Require DirectScopedPremises DirectScopedEndpoint DirectScopedAgreement CatalogRunTransport CatalogOptionalEndpoint.
 From Stdlib Require Extraction ExtrOcamlBasic ExtrOcamlNatInt.

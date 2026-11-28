@@ -51,6 +51,7 @@ export type ChronologicalReactiveEvent =
 export type ChronologicalTraceEvent =
   | { readonly kind: 'lifecycle'; readonly event: ChronologicalLifecycleEvent }
   | { readonly kind: 'reactive'; readonly event: ChronologicalReactiveEvent }
+  | { readonly kind: 'close-origin'; readonly mode: 'sweep' }
   | {
       readonly kind: 'visibility-cut'
       readonly action: 'publish' | 'close'

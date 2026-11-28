@@ -235,3 +235,64 @@ test('private chronology is unavailable from activation, startup, business, deri
   )
   await audit.dispose(privateHandle)
 })
+
+test('an unprepared current startup faults once and releases its lease before explicit retry', async () => {
+  const Service = defineService('lease-backed service', { read: operation() })
+  const Routes = defineService('lease-backed route', { read: callback() })
+  const disposed = []
+  const projected = []
+  let acquisitions = 0
+  const nativeAborted = Object.getOwnPropertyDescriptor(AbortSignal.prototype, 'aborted').get
+  const Provider = defineComponent({ name: 'staged service', exports: [Service, Routes] }, (ctx) => {
+    ctx.provide(Routes)
+    ctx.use(Routes).read((_payload, scope) => scope.use(Service).read())
+    ctx.provideAsync(Service, {
+      acquire(signal) {
+        const epoch = ++acquisitions
+        if (epoch === 1) {
+          Object.defineProperty(signal, 'aborted', { value: true })
+          assert.equal(nativeAborted.call(signal), false)
+        }
+        return epoch
+      },
+      operations(epoch) {
+        projected.push(epoch)
+        return { read: () => epoch }
+      },
+      release(epoch) {
+        disposed.push(epoch)
+      },
+    })
+  })
+  const runtime = createLifecycleRuntime({ roots: [Provider], traceChronological: true })
+  const handle = runtime.install(Provider, undefined)
+  await runtime.settle()
+  assert.equal(acquisitions, 1)
+  assert.deepEqual(projected, [])
+  assert.deepEqual(disposed, [1])
+  const [instance] = runtime.inspect().instances
+  assert.equal(instance.phase, 'failed')
+  assert.match(instance.failure.message, /current startup job did not finish preparation/)
+  assert.deepEqual(await runtime.bind(Routes).read(null), { kind: 'absent' })
+  const trace = runtime.takeChronologicalTrace()
+  const fault = trace.findIndex(lifecycle('fault'))
+  assert.ok(fault >= 0)
+  const generation = trace[fault].event.generation
+  assert.deepEqual(trace.slice(fault + 1, fault + 4), [
+    { kind: 'lifecycle', event: { kind: 'close', generation, generations: [generation] } },
+    { kind: 'visibility-cut', action: 'close', generations: [generation] },
+    { kind: 'visibility-end' },
+  ])
+  assert.ok(trace.every(({ kind }) => kind !== 'close-origin'))
+  assert.deepEqual(
+    trace.filter(lifecycle('startup')).map(({ event }) => event.action),
+    ['start', 'acquired', 'claim', 'released'],
+  )
+
+  await runtime.restart(handle)
+  assert.equal(acquisitions, 2)
+  assert.deepEqual(projected, [2])
+  assert.deepEqual(await runtime.bind(Routes).read(null), { kind: 'value', value: 2 })
+  await runtime.dispose(handle)
+  assert.deepEqual(disposed, [1, 2])
+})

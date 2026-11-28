@@ -405,6 +405,7 @@ let reactive_draft watch draft event =
   Chronology.Reactive (Managed.DraftEventAt (nat watch, nat draft, event))
 
 let chron_command = function
+  | ["close-origin"; "sweep"; "-"] -> Chronology.StartSweep
   | ["visibility-cut"; "publish"; generation] ->
       Chronology.VisibilityBegin (Chronology.Published (nat generation))
   | ["visibility-cut"; "close"; generations] ->

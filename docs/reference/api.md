@@ -29,8 +29,9 @@
   and release events when `LifecycleOptions.traceReactive` is enabled.
   `LifecycleOptions.traceChronological` enables `LifecycleRuntime.takeChronologicalTrace` for host
   auditing of lifecycle receipts, reactive receipts and atomic visibility cuts in their emission
-  order. Its `ChronologicalTraceEvent` batches include normalized data values and drain independently
-  of the lifecycle and reactive batches.
+  order. `ChronologicalTraceEvent` batches include normalized data values and the origin of each
+  nonempty stale sweep. They drain independently of the
+  lifecycle and reactive batches.
   `LifecycleRuntime.takeStartupTrace` exposes the standalone driver trace.
   `LifecycleRuntime.takeLifecycleTrace` reads ordered `LifecycleTraceEvent` batches
   when `LifecycleOptions.traceLifecycle` is enabled.

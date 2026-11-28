@@ -16,6 +16,7 @@ import { compileProject } from '../packages/eslint-plugin-cordis/lib/analyzer/in
 import { verifyCompiledEffects, verifyConstructedEffects } from './conformance/constructed-effects.mjs'
 import { verifyChronologicalManagedUpdates } from './conformance/chronological-managed.mjs'
 import { runChronologicalPriorityEvidence } from './conformance/chronological-priority-evidence.mjs'
+import { runSchedulerOriginEvidence } from './conformance/scheduler-origin-evidence.mjs'
 import { verifyDataMembers } from './conformance/data-members.mjs'
 import { verifyDirectLifecycle } from './conformance/direct-lifecycle.mjs'
 import {
@@ -200,6 +201,7 @@ await withRocqReference(
       promptPublication.staticAssembly,
       promptBatch.managed,
       priorityEvidence,
+      await runSchedulerOriginEvidence(api),
     )
     const publicationCuts = await Promise.all(
       [false, true].map(async (throughRelay) => ({

@@ -2,12 +2,13 @@
     cuts, projected from a chronological physical replay. *)
 From Stdlib Require Import List PeanoNat Bool Permutation.
 From Cordis Require Import Contrib.
-Require DirectLifecycle PublishedObservation ManagedUpdateReplay.
+Require DirectLifecycle SchedulerSweep PublishedObservation ManagedUpdateReplay.
 Import ListNotations.
 
 Module ChronologicalBucket.
 Module M := ManagedUpdateReplay.ManagedUpdate.
 Module D := DirectLifecycle.DirectReplay.
+Module Sweep := SchedulerSweep.Sweep.
 
 Local Notation "'let?' x ':=' value 'in' body" :=
   (D.then_check value (fun x => body))
@@ -174,6 +175,7 @@ Definition watch_allowed s owner target :=
     synchronous event is retirement of a closed watch's published draft. *)
 Inductive Frame :=
 | Idle
+| Closing (root : nat) (rest seen : list nat)
 | Pending (cut : VisibilityCut)
 | Enclosed (remaining : list Announcement) (retire : option (nat * nat)).
 
@@ -211,6 +213,7 @@ Inductive Command :=
 | Lifecycle (command : PhysicalCommand)
 | OwnData (owner token : nat) (source : Source) (data : Payload) (authority : option (nat * nat))
 | DeriveProvide (owner output watch : nat) (source : Source) (authority : option (nat * nat))
+| StartSweep
 | VisibilityBegin (kind : VisibilityCut)
 | VisibilityEnd
 | Announce (event : Announcement)
@@ -280,24 +283,54 @@ Definition checked_attempt model s id rev draft value :=
     Some (with_managed s m Idle)
   else None.
 
+Definition requested_root (d : D.State) instance :=
+  let? x := (D.get (D.instances d) instance) in
+  let? g := (D.current_generation x) in
+  let? e := (D.episode_at d g) in
+  if D.open_phase e then Some g else None.
+
+Definition after_closed_mark rest seen :=
+  match rest with
+  | [] => Pending (Closed seen)
+  | root :: rest => Closing root rest seen
+  end.
+
+Definition after_idle_event d (event : option D.Command) :=
+  match event with
+  | Some (D.Request instance _) =>
+      match requested_root d instance with
+      | Some g => Closing g [] []
+      | None => Idle
+      end
+  | Some (D.Fault g) => Closing g [] []
+  | Some (D.Publish g) => Pending (Published g)
+  | _ => Idle
+  end.
+
 Definition next (model : Adapter) (s : State) command :=
   match frame s, command with
   | Idle, Lifecycle c =>
       let physical := physical_label model c in
-      if physical_guard model s c physical then
-        let? d := (physical_step model (base s) c) in
-        Some (with_base s d
-          (match physical with
-           | Some (D.Close _ closed) => Pending (Closed closed)
-           | Some (D.Publish g) => Pending (Published g)
-           | _ => Idle
-           end))
-      else None
-  | Pending (Closed previous), Lifecycle c =>
+      match physical with
+      | Some (D.Close _ _) => None
+      | _ =>
+          if physical_guard model s c physical then
+            let? d := (physical_step model (base s) c) in
+            Some (with_base s d (after_idle_event (physical_state model (base s)) physical))
+          else None
+      end
+  | Idle, StartSweep =>
+      match Sweep.itinerary (physical_state model (base s)) with
+      | root :: rest => Some (reopen s (Closing root rest []))
+      | [] => None
+      end
+  | Closing root rest seen, Lifecycle c =>
       match physical_label model c with
-      | Some (D.Close _ closed) =>
-          let? d := (physical_step model (base s) c) in
-          Some (with_base s d (Pending (Closed (previous ++ closed))))
+      | Some (D.Close g closed) =>
+          if Nat.eqb root g then
+            let? d := (physical_step model (base s) c) in
+            Some (with_base s d (after_closed_mark rest (seen ++ closed)))
+          else None
       | _ => None
       end
   | Pending boundary, VisibilityBegin reported =>
@@ -345,7 +378,7 @@ Theorem accepted_data_keeps_joint_step_position_and_payload model s actor token 
   physical_step model (base s) (physical_own model actor token target auth) = Some (base after) /\
   D.get (positions after) token = Some target /\ D.get (payloads after) token = Some payload.
 Proof.
-  unfold next. destruct (frame s) as [|[g|ids]|[|announcement pending] [[due_watch due_draft]|]]; try discriminate.
+  unfold next. destruct (frame s) as [|root rest seen|[g|ids]|[|announcement pending] [[due_watch due_draft]|]]; try discriminate.
   destruct (physical_step _ _ _) as [updated|] eqn:Accepted; [|discriminate].
   cbn [D.then_check]. intros [= <-]. cbn [base positions payloads].
   repeat split; try apply D.get_put_same; assumption || reflexivity.
@@ -358,7 +391,7 @@ Theorem accepted_derive_is_an_authorized_physical_provision model s actor target
   physical_step model (base s) (physical_provide model actor target) = Some (base after) /\
   D.get (intents after) id = Some (watch actor coordinate target).
 Proof.
-  unfold next. destruct (frame s) as [|[g|ids]|[|announcement pending] [[due_watch due_draft]|]]; try discriminate.
+  unfold next. destruct (frame s) as [|root rest seen|[g|ids]|[|announcement pending] [[due_watch due_draft]|]]; try discriminate.
   destruct (negb (D.has (intents s) id) &&
     watch_allowed (physical_state model (base s)) actor coordinate &&
     can_watch model (base s) actor (lane coordinate) auth) eqn:Guard; [|discriminate].
@@ -377,7 +410,7 @@ Theorem accepted_attempt_has_current_exact_physical_membership_and_priority mode
     observe_priority (payloads s) (M.tokens active) = observed /\
     M.next (managed s) (M.Attempt id rev draft) = Some (managed after).
 Proof.
-  unfold next. destruct (frame s) as [|[g|ids]|[|announcement pending] [[due_watch due_draft]|]]; try discriminate.
+  unfold next. destruct (frame s) as [|root rest seen|[g|ids]|[|announcement pending] [[due_watch due_draft]|]]; try discriminate.
   unfold checked_attempt, watch_at.
   destruct (D.get (intents s) id) as [plan|] eqn:Intent; [|discriminate].
   cbn [D.then_check]. destruct (D.get (managed s) id) as [active|] eqn:Managed; [|discriminate].
@@ -402,7 +435,7 @@ Theorem cut_starts_only_after_exact_accepted_physical_group model s boundary aft
   next model s (VisibilityBegin boundary) = Some after ->
   frame s = Pending boundary /\ frame after = cut_opened s boundary model.
 Proof.
-  unfold next. destruct (frame s) as [|cut|[|event rest] [[id draft]|]] eqn:Before; try discriminate.
+  unfold next. destruct (frame s) as [|root remaining seen|cut|[|event rest] [[id draft]|]] eqn:Before; try discriminate.
   destruct cut as [generation|closed]; destruct (visibility_eq _ boundary) as [<-|]; try discriminate;
     intros [= <-]; split; reflexivity.
 Qed.
@@ -428,6 +461,94 @@ Fixpoint run model s commands :=
   | [] => Some s
   | command :: rest => D.then_check (next model s command) (fun after => run model after rest)
   end.
+
+Fixpoint close_marks (model : Adapter) (commands : list PhysicalCommand) :=
+  match commands with
+  | [] => Some []
+  | command :: rest =>
+      match physical_label model command with
+      | Some (D.Close g closed) => option_map (cons (g, closed)) (close_marks model rest)
+      | _ => None
+      end
+  end.
+
+Lemma closing_frame_checks_next_root model s command root rest seen after :
+  frame s = Closing root rest seen ->
+  next model s (Lifecycle command) = Some after ->
+  exists closed,
+    physical_label model command = Some (D.Close root closed) /\
+    physical_step model (base s) command = Some (base after) /\
+    frame after = after_closed_mark rest (seen ++ closed).
+Proof.
+  intros Mode. unfold next. rewrite Mode.
+  destruct (physical_label model command) as [label|] eqn:Label; [destruct label|]; try discriminate.
+  match goal with |- context [root =? ?g] =>
+    destruct (root =? g) eqn:Matches; [apply Nat.eqb_eq in Matches; subst g|discriminate]
+  end.
+  destruct (physical_step model (base s) command) as [d|] eqn:Step; [|discriminate].
+  cbn [D.then_check]. intros [= <-]. eexists. repeat split; reflexivity.
+Qed.
+
+Lemma accepted_close_keeps_physical_step model s command root closed after :
+  physical_label model command = Some (D.Close root closed) ->
+  next model s (Lifecycle command) = Some after ->
+  physical_step model (base s) command = Some (base after).
+Proof.
+  intros Label Step.
+  destruct (frame s) as [|g rest seen|cue|[|event pending] [[id draft]|]] eqn:Mode;
+    try solve [unfold next in Step; rewrite Mode in Step; try rewrite Label in Step; discriminate].
+  pose proof (closing_frame_checks_next_root _ _ _ _ _ _ _ Mode Step) as (_ & _ & Accepted & _).
+  exact Accepted.
+Qed.
+
+Lemma sweep_origin_preserves_base model s after :
+  next model s StartSweep = Some after -> base after = base s.
+Proof.
+  unfold next. destruct (frame s) as [|g rest seen|cue|[|event pending] [[id draft]|]]; try discriminate.
+  destruct (Sweep.itinerary (physical_state model (base s))); [discriminate|].
+  intros [= <-]. reflexivity.
+Qed.
+
+Lemma closing_word_consumes_scheduler_plan model s commands roots seen before reported :
+  frame s = after_closed_mark roots seen ->
+  run model s (map Lifecycle commands) = Some before ->
+  frame before = Pending (Closed reported) ->
+  exists marks,
+    close_marks model commands = Some marks /\
+    map fst marks = roots /\ reported = seen ++ concat (map snd marks).
+Proof.
+  revert s roots seen.
+  induction commands as [|command commands IH]; intros s roots seen Mode Trace Cut.
+  - cbn [map run] in Trace. inversion Trace; subst before.
+    rewrite Mode in Cut. destruct roots as [|root rest]; cbn [after_closed_mark] in Cut; [|discriminate].
+    inversion Cut; subst reported. exists []. cbn [close_marks map concat]. now rewrite app_nil_r.
+  - destruct roots as [|root rest].
+    + cbn [map run after_closed_mark] in *. unfold next in Trace. now rewrite Mode in Trace.
+    + cbn [after_closed_mark] in Mode. cbn [map run] in Trace.
+      destruct (next model s (Lifecycle command)) as [middle|] eqn:Step; [|discriminate].
+      pose proof (closing_frame_checks_next_root _ _ _ _ _ _ _ Mode Step)
+        as (closed & Label & _ & Frame).
+      cbn [D.then_check] in Trace.
+      destruct (IH _ _ _ Frame Trace Cut) as (marks & Tail & Order & Reported).
+      exists ((root, closed) :: marks). cbn [close_marks map fst snd concat].
+      rewrite Label, Tail, Order, Reported, app_assoc. repeat split.
+Qed.
+
+Theorem accepted_sweep_consumes_exact_recomputed_roots model s started commands before reported :
+  next model s StartSweep = Some started ->
+  run model started (map Lifecycle commands) = Some before ->
+  frame before = Pending (Closed reported) ->
+  exists marks,
+    close_marks model commands = Some marks /\
+    map fst marks = Sweep.itinerary (physical_state model (base s)) /\
+    reported = concat (map snd marks).
+Proof.
+  intros Origin Marks Cut. unfold next in Origin.
+  destruct (frame s) as [|root rest seen|cue|[|event pending] [[id draft]|]]; try discriminate.
+  destruct (Sweep.itinerary (physical_state model (base s))) as [|g rest] eqn:Plan; [discriminate|].
+  inversion Origin; subst started.
+  eapply closing_word_consumes_scheduler_plan with (seen := []); try eassumption. reflexivity.
+Qed.
 
 Lemma announcement_consumes_exactly_one model s event remaining due after :
   frame s = Enclosed remaining due ->
@@ -548,6 +669,7 @@ Print Assumptions ChronologicalBucket.read_bucket_contains_exact_eligible_data_t
 Print Assumptions ChronologicalBucket.accepted_data_keeps_joint_step_position_and_payload.
 Print Assumptions ChronologicalBucket.accepted_derive_is_an_authorized_physical_provision.
 Print Assumptions ChronologicalBucket.accepted_attempt_has_current_exact_physical_membership_and_priority.
+Print Assumptions ChronologicalBucket.accepted_sweep_consumes_exact_recomputed_roots.
 Print Assumptions ChronologicalBucket.cut_starts_only_after_exact_accepted_physical_group.
 Print Assumptions ChronologicalBucket.completed_visibility_cut_has_every_and_only_required_announcement.
 Print Assumptions ChronologicalBucket.CutWitness.actual_joined_membership_witness_rejects_omitted_watch_epoch_and_neighbors.

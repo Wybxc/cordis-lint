@@ -229,6 +229,7 @@ export async function withRocqReference(
               'CatalogRunTransport.v',
               'CatalogEndpointAgreement.v',
               'CatalogOptionalEndpoint.v',
+              'SchedulerSweep.v',
               'ChronologicalBucketCut.v',
               'JointLifecycle.v',
               'LexicalRealmRank.v',

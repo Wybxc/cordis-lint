@@ -269,6 +269,21 @@ it recomputes the priority observation from the bucket using upstream `Contrib.r
 the canonical value codes supplied by the immutable data encoder. The same stream checks
 projection grants, withdrawal and the existing draft and lease guards.
 
+A nonempty scheduler sweep has a separate origin receipt. [SchedulerSweep.v](rocq/SchedulerSweep.v)
+uses the instance allocation order and recomputes the remaining scan after each accepted close
+tree. It proves that the sweep reaches a state with no stale candidates. The
+[joint replay](rocq/JointLifecycle.v) requires every root in that order and verifies the members
+of each tree before a cut can begin. Immediate closes after a dispose, restart or fault come
+from their accepted physical event. Startup work that detects a stale capture uses the same
+sweep as other stale episodes.
+
+[The optional-tie fixture](conformance/scheduler-origin-evidence.mjs) shows why the scan order
+matters. As two providers with the same priority close, their optional consumer sees a unique
+winner briefly. It must retire even though its captured absence agrees with the final provider
+set. The checker refuses omission of that close and a synthetic split that inserts a watched
+revision between stale roots. The fixture also exercises abort callbacks that can reenter after
+a visibility cut.
+
 [The adjacent-key and grouped-close fixtures](../tests/integration/prompt-publication.test.mjs)
 show genuine nearby data and nested withdrawal. The two contributors withdraw in one
 observable change. [The priority fixture](conformance/chronological-priority-evidence.mjs)
@@ -277,9 +292,11 @@ read and contribution projections. The replay exercises omission, substitution, 
 authority, wrong value and cut-boundary probes.
 [Chronological replay driver](conformance/chronological-managed.mjs)
 
-This evidence depends on the runtime attaching canonical positions and cuts at the actual
-effect and scheduler boundaries, and on recording the real host acquisition and release
-outcomes. Global builder progress and general TypeScript refinement remain open.
+This evidence depends on authentic scheduler entry receipts, canonical positions
+from the runtime key encoder, and real host acquisition and release outcomes. The checker
+derives the extent of a sweep once it starts. Establishing that every native execution emits all
+required receipts is part of general TypeScript refinement. Global builder progress also remains
+open.
 
 The [paired Realm Agent Harness](../examples/agent-harness/realm-evidence.ts)
 replays explicit metadata, accepted placements and actual calls in two

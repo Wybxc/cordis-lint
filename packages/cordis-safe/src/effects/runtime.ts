@@ -1543,10 +1543,7 @@ class DirectRuntime implements LifecycleRuntime {
     let ready = false
     try {
       for (const [job, scheduled] of jobs.entries()) {
-        if (!current()) {
-          this.#close(episode)
-          return
-        }
+        if (!current()) return
         this.#lifecycle?.emit({ kind: 'startup-job-start', generation: episode.id, job })
         let prepared = false
         try {
@@ -1564,7 +1561,7 @@ class DirectRuntime implements LifecycleRuntime {
           })
         }
         if (!prepared) {
-          this.#close(episode)
+          if (current()) throw new TypeError('The current startup job did not finish preparation.')
           return
         }
       }
@@ -1576,15 +1573,14 @@ class DirectRuntime implements LifecycleRuntime {
       if (current()) {
         episode.instance.failure = { error, view: episode.view }
         this.#lifecycle?.emit({ kind: 'fault', generation: episode.id })
+        this.#close(episode)
       }
-      this.#close(episode)
     } finally {
+      // A stale worker joins the same sweep as any other stale generation.
+      if (episode.phase === 'starting' && !current()) this.#pump()
       startup.pending = false
       this.#lifecycle?.emit({ kind: 'startup-done', generation: episode.id })
-      if (ready) {
-        if (current()) this.#publish(episode)
-        else this.#close(episode)
-      }
+      if (ready && current()) this.#publish(episode)
       this.#pump()
     }
   }
@@ -2258,6 +2254,7 @@ class DirectRuntime implements LifecycleRuntime {
             const episode = instance.episode
             if (episode?.phase !== 'active' && episode?.phase !== 'starting') continue
             if (!this.#current(episode)) {
+              if (!stale.length) this.#chronological?.emit({ kind: 'close-origin', mode: 'sweep' })
               for (const closed of this.#markClosed(episode)) stale.push(closed)
             }
           }
