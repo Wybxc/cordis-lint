@@ -296,8 +296,13 @@ export async function directSmoke() {
     await host.setting('docs'), await host.tags('docs')]
   await runtime.dispose(providerHandle)
   const trace: readonly LifecycleTraceEvent[] = runtime.takeLifecycleTrace()
+  const admission = trace.find((item) => item.kind === 'call')
   const replayFacts = trace.some(({kind}) => kind === 'startup-done')
-    && trace.some((item) => item.kind === 'call' && Number.isInteger(item.registration))
+    && admission !== undefined
+    && trace.some((item) => item.kind === 'select' && item.request === admission.request
+      && item.registrations.includes(admission.registration))
+    && trace.some((item) => item.kind === 'route-end' && item.request === admission.request
+      && item.successful)
     && trace.at(-1)?.kind === 'remove'
     && runtime.takeLifecycleTrace().length === 0
   return [answer, after[0], event, after[1], observed, selected.title, tags, after[2], after[3], providerClosed, replayFacts]

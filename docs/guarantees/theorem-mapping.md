@@ -52,13 +52,14 @@ uses the captured dependencies supplied by the runtime, and full dependency sele
 remains an independent obligation.
 
 [DirectLifecycle.v](../../verification/rocq/DirectLifecycle.v) replays the direct scheduler's
-recorded declarations and actions. The checker recomputes provider choices and captured views,
-verifies the binding of each recorded contribution, and derives cleanup readiness from live
-dependency, child, and call holds. The checker pairs effect entry and exit events, so a nested
-operation cannot spend its caller’s budget and a caught inner failure still prevents publication. The recorded callback token lets the checker check that
-the admitted call uses an owned registration. Callback key selection, host operation results,
-and the relation between direct subtree retirement and upstream `Scoped.krun` have separate
-proof obligations.
+recorded declarations, lifecycle actions, and dispatch admissions. It recomputes public and
+captured bindings, derives the eligible registrations at each recorded canonical position, and
+checks the unique maximum or the complete multicast audience against the exact call tokens
+and pins. The routing theorems check origin, batch order and completeness, and the active pin
+prerequisites. Cleanup readiness still follows from live dependencies, children and invocation
+holds. The trace supplies the canonical positions, registration priorities, and request mode.
+Projector and key encoder refinement, external operation results, and the relation between
+direct subtree retirement and upstream `Scoped.krun` are separate proof obligations.
 
 [Direct effects tests](../../tests/integration/lifecycle-effects.test.mjs) ·
 [Settled Rocq observations for direct effects](../../verification/conformance/direct-effects.mjs)
@@ -68,7 +69,7 @@ proof obligations.
 | Authority and well-formedness | Typed declarations, exact runtime identities, generation-bound method facades, and sticky refusal of an illegal activation effect.                                                                                        | General refinement of TypeScript execution and static provenance through arbitrary aliases.                            |
 | Teardown and exact withdrawal | Calls, descendant scopes and dependent episodes hold providers. Closing hides all subtree exports before abort callbacks. The journal reverses owned contributions and cleans resources, including after partial startup. | Link the ownership, rollback and host-resource trace to Rocq for the supported direct fragment.                        |
 | Progress                      | Ranked child and global dependency graph, an effect budget, and recomputation against the current view. Pending invocations keep their resources.                                                                         | Prove activation termination and eventual drain under stated callback and driver premises.                             |
-| Configuration observation     | Unique top provider and a conservative conflict for multiple top executable registrations. Withdrawal restores the surviving exact entry.                                                                                 | Establish equivalence for closures with an appropriate domain observation and the complete direct transition relation. |
+| Configuration observation     | Unique top provider and a conservative conflict for multiple eligible top executable registrations. An ineligible registration cannot hide an eligible fallback. Withdrawal restores the surviving exact entry.           | Establish equivalence for closures with an appropriate domain observation and the complete direct transition relation. |
 | Scoped and optional services  | Independent configured instances, inherited global choices, private ancestors, and tests of changing optional dependencies.                                                                                               | Reconcile these combinations and failures with an upstream reference semantics under composition.                      |
 
 The remaining reference tables describe the extracted kernel and its checked traces.

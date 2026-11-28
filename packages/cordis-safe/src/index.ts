@@ -198,7 +198,9 @@ export type { StartupProviderDriver } from './effects/startup.js'
 export type { InvocationTraceEvent, StartupTraceEvent } from './effects/trace.js'
 export type {
   LifecycleTraceBinding,
+  LifecycleTraceDispatchMode,
   LifecycleTraceEvent,
   LifecycleTraceResource,
+  LifecycleTraceSelectionResult,
   LifecycleTraceView,
 } from './effects/lifecycle-trace.js'

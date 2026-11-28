@@ -29,10 +29,16 @@ import { InvocationScope, type OperationTable, type ResourceDriver } from './inv
 import type { RegistryKey } from './key-space.js'
 import {
   LifecycleTrace,
+  type LifecycleTraceDispatchMode,
   type LifecycleTraceEvent,
   type LifecycleTraceResource,
 } from './lifecycle-trace.js'
-import { memberAlgebras, protocolActivation, type MemberCalls } from './member-algebra.js'
+import {
+  memberAlgebras,
+  protocolActivation,
+  type MemberAlgebra,
+  type MemberCalls,
+} from './member-algebra.js'
 import { protocolMetadata, type AnyServiceProtocol, type HostOf } from './service-protocol.js'
 import { CallbackRegistry, selectByPriority, type RegistryEntry, type Selection } from './registry.js'
 import {
@@ -221,8 +227,9 @@ class DirectRuntime implements LifecycleRuntime {
   #pumping = false
   #activating = false
   readonly #memberCalls: MemberCalls<Binding> = {
-    select: (binding, key, input, signal) => this.#dispatch(binding, key, input, signal),
-    emit: (binding, key, input, signal) => this.#emit(binding, key, input, signal),
+    select: (binding, key, input, signal, request) =>
+      this.#dispatch(binding, key, input, signal, request),
+    emit: (binding, key, input, signal, request) => this.#emit(binding, key, input, signal, request),
     priority: (binding, key) =>
       this.#catalog(binding).observePriority(key, (owner) => owner.phase === 'active'),
     multiset: (binding, key) =>
@@ -317,8 +324,9 @@ class DirectRuntime implements LifecycleRuntime {
       throw new TypeError('Expected a registry service.')
     const { signal } = options
     const selected = this.#selectExport(service)
+    const request = this.#traceHostRoute(service, 'selection', selected)
     if (selected.kind !== 'value') return selected
-    return this.#dispatch(selected.value, rawRegistryPosition(key), input, signal) as Promise<
+    return this.#dispatch(selected.value, rawRegistryPosition(key), input, signal, request) as Promise<
       DispatchResult<Response>
     >
   }
@@ -339,13 +347,20 @@ class DirectRuntime implements LifecycleRuntime {
     const member = serviceMetadata(service).projectors?.get(method)
     if (!member) throw new TypeError(`Unknown callback method ${method}.`)
     const selected = this.#selectExport(service)
+    const request = this.#traceHostRoute(service, 'selection', selected)
     if (selected.kind !== 'value') return selected
-    return this.#dispatch(
-      selected.value,
-      callbackPosition(member, args).key,
-      input,
-      options?.signal,
-    ) as Promise<DispatchResult<Response>>
+    try {
+      return this.#dispatch(
+        selected.value,
+        callbackPosition(member, args).key,
+        input,
+        options?.signal,
+        request,
+      ) as Promise<DispatchResult<Response>>
+    } catch (error) {
+      this.#endRoute(request, false)
+      throw error
+    }
   }
 
   async emit<Events extends object, Topic extends keyof Events & string>(
@@ -358,7 +373,10 @@ class DirectRuntime implements LifecycleRuntime {
     if (serviceMetadata(service).registration !== 'broadcast')
       throw new TypeError('Expected an event service.')
     const selected = this.#selectExport(service)
-    return selected.kind === 'value' ? this.#emit(selected.value, topic, input, signal) : selected
+    const request = this.#traceHostRoute(service, 'broadcast', selected)
+    return selected.kind === 'value'
+      ? this.#emit(selected.value, topic, input, signal, request)
+      : selected
   }
 
   bind<Protocol extends AnyServiceProtocol>(
@@ -373,21 +391,65 @@ class DirectRuntime implements LifecycleRuntime {
       facade[name] = async (...args) => {
         this.#assertHostDispatch()
         const selected = this.#selectExport(service)
+        const request = member.routing && this.#traceHostRoute(service, member.routing, selected)
         if (selected.kind !== 'value') return selected
-        return member.call(this.#memberCalls, selected.value, args, signal)
+        return this.#callMember(member, selected.value, args, signal, request)
       }
     }
     return Object.freeze(facade) as HostOf<Protocol>
   }
 
-  #invocationOperations(service: EffectService, binding: Binding, signal: AbortSignal): OperationTable {
+  #invocationOperations(
+    service: EffectService,
+    binding: Binding,
+    signal: AbortSignal,
+    caller: number | undefined,
+  ): OperationTable {
     const protocol = protocolMetadata(service)
     if (!protocol) return binding.operations
     const methods = new Map(binding.operations)
     for (const [name, member] of memberAlgebras(protocol)) {
-      methods.set(name, (...args: unknown[]) => member.call(this.#memberCalls, binding, args, signal))
+      methods.set(name, (...args: unknown[]) => {
+        const request =
+          member.routing &&
+          this.#lifecycle?.route(service, member.routing, 'value', binding.episode.id, caller)
+        return this.#callMember(member, binding, args, signal, request)
+      })
     }
     return methods
+  }
+
+  #callMember(
+    member: MemberAlgebra,
+    binding: Binding,
+    args: unknown[],
+    signal?: AbortSignal,
+    request?: number,
+  ): Promise<Selection<unknown> | EmissionResult> {
+    if (request === undefined) return member.call(this.#memberCalls, binding, args, signal)
+    try {
+      return member.call(this.#memberCalls, binding, args, signal, request)
+    } catch (error) {
+      this.#endRoute(request, false)
+      throw error
+    }
+  }
+
+  #traceHostRoute(
+    service: EffectService,
+    mode: LifecycleTraceDispatchMode,
+    selected: Selection<Binding>,
+  ): number | undefined {
+    return this.#lifecycle?.route(
+      service,
+      mode,
+      selected.kind,
+      selected.kind === 'value' ? selected.value.episode.id : undefined,
+    )
+  }
+
+  #endRoute(request: number | undefined, successful: boolean): void {
+    if (request !== undefined) this.#lifecycle?.emit({ kind: 'route-end', request, successful })
   }
 
   inspect(): LifecycleInspection {
@@ -411,14 +473,57 @@ class DirectRuntime implements LifecycleRuntime {
     return { instances, cleanupFailures: this.#cleanupFailures.map((failure) => ({ ...failure })) }
   }
 
+  #activeLineage(episode: Episode): boolean {
+    for (let current: Episode | undefined = episode; current; current = current.instance.parent) {
+      if (current.phase !== 'active') return false
+    }
+    return true
+  }
+
+  #activeView(owner: Episode): boolean {
+    if (!this.#activeLineage(owner)) return false
+    for (const [service, binding] of owner.view) {
+      if (!owner.provided.has(service) && !this.#activeLineage(binding.episode)) return false
+    }
+    return true
+  }
+
   async #dispatch(
     binding: Binding,
     key: RegistryKey,
     input: unknown,
     signal?: AbortSignal,
+    request?: number,
   ): Promise<DispatchResult<unknown>> {
-    const entry = binding.registry.select(key, (owner) => owner.phase === 'active')
-    return entry.kind === 'value' ? this.#invoke(binding, entry.value, input, signal) : entry
+    const trace = this.#lifecycle
+    const available = this.#activeLineage(binding.episode)
+    let position: number | undefined
+    let entry: Selection<RegistryEntry<Episode, Callback>>
+    try {
+      entry = binding.registry.select(
+        key,
+        (owner) => available && this.#activeView(owner),
+        trace &&
+          ((canonical) => {
+            position = trace.position(binding.registry, canonical)
+          }),
+      )
+    } catch (error) {
+      this.#endRoute(request, false)
+      throw error
+    }
+    if (trace && request !== undefined) {
+      trace.emit({
+        kind: 'select',
+        request,
+        position: position!,
+        result: entry.kind,
+        registrations: entry.kind === 'value' ? [entry.value.registration!] : [],
+      })
+    }
+    if (entry.kind === 'value') return this.#invoke(binding, entry.value, input, signal, false, request)
+    this.#endRoute(request, true)
+    return entry
   }
 
   async #emit(
@@ -426,12 +531,38 @@ class DirectRuntime implements LifecycleRuntime {
     topic: RegistryKey,
     input: unknown,
     signal?: AbortSignal,
+    request?: number,
   ): Promise<EmissionResult> {
-    const listeners = binding.registry.activeEntries(topic, (owner) => owner.phase === 'active')
-    // Take all pins before any listener body can change the lifecycle or emit another event.
-    const deliveries = await Promise.allSettled(
-      listeners.map((entry) => this.#invoke(binding, entry, input, signal, true)),
-    )
+    const trace = this.#lifecycle
+    const available = this.#activeLineage(binding.episode)
+    let position: number | undefined
+    let listeners: readonly RegistryEntry<Episode, Callback>[]
+    try {
+      listeners = binding.registry.activeEntries(
+        topic,
+        (owner) => available && this.#activeView(owner),
+        trace &&
+          ((canonical) => {
+            position = trace.position(binding.registry, canonical)
+          }),
+      )
+    } catch (error) {
+      this.#endRoute(request, false)
+      throw error
+    }
+    if (trace && request !== undefined) {
+      trace.emit({
+        kind: 'select',
+        request,
+        position: position!,
+        result: listeners.length === 0 ? 'absent' : 'value',
+        registrations: listeners.map(({ registration }) => registration!),
+      })
+    }
+    // Every call acquires its pins before any listener body can run.
+    const batch = listeners.map((entry) => this.#invoke(binding, entry, input, signal, true, request))
+    this.#endRoute(request, true)
+    const deliveries = await Promise.allSettled(batch)
     let fulfilled = 0
     const rejected: unknown[] = []
     for (const delivery of deliveries) {
@@ -448,6 +579,7 @@ class DirectRuntime implements LifecycleRuntime {
     input: unknown,
     signal?: AbortSignal,
     deferBody = false,
+    request?: number,
   ): Promise<DispatchResult<unknown>> {
     const view = new Map([...owner.view, ...owner.provided])
     const pins = new Set([owner, binding.episode, ...[...view.values()].map(({ episode }) => episode)])
@@ -460,13 +592,17 @@ class DirectRuntime implements LifecycleRuntime {
         ancestors?.push(parent.id)
       }
     }
-    if ([...pins].some(({ phase }) => phase !== 'active')) return { kind: 'absent' }
+    if ([...pins].some(({ phase }) => phase !== 'active')) {
+      if (!deferBody) this.#endRoute(request, true)
+      return { kind: 'absent' }
+    }
     for (const episode of pins) episode.calls++
     const lifecycle = this.#lifecycle
     const call = lifecycle ? this.#nextCall++ : undefined
     if (lifecycle) {
       lifecycle.emit({
         kind: 'call',
+        request: request!,
         call: call!,
         owner: owner.id,
         registry: binding.episode.id,
@@ -474,6 +610,7 @@ class DirectRuntime implements LifecycleRuntime {
         pins: [...pins].map(({ id }) => id),
       })
     }
+    if (!deferBody) this.#endRoute(request, true)
     try {
       const invocationTrace = trace && this.#traceAdmission(trace, owner, binding, view, ancestors!)
       if (deferBody) await Promise.resolve()
@@ -482,7 +619,7 @@ class DirectRuntime implements LifecycleRuntime {
           const service = reference as EffectService
           const found = view.get(service)
           if (!found || serviceMetadata(service).registration) return undefined
-          return this.#invocationOperations(service, found, invocation.signal)
+          return this.#invocationOperations(service, found, invocation.signal, call)
         },
         {
           signal,
@@ -506,7 +643,20 @@ class DirectRuntime implements LifecycleRuntime {
                 if (!destination || serviceMetadata(service).registration !== 'selection') {
                   throw new TypeError('Registry is outside this invocation’s pinned bindings.')
                 }
-                return this.#dispatch(destination, rawRegistryPosition(target), request, scope.signal)
+                const route = this.#lifecycle?.route(
+                  service,
+                  'selection',
+                  'value',
+                  destination.episode.id,
+                  call,
+                )
+                return this.#dispatch(
+                  destination,
+                  rawRegistryPosition(target),
+                  request,
+                  scope.signal,
+                  route,
+                )
               }, service),
             emit: (service: EffectService, topic: string, payload: unknown) =>
               scope.track(() => {
@@ -514,7 +664,14 @@ class DirectRuntime implements LifecycleRuntime {
                 if (!destination || serviceMetadata(service).registration !== 'broadcast') {
                   throw new TypeError('Event service is outside this invocation’s pinned bindings.')
                 }
-                return this.#emit(destination, topic, payload, scope.signal)
+                const route = this.#lifecycle?.route(
+                  service,
+                  'broadcast',
+                  'value',
+                  destination.episode.id,
+                  call,
+                )
+                return this.#emit(destination, topic, payload, scope.signal, route)
               }, service),
           }) as unknown as CallScope
           return handler(input, facade)
@@ -656,6 +813,7 @@ class DirectRuntime implements LifecycleRuntime {
     resource: LifecycleTraceResource,
     binding?: Binding,
     token = this.#lifecycle ? this.#nextToken++ : undefined,
+    registration?: { readonly position: number; readonly priority: number },
   ): void {
     const trace = this.#lifecycle
     if (!trace || token === undefined) {
@@ -669,6 +827,7 @@ class DirectRuntime implements LifecycleRuntime {
       token,
       resource,
       ...(binding && { binding: [trace.service(binding.service), binding.episode.id] }),
+      ...registration,
     })
   }
 
@@ -813,14 +972,27 @@ class DirectRuntime implements LifecycleRuntime {
       const commit = (key: RegistryKey, handler: Callback, priority?: number) => {
         if (typeof handler !== 'function') throw new TypeError('Expected a registration callback.')
         const registration = trace ? this.#nextToken++ : undefined
+        const rank = priorityOf(priority)
+        let position: number | undefined
         const undo = binding.registry.register(
           key,
           episode,
           handler,
-          priorityOf(priority),
+          rank,
           registration,
+          trace &&
+            ((canonical) => {
+              position = trace.position(binding.registry, canonical)
+            }),
         )
-        this.#own(episode, undo, 'registry', binding, registration)
+        this.#own(
+          episode,
+          undo,
+          'registry',
+          binding,
+          registration,
+          position === undefined ? undefined : { position, priority: rank },
+        )
       }
       const { protocol, registration, projectors } = serviceMetadata(service)
       if (protocol) {

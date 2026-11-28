@@ -145,6 +145,7 @@ export async function verifyInvocationRuntime(api, replay) {
   const runtime = api.createLifecycleRuntime({
     roots: [registries, provider, parent, failed],
     traceInvocations: true,
+    traceLifecycle: true,
   })
   const registry = runtime.install(registries, undefined)
   const database = runtime.install(provider, undefined)
@@ -235,8 +236,11 @@ export async function verifyInvocationRuntime(api, replay) {
   console.log(
     `Rocq invocation replay: ${recorded.length} runtime actions, ${commands.length - recorded.length} refused probes.`,
   )
-  await verifyMulticastRuntime(api, replay)
-  await verifyMixedProtocolRuntime(api, replay)
+  return [
+    { trace: runtime.takeLifecycleTrace(), note: 'legacy scoped registry' },
+    { trace: await verifyMulticastRuntime(api, replay), note: 'legacy multicast' },
+    { trace: await verifyMixedProtocolRuntime(api, replay), note: 'mixed protocol call holds' },
+  ]
 }
 
 async function verifyMulticastRuntime(api, replay) {
@@ -300,6 +304,7 @@ async function verifyMulticastRuntime(api, replay) {
   const runtime = api.createLifecycleRuntime({
     roots: [provider, ...listeners],
     traceInvocations: true,
+    traceLifecycle: true,
   })
   const host = runtime.install(provider, undefined)
   for (const [index, component] of listeners.entries()) {
@@ -389,6 +394,7 @@ async function verifyMulticastRuntime(api, replay) {
   assert.equal(commands.length - recorded.length, 4)
   assertReplay(replay, commands)
   console.log(`Rocq multicast invocation replay: ${recorded.length} runtime actions, 4 refused probes.`)
+  return runtime.takeLifecycleTrace()
 }
 
 async function verifyMixedProtocolRuntime(api, replay) {
@@ -436,7 +442,11 @@ async function verifyMixedProtocolRuntime(api, replay) {
       return workspace.read()
     })
   })
-  const runtime = api.createLifecycleRuntime({ roots: [provider, plugin], traceInvocations: true })
+  const runtime = api.createLifecycleRuntime({
+    roots: [provider, plugin],
+    traceInvocations: true,
+    traceLifecycle: true,
+  })
   const providerHandle = runtime.install(provider, undefined)
   const pluginHandle = runtime.install(plugin, undefined)
   await runtime.settle()
@@ -479,4 +489,5 @@ async function verifyMixedProtocolRuntime(api, replay) {
   ])
   assertReplay(replay, commands)
   console.log(`Rocq mixed protocol replay: ${recorded.length} runtime actions, 1 refused probe.`)
+  return runtime.takeLifecycleTrace()
 }

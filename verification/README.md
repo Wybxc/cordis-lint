@@ -88,22 +88,33 @@ leaked token ledgers as well as the managed contribution state. Resource acquisi
 has its own runtime tests. The extracted resource scenario covers successful acquisition
 followed by normal or failed cleanup.
 
-[DirectLifecycle.v](rocq/DirectLifecycle.v) checks observations from the direct lifecycle
-scheduler before, during and after activation. It recomputes required and optional dependencies
-using active export selection, nearest private ancestry and inherited global views. Rocq checks
-view equality at begin and publication, declared provision completeness, exact subtree closure,
-live registration tokens and invocation pins, and LIFO claim/completion after cleanup is
-enabled. The export selector uses the upstream Scoped maximum and tie policy. The directly
-recorded close batch and cleanup journal capture eager subtree retirement.
+[DirectLifecycle.v](rocq/DirectLifecycle.v) checks the observed actions of the direct scheduler.
+It recomputes required and optional dependencies using active exports, nearest private ancestry,
+and inherited global views. It checks publication, effect budgets and nested effect frames, atomic
+subtree closure, exact ownership, and journal cleanup when dependency, child, and invocation
+holds have cleared.
 
-The [direct lifecycle scenarios](conformance/direct-lifecycle.mjs) run public orchestration and
-replay the emitted events. They add refused variants of the same trace for early publication,
-wrong provider or ownership, omitted invocation pins, duplicate scopes and premature cleanup.
-Service identities, the component declarations, callback choice, host faults, and the completion
-of startup driver work enter as observed inputs. Effect entry and exit events delimit nested
-operations and keep each owned journal entry on its original activation budget.
-The separate startup and invocation replays
-check their own phases and resource accounting.
+The same checker derives callback routing from those lifecycle states. Each request checks its
+public export or the enclosing invocation's captured binding before any user key projection.
+Once the runtime reports the canonical position, the checker reconstructs eligible registration
+tokens from the ownership journals and the active phases of all required pins. Selection takes
+the unique maximum under the upstream ranking policy. Multicast takes the complete ordered
+audience, admits the exact calls and pins as one batch, and requires that batch to end before
+the next scheduler or routing action. The completed-trace check also rejects an open request.
+
+[The runtime scenarios](conformance/dispatch-evidence.mjs) exercise projector reentry, dependency
+retirement between export selection and key lookup, structured keys, equal priorities, duplicate
+listeners, and old invocations during provider handover. The verifier refuses malformed variants
+including missing listeners, a changed admission order, a stale export, a forged invocation
+binding, a wrong canonical slot, and an interleaved retirement. The same gate also replays routing
+from the invocation and resource scenarios.
+
+Service and operation metadata, canonical position identities, host faults, and startup driver
+completions are inputs to the checker. The trace records positions from the runtime's registry
+encoder, which executes once per operation. Separate obligations cover projector behavior, the
+JavaScript key encoder, arbitrary business results and the general simulation to upstream
+`Scoped.krun`. The startup and invocation checkers still account for resource operations and
+completion in their own transition relations.
 
 [StartupLifetime.v](rocq/StartupLifetime.v) checks the direct runtime's asynchronous activation
 traces. The startup ledger shares invocation resource phases and distinguishes a reserved

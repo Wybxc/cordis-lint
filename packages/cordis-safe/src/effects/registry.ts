@@ -39,8 +39,10 @@ export class CallbackRegistry<Owner, Handler> {
     handler: Handler,
     priority: number,
     registration?: number,
+    observePosition?: (canonical: string) => void,
   ): () => void {
     const code = this.#keys.canonical(key)
+    observePosition?.(code)
     const entry = Object.freeze({
       owner,
       handler,
@@ -61,17 +63,21 @@ export class CallbackRegistry<Owner, Handler> {
   activeEntries(
     key: RegistryKey,
     isActive: (owner: Owner) => boolean,
+    observePosition?: (canonical: string) => void,
   ): readonly RegistryEntry<Owner, Handler>[] {
-    return [...(this.#slots.get(this.#keys.canonical(key)) ?? [])].filter(({ owner }) =>
-      isActive(owner),
-    )
+    const code = this.#keys.canonical(key)
+    observePosition?.(code)
+    return [...(this.#slots.get(code) ?? [])].filter(({ owner }) => isActive(owner))
   }
 
   select(
     key: RegistryKey,
     isActive: (owner: Owner) => boolean,
+    observePosition?: (canonical: string) => void,
   ): Selection<RegistryEntry<Owner, Handler>> {
-    return selectByPriority(this.#slots.get(this.#keys.canonical(key)) ?? [], ({ owner, priority }) =>
+    const code = this.#keys.canonical(key)
+    observePosition?.(code)
+    return selectByPriority(this.#slots.get(code) ?? [], ({ owner, priority }) =>
       isActive(owner) ? priority : -1,
     )
   }

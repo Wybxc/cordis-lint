@@ -3,13 +3,13 @@
 Define services with `defineService` and components with `defineComponent`. A protocol has
 one identity and one provider generation. Its members can have different execution semantics.
 
-| Member                                | Provider              | Activation scope            | Invocation scope                               |
-| ------------------------------------- | --------------------- | --------------------------- | ---------------------------------------------- |
-| `operation<Signature>()`              | Implements the method |                             | Calls the implementation                       |
-| `callback<Keys, Request, Response>()` |                       | Registers an owned callback | Calls the unique highest-priority callback     |
-| `multicast<Payload>()`                |                       | Registers an owned listener | Delivers to all eligible listeners             |
-| `priorityRegister<Keys, Value>()`     |                       | Adds an owned, ranked value | Reads the highest-priority value or a conflict |
-| `multiset<Keys, Value>()`             |                       | Adds an owned value         | Reads value counts in stable order             |
+| Member                                | Provider              | Activation scope            | Invocation scope                                    |
+| ------------------------------------- | --------------------- | --------------------------- | --------------------------------------------------- |
+| `operation<Signature>()`              | Implements the method |                             | Calls the implementation                            |
+| `callback<Keys, Request, Response>()` |                       | Registers an owned callback | Calls the unique highest-priority eligible callback |
+| `multicast<Payload>()`                |                       | Registers an owned listener | Delivers to all eligible listeners                  |
+| `priorityRegister<Keys, Value>()`     |                       | Adds an owned, ranked value | Reads the highest-priority value or a conflict      |
+| `multiset<Keys, Value>()`             |                       | Adds an owned value         | Reads value counts in stable order                  |
 
 `ProviderOf<S>`, `ActivationOf<S>`, `InvocationOf<S>`, and `OperationsOf<S>` expose the
 inferred types. A provider supplies its operational implementations through `ctx.provide`.
@@ -125,6 +125,11 @@ Use `ctx.has(service)` or `ctx.optional(service)` to branch on the active view. 
 view closes the old activation and reruns its TypeScript function after cleanup. A failed or
 over-budget activation withdraws its owned effects.
 
+A registration is eligible when its owner, registry, captured providers and their ancestors
+can all be pinned. A callback lookup ranks only eligible registrations. During teardown, a
+retiring dependency can make a higher-priority registration ineligible before its owner has
+retired. The lookup can still select an eligible fallback.
+
 An emission reserves all eligible listener invocations before running their bodies. Closing an
 activation excludes its subscriptions from later emissions. Accepted listeners hold the necessary
 generations until their calls and cleanup complete. Registering the same function twice creates
@@ -204,12 +209,13 @@ subsequent batches. The example verifier consumes a complete concatenated trace 
 Use `traceStartup: true` and `runtime.takeStartupTrace()` for numeric startup ownership events,
 including reservation, acquisition, publication and cleanup. [Startup verification](../../verification/README.md)
 
-Use `traceLifecycle: true` and `runtime.takeLifecycleTrace()` to record the direct scheduler's
-component declarations, dependency bindings, provision and child creation, owned effect journal,
-call holds, closure batches, and cleanup. Events are ordered as they happen. Each read returns the
-available batch and keeps its runtime-local identifiers consistent for subsequent batches. The
-trace uses numeric identities for services, component instances, generations, and journal tokens.
-It contains no application configuration, closure contents, or driver values.
+Use `traceLifecycle: true` and `runtime.takeLifecycleTrace()` to record declarations,
+dependency bindings, provision and child creation, dispatch requests, canonical positions,
+admission batches, call holds, the ownership journal, and cleanup. Each read returns the
+available events in execution order. Service, position, generation, request and token
+identifiers stay consistent across batches. A position identifier is scoped to its registry
+generation. The trace payload contains no application configuration, raw keys, closure contents
+or driver values.
 [Lifecycle verification](../../verification/README.md)
 
 The direct runtime enforces ownership and authority at its API boundary. Arbitrary activation

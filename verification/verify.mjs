@@ -43,10 +43,10 @@ await withRocqReference(
     const scopedStates = verifyScopedReference(api, scopedReplay)
     const compiledStates = verifyScopedCompiledEffects(api, compileProject, scopedReplay)
     await verifyDirectEffects(api, scopedReplay)
-    await verifyInvocationRuntime(api, invocationReplay)
+    const invocationScenarios = await verifyInvocationRuntime(api, invocationReplay)
     await verifyDataMembers(api, dataReplay)
     await verifyStartupRuntime(api, startupReplay)
-    await verifyDirectLifecycle(api, directReplay)
+    await verifyDirectLifecycle(api, directReplay, invocationScenarios)
     console.log(
       `Rocq scoped token erasure: ${scopedStates + compiledStates} matching concrete and erased observations.`,
     )

@@ -1,5 +1,6 @@
-(** Checks trusted direct lifecycle observations. Declaration identity, host
-    faults, callback choice, and startup completion enter as observations. *)
+(** Checks direct lifecycle observations. Declaration identity, canonical
+    callback positions, host faults, and startup completion are supplied by
+    the trace. The checker derives bindings, winners, and admission batches. *)
 From Stdlib Require Import List Bool PeanoNat Permutation Lia.
 Require Import ScopedSelection.
 Import ListNotations.
@@ -49,7 +50,12 @@ Inductive Phase := Activating | Starting | Active | Draining | Cleaning.
 Inductive EffectFrame := Fresh | ProvidedForStartup | Spent.
 Inductive OwnedKind := Registry | Data | Synchronous | Startup.
 Inductive RequestKind := Restart | Dispose.
-Record Owned := owned { kind : OwnedKind; binding : option (nat * nat) }.
+Record Owned := owned {
+  kind : OwnedKind;
+  binding : option (nat * nat);
+  position : option nat;
+  priority : option nat
+}.
 
 Record Instance := instance {
   component : nat;
@@ -77,8 +83,37 @@ Record Call := call {
   handler_owner : nat;
   registry_generation : nat;
   registration_token : nat;
+  captured_view : View;
   pins : list nat
 }.
+
+Inductive RouteMode := Selection | Broadcast.
+Inductive RouteResult := RouteValue | RouteAbsent | RouteConflict.
+Record RouteRequest := route_request {
+  route_service : nat;
+  route_generation : nat;
+  route_mode : RouteMode
+}.
+Record Registered := registered {
+  registered_owner : nat;
+  registered_token : nat
+}.
+Record Admission := admission {
+  admitted_registration : Registered;
+  admitted_pins : list nat
+}.
+Record Batch := batch {
+  batch_request : nat;
+  batch_generation : nat;
+  remaining_admissions : list Admission
+}.
+Record Routing := routing {
+  pending_routes : Map RouteRequest;
+  used_requests : list nat;
+  active_batch : option Batch
+}.
+Definition initial_routing := routing [] [] None.
+
 Record State := state {
   declarations : Map Declaration;
   instances : Map Instance;
@@ -87,31 +122,34 @@ Record State := state {
   used_instances : list nat;
   used_generations : list nat;
   used_tokens : list nat;
-  used_calls : list nat
+  used_calls : list nat;
+  routing_state : Routing
 }.
-Definition initial := state [] [] [] [] [] [] [] [].
+Definition initial := state [] [] [] [] [] [] [] [] initial_routing.
 
 Definition with_instances s all := state (declarations s) all (episodes s) (calls s)
-  (used_instances s) (used_generations s) (used_tokens s) (used_calls s).
+  (used_instances s) (used_generations s) (used_tokens s) (used_calls s) (routing_state s).
 Definition with_episodes s all := state (declarations s) (instances s) all (calls s)
-  (used_instances s) (used_generations s) (used_tokens s) (used_calls s).
+  (used_instances s) (used_generations s) (used_tokens s) (used_calls s) (routing_state s).
 Definition with_calls s all := state (declarations s) (instances s) (episodes s) all
-  (used_instances s) (used_generations s) (used_tokens s) (used_calls s).
+  (used_instances s) (used_generations s) (used_tokens s) (used_calls s) (routing_state s).
+Definition with_routing s routes := state (declarations s) (instances s) (episodes s) (calls s)
+  (used_instances s) (used_generations s) (used_tokens s) (used_calls s) routes.
 Definition set_instance s i x := with_instances s (put (instances s) i x).
 Definition set_episode s g e := with_episodes s (put (episodes s) g e).
 
 Definition add_instance s i x :=
   state (declarations s) (put (instances s) i x) (episodes s) (calls s)
-    (i :: used_instances s) (used_generations s) (used_tokens s) (used_calls s).
+    (i :: used_instances s) (used_generations s) (used_tokens s) (used_calls s) (routing_state s).
 Definition add_episode s i g x e :=
   state (declarations s) (put (instances s) i x) (put (episodes s) g e) (calls s)
-    (used_instances s) (g :: used_generations s) (used_tokens s) (used_calls s).
+    (used_instances s) (g :: used_generations s) (used_tokens s) (used_calls s) (routing_state s).
 Definition add_token s g e t :=
   state (declarations s) (instances s) (put (episodes s) g e) (calls s)
-    (used_instances s) (used_generations s) (t :: used_tokens s) (used_calls s).
+    (used_instances s) (used_generations s) (t :: used_tokens s) (used_calls s) (routing_state s).
 Definition add_call s i invocation :=
   state (declarations s) (instances s) (episodes s) (put (calls s) i invocation)
-    (used_instances s) (used_generations s) (used_tokens s) (i :: used_calls s).
+    (used_instances s) (used_generations s) (used_tokens s) (i :: used_calls s) (routing_state s).
 
 Definition new_instance c root parent := instance c root parent true None None.
 Definition instance_update x wanted generation failure :=
@@ -308,6 +346,13 @@ Definition valid_owned e actor item :=
   | _, _ => false
   end.
 
+Definition registration_metadata item :=
+  match kind item, position item, priority item with
+  | Registry, Some _, Some _ => true
+  | (Data | Synchronous | Startup), None, None => true
+  | _, _, _ => false
+  end.
+
 Definition bound_registration e token provider :=
   match get (journal e) token with
   | Some item => match kind item, binding item with
@@ -330,10 +375,14 @@ Fixpoint lineage s fuel g :=
            end
   end.
 
+Definition merged_view owner e : View :=
+  map (fun service => (service, owner)) (staged e) ++
+    filter (fun row => negb (member (fst row) (staged e))) (view e).
+
 Definition call_pins s owner provider e :=
-  let inherited := filter (fun row => negb (member (fst row) (staged e))) (view e) in
   nodup Nat.eq_dec
-    (flat_map (fun g => lineage s (S (length (instances s))) g) (owner :: provider :: map snd inherited)).
+    (flat_map (fun g => lineage s (S (length (instances s))) g)
+      (owner :: provider :: map snd (merged_view owner e))).
 
 Definition dependent_held s g :=
   existsb (fun row => member g (map snd (view (snd row)))) (episodes s).
@@ -361,7 +410,12 @@ Inductive Command :=
 | StartupDone (generation : nat)
 | Publish (generation : nat)
 | Close (generation : nat) (newly_closed : list nat)
-| CallEvent (invocation owner registry registration : nat) (captured : list nat)
+| Route (request : nat) (caller : option nat) (service : nat) (mode : RouteMode)
+    (result : RouteResult) (generation : option nat)
+| Select (request position : nat) (result : RouteResult) (registrations : list nat)
+| CallEvent (request invocation owner registry registration : nat) (captured : list nat)
+| RouteEnd (request : nat) (successful : bool)
+| RoutingComplete
 | Ack (invocation : nat)
 | Clean (generation : nat)
 | Claim (generation token : nat)
@@ -372,7 +426,7 @@ Inductive Command :=
 Definition declare s c d :=
   guard (negb (has (declarations s) c) && declaration_well_formed d) return
   state (put (declarations s) c d) (instances s) (episodes s) (calls s)
-    (used_instances s) (used_generations s) (used_tokens s) (used_calls s).
+    (used_instances s) (used_generations s) (used_tokens s) (used_calls s) (routing_state s).
 
 Definition install s i c slot :=
   guard (has (declarations s) c && negb (member i (used_instances s)) && negb (owns_root s slot))
@@ -426,7 +480,7 @@ Definition spawn_child s g e i c slot :=
     add_instance (set_episode s g (allocate_child e)) i (new_instance c None (Some g)).
 
 Definition own_entry s g e token item :=
-  guard (may_effect s e && can_own e item && negb (member token (used_tokens s)) && valid_owned e g item)
+  guard (may_effect s e && can_own e item && negb (member token (used_tokens s)) && valid_owned e g item && registration_metadata item)
     return add_token s g (push_owned e token item) token.
 
 Definition note_fault s e :=
@@ -457,7 +511,131 @@ Definition admit_call s i owner provider token reported :=
   let expected := call_pins s owner provider e in
   guard (negb (member i (used_calls s)) && bound_registration e token provider &&
     forallb (active_id s) expected && equal_set reported expected)
-    return add_call s i (call owner provider token expected).
+    return add_call s i (call owner provider token (merged_view owner e) expected).
+
+(** Route lookup and registry selection are separated by the host's key
+    projector. Several open routes can coexist during projector reentry. *)
+Definition export_route s name : RouteResult * option nat :=
+  match ScopedSelection.top (candidates s name) with
+  | [] => (RouteAbsent, None)
+  | [(g, _)] => (RouteValue, Some g)
+  | _ => (RouteConflict, None)
+  end.
+
+Definition route_binding s caller name :=
+  match caller with
+  | None => Some (export_route s name)
+  | Some invocation =>
+      let? scope := (get (calls s) invocation) in
+      let? g := (get (captured_view scope) name) in
+      guard (has (episodes s) g) return (RouteValue, Some g)
+  end.
+
+Definition route_result_eq (left right : RouteResult) : {left = right} + {left <> right}.
+Proof. decide equality. Defined.
+
+Definition binding_result_eq (left right : RouteResult * option nat) :
+  {left = right} + {left <> right}.
+Proof. decide equality; [decide equality; apply Nat.eq_dec | apply route_result_eq]. Defined.
+
+Definition start_route s request caller name mode decision g :=
+  let? expected := (route_binding s caller name) in
+  let routes := routing_state s in
+  let pending := match expected with
+    | (RouteValue, Some provider) =>
+        put (pending_routes routes) request (route_request name provider mode)
+    | _ => pending_routes routes
+    end in
+  guard (negb (member request (used_requests routes)) &&
+    (if binding_result_eq (decision, g) expected then true else false))
+    return with_routing s (routing pending (request :: used_requests routes) None).
+
+Definition matching_registration req slot item : option nat :=
+  match kind item, binding item, position item, priority item with
+  | Registry, Some (name, g), Some key, Some rank =>
+      guard (Nat.eqb name (route_service req) && Nat.eqb g (route_generation req) &&
+        Nat.eqb key slot) return rank
+  | _, _, _, _ => None
+  end.
+
+Definition registration_candidates s req slot owner e : Map (Admission * nat) :=
+  let needed := call_pins s owner (route_generation req) e in
+  if forallb (active_id s) needed then
+    flat_map (fun '(token, item) =>
+      match matching_registration req slot item with
+      | Some rank => [(token, (admission (registered owner token) needed, rank))]
+      | None => []
+      end) (journal e)
+  else [].
+
+Definition eligible_registrations s req slot :=
+  let entries := flat_map (fun '(owner, e) => registration_candidates s req slot owner e)
+    (episodes s) in
+  (* Used tokens are stored newest first. The registry iterates in insertion
+     order, which is distinct from ordering by any given token number. *)
+  flat_map (fun token => match get entries token with
+    | Some entry => [entry] | None => [] end) (rev (used_tokens s)).
+
+Definition choose_registrations (mode : RouteMode) (entries : list (Admission * nat)) :
+    RouteResult * list Admission :=
+  match mode with
+  | Selection =>
+      match ScopedSelection.top entries with
+      | [] => (RouteAbsent, [])
+      | [(winner, _)] => (RouteValue, [winner])
+      | _ => (RouteConflict, [])
+      end
+  | Broadcast =>
+      match entries with
+      | [] => (RouteAbsent, [])
+      | _ => (RouteValue, map fst entries)
+      end
+  end.
+
+Definition admission_tokens entries :=
+  map (fun entry => registered_token (admitted_registration entry)) entries.
+
+Definition select_registrations s request slot decision reported :=
+  let routes := routing_state s in
+  let? req := (get (pending_routes routes) request) in
+  let '(result, chosen) := choose_registrations (route_mode req) (eligible_registrations s req slot) in
+  guard ((if route_result_eq decision result then true else false) &&
+    (if list_eq_dec Nat.eq_dec reported (admission_tokens chosen) then true else false))
+    return with_routing s (routing (pending_routes routes) (used_requests routes)
+      (Some (batch request (route_generation req) chosen))).
+
+Definition admit_routed_call s request i owner provider token reported :=
+  let routes := routing_state s in
+  let? current := (active_batch routes) in
+  match remaining_admissions current with
+  | expected :: rest =>
+      let entry := admitted_registration expected in
+      if Nat.eqb request (batch_request current) && Nat.eqb owner (registered_owner entry) &&
+         Nat.eqb provider (batch_generation current) && Nat.eqb token (registered_token entry) &&
+         equal_set reported (admitted_pins expected) then
+        let? admitted := (admit_call s i owner provider token reported) in
+        Some (with_routing admitted (routing (pending_routes routes) (used_requests routes)
+          (Some (batch request provider rest))))
+      else None
+  | [] => None
+  end.
+
+Definition finish_route s request successful :=
+  let routes := routing_state s in
+  let next_routes := routing (drop (pending_routes routes) request) (used_requests routes) None in
+  let allowed := match active_batch routes, successful with
+    | Some current, true =>
+        Nat.eqb request (batch_request current) && negb (nonempty (remaining_admissions current))
+    | None, false => has (pending_routes routes) request
+    | _, _ => false
+    end in
+  guard allowed return with_routing s next_routes.
+
+Definition routing_complete s :=
+  match active_batch (routing_state s), pending_routes (routing_state s) with
+  | None, [] => Some s
+  | _, _ => None
+  end.
 
 Definition cleanup s g e := guard (clean_ready s g e) return set_episode s g (set_phase e Cleaning false).
 
@@ -485,7 +663,7 @@ Definition remove s i :=
   guard (negb (is_wanted x) && match current_generation x with None => true | Some _ => false end)
     return with_instances s (drop (instances s) i).
 
-Definition next s command :=
+Definition ordinary_next s command :=
   match command with
   | Declare c d => declare s c d
   | Root i c root => install s i c root
@@ -501,13 +679,28 @@ Definition next s command :=
   | StartupDone g => let? e := (episode_at s g) in mark_startup_done s g e
   | Publish g => let? e := (episode_at s g) in publish_generation s g e
   | Close g reported => let? e := (episode_at s g) in close_generation s g e reported
-  | CallEvent i owner provider token reported => admit_call s i owner provider token reported
+  | Route request caller name mode result g => start_route s request caller name mode result g
+  | Select request slot result reported => select_registrations s request slot result reported
+  | RoutingComplete => routing_complete s
+  | CallEvent _ _ _ _ _ _ | RouteEnd _ _ => None
   | Ack i => guard (has (calls s) i) return with_calls s (drop (calls s) i)
   | Clean g => let? e := (episode_at s g) in cleanup s g e
   | Claim g token => let? e := (episode_at s g) in claim_entry s g e token
   | Undo g token => let? e := (episode_at s g) in complete_undo s g e token
   | Finish g => let? e := (episode_at s g) in finish s g e
   | Remove i => remove s i
+  end.
+
+Definition next s command :=
+  match command with
+  | CallEvent request i owner provider token reported =>
+      admit_routed_call s request i owner provider token reported
+  | RouteEnd request successful => finish_route s request successful
+  | _ =>
+      match active_batch (routing_state s) with
+      | None => ordinary_next s command
+      | Some _ => None
+      end
   end.
 
 Definition replay_one s command :=
@@ -583,7 +776,8 @@ Theorem begin_uses_recomputed_view s after instance_id g captured :
     compute_view s x = Some captured /\ ~ In g (used_generations s) /\
     get (episodes after) g = Some (new_episode instance_id captured (max_effects d)).
 Proof.
-  cbn [next]. unfold begin_generation.
+  cbn [next]. destruct (active_batch (routing_state s)); [discriminate|].
+  cbn [ordinary_next]. unfold begin_generation.
   destruct (get (instances s) instance_id) as [x|] eqn:At; cbn [then_check]; [|discriminate].
   destruct (definition_of s x) as [row|] eqn:Declared; cbn [then_check]; [|discriminate].
   destruct (compute_view s x) as [expected|] eqn:Resolved; cbn [then_check]; [|discriminate].
@@ -600,7 +794,8 @@ Theorem publish_requires_complete_current_view s g after :
     compute_view s x = Some (view e) /\ is_wanted x = true /\ startup_pending e = false /\
     (forall key priority, In (key, priority) (provisions d) -> In key (staged e)).
 Proof.
-  cbn [next]. destruct (episode_at s g) as [e|] eqn:At; cbn [then_check]; [|discriminate].
+  cbn [next]. destruct (active_batch (routing_state s)); [discriminate|].
+  cbn [ordinary_next]. destruct (episode_at s g) as [e|] eqn:At; cbn [then_check]; [|discriminate].
   unfold publish_generation. intros Published. apply guarded_accept in Published as [Guard _].
   rewrite !andb_true_iff, negb_true_iff in Guard. destruct Guard as [[_ Valid] Done].
   unfold valid_finish_stage in Valid.
@@ -624,21 +819,22 @@ Theorem atomic_close_checks_exact_tree s after g reported :
   Permutation reported (closing_tree s (S (length (instances s))) g) /\
   after = close_batch s (closing_tree s (S (length (instances s))) g).
 Proof.
-  cbn [next]. destruct (episode_at s g) as [e|]; cbn [then_check]; [|discriminate].
+  cbn [next]. destruct (active_batch (routing_state s)); [discriminate|].
+  cbn [ordinary_next]. destruct (episode_at s g) as [e|]; cbn [then_check]; [|discriminate].
   unfold close_generation. intros Closed.
   apply guarded_accept in Closed as [Guard ->].
   rewrite !andb_true_iff in Guard. destruct Guard as [_ Domain].
   apply equal_set_spec in Domain. tauto.
 Qed.
 
-Theorem registered_call_has_exact_live_pins s after id owner provider token captured :
-  next s (CallEvent id owner provider token captured) = Some after ->
+Lemma admitted_call_has_exact_live_pins s after id owner provider token captured :
+  admit_call s id owner provider token captured = Some after ->
   exists e, episode_at s owner = Some e /\ bound_registration e token provider = true /\
     Permutation captured (call_pins s owner provider e) /\
     (forall g, In g captured -> active_id s g = true) /\
-    get (calls after) id = Some (call owner provider token (call_pins s owner provider e)).
+    get (calls after) id = Some (call owner provider token (merged_view owner e) (call_pins s owner provider e)).
 Proof.
-  cbn [next]. unfold admit_call.
+  unfold admit_call.
   destruct (episode_at s owner) as [e|] eqn:At; cbn [then_check]; [|discriminate].
   intros Accepted. apply guarded_accept in Accepted as [Guard ->].
   rewrite !andb_true_iff in Guard. destruct Guard as [[[_ Registration] Active] Exact].
@@ -647,6 +843,276 @@ Proof.
   exists e. repeat split; try assumption.
   - intros g Pinned. apply Active. exact (Permutation_in g Pins Pinned).
   - cbn [add_call calls]. apply get_put_same.
+Qed.
+
+Theorem route_checks_exact_origin s after request caller name mode decision provider :
+  next s (Route request caller name mode decision provider) = Some after ->
+  route_binding s caller name = Some (decision, provider) /\
+  ~ In request (used_requests (routing_state s)).
+Proof.
+  cbn [next]. destruct (active_batch (routing_state s)); [discriminate|].
+  cbn [ordinary_next]. unfold start_route.
+  destruct (route_binding s caller name) as [[result g]|] eqn:Bound; [|discriminate].
+  cbn [then_check]. intros Accepted. apply guarded_accept in Accepted as [Guard _].
+  rewrite andb_true_iff, negb_true_iff, member_false_spec in Guard.
+  destruct Guard as [Fresh Same].
+  destruct (binding_result_eq (decision, provider) (result, g)) as [->|]; [auto|discriminate].
+Qed.
+
+Corollary host_route_checks_top_export s after request name mode decision provider :
+  next s (Route request None name mode decision provider) = Some after ->
+  (decision, provider) = match snd (ScopedSelection.one_pass (candidates s name)) with
+    | [] => (RouteAbsent, None)
+    | [(g, _)] => (RouteValue, Some g)
+    | _ => (RouteConflict, None)
+    end.
+Proof.
+  intros Accepted. apply route_checks_exact_origin in Accepted as [Bound _].
+  cbn [route_binding] in Bound. injection Bound as <-.
+  unfold export_route. rewrite ScopedSelection.one_pass_agrees_with_fold_filter. reflexivity.
+Qed.
+
+Corollary scoped_route_checks_captured_generation s after request id name mode decision provider :
+  next s (Route request (Some id) name mode decision provider) = Some after ->
+  exists invocation g, get (calls s) id = Some invocation /\
+    get (captured_view invocation) name = Some g /\
+    has (episodes s) g = true /\ decision = RouteValue /\ provider = Some g.
+Proof.
+  intros Accepted. apply route_checks_exact_origin in Accepted as [Bound _].
+  cbn [route_binding] in Bound.
+  destruct (get (calls s) id) as [invocation|] eqn:Scope; [|discriminate].
+  cbn [then_check] in Bound.
+  destruct (get (captured_view invocation) name) as [g|] eqn:Provider; [|discriminate].
+  cbn [then_check] in Bound. apply guarded_accept in Bound as [Live Equal].
+  inversion Equal; subst. exists invocation, g. repeat split; auto.
+Qed.
+
+Theorem selected_admission_batch_is_exact s after request slot decision reported :
+  next s (Select request slot decision reported) = Some after ->
+  exists req chosen, get (pending_routes (routing_state s)) request = Some req /\
+    choose_registrations (route_mode req) (eligible_registrations s req slot) = (decision, chosen) /\
+    reported = admission_tokens chosen /\
+    active_batch (routing_state after) = Some (batch request (route_generation req) chosen).
+Proof.
+  cbn [next]. destruct (active_batch (routing_state s)); [discriminate|].
+  cbn [ordinary_next]. unfold select_registrations.
+  destruct (get (pending_routes (routing_state s)) request) as [req|] eqn:Route; [|discriminate].
+  cbn [then_check].
+  destruct (choose_registrations (route_mode req) (eligible_registrations s req slot))
+    as [result chosen] eqn:Chosen.
+  intros Accepted. apply guarded_accept in Accepted as [Guard ->].
+  apply andb_true_iff in Guard as [Kind Tokens].
+  destruct (route_result_eq decision result) as [->|]; [|discriminate].
+  destruct (list_eq_dec Nat.eq_dec reported (admission_tokens chosen)) as [->|]; [|discriminate].
+  exists req, chosen; auto.
+Qed.
+
+Lemma get_recorded {A} (table : Map A) id value :
+  get table id = Some value -> In (id, value) table.
+Proof.
+  unfold get. destruct (find (fun row => Nat.eqb id (fst row)) table) as [[key v]|] eqn:Found;
+    [|discriminate].
+  intros Equal; inversion Equal; subst v.
+  apply find_some in Found as [Recorded Key].
+  cbn [fst] in Key; apply Nat.eqb_eq in Key as ->. exact Recorded.
+Qed.
+
+Theorem eligible_registration_matches_live_pins_and_position s req slot entry rank :
+  In (entry, rank) (eligible_registrations s req slot) ->
+  exists e item,
+    In (registered_owner (admitted_registration entry), e) (episodes s) /\
+    In (registered_token (admitted_registration entry), item) (journal e) /\
+    kind item = Registry /\ binding item = Some (route_service req, route_generation req) /\
+    position item = Some slot /\ priority item = Some rank /\
+    admitted_pins entry = call_pins s (registered_owner (admitted_registration entry)) (route_generation req) e /\
+    (forall g, In g (admitted_pins entry) -> active_id s g = true).
+Proof.
+  unfold eligible_registrations. intros Eligible.
+  apply in_flat_map in Eligible as (token & _ & Found).
+  destruct (get _ token) as [[listed listed_rank]|] eqn:Recorded; [|contradiction].
+  destruct Found as [Equal|[]]; inversion Equal; subst listed listed_rank.
+  apply get_recorded in Recorded. apply in_flat_map in Recorded as ([owner e] & Episode & Listed).
+  unfold registration_candidates in Listed.
+  destruct (forallb (active_id s) (call_pins s owner (route_generation req) e)) eqn:Live;
+    [|contradiction].
+  apply in_flat_map in Listed as ([stored [which target key prio]] & Item & Match).
+  unfold matching_registration in Match.
+  destruct which, target as [[name g]|], key as [pos|], prio as [priority_value|]; try contradiction.
+  cbn [kind binding position priority] in Match.
+  destruct (Nat.eqb name (route_service req) && Nat.eqb g (route_generation req) &&
+    Nat.eqb pos slot) eqn:Same; [|contradiction].
+  destruct Match as [Exact|[]]. inversion Exact; subst token entry rank.
+  rewrite !andb_true_iff, !Nat.eqb_eq in Same. destruct Same as [[-> ->] ->].
+  exists e, (owned Registry (Some (route_service req, route_generation req)) (Some slot) (Some priority_value)).
+  repeat split; try assumption. now apply forallb_forall.
+Qed.
+
+Theorem unique_callback_has_maximal_eligible_priority entries winner :
+  choose_registrations Selection entries = (RouteValue, [winner]) ->
+  exists rank, In (winner, rank) entries /\
+    (forall candidate candidate_rank, In (candidate, candidate_rank) entries ->
+      candidate_rank <= rank /\ (candidate_rank = rank -> candidate = winner)).
+Proof.
+  cbn [choose_registrations].
+  destruct (ScopedSelection.top entries) as [|[entry rank] [|other rest]] eqn:Top;
+    try discriminate.
+  intros Equal; inversion Equal; subst entry.
+  assert (InTop : In (winner, rank) (ScopedSelection.top entries)) by (rewrite Top; now left).
+  unfold ScopedSelection.top, ScopedSelection.top_at in InTop.
+  apply filter_In in InTop as [InEntries Rank].
+  cbn [snd] in Rank. apply Nat.eqb_eq in Rank.
+  exists rank; split; [exact InEntries|].
+  intros candidate candidate_rank Entry. split.
+  - rewrite Rank. exact (ScopedSelection.peak_member (candidate, candidate_rank) entries Entry).
+  - intros SameRank.
+    assert (InWinner : In (candidate, candidate_rank) (ScopedSelection.top entries)).
+    { unfold ScopedSelection.top, ScopedSelection.top_at. apply filter_In.
+      split; [exact Entry | cbn [snd]; now rewrite SameRank, Rank, Nat.eqb_refl]. }
+    rewrite Top in InWinner. destruct InWinner as [EqualPair|[]]. now inversion EqualPair.
+Qed.
+
+Theorem broadcast_has_every_eligible_registration_in_order entries chosen :
+  choose_registrations Broadcast entries = (RouteValue, chosen) ->
+  chosen = map fst entries.
+Proof. now destruct entries as [|entry rest]; intros Equal; inversion Equal. Qed.
+
+Theorem locked_batch_rejects_unrelated_actions s b command after :
+  active_batch (routing_state s) = Some b ->
+  next s command = Some after ->
+  (exists request id owner provider token reported,
+    command = CallEvent request id owner provider token reported) \/
+  (exists request successful, command = RouteEnd request successful).
+Proof. destruct command; cbn [next]; intros Locked Accepted; try rewrite Locked in Accepted;
+  try discriminate; eauto 8. Qed.
+
+Theorem routed_admission_consumes_exact_head s after request id owner provider token reported b :
+  active_batch (routing_state s) = Some b ->
+  next s (CallEvent request id owner provider token reported) = Some after ->
+  exists entry rest e,
+    remaining_admissions b = entry :: rest /\ request = batch_request b /\
+    owner = registered_owner (admitted_registration entry) /\ provider = batch_generation b /\
+    token = registered_token (admitted_registration entry) /\
+    Permutation reported (admitted_pins entry) /\
+    active_batch (routing_state after) = Some (batch request provider rest) /\
+    episode_at s owner = Some e /\ bound_registration e token provider = true /\
+    Permutation reported (call_pins s owner provider e) /\
+    (forall g, In g reported -> active_id s g = true) /\
+    get (calls after) id = Some (call owner provider token (merged_view owner e) (call_pins s owner provider e)).
+Proof.
+  intros Batch. cbn [next]; unfold admit_routed_call; rewrite Batch; cbn [then_check].
+  destruct (remaining_admissions b) as [|entry rest] eqn:Remaining; [discriminate|].
+  destruct (Nat.eqb request (batch_request b) &&
+    Nat.eqb owner (registered_owner (admitted_registration entry)) &&
+    Nat.eqb provider (batch_generation b) &&
+    Nat.eqb token (registered_token (admitted_registration entry)) &&
+    equal_set reported (admitted_pins entry)) eqn:Guard; [|discriminate].
+  destruct (admit_call s id owner provider token reported) as [admitted|] eqn:Admitted; [|discriminate].
+  cbn [then_check]. intros Equal; inversion Equal; subst after.
+  apply admitted_call_has_exact_live_pins in Admitted as (e & At & Registration & Pins & Active & Recorded).
+  rewrite !andb_true_iff, !Nat.eqb_eq, equal_set_spec in Guard.
+  destruct Guard as [[[[Request Owner] Provider] Token] (_ & _ & PlannedPins)].
+  exists entry, rest, e; repeat split; assumption || reflexivity.
+Qed.
+
+Theorem successful_route_end_requires_exhaustion s after request :
+  next s (RouteEnd request true) = Some after ->
+  exists b, active_batch (routing_state s) = Some b /\
+    batch_request b = request /\ remaining_admissions b = [].
+Proof.
+  cbn [next]. unfold finish_route.
+  destruct (active_batch (routing_state s)) as [b|]; [|discriminate].
+  intros Accepted. apply guarded_accept in Accepted as [Guard _].
+  rewrite andb_true_iff, Nat.eqb_eq, negb_true_iff in Guard.
+  destruct Guard as [Request Empty]. unfold nonempty in Empty.
+  destruct (remaining_admissions b) eqn:Remaining; [|discriminate].
+  exists b. repeat split; try assumption. symmetry; exact Request.
+Qed.
+
+Theorem failed_route_end_precedes_selection s after request :
+  next s (RouteEnd request false) = Some after ->
+  active_batch (routing_state s) = None /\ has (pending_routes (routing_state s)) request = true.
+Proof.
+  cbn [next]. unfold finish_route.
+  destruct (active_batch (routing_state s)); [discriminate|].
+  intros Accepted. apply guarded_accept in Accepted as [Guard _]. auto.
+Qed.
+
+Theorem routing_complete_has_no_open_work s after :
+  next s RoutingComplete = Some after ->
+  active_batch (routing_state s) = None /\ pending_routes (routing_state s) = [] /\ after = s.
+Proof.
+  cbn [next ordinary_next]. destruct (active_batch (routing_state s)) eqn:NoBatch; [discriminate|].
+  unfold routing_complete. rewrite NoBatch.
+  destruct (pending_routes (routing_state s)); intros Equal; inversion Equal; auto.
+Qed.
+
+Fixpoint run_checked s commands :=
+  match commands with
+  | [] => Some s
+  | command :: rest => let? after := (next s command) in run_checked after rest
+  end.
+
+Inductive AdmissionPrefix (request provider : nat) : list Admission -> list Command -> Prop :=
+| prefix_empty : AdmissionPrefix request provider [] []
+| prefix_call entry remaining id reported events :
+    Permutation reported (admitted_pins entry) ->
+    AdmissionPrefix request provider remaining events ->
+    AdmissionPrefix request provider (entry :: remaining)
+      (CallEvent request id (registered_owner (admitted_registration entry)) provider
+        (registered_token (admitted_registration entry)) reported :: events).
+
+Theorem completed_batch_has_exact_call_prefix request provider queue s commands after :
+  active_batch (routing_state s) = Some (batch request provider queue) ->
+  run_checked s commands = Some after ->
+  active_batch (routing_state after) = None ->
+  exists events suffix, commands = events ++ RouteEnd request true :: suffix /\
+    AdmissionPrefix request provider queue events.
+Proof.
+  revert s commands after.
+  induction queue as [|entry waiting IH]; intros s [|command suffix] after Locked Run Complete.
+  all: try solve [cbn [run_checked] in Run; inversion Run; subst after; congruence].
+  all: cbn [run_checked] in Run;
+    destruct (next s command) as [mid|] eqn:Accepted; [cbn [then_check] in Run|discriminate];
+    destruct (locked_batch_rejects_unrelated_actions _ _ _ _ Locked Accepted)
+      as [(r & id & owner & g & token & reported & ->)|(r & successful & ->)].
+  - apply (routed_admission_consumes_exact_head _ _ _ _ _ _ _ _ _ Locked) in Accepted.
+    destruct Accepted as (head & tail & e & Remaining & _).
+    discriminate.
+  - destruct successful.
+    + apply successful_route_end_requires_exhaustion in Accepted as (current & Batch & Tag & _).
+      rewrite Locked in Batch; inversion Batch; subst current.
+      cbn [batch_request] in Tag; subst r. exists [], suffix; split; [reflexivity | constructor].
+    + apply failed_route_end_precedes_selection in Accepted as [Unselected _]; congruence.
+  - pose proof (routed_admission_consumes_exact_head _ _ _ _ _ _ _ _ _ Locked Accepted) as Checked.
+    destruct Checked as (head & tail & e & Remaining & Request & Owner & Generation & Token & Pins & Next & _).
+    cbn [remaining_admissions batch_request batch_generation] in *.
+    inversion Remaining; subst head tail. subst r owner g token.
+    destruct (IH _ _ _ Next Run Complete) as (events & rest & -> & Prefix).
+    exists (CallEvent request id (registered_owner (admitted_registration entry)) provider
+      (registered_token (admitted_registration entry)) reported :: events), rest.
+    split; [reflexivity | now constructor].
+  - destruct successful.
+    + apply successful_route_end_requires_exhaustion in Accepted as (current & Batch & _ & Empty).
+      rewrite Locked in Batch; inversion Batch; subst current. discriminate.
+    + apply failed_route_end_precedes_selection in Accepted as [Unselected _]; congruence.
+Qed.
+
+Corollary finalized_selection_has_exact_call_prefix s selected after final request slot decision reported commands :
+  next s (Select request slot decision reported) = Some selected ->
+  run_checked selected commands = Some after ->
+  next after RoutingComplete = Some final ->
+  exists req chosen events suffix,
+    get (pending_routes (routing_state s)) request = Some req /\
+    choose_registrations (route_mode req) (eligible_registrations s req slot) = (decision, chosen) /\
+    reported = admission_tokens chosen /\
+    commands = events ++ RouteEnd request true :: suffix /\
+    AdmissionPrefix request (route_generation req) chosen events.
+Proof.
+  intros Selection Run Final.
+  apply selected_admission_batch_is_exact in Selection as (req & chosen & Pending & Choice & Tokens & Locked).
+  apply routing_complete_has_no_open_work in Final as (Complete & _).
+  destruct (completed_batch_has_exact_call_prefix _ _ _ _ _ _ Locked Run Complete) as (events & suffix & Plan & Prefix).
+  exists req, chosen, events, suffix; auto.
 Qed.
 
 Definition direct_dependent s g :=
@@ -677,7 +1143,8 @@ Theorem clean_requires_quiescent_holders s after g :
   exists e, episode_at s g = Some e /\ phase e = Draining /\ startup_pending e = false /\
     ~ direct_dependent s g /\ ~ direct_invocation_holder s g /\ child_instances s g = [].
 Proof.
-  cbn [next]. destruct (episode_at s g) as [e|] eqn:At; cbn [then_check]; [|discriminate].
+  cbn [next]. destruct (active_batch (routing_state s)); [discriminate|].
+  cbn [ordinary_next]. destruct (episode_at s g) as [e|] eqn:At; cbn [then_check]; [|discriminate].
   unfold cleanup, clean_ready. intros Accepted. apply guarded_accept in Accepted as [Guard _].
   rewrite !andb_true_iff, !negb_true_iff in Guard.
   destruct Guard as [[[[[DrainingPhase Pending] _] Dependents] Invocations] Children].
@@ -694,7 +1161,8 @@ Theorem cleanup_claims_exact_journal_head s after g token :
     claimed before = None /\ journal before = (token, item) :: rest /\
     episode_at after g = Some (set_journal before rest (Some token)).
 Proof.
-  cbn [next]. destruct (episode_at s g) as [e|] eqn:At; cbn [then_check]; [|discriminate].
+  cbn [next]. destruct (active_batch (routing_state s)); [discriminate|].
+  cbn [ordinary_next]. destruct (episode_at s g) as [e|] eqn:At; cbn [then_check]; [|discriminate].
   unfold claim_entry. destruct (journal e) as [|[head item] rest] eqn:Head; [discriminate|].
   intros Accepted. apply guarded_accept in Accepted as [Guard ->].
   rewrite !andb_true_iff, Nat.eqb_eq in Guard. destruct Guard as [[CleaningPhase Free] ->].
@@ -709,7 +1177,8 @@ Theorem undo_completes_exact_claim s after g token :
   exists e, episode_at s g = Some e /\ phase e = Cleaning /\ claimed e = Some token /\
     episode_at after g = Some (set_journal e (journal e) None).
 Proof.
-  cbn [next]. destruct (episode_at s g) as [e|] eqn:At; cbn [then_check]; [|discriminate].
+  cbn [next]. destruct (active_batch (routing_state s)); [discriminate|].
+  cbn [ordinary_next]. destruct (episode_at s g) as [e|] eqn:At; cbn [then_check]; [|discriminate].
   unfold complete_undo. destruct (claimed e) as [head|] eqn:Claimed; cbn [then_check]; [|discriminate].
   intros Accepted. apply guarded_accept in Accepted as [Guard ->].
   rewrite andb_true_iff, Nat.eqb_eq in Guard. destruct Guard as [CleaningPhase ->].
@@ -729,7 +1198,7 @@ Definition owns_exact_binding e actor item : Prop :=
 Lemma exact_binding_spec e actor item :
   valid_owned e actor item = true <-> owns_exact_binding e actor item.
 Proof.
-  destruct item as [which [[name provider]|]]; destruct which;
+  destruct item as [which [[name provider]|] slot rank]; destruct which;
     cbn [valid_owned owns_exact_binding kind binding]; try solve [intuition discriminate].
   all: unfold bound_write; rewrite orb_true_iff, andb_true_iff, Nat.eqb_eq, member_spec.
   all: destruct (get (view e) name); try rewrite Nat.eqb_eq; intuition congruence.
@@ -741,11 +1210,12 @@ Theorem own_records_exact_binding_and_fresh_token s after g token item :
     owns_exact_binding before g item /\
     episode_at after g = Some (push_owned before token item).
 Proof.
-  cbn [next]. destruct (episode_at s g) as [e|] eqn:At; cbn [then_check]; [|discriminate].
+  cbn [next]. destruct (active_batch (routing_state s)); [discriminate|].
+  cbn [ordinary_next]. destruct (episode_at s g) as [e|] eqn:At; cbn [then_check]; [|discriminate].
   unfold own_entry. intros Accepted.
   apply guarded_accept in Accepted as [Guard ->].
   rewrite !andb_true_iff, negb_true_iff, member_false_spec, exact_binding_spec in Guard.
-  destruct Guard as [[[_ _] Fresh] Bound].
+  destruct Guard as [[[[_ _] Fresh] Bound] _].
   exists e. repeat split; try assumption.
   unfold episode_at; cbn [add_token episodes]. apply get_put_same.
 Qed.
@@ -764,7 +1234,8 @@ Theorem finish_removes_only_unheld_empty_generation s after g :
     ~ direct_dependent s g /\ ~ direct_invocation_holder s g /\
     child_instances s g = [] /\ episode_at after g = None.
 Proof.
-  cbn [next]. destruct (episode_at s g) as [e|] eqn:At; cbn [then_check]; [|discriminate].
+  cbn [next]. destruct (active_batch (routing_state s)); [discriminate|].
+  cbn [ordinary_next]. destruct (episode_at s g) as [e|] eqn:At; cbn [then_check]; [|discriminate].
   unfold finish. destruct (instance_of s e) as [x|]; cbn [then_check]; [|discriminate].
   intros Accepted. apply guarded_accept in Accepted as [Guard ->].
   unfold both_empty, journal_empty in Guard.
@@ -787,7 +1258,8 @@ Theorem effect_pushes_fresh_frame s after g :
     remaining current = pred (remaining before) /\
     effect_frames current = Fresh :: effect_frames before.
 Proof.
-  cbn [next]. destruct (episode_at s g) as [before|] eqn:At; cbn [then_check]; [|discriminate].
+  cbn [next]. destruct (active_batch (routing_state s)); [discriminate|].
+  cbn [ordinary_next]. destruct (episode_at s g) as [before|] eqn:At; cbn [then_check]; [|discriminate].
   unfold charge_effect. intros Accepted.
   apply guarded_accept in Accepted as [Guard ->].
   rewrite !andb_true_iff, Nat.ltb_lt, negb_true_iff in Guard.
@@ -804,7 +1276,8 @@ Theorem effect_end_restores_parent_frame s after g successful :
     (successful = true -> frame = Spent) /\
     (successful = false -> effect_failed current = true).
 Proof.
-  cbn [next]. destruct (episode_at s g) as [before|] eqn:At; cbn [then_check]; [|discriminate].
+  cbn [next]. destruct (active_batch (routing_state s)); [discriminate|].
+  cbn [ordinary_next]. destruct (episode_at s g) as [before|] eqn:At; cbn [then_check]; [|discriminate].
   unfold end_effect. destruct (effect_frames before) as [|frame rest] eqn:Stack; [discriminate|].
   intros Accepted. apply guarded_accept in Accepted as [Guard ->].
   rewrite andb_true_iff in Guard. destruct Guard as [_ Finished].
@@ -829,7 +1302,8 @@ Theorem publication_requires_successful_unwind s after g :
   next s (Publish g) = Some after ->
   exists before, episode_at s g = Some before /\ effect_frames before = [] /\ effect_failed before = false.
 Proof.
-  cbn [next]. destruct (episode_at s g) as [before|] eqn:At; cbn [then_check]; [|discriminate].
+  cbn [next]. destruct (active_batch (routing_state s)); [discriminate|].
+  cbn [ordinary_next]. destruct (episode_at s g) as [before|] eqn:At; cbn [then_check]; [|discriminate].
   unfold publish_generation, valid_finish_stage. intros Accepted.
   apply guarded_accept in Accepted as [Guard _].
   rewrite !andb_true_iff, !negb_true_iff in Guard.

@@ -11,6 +11,10 @@ export type LifecycleTraceView = readonly LifecycleTraceBinding[]
 
 export type LifecycleTraceResource = 'registry' | 'data' | 'sync-resource' | 'startup'
 
+export type LifecycleTraceDispatchMode = 'selection' | 'broadcast'
+
+export type LifecycleTraceSelectionResult = 'value' | 'absent' | 'conflict'
+
 export type LifecycleTraceEvent =
   | {
       readonly kind: 'declare'
@@ -62,6 +66,8 @@ export type LifecycleTraceEvent =
       readonly token: number
       readonly resource: LifecycleTraceResource
       readonly binding?: LifecycleTraceBinding
+      readonly position?: number
+      readonly priority?: number
     }
   | {
       readonly kind: 'fault' | 'starting' | 'startup-done' | 'publish' | 'clean' | 'finish'
@@ -73,7 +79,25 @@ export type LifecycleTraceEvent =
       readonly generations: readonly number[]
     }
   | {
+      readonly kind: 'route'
+      readonly request: number
+      readonly caller: number | null
+      readonly service: number
+      readonly mode: LifecycleTraceDispatchMode
+      readonly result: LifecycleTraceSelectionResult
+      readonly generation?: number
+    }
+  | {
+      readonly kind: 'select'
+      readonly request: number
+      readonly position: number
+      readonly result: LifecycleTraceSelectionResult
+      readonly registrations: readonly number[]
+    }
+  | { readonly kind: 'route-end'; readonly request: number; readonly successful: boolean }
+  | {
       readonly kind: 'call'
+      readonly request: number
       readonly call: number
       readonly owner: number
       readonly registry: number
@@ -92,6 +116,8 @@ type DeclarationFrame =
 export class LifecycleTrace {
   readonly #components = new WeakMap<Component, number>()
   readonly #services = new WeakMap<object, number>()
+  readonly #positions = new WeakMap<object, Map<string, number>>()
+  #nextRequest = 0
   #nextComponent = 0
   #nextService = 0
   #events: LifecycleTraceEvent[] = []
@@ -102,6 +128,39 @@ export class LifecycleTrace {
     const service = this.#nextService++
     this.#services.set(reference, service)
     return service
+  }
+
+  position(registry: object, canonical: string): number {
+    let positions = this.#positions.get(registry)
+    if (!positions) {
+      positions = new Map()
+      this.#positions.set(registry, positions)
+    }
+    const known = positions.get(canonical)
+    if (known !== undefined) return known
+    const position = positions.size
+    positions.set(canonical, position)
+    return position
+  }
+
+  route(
+    service: object,
+    mode: LifecycleTraceDispatchMode,
+    result: LifecycleTraceSelectionResult,
+    generation?: number,
+    caller: number | null = null,
+  ): number {
+    const request = this.#nextRequest++
+    this.emit({
+      kind: 'route',
+      request,
+      caller,
+      service: this.service(service),
+      mode,
+      result,
+      ...(generation !== undefined && { generation }),
+    })
+    return request
   }
 
   component(reference: Component): number {

@@ -1,9 +1,11 @@
 import assert from 'node:assert/strict'
+import { runDispatchEvidence, runNamedCallbackEvidence } from './dispatch-evidence.mjs'
 
 const absent = { kind: 'absent' }
 const value = (value) => ({ kind: 'value', value })
 const list = (items) => (items.length ? items.join(',') : '-')
 const pair = ([left, right]) => `${left}:${right}`
+const optional = (item) => item ?? '-'
 const resourceCodes = { registry: 0, data: 1, 'sync-resource': 2, startup: 3 }
 
 function wire(event) {
@@ -26,12 +28,20 @@ function wire(event) {
     case 'own': {
       const code = resourceCodes[event.resource]
       assert.ok(code !== undefined)
-      return `own ${generation} ${token} ${code} ${event.binding ? pair(event.binding) : '-'}`
+      return `own ${generation} ${token} ${code} ${event.binding ? pair(event.binding) : '-'} ${optional(event.position)} ${optional(event.priority)}`
     }
     case 'close':
       return `close ${generation} ${list(event.generations)}`
+    case 'route':
+      return `route ${event.request} ${optional(event.caller)} ${event.service} ${event.mode} ${event.result} ${optional(event.generation)}`
+    case 'select':
+      return `select ${event.request} ${event.position} ${event.result} ${list(event.registrations)}`
     case 'call':
-      return `call ${event.call} ${event.owner} ${event.registry} ${event.registration} ${list(event.pins)}`
+      return `call ${event.request} ${event.call} ${event.owner} ${event.registry} ${event.registration} ${list(event.pins)}`
+    case 'route-end':
+      return `route-end ${event.request} ${Number(event.successful)}`
+    case 'routing-complete':
+      return kind
     case 'ack':
       return `ack ${event.call}`
     case 'claim':
@@ -69,6 +79,7 @@ function assertReplay(replay, trace, variants, note) {
     return results
   }
   const commands = trace.map((event) => ({ command: wire(event) }))
+  commands.push({ command: 'routing-complete' })
   const expected = check(commands)
   const withProbes = commands.flatMap((command, index) => [...(variants.get(index) ?? []), command])
   const observed = check(withProbes)
@@ -76,7 +87,7 @@ function assertReplay(replay, trace, variants, note) {
     observed.filter((_, index) => withProbes[index].probe === undefined),
     expected,
   )
-  return withProbes.length - trace.length
+  return withProbes.length - commands.length
 }
 
 function probesFor(trace) {
@@ -609,7 +620,138 @@ function nestedEffectProbes({ trace, active }) {
   return variants
 }
 
-export async function verifyDirectLifecycle(api, replay) {
+function dispatchProbes({ events, baseGeneration, preferredGeneration, replacementGeneration }) {
+  const { variants, find, before } = probesFor(events)
+  const routeFor = (request) => (event) => event.kind === 'route' && event.request === request
+  const selectionFor = (request) => (event) => event.kind === 'select' && event.request === request
+  const endFor = (request) => (event) => event.kind === 'route-end' && event.request === request
+  const same = (expected) => (event) => event === expected
+
+  const firstLookup = find(
+    (event) => event.kind === 'route' && event.generation === baseGeneration,
+    'first resolved host route',
+  )
+  before(
+    same(firstLookup),
+    { ...firstLookup, result: 'absent', generation: undefined },
+    'omit the selected public export',
+  )
+  const preferredLookup = find(
+    (event) => event.kind === 'route' && event.generation === preferredGeneration,
+    'reentrant request picks the preferred export',
+  )
+  before(
+    same(preferredLookup),
+    { ...preferredLookup, generation: baseGeneration },
+    'select the shadowed export during projector reentry',
+  )
+
+  const firstSelection = find(selectionFor(firstLookup.request), 'first successful selection')
+  assert.equal(firstSelection.result, 'value')
+  const firstToken = firstSelection.registrations[0]
+  const registration = find(
+    (event) => event.kind === 'own' && event.token === firstToken,
+    'registered canonical slot',
+  )
+  assert.equal(firstSelection.position, registration.position)
+  before(
+    same(registration),
+    { ...registration, position: undefined },
+    'record a registry effect without its canonical slot',
+  )
+  before(
+    same(firstSelection),
+    { ...firstSelection, position: Math.max(...events.map((event) => event.position ?? -1)) + 1 },
+    'claim a registration at a distinct key',
+  )
+
+  const ambiguous = find(
+    (event) => event.kind === 'select' && event.result === 'conflict',
+    'top callback tie',
+  )
+  assert.equal(ambiguous.position, firstSelection.position)
+  before(
+    same(ambiguous),
+    { ...ambiguous, result: 'value', registrations: [firstToken] },
+    'use a lower-priority registration through a top tie',
+  )
+
+  const nested = find(
+    (event) => event.kind === 'route' && event.caller !== null && event.mode === 'selection',
+    'nested pinned selection',
+  )
+  before(
+    routeFor(nested.request),
+    { ...nested, service: Math.max(...events.map((event) => event.service ?? -1)) + 1 },
+    'authorize a service outside the invocation view',
+  )
+
+  const retiredBinding = events
+    .filter((event) => event.kind === 'route' && event.caller !== null)
+    .at(-1)
+  assert.equal(retiredBinding?.generation, baseGeneration)
+  assert.equal(
+    find(selectionFor(retiredBinding.request), 'lookup in the old pinned view').result,
+    'absent',
+  )
+  before(
+    same(retiredBinding),
+    { ...retiredBinding, generation: replacementGeneration },
+    'replace an invocation binding with the current public export',
+  )
+
+  const broadcast = find(
+    (event) => event.kind === 'route' && event.caller !== null && event.mode === 'broadcast',
+    'nested multicast',
+  )
+  const snapshot = find(selectionFor(broadcast.request), 'all eligible multicast listeners')
+  assert.equal(snapshot.registrations.length, 3)
+  before(
+    same(snapshot),
+    { ...snapshot, registrations: snapshot.registrations.slice(0, -1) },
+    'omit a duplicate registration from multicast',
+  )
+  before(
+    same(snapshot),
+    { ...snapshot, registrations: [...snapshot.registrations].reverse() },
+    'change the multicast admission order',
+  )
+  const admission = find(
+    (event) => event.kind === 'call' && event.request === broadcast.request,
+    'first multicast admission',
+  )
+  assert.equal(admission.registration, snapshot.registrations[0])
+  before(
+    same(admission),
+    { kind: 'route-end', request: broadcast.request, successful: true },
+    'finish a multicast before admitting its eligible listeners',
+  )
+  const root = find((event) => event.kind === 'root', 'first existing root')
+  before(
+    same(admission),
+    { kind: 'request', instance: root.instance, action: 'restart' },
+    'interleave a lifecycle change inside the multicast admissions',
+  )
+
+  const invalidEnd = find(
+    (event) => event.kind === 'route-end' && !event.successful,
+    'projector threw before lookup',
+  )
+  assert.ok(!events.some(selectionFor(invalidEnd.request)))
+  before(
+    endFor(invalidEnd.request),
+    { kind: 'routing-complete' },
+    'finish a trace with an open projected route',
+  )
+  before(
+    endFor(invalidEnd.request),
+    { ...invalidEnd, successful: true },
+    'finish a projected route without attempting lookup',
+  )
+  return variants
+}
+
+export async function verifyDirectLifecycle(api, replay, invocationScenarios = []) {
   const result = await runLifecycle(api)
   const refused = assertReplay(replay, result.trace, lifecycleProbes(result), 'providers and calls')
   const startup = await runStartup(api)
@@ -621,9 +763,24 @@ export async function verifyDirectLifecycle(api, replay) {
     nestedEffectProbes(nested),
     'reentrant effects',
   )
-  const count = result.trace.length + startup.trace.length + nested.trace.length
+  const dispatch = await runDispatchEvidence(api)
+  const dispatchRefusals = assertReplay(
+    replay,
+    dispatch.events,
+    dispatchProbes(dispatch),
+    'dispatch admissions',
+  )
+  const named = await runNamedCallbackEvidence(api)
+  const others = [...invocationScenarios, { trace: named, note: 'legacy named callback' }]
+  for (const { trace, note } of others) assertReplay(replay, trace, new Map(), note)
+  const count =
+    result.trace.length +
+    startup.trace.length +
+    nested.trace.length +
+    dispatch.events.length +
+    others.reduce((total, { trace }) => total + trace.length, 0)
   console.log(
-    `Rocq direct lifecycle replay: ${count} runtime actions across 3 traces, ${refused + startupRefusals + nestedRefusals} refused probes.`,
+    `Rocq direct lifecycle replay: ${count} runtime actions across ${4 + others.length} traces, ${refused + startupRefusals + nestedRefusals + dispatchRefusals} refused probes.`,
   )
   return count
 }

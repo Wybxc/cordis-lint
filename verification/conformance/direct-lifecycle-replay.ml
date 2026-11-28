@@ -14,6 +14,21 @@ let boolean = function
 let csv parse word =
   if word = "-" then [] else List.map parse (String.split_on_char ',' word)
 
+let optional parse = function
+  | "-" -> None
+  | word -> Some (parse word)
+
+let mode = function
+  | "selection" -> Selection
+  | "broadcast" -> Broadcast
+  | word -> invalid_arg ("unknown routing mode " ^ word)
+
+let result = function
+  | "value" -> RouteValue
+  | "absent" -> RouteAbsent
+  | "conflict" -> RouteConflict
+  | word -> invalid_arg ("unknown routing result " ^ word)
+
 let pair word =
   match String.split_on_char ':' word with
   | [service; generation] -> (nat service, nat generation)
@@ -61,16 +76,27 @@ let command = function
       Provide (nat generation, nat service, asynchronous mode)
   | ["spawn"; generation; instance; component; slot] ->
       Spawn (nat generation, nat instance, nat component, nat slot)
-  | ["own"; generation; token; code; binding] ->
-      let position = if binding = "-" then None else Some (pair binding) in
-      Own (nat generation, nat token, { kind = kind code; binding = position })
+  | ["own"; generation; token; code; binding; position; priority] ->
+      Own (nat generation, nat token, {
+        kind = kind code;
+        binding = optional pair binding;
+        position = optional nat position;
+        priority = optional nat priority;
+      })
   | ["fault"; generation] -> Fault (nat generation)
   | ["starting"; generation] -> StartingEvent (nat generation)
   | ["startup-done"; generation] -> StartupDone (nat generation)
   | ["publish"; generation] -> Publish (nat generation)
   | ["close"; generation; ids] -> Close (nat generation, csv nat ids)
-  | ["call"; id; owner; registry; registration; pins] ->
-      CallEvent (nat id, nat owner, nat registry, nat registration, csv nat pins)
+  | ["route"; request; caller; service; dispatch; observed; generation] ->
+      Route (nat request, optional nat caller, nat service, mode dispatch,
+        result observed, optional nat generation)
+  | ["select"; request; position; observed; registrations] ->
+      Select (nat request, nat position, result observed, csv nat registrations)
+  | ["call"; request; id; owner; registry; registration; pins] ->
+      CallEvent (nat request, nat id, nat owner, nat registry, nat registration, csv nat pins)
+  | ["route-end"; request; successful] -> RouteEnd (nat request, boolean successful)
+  | ["routing-complete"] -> RoutingComplete
   | ["ack"; id] -> Ack (nat id)
   | ["clean"; generation] -> Clean (nat generation)
   | ["claim"; generation; token] -> Claim (nat generation, nat token)

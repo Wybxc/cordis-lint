@@ -2,6 +2,7 @@ import { types } from 'node:util'
 import { callbackPosition, lastHandler, type Register } from './capability.js'
 import type { EmissionResult } from './definitions.js'
 import type { IdentityKey, RegistryKey } from './key-space.js'
+import type { LifecycleTraceDispatchMode } from './lifecycle-trace.js'
 import type { Selection } from './registry.js'
 import type { ProtocolMember, ServiceProtocolMetadata } from './service-protocol.js'
 
@@ -16,24 +17,28 @@ export interface MemberCalls<Binding> {
     key: RegistryKey,
     input: unknown,
     signal?: AbortSignal,
+    request?: number,
   ): Promise<Selection<unknown>>
   emit(
     binding: Binding,
     key: RegistryKey,
     input: unknown,
     signal?: AbortSignal,
+    request?: number,
   ): Promise<EmissionResult>
   priority(binding: Binding, key: RegistryKey): Selection<unknown>
   multiset(binding: Binding, key: RegistryKey): Selection<unknown>
 }
 
-interface MemberAlgebra {
+export interface MemberAlgebra {
+  readonly routing?: LifecycleTraceDispatchMode
   activate(effects: ActivationEffects, args: unknown[]): void
   call<Binding>(
     calls: MemberCalls<Binding>,
     binding: Binding,
     args: unknown[],
     signal?: AbortSignal,
+    request?: number,
   ): Promise<Selection<unknown> | EmissionResult>
 }
 
@@ -73,29 +78,31 @@ function priorityInput(input: unknown): { value: unknown; priority?: number } {
 
 function callbackAlgebra(member: Extract<ManagedMember, { kind: 'callback' }>): MemberAlgebra {
   return {
+    routing: 'selection',
     activate(effects, args) {
       const handler = lastHandler(args)
       const { key, priority } = callbackPosition(member, args)
       effects.register(key, handler, priority)
     },
-    call(calls, binding, args, signal) {
+    call(calls, binding, args, signal, request) {
       if (args.length === 0) throw new TypeError('Expected a callback request.')
       const input = args.pop()
-      return calls.select(binding, callbackPosition(member, args).key, input, signal)
+      return calls.select(binding, callbackPosition(member, args).key, input, signal, request)
     },
   }
 }
 
 function multicastAlgebra(namespace: IdentityKey): MemberAlgebra {
   return {
+    routing: 'broadcast',
     activate(effects, args) {
       const handler = lastHandler(args)
       if (args.length !== 0) throw new TypeError('Expected one listener.')
       effects.register(namespace, handler)
     },
-    call(calls, binding, args, signal) {
+    call(calls, binding, args, signal, request) {
       if (args.length !== 1) throw new TypeError('Expected one event payload.')
-      return calls.emit(binding, namespace, args[0], signal)
+      return calls.emit(binding, namespace, args[0], signal, request)
     },
   }
 }
