@@ -171,6 +171,72 @@ function verifyPossibleMisreports(replay, trace) {
   )
 }
 
+function verifyDraftLeases(replay, trace) {
+  const lease = (ticket, action) => (entry) =>
+    reactive('lease')(entry) && entry.event.ticket === ticket && entry.event.action === action
+  const sameDraft = (left, right) => left.watch === right.watch && left.draft === right.draft
+  const secondStart = trace.findIndex(lease(1, 'start'))
+  const secondPrepared = trace.findIndex(lease(1, 'prepared'))
+  const newestClaim = trace.findIndex(lease(1, 'claim'))
+  const newestReleased = trace.findIndex(lease(1, 'released'))
+  assert.ok(
+    secondStart >= 0 &&
+      secondPrepared > secondStart &&
+      newestClaim >= 0 &&
+      newestReleased > newestClaim,
+  )
+
+  const start = trace[secondStart]
+  const attemptEnd = {
+    kind: 'attempt-end',
+    watch: start.event.watch,
+    draft: start.event.draft,
+  }
+  const rejected = (at, event, reason) => {
+    assert.deepEqual(changedReplies(replay, trace.slice(0, at), [event]), [false], reason)
+  }
+
+  rejected(secondStart, withEvent(start, { ticket: 2 }), 'Starting out of ordinal order')
+  for (const successful of [true, false]) {
+    rejected(
+      secondStart + 1,
+      { ...start, event: { ...attemptEnd, successful } },
+      'Ending while the second acquisition is still in flight',
+    )
+  }
+  rejected(
+    secondPrepared + 1,
+    withEvent(trace[secondPrepared], { ticket: 2, action: 'start' }),
+    'Exceeding the physical declaration of two effects per draft',
+  )
+  rejected(
+    newestClaim,
+    withEvent(trace[newestClaim], { ticket: 0 }),
+    'Claiming an acquired dependency before withdrawing its newer dependent',
+  )
+  rejected(newestReleased + 1, trace[newestReleased], 'Releasing the same ordinal twice')
+  const { watch, draft } = trace[newestClaim].event
+  rejected(
+    newestClaim,
+    { kind: 'reactive', event: { kind: 'finish', watch, draft } },
+    'Finishing with live leases',
+  )
+
+  const late = trace.findIndex(
+    (entry) =>
+      lease(1, 'acquired')(entry) &&
+      !trace.some(
+        (candidate) => lease(1, 'prepared')(candidate) && sameDraft(entry.event, candidate.event),
+      ),
+  )
+  assert.ok(late >= 0, 'The app must record a late second lease that cannot be prepared.')
+  rejected(
+    late + 1,
+    withEvent(trace[late], { action: 'prepared' }),
+    'Preparing a late lease after the draft lost its revision',
+  )
+}
+
 function verifySplitSweep(replay, trace) {
   const cut = trace.findIndex(
     (entry, index) =>
@@ -289,6 +355,7 @@ export function verifyChronologicalManagedUpdates(
   verifyChronology(replay, dynamic.chronologicalTrace, 'dynamic prompt')
   verifyChronology(replay, staticAssembly.chronologicalTrace, 'fresh prompt')
   verifyPossibleMisreports(replay, dynamic.chronologicalTrace)
+  verifyDraftLeases(replay, dynamic.chronologicalTrace)
 
   const trace = batch.chronologicalTrace
   verifyChronology(replay, trace, 'atomic chained retirement')
@@ -330,6 +397,6 @@ export function verifyChronologicalManagedUpdates(
       trace.length +
       observations.length +
       scheduler.chronologicalTrace.length
-    } receipts and 15 rejected variants.`,
+    } receipts and 23 rejected variants.`,
   )
 }

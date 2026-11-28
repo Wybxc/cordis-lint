@@ -384,9 +384,17 @@ const reactiveHost = defineComponent({ name: 'reactive host', exports: [Reactive
 const reactivePublisher = defineComponent({
   name: 'snapshot owner', requires: [ReactiveReader, ReactiveEndpoint], provides: [ReactiveResult],
 }, ctx => {
-  ctx.derive({ service: ReactiveReader, member: 'value', keys: ['key'] }, ReactiveResult, async ({ observation }) => ({
-    async read() { return observation.kind === 'value' ? observation.value : -1 },
-  }))
+  ctx.derive({ service: ReactiveReader, member: 'value', keys: ['key'] }, ReactiveResult, async ({ observation }, draft) => {
+    const first = await draft.acquire({
+      acquire: () => observation.kind === 'value' ? observation.value : -1,
+      release() {},
+    })
+    const second = await draft.acquire({
+      acquire: () => ({ value: first }),
+      release() {},
+    })
+    return { async read() { return second.value } }
+  })
   ctx.use(ReactiveEndpoint).get((_request, scope) => scope.use(ReactiveResult).read())
 })
 const reactiveOverride = defineComponent({ name: 'reactive override', requires: [ReactiveInput] }, ctx => {
@@ -411,7 +419,9 @@ export async function reactiveSmoke() {
   const chronological = runtime.takeChronologicalTrace()
   const provision = chronological.some(entry => entry.kind === 'lifecycle' &&
     entry.event.kind === 'provide' && entry.event.derive !== undefined)
-  return [initial, updated, closed && provision && chronological.some(({ kind }) => kind === 'visibility-end')]
+  const secondLease = chronological.some(entry => entry.kind === 'reactive' &&
+    entry.event.kind === 'lease' && entry.event.ticket === 1 && entry.event.action === 'released')
+  return [initial, updated, closed && provision && secondLease && chronological.some(({ kind }) => kind === 'visibility-end')]
 }
 export async function directSmoke() {
   const runtime = createLifecycleRuntime({ roots: [provider, listener], traceLifecycle: true })

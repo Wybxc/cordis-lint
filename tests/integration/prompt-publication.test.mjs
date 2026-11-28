@@ -5,6 +5,18 @@ import {
   runPromptPublicationEvidence,
 } from '../../examples/agent-harness/prompt-publication-evidence.ts'
 
+const preparedFile = ['0:start', '0:acquired', '0:prepared']
+const releaseFile = ['0:claim', '0:released']
+const releaseIndex = ['1:claim', '1:released']
+
+function forDraft(events, { watch, draft }, kind) {
+  return events.filter((event) => event.watch === watch && event.draft === draft && event.kind === kind)
+}
+
+function leaseActions(events) {
+  return events.map(({ ticket, action }) => ticket + ':' + action)
+}
+
 test('prompt publication rejects stale drafts in one source generation and drains the admitted HTTP view', async () => {
   const { dynamic, staticAssembly } = await runPromptPublicationEvidence()
   const { reactiveTrace: events, checkpoints, failures } = dynamic
@@ -52,6 +64,69 @@ test('prompt publication rejects stale drafts in one source generation and drain
       .slice(checkpoints.latestPublished.reactive, checkpoints.staleCompensated.reactive)
       .every(({ kind }) => kind !== 'publish'),
   )
+  const [oldA, oldB, newA] = events
+    .slice(checkpoints.heldBaseline.reactive, checkpoints.latestPublished.reactive)
+    .filter(({ kind }) => kind === 'attempt')
+  assert.ok(oldA && oldB && newA)
+  const [publication] = forDraft(events, newA, 'publish')
+  assert.ok(publication)
+  for (const obsolete of [oldA, oldB]) {
+    const leases = forDraft(events, obsolete, 'lease')
+    assert.deepEqual(leaseActions(leases), [
+      ...preparedFile,
+      '1:start',
+      '1:acquired',
+      ...releaseIndex,
+      ...releaseFile,
+    ])
+    const lateIndex = leases.find(({ ticket, action }) => ticket === 1 && action === 'acquired')
+    assert.ok(events.indexOf(publication) < events.indexOf(lateIndex))
+    assert.deepEqual(forDraft(events, obsolete, 'publish'), [])
+  }
+
+  const original = events.find(({ kind }) => kind === 'publish')
+  assert.ok(original)
+  const held = forDraft(events.slice(0, checkpoints.heldBaseline.reactive), original, 'call').at(-1)
+  assert.ok(held)
+  const acknowledged = forDraft(events, original, 'ack').find(({ call }) => call === held.call)
+  assert.ok(acknowledged)
+  const originalCleanup = forDraft(events, original, 'lease').filter(
+    ({ action }) => action === 'claim' || action === 'released',
+  )
+  assert.deepEqual(leaseActions(originalCleanup), [...releaseIndex, ...releaseFile])
+  assert.ok(events.indexOf(publication) < events.indexOf(acknowledged))
+  assert.ok(events.indexOf(acknowledged) < events.indexOf(originalCleanup[0]))
+
+  const failedIndex = events
+    .slice(checkpoints.oldRequestDone.reactive, checkpoints.indexRefused.reactive)
+    .find(({ kind }) => kind === 'attempt')
+  assert.ok(failedIndex)
+  assert.deepEqual(leaseActions(forDraft(events, failedIndex, 'lease')), [
+    ...preparedFile,
+    '1:start',
+    '1:refused',
+    ...releaseFile,
+  ])
+  assert.deepEqual(forDraft(events, failedIndex, 'publish'), [])
+  const refusal = failures.find(({ at }) => at === checkpoints.indexRefused.reactive)?.reports
+  assert.equal(refusal?.length, 1)
+  assert.match(String(refusal[0].error), /index directory is unavailable/)
+  assert.deepEqual(failures.find(({ at }) => at === checkpoints.indexRecovered.reactive)?.reports, [])
+
+  const invalid = events
+    .slice(checkpoints.indexRecovered.reactive, checkpoints.currentFailure.reactive)
+    .find(({ kind }) => kind === 'attempt')
+  assert.ok(invalid)
+  assert.deepEqual(leaseActions(forDraft(events, invalid, 'lease')), [
+    ...preparedFile,
+    '1:start',
+    '1:acquired',
+    '1:prepared',
+    ...releaseIndex,
+    ...releaseFile,
+  ])
+  assert.deepEqual(forDraft(events, invalid, 'publish'), [])
+
   assert.equal(checkpoints.ownerClosing.reactive, checkpoints.afterRetiredInput.reactive)
   assert.ok(
     events

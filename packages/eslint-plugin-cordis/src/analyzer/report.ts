@@ -179,6 +179,7 @@ type DirectEffectEvidence =
         | 'synchronous-activation'
         | 'revoked-capability'
         | 'activation-effect-limit'
+        | 'derivation-lease-limit'
         | 'startup-observation'
         | 'derivation-observation'
     }

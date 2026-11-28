@@ -57,7 +57,12 @@ const Group = defineComponent(
   },
 )
 const Publisher = defineComponent(
-  { name: 'Agent Harness prompt publisher', requires: [Source, Routes], provides: [Output] },
+  {
+    name: 'Agent Harness prompt publisher',
+    requires: [Source, Routes],
+    provides: [Output],
+    maxEffects: 2,
+  },
   (ctx, drafts: PromptDrafts) => {
     ctx.derive(
       { service: Source, member: 'prompt', keys: ['section'] },
@@ -65,14 +70,18 @@ const Publisher = defineComponent(
       async ({ observation }, attempt) => {
         if (observation.kind !== 'value') throw new Error('A prompt build needs a selected mode.')
         const mode = observation.value
-        const draft = await attempt.acquire({
-          acquire: (signal) => drafts.build(mode, signal),
+        const manifest = await attempt.acquire({
+          acquire: () => drafts.openManifest(mode),
           release: (owned) => owned.close(),
         })
-        await validatePromptDraft(draft)
+        const index = await attempt.acquire({
+          acquire: (signal) => drafts.openIndex(manifest, signal),
+          release: (owned) => owned.close(),
+        })
+        await validatePromptDraft(index)
         return {
           async read(gate?: ReadGate) {
-            return readPromptDraft(draft, gate)
+            return readPromptDraft(index, gate)
           },
         }
       },

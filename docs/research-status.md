@@ -92,7 +92,9 @@ dsh-ops 报告记录了提示段撞名后反复重启导致的编号漂移。受
 受管派生现在读取同一提供者代际中的修订化优先级观测。HTTP／文件对照让输入从 A 变到 B 再回到 A，
 在旧草稿返回前发布新版。旧请求持有原文件至结束，迟到的草稿各关闭一次，当前构建失败保留最后一次成功发布，
 退役后停止接纳新调用。原生对照手动维护相同的修订检查和资源排空，最终提示内容与全新装配一致。
-Rocq 在实际 Calculus 中给出同 PID 的观测变化和修订擦除，并把受检派生的租约动作投影到现有 Startup 账本。
+Rocq 在实际 Calculus 中给出同 PID 的观测变化和修订擦除。每次派生先获取文件，再用该文件构建 SQLite 索引。
+旧请求持有整个草稿，其他过期草稿仍可独立关闭索引后释放文件。SQLite 获取失败只释放已获得的文件，
+获得两份租约后校验失败则撤回两者。Rocq 把每个草稿的序号投影到各自的 Startup 账本，并核验已声明的获取上限。
 [派生的 HTTP 回归](../tests/integration/prompt-publication.test.mjs) · [修订定理](../verification/rocq/ManagedUpdateRevision.v) · [发布回放](../verification/rocq/ManagedUpdateReplay.v)
 
 时序回放使用实际派生 provision、贡献键位置和原子可见性切点，从仍活跃的所有权重建完整观察桶。

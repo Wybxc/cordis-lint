@@ -86,9 +86,10 @@ Its profile is limited to synchronous structural effects in one explicit Realm.
 same-PID observation changes and exact erasure of revision accounting into upstream
 Calculus. [ManagedUpdateReplay.v](../../verification/rocq/ManagedUpdateReplay.v)
 checks current captured revision, publication eligibility and call-to-draft ownership.
-Every accepted successfully acquired lease reaches exactly one recorded terminal
-outcome at finish. The running application tests physical file release and output
-parity across late updates and fresh assembly.
+Every acquired ordinal reaches exactly one recorded terminal outcome at an accepted finish.
+Cleanup waits for that draft's calls and checks reverse-order withdrawal independently of other
+drafts. The running application checks SQLite withdrawal against its still-held file and verifies
+output parity across late updates and fresh assembly.
 [ChronologicalBucketCut.v](../../verification/rocq/ChronologicalBucketCut.v)
 derives complete watched membership at a checked cut from active ownership, a
 physical provider and a canonical position. It uses the pinned priority resolver

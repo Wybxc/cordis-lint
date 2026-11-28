@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import { Context } from 'cordis'
 import {
   readPromptDraft,
+  PromptIndexUnavailable,
   PromptSectionCollision,
   validatePromptDraft,
   type PromptDraft,
@@ -111,7 +112,30 @@ function createPublisher(source: ReturnType<typeof createSource>, drafts: Prompt
     for (const controller of attempts.keys()) controller.abort()
     const controller = new AbortController()
     const task = (async () => {
-      const draft = await drafts.build(mode, controller.signal)
+      const manifest = await drafts.openManifest(mode)
+      if (!active || source.current().revision !== revision) {
+        await manifest.close()
+        return
+      }
+      let index: PromptDraft
+      try {
+        index = await drafts.openIndex(manifest, controller.signal)
+      } catch (error) {
+        await manifest.close()
+        if (error instanceof PromptIndexUnavailable) return
+        throw error
+      }
+      const draft: PromptDraft = {
+        label: index.label,
+        read: () => index.read(),
+        async close() {
+          try {
+            await index.close()
+          } finally {
+            await manifest.close()
+          }
+        },
+      }
       if (!active || source.current().revision !== revision) {
         await draft.close()
         return

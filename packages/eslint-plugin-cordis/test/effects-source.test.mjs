@@ -1421,7 +1421,8 @@ defineComponent({ name: 'checked', requires: [Reader], exports: [Result] }, ctx 
   const derive = ctx.derive
   derive({ service: reader, member: 'rules', keys: ['main'] }, Result, async (input, scope) => {
     const lease = await scope.acquire({ acquire: () => input.revision, release() {} })
-    return { async read() { return Number(lease) } }
+    const dependent = await scope.acquire({ acquire: () => ({ revision: lease }), release() {} })
+    return { async read() { return dependent.revision } }
   })
 })
 defineComponent({ name: 'bad source identity', requires: [Reader], exports: [Result] }, ctx => {
@@ -1471,12 +1472,14 @@ defineComponent({ name: 'retains scope', requires: [Reader], exports: [Result] }
   const escaped = result.diagnostics.filter(({ stableCode }) => stableCode === 'CL6002')
   assert.equal(escaped.length, 1)
   assert.match(escaped[0].message, /return value carries effect authority/)
-  assert.ok(
-    result.obligations.some(
-      ({ phase, check, verdict }) =>
-        phase === 'derivation-scope' && check === 'bounded-effects' && verdict === 'unknown',
-    ),
+  const bound = result.obligations.find(
+    ({ phase, check }) => phase === 'derivation-scope' && check === 'bounded-effects',
   )
+  assert.equal(bound?.verdict, 'unknown')
+  assert.deepEqual(bound.evidence, {
+    kind: 'direct-effect-source',
+    runtimeGate: 'derivation-lease-limit',
+  })
 })
 
 test('source assembly retains a startup grant and admits an inspectable published provider', (context) => {

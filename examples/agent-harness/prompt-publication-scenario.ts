@@ -36,6 +36,8 @@ const label = {
   staleA: 'earlier-a',
   staleB: 'earlier-b',
   latestA: 'current-a',
+  refusedIndex: 'refused-index',
+  retriedA: 'retried-a',
   invalid: 'invalid-sections',
   recoveredA: 'recovered-a',
   beforeRetirement: 'before-retirement',
@@ -45,6 +47,8 @@ const preparation: readonly PromptPlan[] = [
   { label: label.staleA, mode: 'A', held: true },
   { label: label.staleB, mode: 'B', held: true },
   { label: label.latestA, mode: 'A' },
+  { label: label.refusedIndex, mode: 'index-unavailable' },
+  { label: label.retriedA, mode: 'A' },
   { label: label.invalid, mode: 'invalid' },
   { label: label.recoveredA, mode: 'A' },
   { label: label.beforeRetirement, mode: 'retiring', held: true },
@@ -85,6 +89,7 @@ async function withFiles<Impl extends PromptAdapter, Result>(
         opened: drafts.opened,
         returned: drafts.returned,
         closed: drafts.closed,
+        physical: drafts.physical,
       },
     }
   } finally {
@@ -181,10 +186,26 @@ export function dynamicPrompt<Impl extends PromptAdapter>(open: Open<Impl>) {
       await eventually(() => drafts.closed.includes(label.baseline), Boolean)
       mark('oldRequestDone')
 
+      const withdrawUnavailable = await engine.add('index-unavailable', 3)
+      await checkSelection('index-unavailable')
+      await eventually(() => drafts.closed.includes(label.refusedIndex), Boolean)
+      assert.deepEqual(await http.get(), fresh)
+      mark('indexRefused')
+
+      await withdrawUnavailable()
+      await checkSelection('A')
+      const retried = await eventually(
+        http.get,
+        (result) => result.status === 200 && result.build === label.retriedA,
+      )
+      assert.deepEqual(retried, expected(label.retriedA, 'A'))
+      await eventually(() => drafts.closed.includes(label.latestA), Boolean)
+      mark('indexRecovered')
+
       const withdrawInvalid = await engine.add('invalid', 3)
       await checkSelection('invalid')
       await eventually(() => drafts.closed.includes(label.invalid), Boolean)
-      assert.deepEqual(await http.get(), fresh)
+      assert.deepEqual(await http.get(), retried)
       mark('currentFailure')
 
       await withdrawInvalid()
@@ -194,7 +215,7 @@ export function dynamicPrompt<Impl extends PromptAdapter>(open: Open<Impl>) {
         (result) => result.status === 200 && result.build === label.recoveredA,
       )
       assert.deepEqual(recovered, expected(label.recoveredA, 'A'))
-      await eventually(() => drafts.closed.includes(label.latestA), Boolean)
+      await eventually(() => drafts.closed.includes(label.retriedA), Boolean)
       mark('recovered')
 
       inFlight = http.hold(currentHeld)
@@ -237,8 +258,10 @@ export function dynamicPrompt<Impl extends PromptAdapter>(open: Open<Impl>) {
         label.staleA,
         label.staleB,
         label.baseline,
-        label.invalid,
+        label.refusedIndex,
         label.latestA,
+        label.invalid,
+        label.retriedA,
         label.beforeRetirement,
         label.recoveredA,
       ])

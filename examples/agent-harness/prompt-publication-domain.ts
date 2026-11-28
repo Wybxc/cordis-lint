@@ -1,12 +1,15 @@
 import assert from 'node:assert/strict'
+import { createHash } from 'node:crypto'
 import { once } from 'node:events'
 import { open, unlink } from 'node:fs/promises'
 import { createServer } from 'node:http'
 import { join } from 'node:path'
+import { DatabaseSync } from 'node:sqlite'
 import { setTimeout as delay } from 'node:timers/promises'
 
 export type PromptKey = 'section' | 'section-metadata'
-export type PromptMode = 'baseline' | 'A' | 'B' | 'invalid' | 'retiring' | 'ignored'
+export type PromptMode =
+  'baseline' | 'A' | 'B' | 'index-unavailable' | 'invalid' | 'retiring' | 'ignored'
 export type PromptSections = readonly (readonly [name: string, body: string])[]
 export type PromptResponse = { readonly build: string; readonly sections: PromptSections }
 export type PromptReading = Promise<PromptResponse | undefined>
@@ -35,8 +38,14 @@ export type PromptDraft = {
   close(): Promise<void>
 }
 
+const digest = (response: PromptResponse) =>
+  createHash('sha256').update(JSON.stringify(response.sections)).digest('hex')
+
 export function trackPromptDrafts(directory: string, plan: readonly PromptPlan[]) {
   const pending = [...plan]
+  const unavailable = new Set(
+    plan.filter(({ mode }) => mode === 'index-unavailable').map(({ label }) => label),
+  )
   const gates = new Map(
     plan
       .filter(({ held }) => held)
@@ -49,57 +58,118 @@ export function trackPromptDrafts(directory: string, plan: readonly PromptPlan[]
   const opened: string[] = []
   const returned: string[] = []
   const closed: string[] = []
+  const physical: [string, 'open' | 'close', 'file' | 'index'][] = []
   const signals = new Map<string, AbortSignal>()
+
+  async function openManifest(mode: PromptMode): Promise<PromptDraft> {
+    attempts.push(mode)
+    const next = pending.shift()
+    assert.ok(next, 'unexpected prompt build for ' + mode)
+    assert.equal(mode, next.mode)
+    const { label } = next
+    const file = join(directory, label + '.json')
+    const content = Buffer.from(JSON.stringify(renderPrompt(mode)))
+    const handle = await open(file, 'wx+')
+    physical.push([label, 'open', 'file'])
+    opened.push(label)
+    let disposed = false
+    async function close() {
+      assert.equal(disposed, false, 'duplicate manifest disposal')
+      disposed = true
+      await handle.close()
+      await unlink(file)
+      physical.push([label, 'close', 'file'])
+      closed.push(label)
+    }
+    try {
+      await handle.writeFile(content)
+      return {
+        label,
+        async read() {
+          assert.equal(disposed, false, 'manifest closed before its dependent index or request')
+          const buffer = Buffer.alloc(content.length)
+          const result = await handle.read(buffer, 0, buffer.length, 0)
+          assert.equal(result.bytesRead, buffer.length)
+          return { build: label, sections: JSON.parse(buffer.toString()) }
+        },
+        close,
+      }
+    } catch (error) {
+      await close()
+      throw error
+    }
+  }
+
+  async function openIndex(manifest: PromptDraft, signal: AbortSignal): Promise<PromptDraft> {
+    const { label } = manifest
+    const source = await manifest.read()
+    const checksum = digest(source)
+    const folder = unavailable.has(label) ? join(directory, 'unavailable') : directory
+    const path = join(folder, label + '.sqlite')
+    let db: DatabaseSync
+    try {
+      db = new DatabaseSync(path)
+    } catch (cause) {
+      if (unavailable.has(label)) {
+        throw new PromptIndexUnavailable('The prompt index directory is unavailable.', { cause })
+      }
+      throw cause
+    }
+    physical.push([label, 'open', 'index'])
+    signals.set(label, signal)
+    let disposed = false
+    async function close() {
+      assert.equal(disposed, false, 'duplicate SQLite index disposal')
+      disposed = true
+      try {
+        // The cache close checks the retained source file before either is physically released.
+        assert.equal(digest(await manifest.read()), checksum)
+      } finally {
+        db.close()
+        await unlink(path)
+        physical.push([label, 'close', 'index'])
+      }
+    }
+    try {
+      db.exec('CREATE TABLE section (ordinal INTEGER PRIMARY KEY, name TEXT, body TEXT)')
+      const insert = db.prepare('INSERT INTO section VALUES (?, ?, ?)')
+      for (const [ordinal, [name, body]] of source.sections.entries()) insert.run(ordinal, name, body)
+      const gate = gates.get(label)
+      if (gate) {
+        gate.opened.resolve()
+        await gate.resume.promise
+      }
+      returned.push(label)
+      const query = db.prepare('SELECT name,body FROM section ORDER BY ordinal')
+      return {
+        label,
+        async read() {
+          assert.equal(disposed, false, 'SQLite index closed before its admitted request')
+          const indexed = {
+            build: label,
+            sections: query.all().map(({ name, body }) => [String(name), String(body)] as const),
+          }
+          assert.equal(digest(indexed), checksum)
+          assert.equal(digest(await manifest.read()), checksum)
+          return indexed
+        },
+        close,
+      }
+    } catch (error) {
+      await close()
+      throw error
+    }
+  }
 
   return {
     attempts,
     opened,
     returned,
     closed,
+    physical,
     signals,
-    async build(mode: PromptMode, signal: AbortSignal): Promise<PromptDraft> {
-      attempts.push(mode)
-      const next = pending.shift()
-      assert.ok(next, 'unexpected prompt build for ' + mode)
-      assert.equal(mode, next.mode)
-      const { label } = next
-      const file = join(directory, label + '.json')
-      const content = Buffer.from(JSON.stringify(renderPrompt(mode)))
-      const handle = await open(file, 'wx+')
-      opened.push(label)
-      signals.set(label, signal)
-      const gate = gates.get(label)
-      let disposed = false
-      async function close() {
-        assert.equal(disposed, false, 'duplicate prompt file disposal for ' + label)
-        disposed = true
-        await handle.close()
-        await unlink(file)
-        closed.push(label)
-      }
-      try {
-        await handle.writeFile(content)
-        if (gate) {
-          gate.opened.resolve()
-          await gate.resume.promise
-        }
-        returned.push(label)
-        return {
-          label,
-          async read() {
-            assert.equal(disposed, false, 'prompt file closed before its accepted request finished')
-            const buffer = Buffer.alloc(content.length)
-            const result = await handle.read(buffer, 0, buffer.length, 0)
-            assert.equal(result.bytesRead, buffer.length)
-            return { build: label, sections: JSON.parse(buffer.toString()) }
-          },
-          close,
-        }
-      } catch (error) {
-        await close()
-        throw error
-      }
-    },
+    openManifest,
+    openIndex,
     openedGate(label: string) {
       const gate = gates.get(label)
       assert.ok(gate, label)
@@ -120,12 +190,25 @@ export function trackPromptDrafts(directory: string, plan: readonly PromptPlan[]
     assertDrained() {
       assert.deepEqual([...closed].sort(), [...opened].sort())
       assert.deepEqual(pending, [])
+      for (const { label } of plan) {
+        const indexSteps = unavailable.has(label)
+          ? []
+          : [
+              ['open', 'index'],
+              ['close', 'index'],
+            ]
+        assert.deepEqual(
+          physical.filter(([entry]) => label === entry).map(([, action, kind]) => [action, kind]),
+          [['open', 'file'], ...indexSteps, ['close', 'file']],
+        )
+      }
     },
   }
 }
 
 export type PromptDrafts = ReturnType<typeof trackPromptDrafts>
 
+export class PromptIndexUnavailable extends Error {}
 export class PromptSectionCollision extends Error {}
 
 export async function validatePromptDraft(draft: PromptDraft) {

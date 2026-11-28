@@ -17,7 +17,8 @@ export function wireManagedUpdate(event) {
         ? `attempt ${watch} ${revision} ${draft}`
         : `publish ${watch} ${draft} ${revision}`
     case 'lease':
-      return `lease ${watch} ${draft} ${event.action}`
+      assert.ok(Number.isSafeInteger(event.ticket) && event.ticket >= 0)
+      return `lease ${watch} ${draft} ${event.ticket} ${event.action}`
     case 'attempt-end':
       return `attempt-end ${watch} ${draft} ${Number(event.successful)}`
     case 'call':
@@ -39,7 +40,7 @@ function scenarios(trace) {
   const snapshots = new Map()
   const attempts = new Map()
   const retired = new Set()
-  const acquired = new Set()
+  const acquired = new Map()
   const publications = new Map()
   const probes = []
   const add = (index, event, reason) => probes.push({ index, event, reason })
@@ -81,7 +82,7 @@ function scenarios(trace) {
         retired.add(key)
         break
       case 'lease':
-        if (event.action === 'acquired') acquired.add(key)
+        if (event.action === 'acquired') acquired.set(key, event.ticket)
         if (event.action === 'claim' && !duplicate) {
           add(index + 1, event, 'claim one lease twice')
           duplicate = true
@@ -100,7 +101,11 @@ function scenarios(trace) {
       case 'ack':
         if (!pinned && acquired.has(key) && retired.has(key)) {
           const { watch, draft } = event
-          add(index, { kind: 'lease', watch, draft, action: 'claim' }, 'release a still-pinned lease')
+          add(
+            index,
+            { kind: 'lease', watch, draft, ticket: acquired.get(key), action: 'claim' },
+            'release a still-pinned lease',
+          )
           pinned = true
         }
         break

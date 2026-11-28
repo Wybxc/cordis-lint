@@ -24,7 +24,9 @@
   `StartupProviderDriver` projects named operations from a private lease.
   `ActivationScope.derive(source, Output, build)` publishes a versioned async operation table from
   a declared priority-register observation. `ReactiveSource` and `ObservationOf` type the member
-  and its revisioned value. `DerivationScope.acquire` attaches one lease to the draft.
+  and its revisioned value. `DerivationScope.acquire` attaches leases to the draft in sequence.
+  Each draft receives a fresh `maxEffects` acquisition budget. Its leases withdraw in reverse order
+  after its calls drain, and its trace records a `ticket` ordinal on each lease event.
   `LifecycleRuntime.takeReactiveTrace` reads the sequence of watch, attempt, publication, call
   and release events when `LifecycleOptions.traceReactive` is enabled.
   `LifecycleOptions.traceChronological` enables `LifecycleRuntime.takeChronologicalTrace` for host

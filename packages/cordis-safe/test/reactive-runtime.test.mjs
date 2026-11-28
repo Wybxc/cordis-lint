@@ -12,7 +12,7 @@ import {
   select,
 } from '../lib/index.js'
 
-function components(build) {
+function components(build, maxEffects) {
   const Input = defineService('input', { prompt: priorityRegister() })
   const Output = defineService('derived', { read: operation() })
   const Router = defineService('router', { route: callback() })
@@ -25,7 +25,7 @@ function components(build) {
     ctx.use(Input).prompt('key', { value: { kind }, priority: 1 })
   })
   const Derived = defineComponent(
-    { name: 'derived', requires: [Read], exports: [Output, Router] },
+    { name: 'derived', requires: [Read], exports: [Output, Router], maxEffects },
     (ctx) => {
       ctx.derive({ service: Read, member: 'prompt', keys: ['key'] }, Output, build)
       ctx.provide(Router)
@@ -35,8 +35,8 @@ function components(build) {
   return { Base, Overlay, Derived, Router }
 }
 
-function loaded(build) {
-  const { Base, Overlay, Derived, Router } = components(build)
+function loaded(build, maxEffects) {
+  const { Base, Overlay, Derived, Router } = components(build, maxEffects)
   const runtime = createLifecycleRuntime({
     roots: [Base, Overlay, Derived],
     traceReactive: true,
@@ -188,14 +188,19 @@ test('a refused current attempt is visible, retains last result and never retain
         release() {},
       })
     }
-    await attempt.acquire({
-      acquire() {
+    const started = Promise.withResolvers()
+    const finish = Promise.withResolvers()
+    const pending = attempt.acquire({
+      async acquire() {
+        started.resolve()
+        await finish.promise
         return 'owned'
       },
       release() {
         releases++
       },
     })
+    await started.promise
     await assert.rejects(
       attempt.acquire({
         acquire() {
@@ -203,8 +208,10 @@ test('a refused current attempt is visible, retains last result and never retain
         },
         release() {},
       }),
-      /only one lease/,
+      /await the pending derivation acquisition/i,
     )
+    finish.resolve()
+    await assert.rejects(pending, /no longer current/)
     return {
       async read() {
         return 'inadmissible'
@@ -222,7 +229,7 @@ test('a refused current attempt is visible, retains last result and never retain
   await runtime.dispose(overlayHandle)
   await runtime.settle()
   assert.equal(failure().revision, 2)
-  assert.match(failure().error.message, /only one lease/)
+  assert.match(failure().error.message, /await the pending derivation acquisition/i)
   assert.equal(duplicateDriverRan, false)
   assert.deepEqual(await read(), { kind: 'value', value: 'last' })
   await Promise.all([runtime.dispose(derived), runtime.dispose(base)])
@@ -269,6 +276,190 @@ test('unrelated data and rolled-back contributions do not create a watch revisio
   await runtime.settle()
   assert.equal(snapshots.length, 2)
   await Promise.all([consumer, provider, rightKey, failed].map((handle) => runtime.dispose(handle)))
+})
+
+test('sequential draft leases drain independently and in reverse order after the last admitted call', async () => {
+  const allowSecond = [Promise.withResolvers(), Promise.withResolvers()]
+  const startedSecond = [Promise.withResolvers(), Promise.withResolvers()]
+  const finishedOld = Promise.withResolvers()
+  const released = []
+  const attempts = []
+  const unreleased = new Error('old second release failed')
+  const { runtime, base, derived, overlay, read } = loaded(async ({ revision }, attempt) => {
+    attempts[revision] = attempt
+    const resource = (name) => ({
+      async acquire() {
+        if (name === 'index' && allowSecond[revision]) {
+          startedSecond[revision].resolve()
+          await allowSecond[revision].promise
+        }
+        return { name, alive: true }
+      },
+      release(lease) {
+        assert.equal(lease.alive, true)
+        lease.alive = false
+        released.push([revision, lease.name])
+        if (revision === 0 && lease.name === 'index') throw unreleased
+        if (revision === 0 && lease.name === 'file') finishedOld.resolve()
+      },
+    })
+    const file = await attempt.acquire(resource('file'))
+    const index = await attempt.acquire(resource('index'))
+    assert.notEqual(revision, 0, 'the late old index cannot reach its builder')
+    return {
+      async read(gate) {
+        gate?.entered.resolve()
+        if (gate) await gate.leave.promise
+        assert.equal(file.alive, true)
+        assert.equal(index.alive, true)
+        return `${revision}:${file.name}/${index.name}`
+      },
+    }
+  })
+  await startedSecond[0].promise
+  const next = overlay('newer')
+  await startedSecond[1].promise
+  let foreignRan = false
+  await assert.rejects(
+    attempts[1].acquire({
+      acquire() {
+        foreignRan = true
+      },
+      release() {},
+    }),
+    /scope is closed/,
+  )
+  assert.equal(foreignRan, false)
+  allowSecond[1].resolve()
+  await runtime.settle()
+  assert.deepEqual(await read(), { kind: 'value', value: '1:file/index' })
+  allowSecond[0].resolve()
+  await finishedOld.promise
+  assert.deepEqual(released, [
+    [0, 'index'],
+    [0, 'file'],
+  ])
+  assert.equal(runtime.inspect().cleanupFailures[0].error, unreleased)
+  const gate = { entered: Promise.withResolvers(), leave: Promise.withResolvers() }
+  const held = read(gate)
+  await gate.entered.promise
+  await runtime.dispose(next)
+  await runtime.settle()
+  assert.deepEqual(await read(), { kind: 'value', value: '2:file/index' })
+  assert.deepEqual(released, [
+    [0, 'index'],
+    [0, 'file'],
+  ])
+  gate.leave.resolve()
+  assert.deepEqual(await held, { kind: 'value', value: '1:file/index' })
+  await Promise.all([runtime.dispose(derived), runtime.dispose(base)])
+  const trace = runtime.takeReactiveTrace()
+  const tickets = (draft, action) =>
+    trace
+      .filter((event) => event.kind === 'lease' && event.draft === draft && event.action === action)
+      .map(({ ticket }) => ticket)
+  assert.deepEqual(tickets(0, 'start'), [0, 1])
+  assert.deepEqual(tickets(0, 'prepared'), [0])
+  assert.deepEqual(tickets(0, 'claim'), [1, 0])
+  assert.deepEqual(tickets(0, 'leaked'), [1])
+  assert.deepEqual(tickets(0, 'released'), [0])
+  assert.deepEqual(tickets(1, 'prepared'), [0, 1])
+  assert.deepEqual(tickets(1, 'released'), [1, 0])
+  assert.deepEqual(tickets(2, 'released'), [1, 0])
+  const lastAck = trace.findLastIndex(({ kind, draft }) => kind === 'ack' && draft === 1)
+  const firstClaim = trace.findIndex(
+    ({ kind, draft, action }) => kind === 'lease' && draft === 1 && action === 'claim',
+  )
+  assert.ok(lastAck < firstClaim)
+})
+
+test('a draft budget resets by revision and refusing its next lease preserves the prior output', async () => {
+  const starts = []
+  const { runtime, base, derived, overlay, read } = loaded(async ({ revision }, attempt) => {
+    const driver = (id) => ({
+      acquire() {
+        starts.push([revision, id])
+        return id
+      },
+      release() {},
+    })
+    const a = await attempt.acquire(driver(0))
+    const b = await attempt.acquire(driver(1))
+    const c = await attempt.acquire(driver(2))
+    if (revision === 1) await assert.rejects(attempt.acquire(driver(3)), /exceeded its lease limit/)
+    return {
+      async read() {
+        return `${revision}:${a}${b}${c}`
+      },
+    }
+  }, 3)
+  await runtime.settle()
+  assert.deepEqual(await read(), { kind: 'value', value: '0:012' })
+  const next = overlay('overbudget')
+  await runtime.settle()
+  const failed = runtime.inspect().instances.find(({ component }) => component === 'derived')
+  assert.equal(failed.derivationFailures[0].revision, 1)
+  assert.match(failed.derivationFailures[0].error.message, /exceeded its lease limit/)
+  assert.deepEqual(await read(), { kind: 'value', value: '0:012' })
+  await runtime.dispose(next)
+  await runtime.settle()
+  assert.deepEqual(await read(), { kind: 'value', value: '2:012' })
+  assert.deepEqual(
+    starts,
+    [0, 1, 2].flatMap((revision) => [0, 1, 2].map((id) => [revision, id])),
+  )
+  await Promise.all([runtime.dispose(derived), runtime.dispose(base)])
+})
+
+test('a builder returning with an admitted detached acquisition drains before refusing publication', async () => {
+  const started = Promise.withResolvers()
+  const returned = Promise.withResolvers()
+  const raw = Promise.withResolvers()
+  const released = []
+  const { runtime, base, derived, read } = loaded(async (_input, attempt) => {
+    await attempt.acquire({
+      acquire() {
+        return 'first'
+      },
+      release(lease) {
+        released.push(lease)
+      },
+    })
+    void attempt.acquire({
+      acquire() {
+        started.resolve()
+        return raw.promise
+      },
+      release(lease) {
+        released.push(lease)
+      },
+    })
+    await started.promise
+    returned.resolve()
+    return {
+      async read() {
+        return 'invalid incomplete publication'
+      },
+    }
+  })
+  await returned.promise
+  let settled = false
+  const settlement = runtime.settle().then(() => {
+    settled = true
+  })
+  await new Promise((resolve) => setImmediate(resolve))
+  assert.equal(settled, false)
+  await assert.rejects(read(), /No current derivation/)
+  raw.resolve('detached')
+  await settlement
+  await assert.rejects(read(), /No current derivation/)
+  await Promise.all([runtime.dispose(derived), runtime.dispose(base)])
+  assert.deepEqual(released, ['detached', 'first'])
+  const phases = runtime.takeReactiveTrace().filter(({ kind }) => kind === 'lease')
+  assert.deepEqual(
+    phases.filter(({ action }) => action === 'prepared').map(({ ticket }) => ticket),
+    [0],
+  )
 })
 
 test('reactive types require exact observed phase grants and async operational outputs', () => {

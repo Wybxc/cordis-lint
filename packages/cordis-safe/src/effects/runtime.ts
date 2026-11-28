@@ -1960,6 +1960,7 @@ class DirectRuntime implements LifecycleRuntime {
               binding.episode.phase === 'active' &&
               this.#current(episode),
             name,
+            maxLeases: definition.maxEffects,
             build: (observation, scope) => Reflect.apply(build, undefined, [observation, scope]),
             normalize: (raw) => operationTable(output, raw),
             context: (body) => startupWork.run({ episode }, body),

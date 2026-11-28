@@ -238,10 +238,23 @@ Definition current_intent model s id :=
   | None => false
   end.
 
-Definition requires_current action : option nat :=
+Definition lease_declaration model s id :=
+  let? plan := (D.get (intents s) id) in
+  let physical := physical_state model (base s) in
+  let? e := (D.episode_at physical (owner plan)) in
+  D.episode_definition physical e.
+
+Definition reactive_guard model s action :=
   match action with
-  | M.DraftEventAt id _ (M.Show _ | M.Call _ | M.Lease (M.Start | M.Prepared)) => Some id
-  | _ => None
+  | M.DraftEventAt id _ (M.Lease ticket M.Start) =>
+      current_intent model s id &&
+        match lease_declaration model s id with
+        | Some d => ticket <? D.max_effects d
+        | None => false
+        end
+  | M.DraftEventAt id _ (M.Show _ | M.Call _ | M.Lease _ M.Prepared) =>
+      current_intent model s id
+  | _ => true
   end.
 
 Definition active_watch_drained (s : State) generation :=
@@ -361,7 +374,7 @@ Definition next (model : Adapter) (s : State) command :=
   | Idle, Reactive action =>
       match action with
       | M.DraftEventAt _ _ _ | M.Complete =>
-          if match requires_current action with Some id => current_intent model s id | None => true end then
+          if reactive_guard model s action then
             let? m := (M.next (managed s) action) in
             Some (with_managed s m Idle)
           else None
@@ -372,6 +385,25 @@ Definition next (model : Adapter) (s : State) command :=
 
 Definition replay_one model s command :=
   match next model s command with Some after => (true, after) | None => (false, s) end.
+
+Theorem accepted_reactive_lease_start_uses_physical_bound model s watch draft ticket after :
+  next model s (Reactive (M.DraftEventAt watch draft (M.Lease ticket M.Start))) = Some after ->
+  exists d,
+    lease_declaration model s watch = Some d /\
+    current_intent model s watch = true /\
+    ticket < D.max_effects d /\
+    M.next (managed s) (M.DraftEventAt watch draft (M.Lease ticket M.Start)) = Some (managed after).
+Proof.
+  unfold next. destruct (frame s) as [|root rest seen|[g|ids]|[|announcement pending] [[due_watch due_draft]|]];
+    try discriminate.
+  cbn [reactive_guard].
+  destruct (current_intent model s watch) eqn:Current; cbn [andb]; [|discriminate].
+  destruct (lease_declaration model s watch) as [d|] eqn:Declaration; [|discriminate].
+  destruct (ticket <? D.max_effects d) eqn:Bound; [|discriminate].
+  destruct (M.next (managed s) (M.DraftEventAt watch draft (M.Lease ticket M.Start))) as [m|] eqn:Step;
+    cbn [D.then_check]; [|discriminate].
+  intros [= <-]. apply Nat.ltb_lt in Bound. exists d. repeat split; assumption || reflexivity.
+Qed.
 
 Theorem accepted_data_keeps_joint_step_position_and_payload model s actor token target payload auth after :
   next model s (OwnData actor token target payload auth) = Some after ->
@@ -665,6 +697,7 @@ End CutWitness.
 End ChronologicalBucket.
 
 Print Assumptions ChronologicalBucket.read_bucket_contains_exact_eligible_data_token.
+Print Assumptions ChronologicalBucket.accepted_reactive_lease_start_uses_physical_bound.
 
 Print Assumptions ChronologicalBucket.accepted_data_keeps_joint_step_position_and_payload.
 Print Assumptions ChronologicalBucket.accepted_derive_is_an_authorized_physical_provision.

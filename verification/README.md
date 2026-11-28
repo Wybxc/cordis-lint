@@ -246,19 +246,24 @@ runtime comparison. The managed trace rolls back the failed prompt mode and
 its subscription. Replay refuses a proposed delivery to that subscription.
 
 The [managed prompt publication fixture](../examples/agent-harness/prompt-publication-evidence.ts)
-exercises a same-provider A→B→A update with held file acquisitions and an admitted HTTP call.
-The current A publishes before two obsolete drafts return. A new invalid prompt closes its
-lease, retains the last successful table and reports the error. Owner retirement closes new
-admissions and drains the already selected table. The native adapter uses explicit revision,
-ownership and draining logic for the same run, and a fresh assembly returns the same final sections.
+exercises a same-provider A→B→A update with an admitted HTTP call. Each draft acquires a file,
+then builds a separate SQLite index from that file. The latest A publishes while two obsolete
+drafts still await their second acquisition. Those drafts compensate the index before releasing
+the file. An index refusal releases the first lease, and duplicate prompt validation withdraws
+both. The previous table continues to serve requests. The native adapter handles revisions and
+each lease explicitly, and a fresh assembly returns the same final sections.
 
 [ManagedUpdateRevision.v](rocq/ManagedUpdateRevision.v) exhibits the observation change and ABA
 under a fixed physical PID in upstream Calculus. It proves an exact erasure for the revision
 observer and shows that equivalent final observations can have different revision histories.
 The product uses the more conservative eligible contribution membership as the watched input.
 [ManagedUpdateReplay.v](rocq/ManagedUpdateReplay.v) checks revision, publication and call guards.
-It projects the accepted draft's lease subsequence to the existing Startup ledger and proves
-one-shot claim and terminal release or leak.
+It projects each accepted draft's indexed actions to its own Startup ledger. A later start
+reserves only the next ordinal, after every earlier lease is prepared. Draft completion waits
+for all acquisitions to settle, and successful preparation requires every lease to be ready.
+Cleanup observes that draft's call acknowledgments and processes higher ordinals first.
+The proof establishes one-shot claim and one terminal release or leak for each acquired
+ordinal in a finished draft.
 
 The chronological gate joins lifecycle action, derive provision, contributed position and
 draft receipts in emission order. [ChronologicalBucketCut.v](rocq/ChronologicalBucketCut.v)
@@ -267,7 +272,9 @@ binding and position. At an atomic visibility cut it requires every expected wat
 and retirement announcement. Ordinary work can resume after the cut ends. At draft admission
 it recomputes the priority observation from the bucket using upstream `Contrib.resolve` and
 the canonical value codes supplied by the immutable data encoder. The same stream checks
-projection grants, withdrawal and the existing draft and lease guards.
+projection grants, withdrawal and draft ownership. It also checks each started ticket against the
+draft owner's physical `maxEffects` declaration. Replays reject a skipped ordinal, early completion,
+an over-budget acquisition, early or duplicate release, and preparation of a late stale lease.
 
 A nonempty scheduler sweep has a separate origin receipt. [SchedulerSweep.v](rocq/SchedulerSweep.v)
 uses the instance allocation order and recomputes the remaining scan after each accepted close

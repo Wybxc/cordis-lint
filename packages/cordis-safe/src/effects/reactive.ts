@@ -59,7 +59,12 @@ type ReactiveAction =
   | { readonly kind: 'revision'; readonly revision: number; readonly tokens: readonly number[] }
   | { readonly kind: 'attempt'; readonly revision: number; readonly draft: number }
   | { readonly kind: 'publish'; readonly revision: number; readonly draft: number }
-  | { readonly kind: 'lease'; readonly draft: number; readonly action: StartupTicketAction }
+  | {
+      readonly kind: 'lease'
+      readonly draft: number
+      readonly ticket: number
+      readonly action: StartupTicketAction
+    }
   | { readonly kind: 'attempt-end'; readonly draft: number; readonly successful: boolean }
   | { readonly kind: 'retire' | 'finish'; readonly draft: number }
   | { readonly kind: 'call' | 'ack'; readonly draft: number; readonly call: number }
@@ -83,6 +88,7 @@ interface WatchOptions {
   readonly snapshot: () => Snapshot
   readonly current: () => boolean
   readonly name: string
+  readonly maxLeases: number
   readonly build: (input: ReactiveObservation<JsonValue>, scope: DerivationScope) => unknown
   readonly normalize: (raw: unknown) => Table
   readonly context: <Result>(body: () => Result) => Result
@@ -101,7 +107,7 @@ interface Draft {
   readonly id: number
   readonly revision: number
   readonly controller: AbortController
-  lease?: StartupTicket
+  leases?: StartupTicket[]
   table?: Table
   retired: boolean
   calls: number
@@ -226,25 +232,36 @@ export class ReactiveWatch {
           return handledRejection(new TypeError('The derivation acquisition scope is closed.'))
         }
         if (failure) return handledRejection(failure.error)
-        if (draft.lease) {
-          const error = new TypeError('A derivation attempt can acquire only one lease.')
-          failure ??= { error }
+        if (acquisition) {
+          const error = new TypeError(
+            'Await the pending derivation acquisition before starting another.',
+          )
+          failure = { error }
+          return handledRejection(error)
+        }
+        const ticket = draft.leases?.length ?? 0
+        if (ticket === this.options.maxLeases) {
+          const error = new RangeError('The derivation attempt exceeded its lease limit.')
+          failure = { error }
           return handledRejection(error)
         }
         let value!: Lease
+        let lease: StartupTicket
         try {
-          draft.lease = startupTicket(driver, (lease) => {
-            value = lease
+          lease = startupTicket(driver, (acquired) => {
+            value = acquired
           })
         } catch (error) {
-          failure ??= { error }
+          failure = { error }
           return handledRejection(error)
         }
-        const work = draft.lease
+        const journal = (draft.leases ??= [])
+        journal.push(lease)
+        const work = lease
           .run(
             scope.signal,
             () => scopeOpen && !failure && this.#current(draft),
-            (action) => this.#emit({ kind: 'lease', draft: draft.id, action }),
+            this.#leaseTrace(draft, ticket),
           )
           .then((prepared) => {
             if (!prepared || !scopeOpen || failure || !this.#current(draft)) {
@@ -255,6 +272,9 @@ export class ReactiveWatch {
           .catch((error: unknown) => {
             failure ??= { error }
             throw error
+          })
+          .finally(() => {
+            acquisition = undefined
           })
         acquisition = work
         void work.catch(() => {})
@@ -314,14 +334,25 @@ export class ReactiveWatch {
     if (!draft.calls) this.#cleanup(draft)
   }
 
+  #leaseTrace(draft: Draft, ticket: number): ((action: StartupTicketAction) => void) | undefined {
+    return (
+      this.options.trace && ((action) => this.#emit({ kind: 'lease', draft: draft.id, ticket, action }))
+    )
+  }
+
   #cleanup(draft: Draft): void {
     queueMicrotask(async () => {
       try {
-        await this.options.context(() =>
-          draft.lease?.undo((action) => this.#emit({ kind: 'lease', draft: draft.id, action })),
-        )
-      } catch (error) {
-        this.options.failure(error)
+        const leases = draft.leases
+        if (leases) {
+          for (let ticket = leases.length - 1; ticket >= 0; ticket--) {
+            try {
+              await this.options.context(() => leases[ticket]!.undo(this.#leaseTrace(draft, ticket)))
+            } catch (error) {
+              this.options.failure(error)
+            }
+          }
+        }
       } finally {
         this.#unfinished.delete(draft)
         this.#emit({ kind: 'finish', draft: draft.id })

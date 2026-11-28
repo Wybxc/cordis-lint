@@ -1402,7 +1402,9 @@ function inspectComponent(
             ? 'revoked-capability'
             : obligation === 'bounded-effects' && phase === 'activation'
               ? 'activation-effect-limit'
-              : undefined
+              : obligation === 'bounded-effects' && phase === 'derivation-scope'
+                ? 'derivation-lease-limit'
+                : undefined
       const evidence: DirectEffectObligation['evidence'] =
         verdict === 'verified'
           ? {

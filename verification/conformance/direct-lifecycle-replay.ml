@@ -426,7 +426,8 @@ let chron_command = function
       Chronology.AttemptInput (nat watch, nat revision, nat draft, chron_observation kind contents)
   | ["reactive"; "publish"; watch; draft; revision] -> reactive_draft watch draft (Managed.Show (nat revision))
   | ["reactive"; "attempt-end"; watch; draft; ok] -> reactive_draft watch draft (Managed.EndAttempt (boolean ok))
-  | ["reactive"; "lease"; watch; draft; action] -> reactive_draft watch draft (Managed.Lease (chron_lease action))
+  | ["reactive"; "lease"; watch; draft; ticket; action] ->
+      reactive_draft watch draft (Managed.Lease (nat ticket, chron_lease action))
   | ["reactive"; "call"; watch; draft; call] -> reactive_draft watch draft (Managed.Call (nat call))
   | ["reactive"; "ack"; watch; draft; call] -> reactive_draft watch draft (Managed.Ack (nat call))
   | ["reactive"; "retire"; watch; draft] -> reactive_draft watch draft Managed.Retire

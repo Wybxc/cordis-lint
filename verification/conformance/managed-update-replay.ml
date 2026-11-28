@@ -30,7 +30,7 @@ let command = function
   | ["watch"; id; owner; provider; entries] -> Register (nat id, nat owner, nat provider, tokens entries)
   | ["revision"; id; rev; entries] -> Revision (nat id, nat rev, tokens entries)
   | ["attempt"; id; rev; number] -> Attempt (nat id, nat rev, nat number)
-  | ["lease"; id; number; action] -> draft id number (Lease (lease action))
+  | ["lease"; id; number; ticket; action] -> draft id number (Lease (nat ticket, lease action))
   | ["attempt-end"; id; number; successful] -> draft id number (EndAttempt (observed successful))
   | ["publish"; id; number; rev] -> draft id number (Show (nat rev))
   | ["retire"; id; number] -> draft id number Retire

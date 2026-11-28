@@ -168,15 +168,19 @@ const Index = defineService('derived index', { get: operation<(id: string) => Pr
 const PolicyReader = select(Policy, { invoke: ['version'] })
 
 const BuildIndex = defineComponent(
-  { name: 'index builder', requires: [PolicyReader], exports: [Index] },
+  { name: 'index builder', requires: [PolicyReader], exports: [Index], maxEffects: 2 },
   (ctx) => {
     ctx.derive(
       { service: PolicyReader, member: 'version', keys: ['global'] },
       Index,
       async ({ observation }, attempt) => {
         if (observation.kind !== 'value') throw new Error('An index needs a selected policy')
+        const snapshot = await attempt.acquire({
+          acquire: (signal) => openPolicySnapshot(observation.value, signal),
+          release: (owned) => owned.close(),
+        })
         const index = await attempt.acquire({
-          acquire: (signal) => openIndex(observation.value, signal),
+          acquire: (signal) => openIndex(snapshot, signal),
           release: (owned) => owned.close(),
         })
         return {
@@ -192,9 +196,11 @@ const BuildIndex = defineComponent(
 
 Each change to the eligible contribution identities advances the watched coordinate's revision.
 This includes replacement by an equal value and withdrawal back to an earlier value. The builder
-gets immutable input and can acquire one lease for that attempt. A new revision can prepare while
-an obsolete driver is still returning. Only the current revision can publish its whole operation
-table. The runtime requests cancellation for an obsolete attempt and compensates a late acquisition.
+gets immutable input and can acquire leases in sequence. Await each acquisition before starting
+the next. Each attempt gets its own `maxEffects` acquisition budget from the component declaration.
+A new revision can prepare while an obsolete driver is still returning. Only the current revision
+can publish its whole operation table. The runtime requests cancellation for the old attempt and
+compensates any late acquisition.
 
 A fresh call uses the latest successful table. A current failure leaves that table available and
 appears as `derivationFailures` on the owning instance in `runtime.inspect()`. Before the first
@@ -205,8 +211,11 @@ when the owner is active. Every driver and admitted call must eventually settle 
 to finish.
 
 An output protocol contains asynchronous business operations. Returned operations can retain the
-lease from their build. The acquisition scope closes when preparation returns. Code needing one
-table for a sequence of actions can put those actions in one output operation.
+leases from their build. The acquisition scope closes when preparation returns and drains any
+admitted acquisition. A late result is held for compensation. Retirement waits for the selected
+table's calls and releases its leases in reverse order. A release failure is reported and the
+remaining leases are still processed. Use one output operation when several actions need the same
+table.
 
 Hosts can enable `traceChronological` to audit a revision against the owned data at its actual
 visibility cut. Read the ordered batches through `runtime.takeChronologicalTrace()` at the host

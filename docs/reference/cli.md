@@ -57,7 +57,9 @@ The `derivation-authority` obligation checks the exact declared input reference,
 priority member and its invocation grant, and the exact declared output protocol.
 `CL6005` reports known violations. The prepare callback gets separate effect and lifetime
 obligations, including checks for returning or retaining its acquisition authority.
-Opaque declarations, driver correctness and termination remain Unknown.
+The bounded-effects obligation records the per-attempt lease limit as a runtime guard.
+The guard caps admitted starts. Whether a builder stays within the limit, its drivers honor
+their contracts and its work terminates can still be Unknown.
 
 For genuine ordered protocol members, the checker resolves the middleware's
 continuation and invocation scope separately. It reports definite authority
