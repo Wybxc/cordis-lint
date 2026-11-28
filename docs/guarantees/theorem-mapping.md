@@ -13,6 +13,23 @@ that behavior depends only on the managed observation, as the HTTP example's rou
 | Assumed            | Hosts route observations through the managed service and respect their own external resource contracts. Confluence compares the inputs and quiet, failure-free endpoints required by the theorem. | Application-specific tests and the scenario's orchestration contract.                                                               |
 | Unsupported        | A full TypeScript transition proof, arbitrary extension composition and a guarantee for unrestricted host effects.                                                                                | These remain open; the proof and test commands report the supported profiles above.                                                 |
 
+## Direct execution
+
+`createLifecycleRuntime` runs the actual TypeScript callback under an admitted declaration graph.
+Its engineering evidence includes HTTP traffic with SQLite and concurrent lifecycle actions.
+[Direct effects tests](../../tests/integration/lifecycle-effects.test.mjs) ·
+[Settled Rocq observations for direct effects](../../verification/conformance/direct-effects.mjs)
+
+| Property                      | Engineering evidence                                                                                                                                                                                                      | Remaining proof boundary                                                                                               |
+| ----------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------- |
+| Authority and well-formedness | Typed declarations, exact runtime identities, generation-bound method facades, and sticky refusal of an illegal activation effect.                                                                                        | General refinement of TypeScript execution and static provenance through arbitrary aliases.                            |
+| Teardown and exact withdrawal | Calls, descendant scopes and dependent episodes hold providers. Closing hides all subtree exports before abort callbacks. The journal reverses owned contributions and cleans resources, including after partial startup. | Link the ownership, rollback and host-resource trace to Rocq for the supported direct fragment.                        |
+| Progress                      | Ranked child and global dependency graph, an effect budget, and recomputation against the current view. Pending invocations keep their resources.                                                                         | Prove activation termination and eventual drain under stated callback and driver premises.                             |
+| Configuration observation     | Unique top provider and a conservative conflict for multiple top executable registrations. Withdrawal restores the surviving exact entry.                                                                                 | Establish equivalence for closures with an appropriate domain observation and the complete direct transition relation. |
+| Scoped and optional services  | Independent configured instances, inherited global choices, private ancestors, and tests of changing optional dependencies.                                                                                               | Reconcile these combinations and failures with an upstream reference semantics under composition.                      |
+
+The remaining reference tables describe the extracted kernel and its checked traces.
+
 ## Core properties
 
 | Property                 | Rocq theorem and premises                                                                                                                                                                                                                                                          | Engineering evidence                                                                                                                                                                                                                                                                                     |
@@ -23,10 +40,10 @@ that behavior depends only on the managed observation, as the HTTP example's rou
 | Schedule independence    | `summary_confluence` assumes `ConfHyps G`, `Covers G`, `Obligations`, and `TotalProv`. Two core orchestrated runs with the same inputs and quiet, failure-free endpoints agree up to renaming and service equivalence.                                                             | Startup programs cannot inspect mutable contributions. The service observation erases allocation tokens and resolves the resulting bag deterministically. The conformance suite tests several schedules with equal inputs.                                                                               |
 | Static assembly          | `summary_static` has the same conditions. The quiet, failure-free dynamic endpoint agrees with static assembly of the surviving roots. `Dynamic.Input` covers root insert, dispose, restart, and reset.                                                                            | The comparison runs install and disposal sequences, then compares the result with a fresh runtime installing the surviving roots. The comparison uses component state and service observations with allocator identities erased.                                                                         |
 
-[Summary.v](https://github.com/alpha-beta-eta/cordis-rocq/blob/9d9cd2e9b6154b1290d3c67a85ce84224f22cd77/theories/Summary.v)
-[Ordering.v](https://github.com/alpha-beta-eta/cordis-rocq/blob/9d9cd2e9b6154b1290d3c67a85ce84224f22cd77/theories/Ordering.v)
-[Runtime.v](https://github.com/alpha-beta-eta/cordis-rocq/blob/9d9cd2e9b6154b1290d3c67a85ce84224f22cd77/theories/Runtime.v)
-[Dynamic.v](https://github.com/alpha-beta-eta/cordis-rocq/blob/9d9cd2e9b6154b1290d3c67a85ce84224f22cd77/theories/Dynamic.v)
+[Summary.v](https://github.com/alpha-beta-eta/cordis-rocq/blob/dac034d4309c7d490e9d1128687cc07e2ac1f916/theories/Summary.v)
+[Ordering.v](https://github.com/alpha-beta-eta/cordis-rocq/blob/dac034d4309c7d490e9d1128687cc07e2ac1f916/theories/Ordering.v)
+[Runtime.v](https://github.com/alpha-beta-eta/cordis-rocq/blob/dac034d4309c7d490e9d1128687cc07e2ac1f916/theories/Runtime.v)
+[Dynamic.v](https://github.com/alpha-beta-eta/cordis-rocq/blob/dac034d4309c7d490e9d1128687cc07e2ac1f916/theories/Dynamic.v)
 
 ## Premise ownership
 
@@ -62,9 +79,9 @@ all scoped labels and relates both reference executions on accepted traces.
 `RevAfter` is the confluence premise for an inverse after its contribution is present. Exact
 recovery needs the stronger `RevertIndep` premise. The finite run comparison across confluence
 schedules uses the erased service observation, while recovery traces include the actual tokens.
-[Service.v](https://github.com/alpha-beta-eta/cordis-rocq/blob/9d9cd2e9b6154b1290d3c67a85ce84224f22cd77/theories/Service.v)
-[Compose.v](https://github.com/alpha-beta-eta/cordis-rocq/blob/9d9cd2e9b6154b1290d3c67a85ce84224f22cd77/theories/Compose.v)
-[ContribConf.v](https://github.com/alpha-beta-eta/cordis-rocq/blob/9d9cd2e9b6154b1290d3c67a85ce84224f22cd77/theories/Services/ContribConf.v)
+[Service.v](https://github.com/alpha-beta-eta/cordis-rocq/blob/dac034d4309c7d490e9d1128687cc07e2ac1f916/theories/Service.v)
+[Compose.v](https://github.com/alpha-beta-eta/cordis-rocq/blob/dac034d4309c7d490e9d1128687cc07e2ac1f916/theories/Compose.v)
+[ContribConf.v](https://github.com/alpha-beta-eta/cordis-rocq/blob/dac034d4309c7d490e9d1128687cc07e2ac1f916/theories/Services/ContribConf.v)
 
 ## Extensions and error profiles
 
@@ -83,27 +100,27 @@ schedules uses the erased service observation, while recovery traces include the
 | Scoped lifecycle termination and progress | `ktermination_reachable` requires a common program bound and a bounded rank increasing along every `KAbove` edge. `kquiet_settled_reachable` uses the rank premises and `kSub`. `bt_none_reason` explains an unresolved begin target in terms of absence, ties and invisible keys.                                                                                                                                                                                                                                         | `describeScopedPlan().liveness` reports a rank witness for the exact upstream name and child graph, or the cycles preventing that witness. Regular scoped admission retains the graph used for declared access and lexical availability. The projected runtime still has finite conformance evidence.                                                                                                                                                                                                                                |
 | Scoped control and selection confluence   | `kcontrol_confluence` and `kselect_confluence` compare lifecycle-only runs from the same reachable start with quiet, failure-free endpoints. They require the common bounds, `KAbove` rank, total provisioning, `kSub` and absence of startup spawns. They compare control state and export choices.                                                                                                                                                                                                                       | `describeScopedPlan().controlConfluence` exposes eligibility and the original startup spawn sites. [ScopedAdmission.v](../../verification/rocq/ScopedAdmission.v) instantiates the premises using finite scoped tables, and replay compares observable choices under alternate schedules.                                                                                                                                                                                                                                            |
 | Scoped confluence with startup spawns     | `kspawn_confluence` compares quiet, failure-free lifecycle-only runs from a common state satisfying `PInv`, `SLInv` and `SI`. With the liveness bounds, total provisioning, `kSub` and service algebra premises, normalized endpoints agree by canonical identity, service state equivalence, export selection and ties.                                                                                                                                                                                                   | `describeScopedPlan().spawnConfluence` checks declaration premises. [ScopedSpawnConfluence.v](../../verification/rocq/ScopedSpawnConfluence.v) proves agreement of the erased managed instance, including slot observations. Replay compares concrete and erased states at each step. A same-start HTTP test retains the multiplicity of equal contributions and checks the final export tie.                                                                                                                                        |
+| Scoped dynamic and static assembly        | `ScopedDynamic.kdynamic_agree` and `kstatic_assembly` compare quiet, failure-free runs with the same surviving instance rows under their scope, rank and service hypotheses.                                                                                                                                                                                                                                                                                                                                               | The finite table theorem transports concrete typed inputs and the root ledger through erasure. An exact replay compares an interleaved temporary export and provider handover to static assembly. [ScopedDynamicConfluence.v](../../verification/rocq/ScopedDynamicConfluence.v)                                                                                                                                                                                                                                                     |
 | Recorded effect elaboration               | `compile_checked_effects_sound` gives `Bounded`, declared and total provisioning, access availability and exact operation and spawn occurrences for accepted recorded effects. It applies to the extracted replay compiler after recording and name encoding.                                                                                                                                                                                                                                                              | Trusted TypeScript authoring and the bounded source interpreter both generate admitted lifecycle IR. Separate replay compares each with the extracted model. The Rocq bridge starts at the recorded effects and its context.                                                                                                                                                                                                                                                                                                         |
 
-[ExtSummary.v](https://github.com/alpha-beta-eta/cordis-rocq/blob/9d9cd2e9b6154b1290d3c67a85ce84224f22cd77/theories/Ext/ExtSummary.v)
-[Superseded.v](https://github.com/alpha-beta-eta/cordis-rocq/blob/9d9cd2e9b6154b1290d3c67a85ce84224f22cd77/errors/theories/Superseded.v)
-[ViewFail.v](https://github.com/alpha-beta-eta/cordis-rocq/blob/9d9cd2e9b6154b1290d3c67a85ce84224f22cd77/errors/theories/ViewFail.v)
-[Classify.v](https://github.com/alpha-beta-eta/cordis-rocq/blob/9d9cd2e9b6154b1290d3c67a85ce84224f22cd77/errors/theories/Classify.v)
-[DynamicF.v](https://github.com/alpha-beta-eta/cordis-rocq/blob/9d9cd2e9b6154b1290d3c67a85ce84224f22cd77/errors/theories/DynamicF.v)
-[Queue.v](https://github.com/alpha-beta-eta/cordis-rocq/blob/9d9cd2e9b6154b1290d3c67a85ce84224f22cd77/errors/theories/Queue.v)
-[Async.v](https://github.com/alpha-beta-eta/cordis-rocq/blob/9d9cd2e9b6154b1290d3c67a85ce84224f22cd77/errors/theories/Async.v)
-[Resource.v](https://github.com/alpha-beta-eta/cordis-rocq/blob/9d9cd2e9b6154b1290d3c67a85ce84224f22cd77/errors/theories/Resource.v)
-[Scoped.v](https://github.com/alpha-beta-eta/cordis-rocq/blob/9d9cd2e9b6154b1290d3c67a85ce84224f22cd77/keys/theories/Scoped.v)
-[ScopedSafety.v](https://github.com/alpha-beta-eta/cordis-rocq/blob/9d9cd2e9b6154b1290d3c67a85ce84224f22cd77/keys/theories/ScopedSafety.v)
-[ScopedTerm.v](https://github.com/alpha-beta-eta/cordis-rocq/blob/9d9cd2e9b6154b1290d3c67a85ce84224f22cd77/keys/theories/ScopedTerm.v)
-[ScopedProgress.v](https://github.com/alpha-beta-eta/cordis-rocq/blob/9d9cd2e9b6154b1290d3c67a85ce84224f22cd77/keys/theories/ScopedProgress.v)
-[ScopedConf.v](https://github.com/alpha-beta-eta/cordis-rocq/blob/9d9cd2e9b6154b1290d3c67a85ce84224f22cd77/keys/theories/ScopedConf.v)
-[ScopedSpawn.v](https://github.com/alpha-beta-eta/cordis-rocq/blob/9d9cd2e9b6154b1290d3c67a85ce84224f22cd77/keys/theories/ScopedSpawn.v)
+[ExtSummary.v](https://github.com/alpha-beta-eta/cordis-rocq/blob/dac034d4309c7d490e9d1128687cc07e2ac1f916/theories/Ext/ExtSummary.v)
+[Superseded.v](https://github.com/alpha-beta-eta/cordis-rocq/blob/dac034d4309c7d490e9d1128687cc07e2ac1f916/errors/theories/Superseded.v)
+[ViewFail.v](https://github.com/alpha-beta-eta/cordis-rocq/blob/dac034d4309c7d490e9d1128687cc07e2ac1f916/errors/theories/ViewFail.v)
+[Classify.v](https://github.com/alpha-beta-eta/cordis-rocq/blob/dac034d4309c7d490e9d1128687cc07e2ac1f916/errors/theories/Classify.v)
+[DynamicF.v](https://github.com/alpha-beta-eta/cordis-rocq/blob/dac034d4309c7d490e9d1128687cc07e2ac1f916/errors/theories/DynamicF.v)
+[Queue.v](https://github.com/alpha-beta-eta/cordis-rocq/blob/dac034d4309c7d490e9d1128687cc07e2ac1f916/errors/theories/Queue.v)
+[Async.v](https://github.com/alpha-beta-eta/cordis-rocq/blob/dac034d4309c7d490e9d1128687cc07e2ac1f916/errors/theories/Async.v)
+[Resource.v](https://github.com/alpha-beta-eta/cordis-rocq/blob/dac034d4309c7d490e9d1128687cc07e2ac1f916/errors/theories/Resource.v)
+[Scoped.v](https://github.com/alpha-beta-eta/cordis-rocq/blob/dac034d4309c7d490e9d1128687cc07e2ac1f916/keys/theories/Scoped.v)
+[ScopedSafety.v](https://github.com/alpha-beta-eta/cordis-rocq/blob/dac034d4309c7d490e9d1128687cc07e2ac1f916/keys/theories/ScopedSafety.v)
+[ScopedTerm.v](https://github.com/alpha-beta-eta/cordis-rocq/blob/dac034d4309c7d490e9d1128687cc07e2ac1f916/keys/theories/ScopedTerm.v)
+[ScopedProgress.v](https://github.com/alpha-beta-eta/cordis-rocq/blob/dac034d4309c7d490e9d1128687cc07e2ac1f916/keys/theories/ScopedProgress.v)
+[ScopedConf.v](https://github.com/alpha-beta-eta/cordis-rocq/blob/dac034d4309c7d490e9d1128687cc07e2ac1f916/keys/theories/ScopedConf.v)
+[ScopedSpawn.v](https://github.com/alpha-beta-eta/cordis-rocq/blob/dac034d4309c7d490e9d1128687cc07e2ac1f916/keys/theories/ScopedSpawn.v)
+[ScopedDynamic.v](https://github.com/alpha-beta-eta/cordis-rocq/blob/dac034d4309c7d490e9d1128687cc07e2ac1f916/keys/theories/ScopedDynamic.v)
 [EffectElaboration.v](../../verification/rocq/EffectElaboration.v)
 
-The TypeScript admission implementation, its serialization into Rocq declarations, and the
-whole-transition simulation of the TypeScript runtime have executable evidence. The confluence
-theorem is proved for the erased calculus. The scoped reference trace theorem establishes the
-state bridge on certified runs. Transfer of the full agreement statement to the concrete
-observation and the TypeScript engine remains to be established. A refinement theorem for TypeScript execution and
-a theorem for arbitrary composition of the extensions remain open.
+The extracted scoped trace theorem establishes the erasure bridge on certified finite declarations.
+The dynamic correspondence preserves the typed orchestration inputs and surviving root ledger.
+The direct TypeScript runtime still needs a refinement theorem, including its invocation and resource
+boundary, a general composition theorem, and source-level discharge of the required premises.

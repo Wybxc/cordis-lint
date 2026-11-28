@@ -5,7 +5,7 @@ grounded in its [mechanized lifecycle semantics](formal/cordis-rocq).
 
 | Package                                                 | Use                                                                                   |
 | ------------------------------------------------------- | ------------------------------------------------------------------------------------- |
-| [`cordis-safe`](packages/cordis-safe)                   | Construct admitted component plans and run their reversible lifecycles.               |
+| [`cordis-safe`](packages/cordis-safe)                   | Run TypeScript components with owned effects and generation-scoped calls.             |
 | [`eslint-plugin-cordis`](packages/eslint-plugin-cordis) | Check declarations in ESLint, through the standalone analyzer, or with `cordis-lint`. |
 
 Cordis plugins can start, stop and reload while other plugins still use their services. Cordis
@@ -13,77 +13,62 @@ Lint checks declared dependencies before startup. Its runtime commits a provider
 each consumer, records an inverse for every contribution and waits for dependents and children
 during teardown.
 
-The [direct-execution architecture](docs/architecture/lifecycle-effects.md) defines the next
-application API, invocation ownership and verification obligations. The examples below run
-the current Rocq-aligned implementation.
+The [direct-execution architecture](docs/architecture/lifecycle-effects.md) defines component
+activation, invocation ownership and the verification obligations for the TypeScript runtime.
 
 ## Quick start
 
-Use Node 22 or later and the pnpm version declared in `package.json`.
+Use Node 24 for the HTTP and SQLite application, and the pnpm version declared in `package.json`.
+The framework packages support Node 22 or later.
 
 ```sh
 pnpm install --frozen-lockfile
 pnpm build
-node packages/eslint-plugin-cordis/bin/cordis-lint.mjs check examples/http-server/routes.json --strict
-pnpm --filter @cordis-lint/example-http-server start
+pnpm --filter @cordis-lint/example-lifecycle-effects start
 ```
 
-Visit `http://127.0.0.1:4173/health`. Two different route contributions of equal priority
-produce HTTP 409. Removing a contributor makes the surviving route available. See the
-[HTTP example](examples/http-server) and [other runnable examples](examples).
+Send `POST /alpha/notes` with `{"text":"hello"}` to `http://127.0.0.1:4174`, then read
+`GET /alpha/notes`. The two notebooks use the same component with independent configuration.
+The application combines a durable database, native async request handlers, scoped child
+services, optional search, and an owned event listener and worker. [Run the application](examples/lifecycle-effects)
 
 ## Construction API
 
-Use [component functions](docs/guide/component-functions.md) to write domain effects with
-ordinary TypeScript functions, branches and loops. `cordis-lint compile` interprets a
-supported declaration graph and writes lifecycle IR checked by the same admission code. The [engineering goal](docs/GOAL.md) defines the source
-certification boundary.
+Define components and service identities in ordinary TypeScript. A component callback runs when
+its dependencies are ready. Registering a callback creates an effect owned by that activation.
 
 ```ts
-import { createComponentAuthoring, createRuntime, defineService } from 'cordis-safe'
+import { createLifecycleRuntime, defineComponent, defineRegistryService } from 'cordis-safe'
 
-const routes = defineService('routes', {
-  get: (path: string, title: string) => ({ slot: path, value: { title } }),
-})
-const { defineComponent, elaboratePlan } = createComponentAuthoring({ routes })
-const web = defineComponent({ provides: ['routes'] }, (ctx) => ctx.provide('routes'))
-const help = defineComponent({ requires: ['routes'] }, (ctx) => {
-  const router = ctx.use('routes')
-  router.get('/help', 'Help')
-})
-
-const plan = elaboratePlan(
-  { config: null, components: { web, help } },
-  { trust: 'execute-render-callbacks' },
+const routes = defineRegistryService<string, string>('routes')
+const web = defineComponent({ name: 'web', exports: [routes] }, (ctx) => ctx.provide(routes))
+const help = defineComponent(
+  { name: 'help', requires: [routes] },
+  (ctx, config: { paths: readonly string[] }) => {
+    for (const path of config.paths) {
+      ctx.use(routes).register(path, async (request) => `Help for ${request}`)
+    }
+  },
 )
-const runtime = createRuntime(plan)
-runtime.install('web')
-const plugin = runtime.install('help')
-runtime.settle()
-console.log(runtime.read('routes', '/help'))
-runtime.dispose(plugin)
-runtime.settle()
+
+const runtime = createLifecycleRuntime({ roots: [web, help] })
+runtime.install(web, undefined)
+const plugin = runtime.install(help, { paths: ['/help'] })
+console.log(await runtime.dispatch(routes, '/help', 'the API'))
+await runtime.dispose(plugin)
 ```
 
-The example uses the explicit callback trust boundary. For source-checked deployment,
-compile an exported plan with the CLI and deploy the admitted IR.
-[Runnable deployment](examples/basic/README.md)
-
-The [component guide](docs/guide/components.md) covers optional services and event payloads.
-Use [scoped services](docs/guide/scoped-services.md) for private instance keys and public
-provider selection with explicit conflicts.
-The [migration guide](docs/guide/migration.md) shows how to introduce a managed service into
-a native Cordis project.
+[Direct effects guide](docs/guide/direct-effects.md) · [Native Cordis migration](docs/guide/migration.md)
 
 ## Static analysis
 
-The analyzer can run independently, through the ESLint flat config, or from `cordis-lint`.
-Each checks the same admission rules as the runtime. Checks on a declaration identify the exact
-field and explain a failure or unknown result. The CLI can emit JSON and SARIF.
+The analyzer runs independently, as a typed ESLint rule, or through `cordis-lint`. Direct analysis
+finds known lifetime and effect violations in TypeScript activation and business callbacks. It emits
+source locations and per-obligation evidence. Strict mode treats incomplete coverage as a failed check.
 
 ```sh
-node packages/eslint-plugin-cordis/bin/cordis-lint.mjs check --project examples/basic/tsconfig.plan.json --strict --format json
-node packages/eslint-plugin-cordis/bin/cordis-lint.mjs explain CL1012
+node packages/eslint-plugin-cordis/bin/cordis-lint.mjs check --effects --project examples/lifecycle-effects/tsconfig.json --format json
+node packages/eslint-plugin-cordis/bin/cordis-lint.mjs explain CL6002
 ```
 
 For an existing Cordis application, `cordis-lint check --project tsconfig.json --native`
@@ -93,10 +78,10 @@ and the [ESLint package](packages/eslint-plugin-cordis).
 
 ## Guarantees
 
-The runtime has an extracted Rocq reference and state-by-state conformance tests. Its
-contribution algebra is machine checked. The
-[guarantee matrix](docs/guarantees/theorem-mapping.md) lists the theorem assumptions,
-engineering checks and remaining proof obligations. Host I/O has its own ownership and
+The reference calculi have machine-checked results and state-by-state conformance tests.
+The direct execution runtime has engineering tests for typed admission, ownership, pinned
+calls, cleanup, and generation changes. The [guarantee matrix](docs/guarantees/theorem-mapping.md)
+records the evidence and outstanding refinement obligations. Host I/O has its own ownership and
 failure contracts. The [dsh report acceptance matrix](docs/guarantees/limitations.md#practical-acceptance-from-the-dsh-report)
 links real HTTP and process-listener regressions to the lifecycle failures that motivated them.
 
@@ -111,6 +96,7 @@ pnpm test
 pnpm test:integration
 pnpm test:pack
 pnpm benchmark
+pnpm benchmark:effects
 ```
 
 Node tools and applications can build and run without Rocq. To reproduce formal verification,

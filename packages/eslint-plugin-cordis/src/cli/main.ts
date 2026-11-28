@@ -56,12 +56,12 @@ const version = (
   }
 ).version
 const defaultPlan = 'cordis.plan.json'
-const help = `Usage\n  cordis-lint check [<plan.json> ... | --project <tsconfig>] [--native | --scoped] [--strict] [--format terminal|json|sarif]\n  cordis-lint compile --project <tsconfig> --entry <source.ts> [--export <name>] [--config <settings.json>] [--output <plan.json>] [--format json|terminal]\n  cordis-lint explain [<CL code>] [--format terminal|json]\n  cordis-lint inspect [<plan.json>] [--scoped] [--format terminal|json]\n  cordis-lint init [<new-plan.json>]\n  cordis-lint --version\n\nWithout an explicit input, check uses tsconfig.json first, then cordis.plan.json.\nRefused checks and native findings exit 1. Unknown checks exit 1 under --strict. Incomplete or refused compilation exits 1. Usage and I/O errors exit 2.\n`
+const help = `Usage\n  cordis-lint check [<plan.json> ... | --project <tsconfig>] [--effects | --native | --scoped] [--strict] [--format terminal|json|sarif]\n  cordis-lint compile --project <tsconfig> --entry <source.ts> [--export <name>] [--config <settings.json>] [--output <plan.json>] [--format json|terminal]\n  cordis-lint explain [<CL code>] [--format terminal|json]\n  cordis-lint inspect [<plan.json>] [--scoped] [--format terminal|json]\n  cordis-lint init [<new-plan.json>]\n  cordis-lint --version\n\nWithout an explicit input, check uses tsconfig.json first, then cordis.plan.json.\nRefused checks and native findings exit 1. Unknown checks exit 1 under --strict. Incomplete or refused compilation exits 1. Usage and I/O errors exit 2.\n`
 
 class UsageError extends Error {}
 
 const supportedFlags = {
-  check: ['project', 'native', 'scoped', 'strict', 'format'],
+  check: ['project', 'native', 'scoped', 'effects', 'strict', 'format'],
   compile: ['project', 'entry', 'export', 'config', 'output', 'format'],
   explain: ['format'],
   inspect: ['format', 'scoped'],
@@ -131,16 +131,19 @@ interface CheckOptions {
   readonly project?: string
   readonly strict: boolean
   readonly native: boolean
+  readonly effects: boolean
   readonly scoped: boolean
   readonly format: Format
 }
 
 function check(
   paths: readonly string[],
-  { project, strict, native, scoped, format }: CheckOptions,
+  { project, strict, native, effects, scoped, format }: CheckOptions,
   io: Io,
   cwd: string,
 ): number {
+  if (effects && (scoped || native))
+    throw new UsageError('Choose one of --effects, --scoped or --native.')
   if (scoped && native) throw new UsageError('Choose --scoped or --native.')
   if (project !== undefined && paths.length) throw new UsageError('Choose plan paths or --project.')
   if (project === '') throw new UsageError('--project requires a tsconfig path.')
@@ -154,8 +157,11 @@ function check(
   }
   let reports: AnalysisReport[]
   if (config !== undefined) {
-    reports = [analyzeProject(resolve(cwd, config), { mode: native ? 'native' : 'plan' })]
+    reports = [
+      analyzeProject(resolve(cwd, config), { mode: effects ? 'effects' : native ? 'native' : 'plan' }),
+    ]
   } else {
+    if (effects) throw new UsageError('--effects requires a TypeScript project.')
     if (native) throw new UsageError('--native requires a TypeScript project.')
     const files = paths.length ? paths : existsSync(resolve(cwd, defaultPlan)) ? [defaultPlan] : []
     if (!files.length)
@@ -345,6 +351,7 @@ export function main(
         output: { type: 'string' },
         strict: { type: 'boolean' },
         native: { type: 'boolean' },
+        effects: { type: 'boolean' },
         scoped: { type: 'boolean' },
         format: { type: 'string' },
         help: { type: 'boolean', short: 'h' },
@@ -378,6 +385,7 @@ export function main(
             project: values.project,
             strict: values.strict ?? false,
             native: values.native ?? false,
+            effects: values.effects ?? false,
             scoped: values.scoped ?? false,
             format,
           },

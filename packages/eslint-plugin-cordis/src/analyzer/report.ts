@@ -14,6 +14,10 @@ const sourceCodes = {
   RENDER_GLOBAL_WRITE: 'CL5003',
   ELABORATION_UNSUPPORTED: 'CL5101',
   ELABORATION_CONSTRUCTION: 'CL5102',
+  EFFECTS_INCOMPLETE: 'CL6000',
+  EFFECTS_ASYNC_ACTIVATION: 'CL6001',
+  EFFECTS_SCOPE_ESCAPE: 'CL6002',
+  EFFECTS_AMBIENT: 'CL6003',
 } as const
 
 export const sourceDiagnosticCatalog: Readonly<Record<string, { title: string; description: string }>> =
@@ -78,6 +82,24 @@ export const sourceDiagnosticCatalog: Readonly<Record<string, { title: string; d
       title: 'Component construction refused',
       description: 'The interpreted construction failed the shared model contract.',
     },
+    CL6000: {
+      title: 'Incomplete direct effect coverage',
+      description:
+        'The source audit cannot establish every effect and lifetime of ordinary TypeScript.',
+    },
+    CL6001: {
+      title: 'Asynchronous activation',
+      description:
+        'Keep activation synchronous. Put asynchronous business work in a registered handler.',
+    },
+    CL6002: {
+      title: 'Effect scope escapes its lifetime',
+      description: 'Acquire authority in the callback scope that owns the work and cleanup.',
+    },
+    CL6003: {
+      title: 'Ambient host effect',
+      description: 'Route this host effect through an owned resource or an explicit service contract.',
+    },
   }
 
 export function sourceDiagnosticCode(rawCode: string): string {
@@ -139,7 +161,13 @@ type ElaborationEvidence =
   | { readonly kind: 'unverified-elaboration' }
   | { readonly kind: 'ambient-effect'; readonly operation: 'process' | 'global-write' }
 
-export type AnalysisEvidence = PlanEvidence | NativeEvidence | ElaborationEvidence
+type DirectEffectEvidence = {
+  readonly kind: 'direct-effect-source'
+  readonly runtimeGate?: 'synchronous-activation' | 'revoked-capability'
+}
+
+export type AnalysisEvidence =
+  PlanEvidence | NativeEvidence | ElaborationEvidence | DirectEffectEvidence
 
 interface PlanObligation extends AnalysisLocation {
   readonly kind: 'plan-admission'
@@ -159,7 +187,16 @@ interface ElaborationObligation extends AnalysisLocation {
   readonly evidence: ElaborationEvidence
 }
 
-export type AnalysisObligation = PlanObligation | NativeObligation | ElaborationObligation
+export interface DirectEffectObligation extends AnalysisLocation {
+  readonly kind: 'direct-effects'
+  readonly phase: 'activation' | 'handler'
+  readonly check: 'synchronous-activation' | 'scope-lifetime' | 'managed-effects'
+  readonly verdict: 'refuted' | 'unknown'
+  readonly evidence: DirectEffectEvidence
+}
+
+export type AnalysisObligation =
+  PlanObligation | NativeObligation | ElaborationObligation | DirectEffectObligation
 
 export interface AnalysisCoverage {
   readonly sources: number
@@ -171,7 +208,8 @@ export interface AnalysisCoverage {
 }
 
 export interface AnalysisReport {
-  readonly mode?: 'native'
+  readonly mode?: 'native' | 'effects'
+  readonly components?: number
   readonly verdict: AnalysisVerdict
   readonly plans: number
   readonly diagnostics: readonly AnalysisDiagnostic[]
@@ -247,6 +285,9 @@ export function planObligation(
 }
 
 function freezeObligation(item: AnalysisObligation): AnalysisObligation {
+  if (item.kind === 'direct-effects') {
+    return Object.freeze({ ...item, evidence: Object.freeze({ ...item.evidence }) })
+  }
   if (item.kind === 'effect-elaboration') {
     return Object.freeze({ ...item, evidence: Object.freeze({ ...item.evidence }) })
   }
@@ -257,7 +298,7 @@ function freezeObligation(item: AnalysisObligation): AnalysisObligation {
 }
 
 export function report(
-  plans: number,
+  declarations: number,
   diagnostics: readonly AnalysisDiagnostic[],
   obligations: readonly AnalysisObligation[],
   sources: number,
@@ -265,11 +306,17 @@ export function report(
 ): AnalysisReport {
   let verdict: AnalysisVerdict = 'admitted'
   if (diagnostics.some((item) => item.category === 'refusal')) verdict = 'refused'
-  else if (!plans || diagnostics.some((item) => item.category === 'unknown')) verdict = 'unknown'
+  else if (
+    mode === 'effects' ||
+    !declarations ||
+    diagnostics.some((item) => item.category === 'unknown')
+  ) {
+    verdict = 'unknown'
+  }
 
   const coverage = {
     sources,
-    declarations: plans,
+    declarations,
     checkedDeclarations: 0,
     verified: 0,
     refuted: 0,
@@ -282,7 +329,8 @@ export function report(
   return Object.freeze({
     ...(mode === undefined ? {} : { mode }),
     verdict,
-    plans,
+    plans: mode === 'effects' ? 0 : declarations,
+    ...(mode === 'effects' ? { components: declarations } : {}),
     diagnostics: Object.freeze(
       diagnostics.map((item) => Object.freeze({ ...item, path: Object.freeze([...item.path]) })),
     ),

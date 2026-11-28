@@ -227,6 +227,12 @@ importers:
         specifier: workspace:^
         version: link:../../packages/cordis-safe
 
+  examples/lifecycle-effects:
+    dependencies:
+      cordis-safe:
+        specifier: workspace:^
+        version: link:../../packages/cordis-safe
+
   examples/plugin-system:
     dependencies:
       cordis-safe:

@@ -1,0 +1,12 @@
+{
+  "name": "@cordis-lint/example-lifecycle-effects",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "start": "node --experimental-strip-types main.ts",
+    "typecheck": "tsc -p tsconfig.json"
+  },
+  "dependencies": {
+    "cordis-safe": "workspace:^"
+  }
+}

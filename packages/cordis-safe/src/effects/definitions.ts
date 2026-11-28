@@ -1,0 +1,308 @@
+import { types } from 'node:util'
+import type { OperationTable, ResourceDriver } from './invocation.js'
+import type { DispatchResult } from './runtime.js'
+
+declare const serviceIdentity: unique symbol
+declare const operationTypes: unique symbol
+declare const registryTypes: unique symbol
+declare const componentType: unique symbol
+declare const localType: unique symbol
+
+export interface EffectService {
+  readonly [serviceIdentity]: true
+}
+
+export interface OperationalService<Operations extends object> extends EffectService {
+  readonly [operationTypes]: (operations: Operations) => Operations
+}
+
+export interface RegistryService<Request, Response> extends EffectService {
+  readonly [registryTypes]: (request: Request, response: Response) => readonly [Request, Response]
+}
+
+type AnyRegistry = EffectService & { readonly [registryTypes]: unknown }
+type AnyOperationalService = EffectService & { readonly [operationTypes]: unknown }
+
+export interface LocalServiceDependency<Service extends EffectService = EffectService> {
+  readonly [localType]: Service
+}
+
+export interface ComponentRef<Config = void> {
+  readonly [componentType]: (config: Config) => void
+}
+
+type AnyComponent = ComponentRef<never>
+
+export interface ServiceExport {
+  readonly service: EffectService
+  readonly priority?: number
+}
+
+export interface EffectComponentDeclaration {
+  readonly name: string
+  readonly requires?: readonly (EffectService | LocalServiceDependency)[]
+  readonly optional?: readonly (EffectService | LocalServiceDependency)[]
+  readonly provides?: readonly EffectService[]
+  readonly exports?: readonly (EffectService | ServiceExport)[]
+  readonly children?: readonly AnyComponent[]
+  readonly resources?: readonly AnyOperationalService[]
+  readonly maxEffects?: number
+}
+
+export interface CallScope<
+  Available extends EffectService = EffectService,
+  Resources extends EffectService = EffectService,
+> {
+  readonly signal: AbortSignal
+  use<Operations extends object>(service: OperationalService<Operations> & Available): Operations
+  dispatch<Request, Response>(
+    service: RegistryService<Request, Response> & Available,
+    key: string,
+    input: NoInfer<Request>,
+  ): Promise<DispatchResult<Response>>
+  acquire<Operations extends object>(
+    service: OperationalService<Operations> & Resources,
+    driver: ResourceDriver<Operations>,
+  ): Promise<Operations>
+}
+
+export type RegistryHandler<
+  Request,
+  Response,
+  Available extends EffectService = EffectService,
+  Resources extends EffectService = EffectService,
+> = (request: Request, scope: CallScope<Available, Resources>) => Response | PromiseLike<Response>
+
+export interface RegistryCapability<
+  Request,
+  Response,
+  Available extends EffectService = EffectService,
+  Resources extends EffectService = EffectService,
+> {
+  register(
+    key: string,
+    handler: RegistryHandler<Request, Response, Available, Resources>,
+    priority?: number,
+  ): void
+}
+
+export interface ActivationResourceDriver<Value> {
+  acquire(signal: AbortSignal): Value
+  release(value: Value): void | PromiseLike<void>
+}
+
+export interface ActivationScope<
+  Available extends EffectService = EffectService,
+  Provisions extends EffectService = EffectService,
+  Children extends AnyComponent = AnyComponent,
+  Resources extends EffectService = EffectService,
+> {
+  readonly signal: AbortSignal
+  use<Request, Response>(
+    service: RegistryService<Request, Response> & Available,
+  ): RegistryCapability<Request, Response, Available, Resources>
+  optional<Request, Response>(
+    service: RegistryService<Request, Response> & Available,
+  ): RegistryCapability<Request, Response, Available, Resources> | undefined
+  has(service: Available): boolean
+  provide(service: AnyRegistry & Provisions): void
+  provide<Operations extends object>(
+    service: OperationalService<Operations> & Provisions,
+    implementation: NoInfer<Operations>,
+  ): void
+  spawn<Config>(component: ComponentRef<Config> & Children, config: NoInfer<Config>): void
+  acquire<Value>(driver: ActivationResourceDriver<Value>): Value
+}
+
+type Entry<Declaration, Key extends keyof EffectComponentDeclaration> = Key extends keyof Declaration
+  ? NonNullable<Declaration[Key]> extends readonly (infer Item)[]
+    ? Item
+    : never
+  : never
+
+type ServiceOf<Item> = Item extends EffectService
+  ? Item
+  : Item extends LocalServiceDependency<infer Service>
+    ? Service
+    : Item extends { readonly service: infer Service extends EffectService }
+      ? Service
+      : never
+
+type Provisions<Declaration> = ServiceOf<Entry<Declaration, 'provides' | 'exports'>>
+type ScopedActivation<Declaration> = ActivationScope<
+  ServiceOf<Entry<Declaration, 'requires' | 'optional'>> | Provisions<Declaration>,
+  Provisions<Declaration>,
+  Extract<Entry<Declaration, 'children'>, AnyComponent>,
+  ServiceOf<Entry<Declaration, 'resources'>>
+>
+
+interface ServiceMetadata {
+  readonly name: string
+  readonly kind: 'registry' | 'operational'
+  readonly methods: readonly string[]
+}
+
+export interface DependencyMetadata {
+  readonly service: EffectService
+  readonly local: boolean
+  readonly optional: boolean
+}
+
+export interface ComponentMetadata {
+  readonly name: string
+  readonly dependencies: readonly DependencyMetadata[]
+  readonly provisions: ReadonlyMap<EffectService, number | undefined>
+  readonly children: ReadonlySet<AnyComponent>
+  readonly resources: ReadonlySet<EffectService>
+  readonly maxEffects: number
+  activate(scope: ActivationScope, config: unknown): unknown
+}
+
+const services = new WeakMap<EffectService, ServiceMetadata>()
+const locals = new WeakMap<object, EffectService>()
+const components = new WeakMap<AnyComponent, ComponentMetadata>()
+
+function identity<Reference extends object>(): Reference {
+  return Object.freeze(Object.create(null)) as Reference
+}
+
+function named(value: string, subject: string): void {
+  if (typeof value !== 'string' || value.trim() === '')
+    throw new TypeError(`Expected a ${subject} name.`)
+}
+
+export function priorityOf(value = 0): number {
+  if (!Number.isSafeInteger(value) || value < 0) {
+    throw new TypeError('Expected a nonnegative safe integer priority.')
+  }
+  return value
+}
+
+export function serviceMetadata(service: EffectService): ServiceMetadata {
+  const metadata = services.get(service)
+  if (!metadata) throw new TypeError('Expected a service identity from cordis-safe.')
+  return metadata
+}
+
+export function componentMetadata(component: AnyComponent): ComponentMetadata {
+  const metadata = components.get(component)
+  if (!metadata) throw new TypeError('Expected a component identity from defineComponent.')
+  return metadata
+}
+
+export function defineOperationalService<Operations extends object>(
+  name: string,
+  methods: readonly (keyof Operations & string)[],
+): OperationalService<Operations> {
+  named(name, 'service')
+  const members = [...methods]
+  for (const member of members) {
+    named(member, 'method')
+    if (member === 'then') throw new TypeError('A scope facade cannot expose a then method.')
+  }
+  if (new Set(members).size !== members.length) throw new TypeError('Duplicate service method.')
+  const service = identity<OperationalService<Operations>>()
+  services.set(service, { name, kind: 'operational', methods: Object.freeze(members) })
+  return service
+}
+
+export function defineRegistryService<Request, Response>(
+  name: string,
+): RegistryService<Request, Response> {
+  named(name, 'service')
+  const service = identity<RegistryService<Request, Response>>()
+  services.set(service, { name, kind: 'registry', methods: [] })
+  return service
+}
+
+export function local<Service extends EffectService>(
+  service: Service,
+): LocalServiceDependency<Service> {
+  serviceMetadata(service)
+  const dependency = identity<LocalServiceDependency<Service>>()
+  locals.set(dependency, service)
+  return dependency
+}
+
+export function operationTable(service: EffectService, implementation: unknown): OperationTable {
+  const { kind, methods, name } = serviceMetadata(service)
+  if (kind !== 'operational' || !implementation || typeof implementation !== 'object') {
+    throw new TypeError(`Expected an operational implementation of ${name}.`)
+  }
+  const table = new Map<string, (...args: never[]) => unknown>()
+  for (const method of methods) {
+    const descriptor = Object.getOwnPropertyDescriptor(implementation, method)
+    if (!descriptor || !('value' in descriptor) || typeof descriptor.value !== 'function') {
+      throw new TypeError(`Expected an own method ${name}.${method}.`)
+    }
+    const call = descriptor.value as (...args: never[]) => unknown
+    table.set(method, (...args) => Reflect.apply(call, implementation, args))
+  }
+  return table
+}
+
+export function defineComponent<const Declaration extends EffectComponentDeclaration, Config = void>(
+  declaration: Declaration,
+  activate: (scope: ScopedActivation<Declaration>, config: Config) => void,
+): ComponentRef<Config> {
+  const { name, maxEffects = 4096 } = declaration
+  named(name, 'component')
+  if (
+    typeof activate !== 'function' ||
+    types.isProxy(activate) ||
+    types.isAsyncFunction(activate) ||
+    types.isGeneratorFunction(activate)
+  ) {
+    throw new TypeError(`Expected a synchronous component activation for ${name}.`)
+  }
+  if (!Number.isSafeInteger(maxEffects) || maxEffects < 0) {
+    throw new TypeError(`Expected a nonnegative safe integer effect limit for ${name}.`)
+  }
+  const dependencies: DependencyMetadata[] = []
+  const keys = new Set<EffectService>()
+  for (const mode of ['requires', 'optional'] as const) {
+    for (const input of declaration[mode] ?? []) {
+      const privateService = locals.get(input)
+      const service = privateService ?? (input as EffectService)
+      const { name: serviceName } = serviceMetadata(service)
+      if (keys.has(service)) throw new TypeError(`Duplicate dependency ${serviceName} for ${name}.`)
+      keys.add(service)
+      dependencies.push({ service, local: privateService !== undefined, optional: mode === 'optional' })
+    }
+  }
+  const provisions = new Map<EffectService, number | undefined>()
+  const provide = (service: EffectService, priority: number | undefined) => {
+    const { name: serviceName } = serviceMetadata(service)
+    if (provisions.has(service)) {
+      throw new TypeError(`Ambiguous provision ${serviceName} for ${name}.`)
+    }
+    provisions.set(service, priority)
+  }
+  for (const service of declaration.provides ?? []) provide(service, undefined)
+  for (const exported of declaration.exports ?? []) {
+    if (services.has(exported as EffectService)) provide(exported as EffectService, 0)
+    else {
+      const entry = exported as ServiceExport
+      provide(entry.service, priorityOf(entry.priority))
+    }
+  }
+  const children = new Set(declaration.children ?? [])
+  for (const child of children) componentMetadata(child)
+  const resources = new Set(declaration.resources ?? [])
+  for (const service of resources) {
+    if (serviceMetadata(service).kind !== 'operational') {
+      throw new TypeError('An invocation resource requires an operational service identity.')
+    }
+  }
+  const component = identity<ComponentRef<Config>>()
+  components.set(component, {
+    name,
+    dependencies,
+    provisions,
+    children,
+    resources,
+    maxEffects,
+    activate: (scope, config) => activate(scope as ScopedActivation<Declaration>, config as Config),
+  })
+  return component
+}

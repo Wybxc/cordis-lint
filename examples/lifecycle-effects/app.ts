@@ -1,0 +1,321 @@
+import { createServer, type IncomingMessage, type ServerResponse } from 'node:http'
+import { DatabaseSync } from 'node:sqlite'
+import { setInterval } from 'node:timers/promises'
+import {
+  createLifecycleRuntime,
+  defineComponent,
+  defineOperationalService,
+  defineRegistryService,
+  local,
+} from 'cordis-safe'
+
+export interface Note {
+  readonly id: number
+  readonly tenant: string
+  readonly text: string
+}
+
+interface NotesOperations {
+  generation(): number
+  list(tenant: string): Note[]
+  insert(tenant: string, text: string): Note
+}
+
+interface SearchOperations {
+  matches(text: string, query: string): boolean
+}
+
+interface HttpRequest {
+  readonly payload: unknown
+  readonly url: URL
+}
+interface HttpResponse {
+  readonly status: number
+  readonly body: unknown
+}
+
+export const HttpRoutes = defineRegistryService<HttpRequest, HttpResponse>('http routes')
+export const NoteEvents = defineRegistryService<Note, number>('note events')
+const Notes = defineOperationalService<NotesOperations>('notes database', [
+  'generation',
+  'list',
+  'insert',
+])
+const Search = defineOperationalService<SearchOperations>('search', ['matches'])
+const Tenant = defineOperationalService<{ name(): string }>('tenant identity', ['name'])
+
+const Http = defineComponent({ name: 'http routes', exports: [HttpRoutes] }, (ctx) => {
+  ctx.provide(HttpRoutes)
+})
+
+const Events = defineComponent({ name: 'note events', exports: [NoteEvents] }, (ctx) => {
+  ctx.provide(NoteEvents)
+})
+
+interface DatabaseConfig {
+  readonly filename: string
+  readonly nextGeneration: () => number
+  readonly onOpen?: (generation: number) => void
+  readonly onClose?: (generation: number) => void
+}
+
+const Database = defineComponent(
+  { name: 'SQLite notes', exports: [Notes] },
+  (ctx, config: DatabaseConfig) => {
+    const generation = config.nextGeneration()
+    const connection = ctx.acquire({
+      acquire: () => {
+        const database = new DatabaseSync(config.filename)
+        try {
+          database.exec(
+            'CREATE TABLE IF NOT EXISTS notes (id INTEGER PRIMARY KEY, tenant TEXT NOT NULL, text TEXT NOT NULL)',
+          )
+          config.onOpen?.(generation)
+          return database
+        } catch (error) {
+          database.close()
+          throw error
+        }
+      },
+      release: (database) => {
+        database.close()
+        config.onClose?.(generation)
+      },
+    })
+    const select = connection.prepare('SELECT id, text FROM notes WHERE tenant = ? ORDER BY id')
+    const insert = connection.prepare('INSERT INTO notes (tenant, text) VALUES (?, ?)')
+
+    ctx.provide(Notes, {
+      generation: () => generation,
+      list: (tenant: string) =>
+        select.all(tenant).map((row) => ({ id: Number(row.id), tenant, text: String(row.text) })),
+      insert: (tenant: string, text: string) => ({
+        id: Number(insert.run(tenant, text).lastInsertRowid),
+        tenant,
+        text,
+      }),
+    })
+  },
+)
+
+export const SearchIndex = defineComponent({ name: 'optional search', exports: [Search] }, (ctx) => {
+  ctx.provide(Search, {
+    matches: (text: string, query: string) => text.toLowerCase().includes(query.toLowerCase()),
+  })
+})
+
+export interface NotebookOptions {
+  readonly path: string
+  readonly tenant: string
+  readonly beforeRead?: (
+    database: NotesOperations,
+    url: URL,
+    signal: AbortSignal,
+  ) => void | Promise<void>
+}
+
+const TenantBadge = defineComponent(
+  { name: 'tenant badge', requires: [HttpRoutes, local(Tenant)] },
+  (ctx, config: { readonly path: string }) => {
+    ctx.use(HttpRoutes).register('GET ' + config.path + '/tenant', (_request, scope) => ({
+      status: 200,
+      body: { tenant: scope.use(Tenant).name() },
+    }))
+  },
+)
+
+const Notebook = defineComponent(
+  {
+    name: 'notebook',
+    requires: [HttpRoutes, Notes, NoteEvents],
+    optional: [Search],
+    provides: [Tenant],
+    children: [TenantBadge],
+  },
+  (ctx, config: NotebookOptions) => {
+    const routes = ctx.use(HttpRoutes)
+    const searchable = ctx.has(Search)
+    ctx.provide(Tenant, { name: () => config.tenant })
+    ctx.spawn(TenantBadge, { path: config.path })
+
+    routes.register('GET ' + config.path, async ({ url }, scope) => {
+      const database = scope.use(Notes)
+      const before = database.generation()
+      await config.beforeRead?.(database, url, scope.signal)
+      const generation = database.generation()
+      const notes = database.list(config.tenant)
+      const query = url.searchParams.get('q')
+      const results =
+        searchable && query
+          ? notes.filter((note) => scope.use(Search).matches(note.text, query))
+          : notes
+      return { status: 200, body: { before, generation, notes: results, searchable } }
+    })
+
+    routes.register('POST ' + config.path, async ({ payload }, scope) => {
+      const value =
+        typeof payload === 'object' && payload !== null && 'text' in payload ? payload.text : undefined
+      if (typeof value !== 'string' || value.trim() === '') {
+        return { status: 400, body: { error: 'nonempty text required' } }
+      }
+      const note = scope.use(Notes).insert(config.tenant, value)
+      await scope.dispatch(NoteEvents, 'note.created', note)
+      return { status: 201, body: note }
+    })
+  },
+)
+
+type WorkerState = 'started' | 'draining' | 'stopped'
+export interface ObserverOptions {
+  readonly beforeExit: () => void
+  readonly onEvent: (note: Note) => void
+  readonly onWorkerState?: (state: WorkerState) => void
+  readonly flushEveryMs?: number
+  readonly onFlush?: (notes: readonly Note[]) => void | Promise<void>
+}
+
+function beginWorker(config: ObserverOptions, pending: Note[]) {
+  const controller = new AbortController()
+  async function flush() {
+    if (pending.length) await config.onFlush?.(pending.splice(0))
+  }
+  const done = (async () => {
+    config.onWorkerState?.('started')
+    try {
+      for await (const _ of setInterval(config.flushEveryMs ?? 1000, undefined, {
+        signal: controller.signal,
+        ref: false,
+      })) {
+        await flush()
+      }
+    } catch (error) {
+      if (!(controller.signal.aborted && error instanceof Error && error.name === 'AbortError')) {
+        throw error
+      }
+    } finally {
+      config.onWorkerState?.('stopped')
+    }
+  })()
+  // Release also awaits this promise and reports any failure to the runtime.
+  void done.catch(() => {})
+  return { controller, done, flush }
+}
+
+const Observer = defineComponent(
+  { name: 'notes observer', requires: [NoteEvents] },
+  (ctx, config: ObserverOptions) => {
+    const pending: Note[] = []
+    ctx.acquire({
+      acquire: () => {
+        process.on('beforeExit', config.beforeExit)
+        return config.beforeExit
+      },
+      release: (listener) => {
+        process.off('beforeExit', listener)
+      },
+    })
+    ctx.acquire({
+      acquire: () => beginWorker(config, pending),
+      release: async ({ controller, done, flush }) => {
+        try {
+          config.onWorkerState?.('draining')
+        } finally {
+          controller.abort()
+          await done
+          await flush()
+        }
+      },
+    })
+    ctx.use(NoteEvents).register('note.created', (note) => {
+      config.onEvent(note)
+      if (config.onFlush) pending.push(note)
+      return note.id
+    })
+  },
+)
+
+export const Preview = defineComponent(
+  { name: 'preview plugin', requires: [HttpRoutes] },
+  (ctx, config: { readonly path: string; readonly message: string; readonly fail?: boolean }) => {
+    ctx.use(HttpRoutes).register('GET ' + config.path, () => ({
+      status: 200,
+      body: { message: config.message },
+    }))
+    if (config.fail) throw new Error('Preview setup failed after route registration.')
+  },
+)
+
+async function jsonBody(request: IncomingMessage): Promise<unknown> {
+  const chunks: Buffer[] = []
+  let size = 0
+  for await (const chunk of request) {
+    const bytes = Buffer.from(chunk)
+    size += bytes.length
+    if (size > 4096) throw new Error('Request body exceeds 4096 bytes.')
+    chunks.push(bytes)
+  }
+  return JSON.parse(Buffer.concat(chunks).toString('utf8')) as unknown
+}
+
+function send(response: ServerResponse, status: number, body: unknown): void {
+  if (response.destroyed) return
+  response.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8' })
+  response.end(JSON.stringify(body))
+}
+
+export interface ApplicationOptions {
+  readonly filename: string
+  readonly notebooks: readonly NotebookOptions[]
+  readonly onOpen?: DatabaseConfig['onOpen']
+  readonly onClose?: DatabaseConfig['onClose']
+  readonly observer?: ObserverOptions
+}
+
+export function createNotesApplication(options: ApplicationOptions) {
+  const runtime = createLifecycleRuntime({
+    roots: [Http, Events, Database, Notebook, Observer, SearchIndex, Preview],
+  })
+  let generation = 0
+  const http = runtime.install(Http, undefined)
+  const events = runtime.install(Events, undefined)
+  const database = runtime.install(Database, {
+    filename: options.filename,
+    nextGeneration: () => ++generation,
+    onOpen: options.onOpen,
+    onClose: options.onClose,
+  })
+  const notebooks = options.notebooks.map((config) => runtime.install(Notebook, config))
+  const observer = options.observer ? runtime.install(Observer, options.observer) : undefined
+
+  const server = createServer(async (request, response) => {
+    const controller = new AbortController()
+    request.once('aborted', () => controller.abort())
+    response.once('close', () => {
+      if (!response.writableEnded) controller.abort()
+    })
+    const method = request.method ?? 'GET'
+    const url = new URL(request.url ?? '/', 'http://localhost')
+    let payload: unknown
+    try {
+      payload = method === 'POST' ? await jsonBody(request) : undefined
+    } catch {
+      send(response, 400, { error: 'invalid JSON request body' })
+      return
+    }
+    try {
+      const signal = controller.signal
+      const result = await runtime.dispatch(
+        HttpRoutes,
+        method + ' ' + url.pathname,
+        { payload, url },
+        { signal },
+      )
+      if (result.kind === 'value') send(response, result.value.status, result.value.body)
+      else if (result.kind === 'absent') send(response, 404, { error: 'route unavailable' })
+      else send(response, 409, { error: 'route conflict' })
+    } catch {
+      send(response, 500, { error: 'handler failed' })
+    }
+  })
+  return { runtime, server, http, events, database, notebooks, observer }
+}

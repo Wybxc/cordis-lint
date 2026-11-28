@@ -132,7 +132,14 @@ let main () =
                  rkprivate = fields nat private_names;
                  rkpublic = fields pair public_names;
                  rkhandlers = fields nat handlers;
-                 rkeffects = program }
+                 rkeffects = program;
+                 rkinstance = nat id }
+         | ["instance"; alias; source; scope] ->
+             declare ();
+             let alias = nat alias in
+             if Hashtbl.mem definitions alias then invalid_arg "scoped instance row already declared";
+             Hashtbl.add definitions alias
+               { (Hashtbl.find definitions (nat source)) with rkinstance = nat scope }
          | ["certify"; bound; rank_bound; ranks] ->
              declare ();
              let declared = rows () in

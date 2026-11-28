@@ -10,7 +10,7 @@ Definition rkabstract_component (c : RKComponent) : @Scoped.XComponent nat contr
   @Scoped.mkX nat contrib_service nat
     (xdeps reference_service c) (xprivs reference_service c) (xexports reference_service c)
     (xprio reference_service c) (abstract_program (xbody reference_service c))
-    (xreacts reference_service c).
+    (xreacts reference_service c) (xinst reference_service c).
 
 Definition rkabstract_table rows c := rkabstract_component (rktable rows c).
 
@@ -178,6 +178,7 @@ Section ManagedScopedSpawn.
           destruct (Idle n f Present) as [_ Root]; congruence.
       - destruct (kstep Nat.eq_dec contrib_service table start (OInsert root)) as [middle|]
           eqn:Step; [|discriminate].
+        pose proof (rk_insert_core table start middle root Step) as CoreStep.
         eapply IH; [| | |exact Run].
         + refine (pinv_step kdec contrib_service program bound
             (HK' Nat.eq_dec contrib_service table bound ErasedBound)
@@ -185,17 +186,17 @@ Section ManagedScopedSpawn.
             (Hrank2 Nat.eq_dec contrib_service table (rkrank ranks) ErasedRank)
             (Total' Nat.eq_dec contrib_service table ErasedTotal) WB UI TI
             (rk_erased_pair_undo rows) (rk_erased_pair_commute rows)
-            start middle _ _ P Step).
+            start middle _ _ P CoreStep).
           intros n i; discriminate.
         + eapply ScopedSafety.si_kstep; [|exact Unique|exact Step].
           apply (t_wf kdec contrib_service program bound).
           exact (pinv_tinv Nat.eq_dec contrib_service table bound start P).
         + intros n f Present.
-          cbn [Scoped.kstep klab Calculus.step] in Step.
-          lazymatch type of Step with
+          cbn [klab Calculus.step] in CoreStep.
+          lazymatch type of CoreStep with
           | (if ?guard then _ else _) = _ => destruct guard; [discriminate|]
           end.
-          injection Step as <-.
+          injection CoreStep as <-.
           cbn [bump with_fibers fibers] in Present; unfold fupd in Present.
           destruct (Nat.eqb_spec n (next contrib_service start)) as [->|NotNext].
           * rewrite Nat.eqb_refl in Present; injection Present as <-; split; reflexivity.

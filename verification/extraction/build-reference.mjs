@@ -158,6 +158,7 @@ export async function withRocqReference(
             'ScopedSpawnConfluence.v',
             'ScopedTokenErasure.v',
             'ScopedTokenErasureTrace.v',
+            'ScopedDynamicConfluence.v',
             'ScopedReplay.v',
           ],
           'scoped-replay.ml',

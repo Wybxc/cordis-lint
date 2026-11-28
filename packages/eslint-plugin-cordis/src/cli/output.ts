@@ -72,6 +72,7 @@ export interface Report {
   readonly verdict: AnalysisReport['verdict']
   readonly strict: boolean
   readonly plans: number
+  readonly components?: number
   readonly diagnostics: readonly Diagnostic[]
   readonly coverage: AnalysisReport['coverage']
   readonly obligations: AnalysisReport['obligations']
@@ -92,7 +93,7 @@ function fileLocation(cwd: string, file?: string): Pick<Diagnostic, 'file' | 'ur
 }
 
 export function makeReport(reports: readonly AnalysisReport[], strict: boolean, cwd: string): Report {
-  const native = reports.some(({ mode }) => mode === 'native')
+  const mode = reports.find((entry) => entry.mode !== undefined)?.mode
   const verdict = reports.some((report) => report.verdict === 'refused')
     ? 'refused'
     : reports.some((report) => report.verdict === 'unknown')
@@ -151,7 +152,10 @@ export function makeReport(reports: readonly AnalysisReport[], strict: boolean, 
   }
   return {
     formatVersion: 1,
-    ...(native ? { mode: 'native' as const } : {}),
+    ...(mode === undefined ? {} : { mode }),
+    ...(mode === 'effects'
+      ? { components: reports.reduce((sum, entry) => sum + (entry.components ?? 0), 0) }
+      : {}),
     verdict,
     strict,
     plans: reports.reduce((sum, report) => sum + report.plans, 0),
@@ -191,6 +195,11 @@ function terminal(report: Report, io: Io): void {
     const findings = report.diagnostics.filter(({ category }) => category === 'finding').length
     io.out(
       `Cordis native lifecycle audit ${verdict}. ${findings} ${findings === 1 ? 'finding' : 'findings'}.\n`,
+    )
+  } else if (report.mode === 'effects') {
+    const count = report.components ?? 0
+    io.out(
+      `Cordis direct effect audit ${verdict} for ${count} ${count === 1 ? 'component' : 'components'}.\n`,
     )
   } else {
     io.out(`Cordis admission ${verdict} for ${report.plans} ${suffix}.\n`)

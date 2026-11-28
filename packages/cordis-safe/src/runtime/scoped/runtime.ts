@@ -1,6 +1,6 @@
 import type { ScopedPlan } from '../../model/scoped.js'
 import { LifecycleRuntime } from '../lifecycle/runtime.js'
-import type { Inspection, Runtime } from '../lifecycle/types.js'
+import type { FiberId, Inspection, Runtime } from '../lifecycle/types.js'
 import type { ExportSelection, ScopePath } from './keys.js'
 
 export interface ScopedInspection extends Inspection {
@@ -12,6 +12,7 @@ export interface ScopedInspection extends Inspection {
 }
 
 export interface ScopedRuntime extends Runtime {
+  install(component: string, instance?: number): FiberId
   selectExport(name: string): ExportSelection
   inspect(): ScopedInspection
 }

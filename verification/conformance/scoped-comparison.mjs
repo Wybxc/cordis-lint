@@ -264,7 +264,7 @@ function perform(api, runtime, plan, ids, label, accepted) {
     kind === 'reset'
   ) {
     const call = () => {
-      if (kind === 'install') return runtime.install(ids.components.values[id])
+      if (kind === 'install') return runtime.install(ids.components.values[id], Number(indexWord))
       if (kind === 'react') {
         const parent = runtime.inspect().fibers.find((fiber) => fiber.id === id)
         const events = Object.keys(plan.components[parent.component].reactions ?? {})

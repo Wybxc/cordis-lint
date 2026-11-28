@@ -1,0 +1,393 @@
+import assert from 'node:assert/strict'
+import { once } from 'node:events'
+import { mkdtempSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { test } from 'node:test'
+import {
+  createNotesApplication,
+  NoteEvents,
+  Preview,
+  SearchIndex,
+} from '../../examples/lifecycle-effects/app.ts'
+
+const alpha = '/alpha/notes'
+const beta = '/beta/notes'
+const absent = { status: 404, body: { error: 'route unavailable' } }
+
+async function start(context, options = {}) {
+  const scratch = mkdtempSync(join(tmpdir(), 'cordis-live-http-'))
+  const app = createNotesApplication({
+    filename: join(scratch, 'notes.sqlite'),
+    notebooks: [
+      { path: alpha, tenant: 'alpha' },
+      { path: beta, tenant: 'beta' },
+    ],
+    ...options,
+  })
+  const { runtime, server } = app
+  const handles = new Set([...app.notebooks, app.observer, app.database, app.events, app.http])
+  handles.delete(undefined)
+  context.after(async () => {
+    try {
+      if (server.listening) {
+        const closed = once(server, 'close')
+        server.close()
+        await closed
+      }
+      for (const handle of handles) await runtime.dispose(handle)
+    } finally {
+      rmSync(scratch, { recursive: true, force: true })
+    }
+  })
+  await runtime.settle()
+  server.listen(0, '127.0.0.1')
+  await once(server, 'listening')
+  const origin = `http://127.0.0.1:${server.address().port}`
+
+  async function request(path, init) {
+    const response = await fetch(origin + path, init)
+    return { status: response.status, body: await response.json() }
+  }
+
+  function install(component, config) {
+    const handle = runtime.install(component, config)
+    handles.add(handle)
+    return handle
+  }
+
+  async function dispose(handle) {
+    await runtime.dispose(handle)
+    handles.delete(handle)
+  }
+
+  function post(path, text) {
+    return request(path, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ text }),
+    })
+  }
+
+  return { ...app, request, post, install, dispose }
+}
+
+test(
+  'direct TypeScript effects use real SQLite, independent plugin instances and optional search',
+  { timeout: 15_000 },
+  async (context) => {
+    const seen = []
+    const phases = []
+    const listener = () => {}
+    const ownListeners = () =>
+      process.listeners('beforeExit').filter((item) => item === listener).length
+    assert.equal(ownListeners(), 0)
+
+    const app = await start(context, {
+      observer: {
+        beforeExit: listener,
+        onEvent: (note) => seen.push(note),
+        onWorkerState: (phase) => phases.push(phase),
+      },
+    })
+    assert.equal(ownListeners(), 1)
+    assert.deepEqual(phases, ['started'])
+
+    const alphaNote = { id: 1, tenant: 'alpha', text: 'Cordis lifecycle' }
+    const betaNote = { id: 2, tenant: 'beta', text: 'SQLite isolation' }
+    assert.deepEqual(await app.post(alpha, alphaNote.text), { status: 201, body: alphaNote })
+    assert.deepEqual(await app.post(beta, betaNote.text), { status: 201, body: betaNote })
+    assert.deepEqual(seen, [alphaNote, betaNote])
+
+    const before = await app.request(alpha + '?q=missing')
+    assert.equal(before.status, 200)
+    assert.equal(before.body.searchable, false)
+    assert.deepEqual(before.body.notes, [alphaNote])
+    assert.deepEqual((await app.request(beta)).body.notes, [betaNote])
+    for (const [path, tenant] of [
+      [alpha, 'alpha'],
+      [beta, 'beta'],
+    ]) {
+      assert.deepEqual(await app.request(path + '/tenant'), { status: 200, body: { tenant } })
+    }
+
+    const search = app.install(SearchIndex, undefined)
+    await app.runtime.settle()
+    const searched = await app.request(alpha + '?q=missing')
+    assert.equal(searched.status, 200)
+    assert.equal(searched.body.searchable, true)
+    assert.deepEqual(searched.body.notes, [])
+    assert.deepEqual((await app.request(alpha + '?q=CORDIS')).body.notes, [alphaNote])
+    await app.dispose(search)
+    assert.deepEqual(await app.request(alpha + '?q=missing'), before)
+
+    for (let restart = 0; restart < 3; restart++) {
+      await app.runtime.restart(app.events)
+      await app.runtime.settle()
+      assert.equal(ownListeners(), 1)
+    }
+    assert.deepEqual(phases, [
+      'started',
+      'draining',
+      'stopped',
+      'started',
+      'draining',
+      'stopped',
+      'started',
+      'draining',
+      'stopped',
+      'started',
+    ])
+
+    await app.dispose(app.notebooks[0])
+    assert.deepEqual(await app.request(alpha), absent)
+    assert.deepEqual(await app.request(alpha + '/tenant'), absent)
+    assert.deepEqual((await app.request(beta)).body.notes, [betaNote])
+    assert.deepEqual(await app.request(beta + '/tenant'), { status: 200, body: { tenant: 'beta' } })
+    await app.dispose(app.http)
+    assert.deepEqual(await app.request(beta), absent)
+    const independent = { id: 42, tenant: 'beta', text: 'event without HTTP registry' }
+    assert.deepEqual(await app.runtime.dispatch(NoteEvents, 'note.created', independent), {
+      kind: 'value',
+      value: independent.id,
+    })
+    assert.deepEqual(seen, [alphaNote, betaNote, independent])
+
+    await app.dispose(app.observer)
+    assert.equal(ownListeners(), 0)
+    assert.equal(phases.at(-1), 'stopped')
+    assert.deepEqual(await app.runtime.dispatch(NoteEvents, 'note.created', independent), {
+      kind: 'absent',
+    })
+  },
+)
+
+test(
+  'native HTTP invocation keeps SQLite open across restart and revokes its escaped service facade',
+  { timeout: 15_000 },
+  async (context) => {
+    const entered = Promise.withResolvers()
+    const unblock = Promise.withResolvers()
+    const opened = []
+    const closed = []
+    let escaped
+    const app = await start(context, {
+      onOpen: (generation) => opened.push(generation),
+      onClose: (generation) => closed.push(generation),
+      notebooks: [
+        {
+          path: alpha,
+          tenant: 'alpha',
+          beforeRead: async (database, url) => {
+            if (!url.searchParams.has('hold')) return
+            escaped = database
+            entered.resolve(database.generation())
+            await unblock.promise
+          },
+        },
+      ],
+    })
+    const note = { id: 1, tenant: 'alpha', text: 'survives provider restart' }
+    assert.deepEqual(await app.post(alpha, note.text), { status: 201, body: note })
+    assert.deepEqual(opened, [1])
+
+    const old = app.request(alpha + '?hold')
+    let replacement
+    try {
+      assert.equal(await entered.promise, 1)
+      let reloaded = false
+      replacement = app.runtime.restart(app.database)
+      void replacement.then(
+        () => {
+          reloaded = true
+        },
+        () => {},
+      )
+      const during = await app.request(alpha)
+      assert.ok([404, 503].includes(during.status), JSON.stringify(during))
+      assert.equal(reloaded, false)
+      assert.deepEqual(closed, [])
+      assert.deepEqual(opened, [1])
+
+      unblock.resolve()
+      assert.deepEqual(await old, {
+        status: 200,
+        body: { before: 1, generation: 1, notes: [note], searchable: false },
+      })
+      await replacement
+      await app.runtime.settle()
+      assert.deepEqual(closed, [1])
+      assert.deepEqual(opened, [1, 2])
+      assert.deepEqual(await app.request(alpha), {
+        status: 200,
+        body: { before: 2, generation: 2, notes: [note], searchable: false },
+      })
+      assert.ok(escaped)
+      assert.throws(() => escaped.generation())
+
+      await app.dispose(app.database)
+      assert.deepEqual(closed, [1, 2])
+      assert.deepEqual(await app.request(alpha), absent)
+    } finally {
+      unblock.resolve()
+      await old.catch(() => {})
+      await replacement?.catch(() => {})
+    }
+  },
+)
+
+test(
+  'partial setup withdraws its native callback and an equal contender preserves the exact live handler',
+  { timeout: 15_000 },
+  async (context) => {
+    const app = await start(context)
+    const first = app.install(Preview, { path: '/preview', message: 'first' })
+    await app.runtime.settle()
+    assert.deepEqual(await app.request('/preview'), { status: 200, body: { message: 'first' } })
+
+    const tie = app.install(Preview, { path: '/preview', message: 'second' })
+    await app.runtime.settle()
+    assert.deepEqual(await app.request('/preview'), { status: 409, body: { error: 'route conflict' } })
+    await app.dispose(tie)
+    assert.deepEqual(await app.request('/preview'), { status: 200, body: { message: 'first' } })
+
+    const failed = app.install(Preview, { path: '/draft', message: 'stale draft', fail: true })
+    await app.runtime.settle()
+    const setupFailure = app.runtime.inspect().instances.find(({ phase }) => phase === 'failed')
+    assert.match(setupFailure?.failure?.message ?? '', /failed after route registration/)
+    assert.deepEqual(app.runtime.inspect().cleanupFailures, [])
+    assert.deepEqual(await app.request('/draft'), absent)
+    assert.deepEqual(await app.request('/preview'), { status: 200, body: { message: 'first' } })
+    await app.dispose(failed)
+    const recovered = app.install(Preview, { path: '/draft', message: 'fresh draft' })
+    await app.runtime.settle()
+    assert.deepEqual(await app.request('/draft'), { status: 200, body: { message: 'fresh draft' } })
+    await app.dispose(first)
+    assert.deepEqual(await app.request('/preview'), absent)
+    assert.deepEqual(await app.request('/draft'), { status: 200, body: { message: 'fresh draft' } })
+    await app.dispose(recovered)
+    assert.deepEqual(await app.request('/draft'), absent)
+  },
+)
+
+test(
+  'HTTP abort and callback error revoke new operations while the invocation drains',
+  { timeout: 15_000 },
+  async (context) => {
+    const entered = Promise.withResolvers()
+    const noticedAbort = Promise.withResolvers()
+    const unblock = Promise.withResolvers()
+    const completed = Promise.withResolvers()
+    const closed = []
+    let thrownFacade
+    const app = await start(context, {
+      onClose: (generation) => closed.push(generation),
+      notebooks: [
+        {
+          path: alpha,
+          tenant: 'alpha',
+          beforeRead: async (db, url, signal) => {
+            if (url.searchParams.has('throw')) {
+              thrownFacade = db
+              throw new Error('controlled handler failure')
+            }
+            if (!url.searchParams.has('abort')) return
+            const notes = db.list('alpha')
+            signal.addEventListener('abort', () => noticedAbort.resolve(), { once: true })
+            entered.resolve()
+            await unblock.promise
+            let laterOperation
+            try {
+              db.list('alpha')
+              laterOperation = 'accepted'
+            } catch (error) {
+              laterOperation = error.name
+            }
+            completed.resolve({ notes, laterOperation })
+          },
+        },
+      ],
+    })
+    const note = { id: 1, tenant: 'alpha', text: 'read after client disconnected' }
+    assert.deepEqual(await app.post(alpha, note.text), { status: 201, body: note })
+    assert.deepEqual(await app.request(alpha + '?throw'), {
+      status: 500,
+      body: { error: 'handler failed' },
+    })
+    assert.ok(thrownFacade)
+    assert.throws(() => thrownFacade.generation())
+
+    const controller = new AbortController()
+    const fetchRejected = assert.rejects(app.request(alpha + '?abort', { signal: controller.signal }), {
+      name: 'AbortError',
+    })
+    let restarting
+    try {
+      await entered.promise
+      controller.abort()
+      await fetchRejected
+      await noticedAbort.promise
+      restarting = app.runtime.restart(app.database)
+      assert.deepEqual(await app.request(alpha), absent)
+      assert.deepEqual(closed, [])
+
+      unblock.resolve()
+      assert.deepEqual(await completed.promise, { notes: [note], laterOperation: 'AbortError' })
+      await restarting
+      assert.deepEqual(closed, [1])
+      assert.equal((await app.request(alpha)).body.generation, 2)
+    } finally {
+      if (!controller.signal.aborted) controller.abort()
+      unblock.resolve()
+      await fetchRejected.catch(() => {})
+      await restarting?.catch(() => {})
+    }
+  },
+)
+
+test(
+  'owned background indexing joins its in-flight batch before releasing an earlier listener',
+  { timeout: 15_000 },
+  async (context) => {
+    const listener = () => {}
+    const ownListeners = () =>
+      process.listeners('beforeExit').filter((item) => item === listener).length
+    const batch = Promise.withResolvers()
+    const draining = Promise.withResolvers()
+    const unblock = Promise.withResolvers()
+    const phases = []
+    const app = await start(context, {
+      observer: {
+        beforeExit: listener,
+        onEvent() {},
+        flushEveryMs: 1,
+        onFlush: async (notes) => {
+          batch.resolve(notes)
+          await unblock.promise
+        },
+        onWorkerState: (phase) => {
+          phases.push(phase)
+          if (phase === 'draining') draining.resolve()
+        },
+      },
+    })
+    assert.equal(ownListeners(), 1)
+    const note = { id: 1, tenant: 'alpha', text: 'queued for the real worker' }
+    assert.deepEqual(await app.post(alpha, note.text), { status: 201, body: note })
+    assert.deepEqual(await batch.promise, [note])
+
+    const disposal = app.dispose(app.observer)
+    try {
+      await draining.promise
+      assert.deepEqual(phases, ['started', 'draining'])
+      assert.equal(ownListeners(), 1)
+      assert.deepEqual(await app.runtime.dispatch(NoteEvents, 'note.created', note), { kind: 'absent' })
+    } finally {
+      unblock.resolve()
+      await disposal
+    }
+    assert.deepEqual(phases, ['started', 'draining', 'stopped'])
+    assert.equal(ownListeners(), 0)
+    assert.deepEqual((await app.request(alpha)).body.notes, [note])
+  },
+)

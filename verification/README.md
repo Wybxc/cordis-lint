@@ -96,6 +96,11 @@ The schedules cover private instance isolation, guarded child teardown, stale lo
 active rebinding after the winner leaves, and concurrent providing reactions at one handler site.
 The inheritance replay covers child start refusal after a higher-priority export appears,
 parent teardown, fresh spawn under the new winner, and reaction children with inherited choices.
+Scoped installation may specify an orchestrator instance ID (`install(component, instance)`).
+It names the root scope independently of the returned runtime fiber identifier. Each Coq
+insertion label points to a fixed declaration row containing a base and an instance ID.
+Multiple rows can reuse the same base definition. `taken` blocks every duplicate ID while
+its root remains present, including after disposal and before removal.
 
 `kstep_core` and `kwf_reachable` establish core correspondence and reachable well-formedness.
 The pinned `ScopedSafety.si_reachable` preserves unique scopes, and `insert_enabled`, `spawn_ok`,
@@ -103,7 +108,7 @@ The pinned `ScopedSafety.si_reachable` preserves unique scopes, and `insert_enab
 and ownership of a binding at the fiber's own scope. Each reaction scope records the handler
 index and the freshly allocated child identifier. `kstep_conservative` specializes states with
 no global dependencies and empty selections to the renamed core table using functional
-extensionality.
+extensionality. Its insertion case also assumes an unused instance ID.
 
 `ScopedTerm.ktermination_reachable` proves termination of lifecycle-only runs from reachable
 states under a common program bound and a bounded rank increasing along the upstream
@@ -157,9 +162,25 @@ allocation tags keeps the multiplicity of equal contributions. The compiled Type
 covers inherited startup and reaction choices, and withdrawing one of two equal writes. Separate
 [HTTP integration](../tests/integration/certified-authoring.test.mjs) checks both the exact
 withdrawal and agreement across two schedules with different startup child IDs.
-TypeScript refinement, orchestration-interleaved confluence, and composition with failure
-profiles remain open. The paired Rocq trace theorem supplies a reference bridge for the
+[ScopedDynamicConfluence.v](rocq/ScopedDynamicConfluence.v) instantiates upstream
+`ScopedDynamic.kdynamic_agree` and static assembly for the erased contribution service.
+The checked bounds, rankings, provisions and `kSub` supply the declaration premises. Two
+runs built from lifecycle transitions and root insertion, disposal, reset or restart inputs
+must end quiet and failure-free with the same surviving component-instance rows in the same
+order. Their normalized endpoints agree up to canonical fiber identity, with the same
+binding owners, service-state equivalence, export selections and ties. The concrete bridge
+preserves the same typed input sequence and root ledger under erasure and carries over the
+quiet and failure-free premises. A differential scenario compares a temporary export and
+rebind history against static assembly on the same fixed instance table. General arbitrary TypeScript traces, interleaved reactions, and combination
+with failure profiles remain outside these theorem claims. The paired Rocq trace theorem
+supplies a reference bridge for the
 [direct execution architecture](../docs/architecture/lifecycle-effects.md).
+
+The [direct-effects comparison](conformance/direct-effects.mjs) evaluates real registered
+callbacks and compares settled scope and route observations with the extracted model.
+It covers two configured instances, an equal-priority conflict, exact withdrawal and provider
+retirement. The reference fixture uses callbacks with distinct fixed return values, which gives
+this comparison a concrete observation without assuming equivalence of arbitrary closures.
 
 [`ScopedSelection.v`](rocq/ScopedSelection.v) proves that the one-pass maximum and top-candidate
 update matches upstream selection and tie detection for every finite sequence of candidates
@@ -214,6 +235,10 @@ adds scoped spawn and service-state confluence.
 updates the ecosystem case notes. The current pin
 [`9d9cd2e`](https://github.com/alpha-beta-eta/cordis-rocq/commit/9d9cd2e9b6154b1290d3c67a85ce84224f22cd77)
 lets children inherit their parent's selection and extends scoped confluence to that profile.
+The pinned original
+[`dac034d`](https://github.com/alpha-beta-eta/cordis-rocq/commit/dac034d4309c7d490e9d1128687cc07e2ac1f916)
+consolidates the scoped history and adds explicit root instance identity and dynamic scoped
+confluence. The pin follows the consolidated source tree.
 
 The later upstream candidate
 [`dac034d`](https://github.com/alpha-beta-eta/cordis-rocq/commit/dac034d4309c7d490e9d1128687cc07e2ac1f916)

@@ -1,5 +1,10 @@
 # Package API
 
+- `defineComponent`, `defineRegistryService`, `defineOperationalService`, `local` and
+  `createLifecycleRuntime` define and run direct TypeScript effects. The declared graph
+  constrains typed capabilities and ordinary callback registration. Business calls pin
+  the selected generations until tracked work and resources finish.
+  [Direct effects API](../guide/direct-effects.md)
 - `defineService` defines typed contribution methods. `createComponentAuthoring` exposes
   `defineComponent` and `elaboratePlan` for declaring and compiling component functions.
   Use `createScopedComponentAuthoring` to render scoped effects. `configurationInput`

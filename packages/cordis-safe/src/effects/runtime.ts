@@ -1,0 +1,607 @@
+import type { ScopePath, ScopeSegment } from '../runtime/scoped/keys.js'
+import { admitRoots } from './admission.js'
+import {
+  componentMetadata,
+  operationTable,
+  priorityOf,
+  serviceMetadata,
+  type ActivationResourceDriver,
+  type ActivationScope,
+  type CallScope,
+  type ComponentMetadata,
+  type ComponentRef,
+  type EffectService,
+  type RegistryHandler,
+  type RegistryService,
+} from './definitions.js'
+import { InvocationScope, type OperationTable } from './invocation.js'
+
+declare const handleIdentity: unique symbol
+export interface ComponentHandle {
+  readonly [handleIdentity]: true
+}
+
+type Component = ComponentRef<never>
+type Undo = () => void | PromiseLike<void>
+type View = ReadonlyMap<EffectService, Binding>
+type Phase = 'activating' | 'active' | 'draining'
+
+type Selection<Value> =
+  { readonly kind: 'absent' | 'conflict' } | { readonly kind: 'value'; readonly value: Value }
+export type DispatchResult<Response> = Selection<Response>
+
+export interface LifecycleOptions {
+  readonly roots: readonly Component[]
+}
+
+export interface InstallOptions {
+  readonly instance?: number
+}
+
+export interface DispatchOptions {
+  readonly signal?: AbortSignal
+}
+
+interface Registration {
+  readonly owner: Episode
+  readonly handler: RegistryHandler<unknown, unknown>
+  readonly priority: number
+}
+
+type Binding = {
+  readonly episode: Episode
+  readonly priority: number | undefined
+} & (
+  | { readonly kind: 'registry'; readonly slots: Map<string, Set<Registration>> }
+  | { readonly kind: 'operational'; readonly operations: OperationTable }
+)
+
+interface Instance {
+  readonly id: number
+  readonly scope: ScopePath
+  readonly definition: ComponentMetadata
+  readonly config: unknown
+  readonly parent: Episode | undefined
+  readonly retired: Promise<void>
+  readonly resolveRetired: () => void
+  wanted: boolean
+  episode?: Episode
+  failure?: { readonly error: unknown; readonly view: View }
+}
+
+interface Episode {
+  readonly id: number
+  readonly instance: Instance
+  readonly view: View
+  readonly holds: ReadonlySet<Episode>
+  readonly provided: Map<EffectService, Binding>
+  readonly children: Set<Instance>
+  readonly undo: Undo[]
+  readonly stop: AbortController
+  phase: Phase
+  pins: number
+  cleaning: boolean
+}
+
+export interface LifecycleInspection {
+  readonly instances: readonly {
+    readonly instance: number
+    readonly scope: ScopePath
+    readonly parent: number | undefined
+    readonly component: string
+    readonly generation: number | undefined
+    readonly phase: 'waiting' | 'failed' | Phase
+    readonly callsAndDependents: number
+    readonly dependencies: readonly { readonly service: string; readonly generation: number }[]
+    readonly failure?: unknown
+  }[]
+  readonly cleanupFailures: readonly {
+    readonly instance: number
+    readonly generation: number
+    readonly error: unknown
+  }[]
+}
+
+export interface LifecycleRuntime {
+  install<Config>(
+    component: ComponentRef<Config>,
+    config: NoInfer<Config>,
+    options?: InstallOptions,
+  ): ComponentHandle
+  dispose(handle: ComponentHandle): Promise<void>
+  restart(handle: ComponentHandle): Promise<void>
+  settle(): Promise<void>
+  dispatch<Request, Response>(
+    service: RegistryService<Request, Response>,
+    key: string,
+    input: NoInfer<Request>,
+    options?: DispatchOptions,
+  ): Promise<DispatchResult<Response>>
+  inspect(): LifecycleInspection
+}
+
+function select<Value>(items: Iterable<Value>, priorityOf: (item: Value) => number): Selection<Value> {
+  let priority = -1
+  let result: Selection<Value> = { kind: 'absent' }
+  for (const item of items) {
+    const current = priorityOf(item)
+    if (current < 0) continue
+    if (current > priority) {
+      priority = current
+      result = { kind: 'value', value: item }
+    } else if (current === priority) {
+      result = { kind: 'conflict' }
+    }
+  }
+  return result
+}
+
+function sameView(left: View, right: View): boolean {
+  return (
+    left.size === right.size && [...left].every(([service, binding]) => right.get(service) === binding)
+  )
+}
+
+function thenable(value: unknown): value is PromiseLike<unknown> {
+  return (
+    ((typeof value === 'object' && value !== null) || typeof value === 'function') &&
+    typeof (value as { then?: unknown }).then === 'function'
+  )
+}
+
+class DirectRuntime implements LifecycleRuntime {
+  readonly #roots: ReadonlySet<Component>
+  readonly #instances = new Set<Instance>()
+  readonly #handles = new WeakMap<ComponentHandle, Instance>()
+  readonly #rootIds = new Set<number>()
+  readonly #exports = new Map<EffectService, Set<Binding>>()
+  readonly #waiters = new Set<() => void>()
+  readonly #cleanupFailures: LifecycleInspection['cleanupFailures'][number][] = []
+  #nextInstance = 0
+  #nextRoot = 0
+  #nextGeneration = 0
+  #pumping = false
+  #activating = false
+
+  constructor({ roots }: LifecycleOptions) {
+    this.#roots = admitRoots(roots)
+  }
+
+  install<Config>(
+    component: ComponentRef<Config>,
+    config: NoInfer<Config>,
+    { instance }: InstallOptions = {},
+  ): ComponentHandle {
+    this.#assertOrchestration()
+    if (!this.#roots.has(component)) throw new TypeError('The component was not admitted as a root.')
+    if (instance === undefined) {
+      while (this.#rootIds.has(this.#nextRoot)) this.#nextRoot++
+      instance = this.#nextRoot++
+    }
+    if (!Number.isSafeInteger(instance) || instance < 0) {
+      throw new TypeError('Expected a nonnegative safe integer instance identifier.')
+    }
+    if (this.#rootIds.has(instance)) throw new TypeError(`Root instance ${instance} is already live.`)
+    const root = this.#allocate(component, config, ['root', instance])
+    this.#rootIds.add(instance)
+    const handle = Object.freeze(Object.create(null)) as ComponentHandle
+    this.#handles.set(handle, root)
+    this.#pump()
+    return handle
+  }
+
+  dispose(handle: ComponentHandle): Promise<void> {
+    this.#assertOrchestration()
+    const instance = this.#instance(handle)
+    instance.wanted = false
+    if (instance.episode) this.#close(instance.episode)
+    this.#pump()
+    return instance.retired
+  }
+
+  restart(handle: ComponentHandle): Promise<void> {
+    this.#assertOrchestration()
+    const instance = this.#instance(handle)
+    if (!instance.wanted) throw new TypeError('Cannot restart a disposed instance.')
+    delete instance.failure
+    if (instance.episode) this.#close(instance.episode)
+    return this.settle()
+  }
+
+  settle(): Promise<void> {
+    this.#assertOrchestration()
+    this.#pump()
+    if (![...this.#instances].some(({ episode }) => episode?.phase === 'draining'))
+      return Promise.resolve()
+    return new Promise((resolve) => this.#waiters.add(resolve))
+  }
+
+  async dispatch<Request, Response>(
+    service: RegistryService<Request, Response>,
+    key: string,
+    input: NoInfer<Request>,
+    options: DispatchOptions = {},
+  ): Promise<DispatchResult<Response>> {
+    this.#assertOrchestration()
+    if (serviceMetadata(service).kind !== 'registry')
+      throw new TypeError('Expected a registry service.')
+    const selected = this.#selectExport(service)
+    if (selected.kind !== 'value') return selected
+    return this.#invoke(selected.value, key, input, options) as Promise<DispatchResult<Response>>
+  }
+
+  inspect(): LifecycleInspection {
+    const instances: LifecycleInspection['instances'] = [...this.#instances].map((instance) => {
+      const { episode, parent, definition, failure } = instance
+      return {
+        instance: instance.id,
+        scope: instance.scope,
+        parent: parent?.instance.id,
+        component: definition.name,
+        generation: episode?.id,
+        phase: episode?.phase ?? (failure ? 'failed' : 'waiting'),
+        callsAndDependents: episode?.pins ?? 0,
+        dependencies: [...(episode?.view ?? [])].map(([service, binding]) => ({
+          service: serviceMetadata(service).name,
+          generation: binding.episode.id,
+        })),
+        ...(failure && { failure: failure.error }),
+      }
+    })
+    return { instances, cleanupFailures: this.#cleanupFailures.map((failure) => ({ ...failure })) }
+  }
+
+  async #invoke(
+    binding: Binding,
+    key: string,
+    input: unknown,
+    options: DispatchOptions,
+  ): Promise<DispatchResult<unknown>> {
+    if (binding.kind !== 'registry') throw new TypeError('Expected a registry binding.')
+    const entry = select(binding.slots.get(key) ?? [], ({ owner, priority }) =>
+      owner.phase === 'active' ? priority : -1,
+    )
+    if (entry.kind !== 'value') return entry
+    const { owner, handler } = entry.value
+    const view = new Map([...owner.view, ...owner.provided])
+    const pins = new Set([owner, binding.episode, ...[...view.values()].map(({ episode }) => episode)])
+    for (const episode of pins) if (episode.instance.parent) pins.add(episode.instance.parent)
+    if ([...pins].some(({ phase }) => phase !== 'active')) return { kind: 'absent' }
+    for (const episode of pins) episode.pins++
+    try {
+      const invocation = new InvocationScope(
+        (reference) => {
+          const found = view.get(reference as EffectService)
+          return found?.kind === 'operational' ? found.operations : undefined
+        },
+        {
+          signal: options.signal,
+          resourceOf: (reference) => {
+            const service = reference as EffectService
+            if (!owner.instance.definition.resources.has(service)) return undefined
+            return (raw) => operationTable(service, raw)
+          },
+        },
+      )
+      const value = await invocation.run((scope) => {
+        const facade = Object.freeze({
+          signal: scope.signal,
+          use: scope.use.bind(scope),
+          acquire: scope.acquire.bind(scope),
+          dispatch: (service: EffectService, target: string, request: unknown) =>
+            scope.track(() => {
+              const destination = view.get(service)
+              if (!destination || destination.kind !== 'registry') {
+                throw new TypeError('Registry is outside this invocation’s pinned bindings.')
+              }
+              return this.#invoke(destination, target, request, { signal: scope.signal })
+            }),
+        }) as unknown as CallScope
+        return handler(input, facade)
+      })
+      return { kind: 'value', value }
+    } finally {
+      view.clear()
+      for (const episode of pins) episode.pins--
+      this.#pump()
+    }
+  }
+
+  #assertOrchestration(): void {
+    if (this.#activating) throw new TypeError('Use the activation scope during component activation.')
+  }
+
+  #instance(handle: ComponentHandle): Instance {
+    const instance = this.#handles.get(handle)
+    if (!instance) throw new TypeError('Expected a component handle owned by this runtime.')
+    return instance
+  }
+
+  #allocate(ref: Component, config: unknown, segment: ScopeSegment, parent?: Episode): Instance {
+    let resolveRetired!: () => void
+    const retired = new Promise<void>((resolve) => {
+      resolveRetired = resolve
+    })
+    const instance: Instance = {
+      id: this.#nextInstance++,
+      scope: Object.freeze([Object.freeze(segment), ...(parent?.instance.scope ?? [])]),
+      definition: componentMetadata(ref),
+      config,
+      parent,
+      retired,
+      resolveRetired,
+      wanted: true,
+    }
+    this.#instances.add(instance)
+    parent?.children.add(instance)
+    return instance
+  }
+
+  #selectExport(service: EffectService): Selection<Binding> {
+    return select(this.#exports.get(service) ?? [], (binding) =>
+      binding.episode.phase === 'active' ? (binding.priority ?? -1) : -1,
+    )
+  }
+
+  #local(instance: Instance, service: EffectService): Binding | undefined {
+    for (let owner = instance.parent; owner; owner = owner.instance.parent) {
+      const binding = owner.provided.get(service)
+      if (binding && binding.priority === undefined) return binding
+    }
+    return undefined
+  }
+
+  #view(instance: Instance): View | undefined {
+    const { parent, definition } = instance
+    if (parent && parent.phase !== 'active') return undefined
+    const view = new Map<EffectService, Binding>()
+    for (const { service, local, optional } of definition.dependencies) {
+      let binding: Binding | undefined
+      if (local) binding = this.#local(instance, service)
+      else if (parent) binding = parent.view.get(service)
+      else {
+        const selected = this.#selectExport(service)
+        if (selected.kind === 'value') binding = selected.value
+      }
+      if (binding?.episode.phase === 'active') view.set(service, binding)
+      else if (!optional) return undefined
+    }
+    return view
+  }
+
+  #activate(instance: Instance, view: View): void {
+    const { definition } = instance
+    const holds = new Set([...view.values()].map(({ episode }) => episode))
+    const episode: Episode = {
+      id: this.#nextGeneration++,
+      instance,
+      view,
+      holds,
+      provided: new Map(),
+      children: new Set(),
+      undo: [],
+      stop: new AbortController(),
+      phase: 'activating',
+      pins: 0,
+      cleaning: false,
+    }
+    instance.episode = episode
+    for (const provider of holds) provider.pins++
+    let remaining = definition.maxEffects
+    let fault: { error: unknown } | undefined
+    const guarded = <T>(operation: () => T): T => {
+      if (episode.phase !== 'activating') throw new TypeError('The activation scope is closed.')
+      if (fault) throw fault.error
+      try {
+        return operation()
+      } catch (error) {
+        fault = { error }
+        throw error
+      }
+    }
+    const effect = <T>(operation: () => T): T =>
+      guarded(() => {
+        if (remaining === 0)
+          throw new RangeError(`${definition.name} exceeded its activation effect bound.`)
+        remaining--
+        return operation()
+      })
+    const bindingOf = (service: EffectService) => {
+      const meta = serviceMetadata(service)
+      if (
+        !definition.provisions.has(service) &&
+        !definition.dependencies.some(({ service: dependency }) => dependency === service)
+      ) {
+        throw new TypeError(`${definition.name} has no capability for ${meta.name}.`)
+      }
+      return episode.provided.get(service) ?? view.get(service)
+    }
+    const registry = (binding: Binding | undefined) => {
+      if (!binding || binding.kind !== 'registry')
+        throw new TypeError('The registry capability is unavailable.')
+      return Object.freeze({
+        register: (key: string, handler: RegistryHandler<unknown, unknown>, priority?: number) =>
+          effect(() => {
+            if (typeof key !== 'string' || key === '' || typeof handler !== 'function') {
+              throw new TypeError('Expected a registration key and a callback.')
+            }
+            const entry: Registration = { owner: episode, handler, priority: priorityOf(priority) }
+            let slot = binding.slots.get(key)
+            if (!slot) binding.slots.set(key, (slot = new Set()))
+            slot.add(entry)
+            episode.undo.push(() => {
+              slot.delete(entry)
+              if (slot.size === 0) binding.slots.delete(key)
+            })
+          }),
+      })
+    }
+    const scope = Object.freeze({
+      signal: episode.stop.signal,
+      use: (service: EffectService) => guarded(() => registry(bindingOf(service))),
+      optional: (service: EffectService) =>
+        guarded(() => {
+          const binding = bindingOf(service)
+          return binding && registry(binding)
+        }),
+      has: (service: EffectService) => guarded(() => bindingOf(service) !== undefined),
+      provide: (service: EffectService, implementation?: unknown) =>
+        effect(() => {
+          const { name, kind } = serviceMetadata(service)
+          if (!definition.provisions.has(service) || episode.provided.has(service)) {
+            throw new TypeError(`Unexpected provision of ${name} by ${definition.name}.`)
+          }
+          const common = { episode, priority: definition.provisions.get(service) }
+          const binding: Binding =
+            kind === 'registry'
+              ? { ...common, kind, slots: new Map() }
+              : { ...common, kind, operations: operationTable(service, implementation) }
+          episode.provided.set(service, binding)
+        }),
+      spawn: (component: Component, config: unknown) =>
+        effect(() => {
+          if (!definition.children.has(component))
+            throw new TypeError(`${definition.name} has no declared edge to that child.`)
+          this.#allocate(component, config, ['spawn', episode.children.size], episode)
+        }),
+      acquire: <Value>(driver: ActivationResourceDriver<Value>) =>
+        effect(() => {
+          const { acquire, release } = driver
+          if (typeof acquire !== 'function' || typeof release !== 'function')
+            throw new TypeError('Expected a resource driver.')
+          const value = acquire.call(driver, episode.stop.signal)
+          if (thenable(value)) {
+            const pending = Promise.resolve(value).then(
+              (result) => ({ result }),
+              (error: unknown) => ({ error }),
+            )
+            episode.undo.push(async () => {
+              const late = await pending
+              if ('result' in late) await release.call(driver, late.result as Value)
+            })
+            throw new TypeError('An activation resource must be acquired synchronously.')
+          }
+          episode.undo.push(() => release.call(driver, value))
+          return value
+        }),
+    }) as unknown as ActivationScope
+
+    this.#activating = true
+    try {
+      const result = definition.activate(scope, instance.config)
+      if (thenable(result)) void Promise.resolve(result).catch(() => {})
+      if (fault) throw fault.error
+      if (result !== undefined)
+        throw new TypeError('A component activation must finish synchronously and return undefined.')
+      if (episode.provided.size !== definition.provisions.size)
+        throw new TypeError(`${definition.name} omitted a provision.`)
+      episode.phase = 'active'
+      for (const [service, binding] of episode.provided) {
+        if (binding.priority === undefined) continue
+        let providers = this.#exports.get(service)
+        if (!providers) this.#exports.set(service, (providers = new Set()))
+        providers.add(binding)
+      }
+    } catch (error) {
+      instance.failure = { error, view }
+      this.#close(episode)
+    } finally {
+      this.#activating = false
+    }
+  }
+
+  #close(episode: Episode): void {
+    const queued = [episode]
+    const closed: Episode[] = []
+    for (const current of queued) {
+      if (current.phase === 'draining') continue
+      current.phase = 'draining'
+      closed.push(current)
+      for (const child of current.children) {
+        child.wanted = false
+        if (child.episode) queued.push(child.episode)
+      }
+    }
+    // Abort listeners can reenter dispatch and orchestration synchronously.
+    for (const current of closed) current.stop.abort()
+  }
+
+  async #clean(episode: Episode): Promise<void> {
+    const { instance } = episode
+    while (episode.undo.length) {
+      try {
+        await episode.undo.pop()!()
+      } catch (error) {
+        this.#cleanupFailures.push({ instance: instance.id, generation: episode.id, error })
+      }
+    }
+    for (const [service, binding] of episode.provided) {
+      const providers = this.#exports.get(service)
+      providers?.delete(binding)
+      if (providers?.size === 0) this.#exports.delete(service)
+    }
+    episode.provided.clear()
+    for (const provider of episode.holds) provider.pins--
+    delete instance.episode
+    this.#pump()
+  }
+
+  #pump(): void {
+    if (this.#pumping) return
+    this.#pumping = true
+    try {
+      let changed = true
+      while (changed) {
+        changed = false
+        for (const instance of this.#instances) {
+          const episode = instance.episode
+          if (episode?.phase !== 'active') continue
+          const view = this.#view(instance)
+          if (!instance.wanted || !view || !sameView(view, episode.view)) {
+            this.#close(episode)
+            changed = true
+          }
+        }
+        for (const instance of this.#instances) {
+          const episode = instance.episode
+          if (
+            episode?.phase === 'draining' &&
+            !episode.cleaning &&
+            episode.pins === 0 &&
+            episode.children.size === 0
+          ) {
+            episode.cleaning = true
+            void Promise.resolve().then(() => this.#clean(episode))
+          }
+          if (episode) continue
+          if (!instance.wanted) {
+            this.#instances.delete(instance)
+            if (instance.parent) instance.parent.children.delete(instance)
+            else this.#rootIds.delete(instance.scope[0][1])
+            instance.resolveRetired()
+            changed = true
+          } else {
+            const view = this.#view(instance)
+            if (view && (!instance.failure || !sameView(view, instance.failure.view))) {
+              delete instance.failure
+              this.#activate(instance, view)
+              changed = true
+              // Check stale views before beginning the next newly enabled activation.
+              break
+            }
+          }
+        }
+      }
+    } finally {
+      this.#pumping = false
+    }
+    if (![...this.#instances].some(({ episode }) => episode?.phase === 'draining')) {
+      for (const resolve of this.#waiters) resolve()
+      this.#waiters.clear()
+    }
+  }
+}
+
+export function createLifecycleRuntime(options: LifecycleOptions): LifecycleRuntime {
+  return new DirectRuntime(options)
+}

@@ -1,11 +1,16 @@
 # eslint-plugin-cordis
 
+For direct TypeScript components, use `cordis.configs.effects` with TypeScript parser
+services, or run `cordis-lint check --effects --project tsconfig.json`. The standalone
+analyzer exports `analyzeEffectsSource`. Direct analysis keeps unsupported proof obligations
+unknown. [Analysis coverage](../../docs/reference/cli.md)
+
 This package provides the ESLint integration, the standalone analyzer, and
 the `cordis-lint` executable.
 
 ## ESLint
 
-Enable the strict flat config on TypeScript plan files. Configure the
+Enable the effects flat config on TypeScript component files. Configure the
 TypeScript parser with a project that includes those files.
 
 ```js
@@ -14,22 +19,38 @@ import cordis from 'eslint-plugin-cordis'
 
 export default [
   {
-    ...cordis.configs.strict,
-    files: ['src/**/*.plan.ts'],
+    ...cordis.configs.effects,
+    files: ['src/components/**/*.ts'],
     languageOptions: { parser, parserOptions: { projectService: true } },
   },
 ]
 ```
 
+### `direct-effects`
+
+Use `cordis.configs.effects` on TypeScript source that calls the direct
+`defineComponent` API from `cordis-safe`. Supply the TypeScript parser services
+shown above. The rule reports asynchronous activation, recognizable escapes of
+closed effect authority, and ambient host operations such as direct process
+listeners or activation-time global writes. Registered handlers may use ordinary
+asynchronous business I/O and receive their own invocation scope. Persistent
+unowned registrations and storage that leaks this scope are reported separately.
+
+For a source report with separate activation and handler obligations, call
+`analyzeEffectsSource(program, source)` or run `cordis-lint check --effects --project tsconfig.json`.
+The audit reads TypeScript symbols and source ranges. Coverage of arbitrary
+callbacks and host effects is unknown, so a direct audit with no refusals exits
+successfully by default and fails closed under `--strict`.
+
 ### `closed-plan`
 
-Declare each plan as a top-level `const` initialized by `definePlan` or `defineScopedPlan` from
+Use `cordis.configs.strict` for files that declare plans. Declare each plan as a top-level `const` initialized by `definePlan` or `defineScopedPlan` from
 `cordis-safe`. A renamed direct import is supported. Inline objects and
 arrays can contain strings, finite numbers, booleans, and null. Properties
 use explicit keys. The strict config reports model admission diagnostics,
 unresolved constructor bindings, syntax outside the closed declaration
 grammar, and missing parser services. A selected file without a recognized
-plan reports unknown. For `defineComponent` calls, the rule reports an unknown
+plan reports unknown. For authored-plan render callbacks, the rule reports an unknown
 elaboration obligation (CL5001) or a recognized ambient process operation or global
 write (CL5002 or CL5003). An admitted lifecycle plan and a verified component
 elaboration are separate obligations.
@@ -84,6 +105,7 @@ Native coverage receives an unknown verdict and contributes zero verified obliga
 cordis-lint init
 cordis-lint check cordis.plan.json --strict
 cordis-lint check --project tsconfig.plans.json --format sarif
+cordis-lint check --project tsconfig.json --effects --format json
 cordis-lint check --project tsconfig.json --native --format json
 cordis-lint compile --project tsconfig.json --entry src/plan.ts --output plan.json
 cordis-lint explain CL1012

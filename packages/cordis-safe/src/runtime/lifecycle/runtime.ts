@@ -203,11 +203,17 @@ export class LifecycleRuntime implements Runtime {
     return component
   }
 
-  #placement(name: string, component: Component, parent: Fiber | null, site?: ScopeSegment): Placement {
+  #placement(
+    name: string,
+    component: Component,
+    parent: Fiber | null,
+    site?: ScopeSegment,
+    rootInstance = this.#next,
+  ): Placement {
     if (!this.#scope) return { keys: component.provides }
     const scope = this.#scope.instance(
       name,
-      this.#next,
+      rootInstance,
       parent ? { name: parent.name, scope: parent.placement.scope!, site: site! } : undefined,
     )
     return { scope, keys: component.provides.map((name) => physicalKey(scope.path, name)) }
@@ -244,12 +250,36 @@ export class LifecycleRuntime implements Runtime {
     return id
   }
 
-  #admit(name: string, parent: Fiber | null, site?: ScopeSegment): FiberId {
+  #rootInstance(requested: number | undefined): number {
+    const taken = new Set<number>()
+    for (const fiber of this.#fibers.values()) {
+      const segment = fiber.placement.scope?.path[0]
+      if (segment?.[0] === 'root') taken.add(segment[1])
+    }
+    if (requested !== undefined) {
+      if (!Number.isSafeInteger(requested) || requested < 0) {
+        throw new TypeError('A scoped instance ID must be a nonnegative safe integer.')
+      }
+      if (taken.has(requested)) {
+        throw new TransitionRejected('disabled-input', 'The scoped instance ID is already in use.')
+      }
+      return requested
+    }
+    let instance = this.#nextIdentity()
+    while (taken.has(instance)) {
+      if (instance === Number.MAX_SAFE_INTEGER) throw new RangeError('Scoped instance IDs exhausted.')
+      instance++
+    }
+    return instance
+  }
+
+  #admit(name: string, parent: Fiber | null, site?: ScopeSegment, instance?: number): FiberId {
     const component = this.#component(name)
     if (!parent && this.#scope && !this.#scope.roots.has(name)) {
       throw new TransitionRejected('disabled-input', `Component ${name} is not declared as a root.`)
     }
-    const placement = this.#placement(name, component, parent, site)
+    const rootInstance = this.#scope && !parent ? this.#rootInstance(instance) : undefined
+    const placement = this.#placement(name, component, parent, site, rootInstance)
     const conflict = this.#conflict(placement)
     if (conflict !== undefined) {
       throw new TransitionRejected(
@@ -260,8 +290,8 @@ export class LifecycleRuntime implements Runtime {
     return this.#allocate(name, component, parent, placement)
   }
 
-  install(name: string): FiberId {
-    return this.#admit(name, null)
+  install(name: string, instance?: number): FiberId {
+    return this.#admit(name, null, undefined, instance)
   }
 
   dispose(id: FiberId): void {

@@ -14,6 +14,7 @@ import {
 } from './report.ts'
 import { analyzeSource } from './source.ts'
 import { analyzeNativeSource } from './native.ts'
+import { analyzeEffectsSource } from './effects-source.js'
 
 export function parseProject(config: string, readFile = ts.sys.readFile): ts.ParsedCommandLine {
   const input = ts.readConfigFile(config, readFile)
@@ -43,7 +44,7 @@ function unique<T>(items: readonly T[]): T[] {
 }
 
 export interface ProjectAnalysisOptions {
-  readonly mode?: 'plan' | 'native'
+  readonly mode?: 'plan' | 'native' | 'effects'
 }
 
 export function analyzeProject(
@@ -93,7 +94,9 @@ export function analyzeProject(
       if (mode === 'native') {
         diagnostics.push(...analyzeNativeSource(program, source).map(nativeIssue))
       } else {
-        observations.push(analyzeSource(program, source))
+        observations.push(
+          mode === 'effects' ? analyzeEffectsSource(program, source) : analyzeSource(program, source),
+        )
       }
     }
   }
@@ -103,15 +106,31 @@ export function analyzeProject(
     const { diagnostic, obligation } = nativeScope(config)
     return report(0, [...unique(diagnostics), diagnostic], [obligation], reports.size, mode)
   }
-  let plans = 0
+  let declarations = 0
   for (const observations of reports.values()) {
-    plans += Math.max(...observations.map((item) => item.plans))
+    declarations += Math.max(...observations.map((item) => item.components ?? item.plans))
     for (const observation of observations) {
       diagnostics.push(...observation.diagnostics)
       obligations.push(...observation.obligations)
     }
   }
-  if (!plans && !diagnostics.length) {
+  if (mode === 'effects') {
+    if (!declarations && !diagnostics.length) {
+      diagnostics.push(
+        sourceIssue(
+          {
+            code: 'EFFECTS_INCOMPLETE',
+            path: [],
+            message: 'The project contains no direct Cordis component definition to audit.',
+          },
+          'unknown',
+          { file: config },
+        ),
+      )
+    }
+    return report(declarations, unique(diagnostics), unique(obligations), reports.size, 'effects')
+  }
+  if (!declarations && !diagnostics.length) {
     diagnostics.push(
       sourceIssue(
         {
@@ -125,5 +144,5 @@ export function analyzeProject(
     )
     obligations.push(planObligation('unknown', { kind: 'unsupported-source' }, { file: config }))
   }
-  return report(plans, unique(diagnostics), unique(obligations), reports.size)
+  return report(declarations, unique(diagnostics), unique(obligations), reports.size)
 }

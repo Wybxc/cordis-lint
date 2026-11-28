@@ -8,3 +8,8 @@
 - Exercise actual HTTP, provider replacement, payload reactions and native Cordis integration.
 - Inherit scoped global service choices across startup and reaction child edges. Admission reports
   missing parent dependencies as `CL1033`. Eligible plan metadata reports `spawnConfluence.declarationEligible`.
+
+- Execute typed TypeScript components directly, including registered async handlers, generation-pinned
+  calls, optional and private service views, and owned resource cleanup.
+- Analyze direct component source through `check --effects`, the standalone analyzer, and the typed ESLint preset.
+- Adopt upstream scoped instance identities and verify dynamic confluence and static assembly from checked reference runs.

@@ -17,7 +17,7 @@ Definition rkinit : RKState := @init RKKey reference_service RKInst.
 Definition rkstep (table : nat -> RKComponent) (s : RKState) (label : RLabel) :=
   Scoped.kstep Nat.eq_dec reference_service table s label.
 Definition rkcomponent (deps : list (nat * bool)) privs (exports : list (nat * nat))
-    handlers (body : RProg) : RKComponent :=
+    handlers (body : RProg) (instance : nat) : RKComponent :=
   @Scoped.mkX nat reference_service nat
     (map (fun (dep : nat * bool) => if snd dep then @Global nat (fst dep) else @Local nat (fst dep)) deps)
     privs (map fst exports)
@@ -25,7 +25,7 @@ Definition rkcomponent (deps : list (nat * bool)) privs (exports : list (nat * n
                  | Some (_, priority) => priority
                  | None => 0
                  end)
-    body handlers.
+    body handlers instance.
 
 (** The finite replay table. Component identifiers are row numbers. All
     identifiers beyond the table denote an inert component in the proof. *)
@@ -34,16 +34,27 @@ Record RKDeclaration := rkdeclaration {
   rkprivate : list nat;
   rkpublic : list (nat * nat);
   rkhandlers : list nat;
-  rkeffects : list RecordedEffect
+  rkeffects : list RecordedEffect;
+  rkinstance : nat
 }.
 
-Definition rkempty := rkdeclaration [] [] [] [] [].
+Definition rkempty := rkdeclaration [] [] [] [] [] 0.
 Definition rkrow (rows : list RKDeclaration) (component : nat) := nth component rows rkempty.
 Definition rkprovisions (row : RKDeclaration) := rkprivate row ++ map fst (rkpublic row).
 Definition rkcompile row :=
   rkcomponent (rkdeps row) (rkprivate row) (rkpublic row) (rkhandlers row)
-    (compile_effects (rkeffects row)).
+    (compile_effects (rkeffects row)) (rkinstance row).
 Definition rktable rows c := rkcompile (rkrow rows c).
+Lemma rk_insert_core {Σ : Service} (table : nat -> @Scoped.XComponent nat Σ nat)
+    (state successor : @State RKKey Σ RKInst) component :
+  kstep Nat.eq_dec Σ table state (OInsert component) = Some successor ->
+  step (key_eq_dec Nat.eq_dec) Σ (prog' Nat.eq_dec Σ table) state
+    (klab Σ table state (OInsert component)) = Some successor.
+Proof.
+  cbn [kstep]; destruct (taken Σ state (xinst Σ (table component)));
+    [discriminate|auto].
+Qed.
+
 Definition rkrank (ranks : list nat) c := nth c ranks 0.
 Definition rkcertify bound row :=
   certify_effect_depth bound (map fst (rkdeps row)) (rkprovisions row) (rkeffects row).

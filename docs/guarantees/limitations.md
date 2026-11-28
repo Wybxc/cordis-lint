@@ -1,12 +1,14 @@
 # Guarantee boundaries
 
-The closed plan language can express declarations, priority contributions, required and optional
-dependencies, children, finite event families, fixed external inputs, owned resources, explicit
-failure and queued replacement. The strict analyzer establishes admission of the declarations.
-Native resource drivers and arbitrary host effects rely on their own contracts and tests.
-Trusted TypeScript callbacks require a host contract for termination and ambient effects.
-The bounded compiler gives an admitted IR for the selected declaration graph and its
-fixed configuration. Computation outside its supported semantics remains unknown.
+Direct TypeScript activation runs ordinary callbacks under runtime-guarded capabilities.
+Owned registrations, startup resources and invocation resources follow their recorded lifetime.
+External drivers and arbitrary host effects need independent contracts and tests. Termination,
+arbitrary aliasing and behavior across opaque calls can remain unknown in direct source analysis.
+[Direct effects guide](../guide/direct-effects.md)
+
+The reference instruction model covers declarations, priority contributions, required and optional
+dependencies, children, finite event families, fixed external inputs, owned resources, failure and
+queued replacement. Its bounded compiler supplies admitted IR for a supported declaration graph.
 [Elaboration boundary](../guide/component-functions.md#compile-a-component-declaration-graph)
 
 The proof and test layers use different observations. Service results erase operation tokens.
@@ -14,7 +16,7 @@ Audit traces can distinguish those tokens and observe intermediate states. Confl
 requires the applicable orchestration and failure conditions from the
 [guarantee matrix](theorem-mapping.md).
 
-The TypeScript implementation has bounded transition conformance evidence. A general machine
+The TypeScript reference implementation has bounded transition conformance evidence. A general machine
 proof requires refinement of every runtime transition. Error and extension proofs apply to
 their stated models and conditions.
 
@@ -33,6 +35,11 @@ sequences and observations for engineering acceptance.
 | B and P3, process-wide effects persist or accumulate         | Compare hosted process listeners, global slots, DNS settings and external handle ownership across repeated reloads.                                             | The [real listener regression](../../tests/integration/report-resources.test.mjs) checks three reloads, disposal and an injected release failure. Global slots, DNS defaults and other unmanaged effects retain independent host contracts.                                                                                                       |
 | P4, event dispatch with and without HTTP                     | Trigger the index registration and check the count across install, unload, and dispatch while the web service is absent.                                        | The [dispatch regression](../../tests/integration/report-dispatch.test.mjs) observes widget entry counts of one, zero and one, with exact removal and preservation of the built-in entry.                                                                                                                                                         |
 | P5, opt-in tools and non-default configuration               | Enable three tool groups, check every registered tool across reloads, and observe the registry after disposal.                                                  | The [configuration regression](../../tests/integration/report-configuration.test.mjs) compares default and opt-in plans, observes thirteen tools over three reloads, and checks teardown.                                                                                                                                                         |
+
+The [direct HTTP and SQLite tests](../../tests/integration/lifecycle-effects.test.mjs) also exercise
+partial-startup route withdrawal, exact conflict recovery, optional-service changes, provider restart,
+listener and worker ownership, and event dispatch while HTTP is absent. The test that crosses
+SQLite restart with an accepted request checks the additional invocation lifetime obligation.
 
 These fixtures isolate host contracts and observable behavior from the report. The report's
 application reproductions and its rejected stubs are separate evidence. Run the product

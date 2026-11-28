@@ -1,0 +1,612 @@
+import ts from 'typescript'
+import { inInstalledPackage } from './model-origin.js'
+import { constInitializer, NativeProvenance } from './native-provenance.js'
+import {
+  report,
+  sourceIssue,
+  type AnalysisDiagnostic,
+  type AnalysisLocation,
+  type AnalysisReport,
+  type DirectEffectObligation,
+} from './report.js'
+
+type Callback = ts.ArrowFunction | ts.FunctionExpression | ts.FunctionDeclaration | ts.MethodDeclaration
+type Phase = DirectEffectObligation['phase']
+type Check = DirectEffectObligation['check']
+
+interface Owner {
+  readonly symbols: ReadonlySet<ts.Symbol>
+}
+
+const cache = new WeakMap<ts.Program, WeakMap<ts.SourceFile, AnalysisReport>>()
+const processEffects = new Set([
+  'addListener',
+  'on',
+  'once',
+  'prependListener',
+  'prependOnceListener',
+  'off',
+  'removeListener',
+  'removeAllListeners',
+  'chdir',
+  'exit',
+  'kill',
+  'setMaxListeners',
+  'setSourceMapsEnabled',
+  'setUncaughtExceptionCaptureCallback',
+  'umask',
+])
+const ambientFunctions = new Set([
+  'fetch',
+  'queueMicrotask',
+  'setTimeout',
+  'setInterval',
+  'setImmediate',
+  'clearTimeout',
+  'clearInterval',
+  'clearImmediate',
+])
+
+function range(node: ts.Node): AnalysisLocation {
+  const source = node.getSourceFile()
+  const start = source.getLineAndCharacterOfPosition(node.getStart(source))
+  const end = source.getLineAndCharacterOfPosition(node.getEnd())
+  return {
+    file: source.fileName,
+    line: start.line + 1,
+    column: start.character + 1,
+    endLine: end.line + 1,
+    endColumn: end.character + 1,
+  }
+}
+
+function unwrap(input: ts.Expression): ts.Expression {
+  let value = input
+  while (
+    ts.isParenthesizedExpression(value) ||
+    ts.isSatisfiesExpression(value) ||
+    ts.isAsExpression(value) ||
+    ts.isTypeAssertionExpression(value) ||
+    ts.isNonNullExpression(value)
+  )
+    value = value.expression
+  return value
+}
+
+function inside(node: ts.Node | undefined, ancestor: ts.Node): boolean {
+  for (let cursor = node; cursor; cursor = cursor.parent) {
+    if (cursor === ancestor) return true
+  }
+  return false
+}
+
+function member(node: ts.Expression): { base: ts.Expression; name: string } | undefined {
+  const expression = unwrap(node)
+  if (ts.isPropertyAccessExpression(expression)) {
+    return { base: expression.expression, name: expression.name.text }
+  }
+  if (ts.isElementAccessExpression(expression) && ts.isStringLiteral(expression.argumentExpression)) {
+    return { base: expression.expression, name: expression.argumentExpression.text }
+  }
+}
+
+function namespaceSymbol(
+  expression: ts.Expression,
+  provenance: NativeProvenance,
+  seen = new Set<ts.Symbol>(),
+): ts.Symbol | undefined {
+  const value = unwrap(expression)
+  if (!ts.isIdentifier(value)) return
+  const symbol = provenance.checker.getSymbolAtLocation(value)
+  if (!symbol || seen.has(symbol)) return
+  seen.add(symbol)
+  if (symbol.flags & ts.SymbolFlags.Alias) {
+    const target = provenance.checker.getAliasedSymbol(symbol)
+    if (target.flags & ts.SymbolFlags.Module) return target
+  }
+  const initial = constInitializer(symbol)
+  return initial ? namespaceSymbol(initial, provenance, seen) : undefined
+}
+
+function provenSymbol(expression: ts.Expression, provenance: NativeProvenance): ts.Symbol | undefined {
+  const value = unwrap(expression)
+  if (ts.isIdentifier(value)) return provenance.symbol(value)
+  const property = member(value)
+  const namespace = property && namespaceSymbol(property.base, provenance)
+  if (!property || !namespace) return
+  const exported = provenance.checker
+    .getExportsOfModule(namespace)
+    .find((symbol) => symbol.name === property.name)
+  return exported && exported.flags & ts.SymbolFlags.Alias
+    ? provenance.checker.getAliasedSymbol(exported)
+    : exported
+}
+
+function valueSymbol(
+  expression: ts.Expression,
+  provenance: NativeProvenance,
+  seen = new Set<ts.Symbol>(),
+): ts.Symbol | undefined {
+  const symbol = provenSymbol(expression, provenance)
+  if (!symbol || seen.has(symbol)) return
+  seen.add(symbol)
+  const initial = constInitializer(symbol)
+  return initial ? valueSymbol(initial, provenance, seen) : symbol
+}
+
+function origin(node: ts.Node): boolean {
+  const file = node.getSourceFile().fileName
+  return /(?:^|[/\\])effects[/\\]definitions\.(?:d\.)?ts$/.test(file) && inInstalledPackage(file)
+}
+
+function isDefinition(call: ts.CallExpression, provenance: NativeProvenance): boolean {
+  const symbol = valueSymbol(call.expression, provenance)
+  return (
+    symbol?.name === 'defineComponent' &&
+    !!symbol.declarations?.some((item) => ts.isFunctionDeclaration(item) && origin(item))
+  )
+}
+
+function callbackOf(
+  input: ts.Expression | undefined,
+  provenance: NativeProvenance,
+  seen = new Set<ts.Symbol>(),
+): Callback | undefined {
+  if (!input) return
+  const value = unwrap(input)
+  if (ts.isArrowFunction(value) || ts.isFunctionExpression(value)) return value
+  const symbol = provenSymbol(value, provenance)
+  if (!symbol || seen.has(symbol)) return
+  seen.add(symbol)
+  const declaration = symbol.valueDeclaration
+  if (
+    declaration &&
+    (ts.isFunctionDeclaration(declaration) || ts.isMethodDeclaration(declaration)) &&
+    declaration.body
+  ) {
+    return declaration
+  }
+  return callbackOf(constInitializer(symbol), provenance, seen)
+}
+
+function methodsOf(
+  input: ts.Expression | undefined,
+  provenance: NativeProvenance,
+): readonly { name: string; callback: Callback }[] {
+  const object = input && unwrap(input)
+  if (!object || !ts.isObjectLiteralExpression(object)) return []
+  if (
+    object.properties.some(
+      (item) => ts.isSpreadAssignment(item) || (item.name && ts.isComputedPropertyName(item.name)),
+    )
+  ) {
+    return []
+  }
+  const methods: { name: string; callback: Callback }[] = []
+  for (const item of object.properties) {
+    const name = item.name
+    if (!name || (!ts.isIdentifier(name) && !ts.isStringLiteral(name))) continue
+    const body = ts.isMethodDeclaration(item)
+      ? item
+      : ts.isPropertyAssignment(item)
+        ? callbackOf(item.initializer, provenance)
+        : ts.isShorthandPropertyAssignment(item)
+          ? callbackOf(item.name, provenance)
+          : undefined
+    if (body?.body) methods.push({ name: name.text, callback: body })
+  }
+  return methods
+}
+
+function scopeSymbols(
+  parameter: ts.ParameterDeclaration | undefined,
+  provenance: NativeProvenance,
+): ReadonlySet<ts.Symbol> {
+  const symbols = new Set<ts.Symbol>()
+  const add = (name: ts.BindingName) => {
+    if (!ts.isIdentifier(name)) return
+    const symbol = provenance.symbol(name)
+    if (symbol) symbols.add(symbol)
+  }
+  if (parameter && ts.isObjectBindingPattern(parameter.name)) {
+    for (const entry of parameter.name.elements) {
+      const key = entry.propertyName ?? entry.name
+      if ((ts.isIdentifier(key) || ts.isStringLiteral(key)) && key.text !== 'signal') add(entry.name)
+    }
+  } else if (parameter) add(parameter.name)
+  return symbols
+}
+
+function signalMember(
+  accessed: { base: ts.Expression; name: string },
+  provenance: NativeProvenance,
+): boolean {
+  if (accessed.name !== 'signal') return false
+  const type = provenance.checker.getTypeAtLocation(accessed.base)
+  const property = provenance.checker.getPropertyOfType(type, 'signal')
+  return !!property?.declarations?.some(origin)
+}
+
+function owned(
+  input: ts.Expression,
+  owner: Owner,
+  provenance: NativeProvenance,
+  seen = new Set<ts.Symbol>(),
+): boolean {
+  const value = unwrap(input)
+  if (ts.isIdentifier(value)) {
+    const symbol = provenance.symbol(value)
+    if (!symbol || seen.has(symbol)) return false
+    if (owner.symbols.has(symbol)) return true
+    seen.add(symbol)
+    const initial = constInitializer(symbol)
+    if (initial) return owned(initial, owner, provenance, seen)
+    const declaration = symbol.valueDeclaration
+    if (
+      declaration &&
+      ts.isBindingElement(declaration) &&
+      ts.isObjectBindingPattern(declaration.parent)
+    ) {
+      const { parent } = declaration.parent
+      const name = declaration.propertyName ?? declaration.name
+      if (ts.isIdentifier(name) && name.text === 'signal') return false
+      return (
+        ts.isVariableDeclaration(parent) &&
+        !!parent.initializer &&
+        ts.isVariableDeclarationList(parent.parent) &&
+        !!(parent.parent.flags & ts.NodeFlags.Const) &&
+        owned(parent.initializer, owner, provenance, seen)
+      )
+    }
+    return false
+  }
+  const accessed = member(value)
+  if (accessed)
+    return !signalMember(accessed, provenance) && owned(accessed.base, owner, provenance, seen)
+  if (ts.isCallExpression(value)) {
+    const method = officialMethod(value, provenance)
+    const called = member(value.expression)
+    return (
+      (method === 'use' || method === 'optional') &&
+      owned(called?.base ?? value.expression, owner, provenance, seen)
+    )
+  }
+  return false
+}
+
+function directNodes(callback: Callback, visit: (node: ts.Node) => void): void {
+  function walk(node: ts.Node): void {
+    if (ts.isFunctionLike(node) || ts.isClassLike(node)) return
+    visit(node)
+    ts.forEachChild(node, walk)
+  }
+  if (callback.body) walk(callback.body)
+}
+
+function captures(callback: Callback, owner: Owner, provenance: NativeProvenance): ts.Node | undefined {
+  let captured: ts.Node | undefined
+  function visit(node: ts.Node): void {
+    if (captured) return
+    if (ts.isPropertyAccessExpression(node) || ts.isElementAccessExpression(node)) {
+      const accessed = member(node)
+      if (accessed && signalMember(accessed, provenance)) return
+    }
+    if (ts.isIdentifier(node) && owned(node, owner, provenance)) {
+      const declaration = provenance.symbol(node)?.valueDeclaration
+      if (node !== (declaration as ts.NamedDeclaration | undefined)?.name) {
+        captured = node
+        return
+      }
+    }
+    ts.forEachChild(node, visit)
+  }
+  if (callback.body) visit(callback.body)
+  return captured
+}
+
+function containsAuthority(value: ts.Expression, owner: Owner, provenance: NativeProvenance): boolean {
+  const expression = unwrap(value)
+  if (owned(expression, owner, provenance)) return true
+  if (ts.isObjectLiteralExpression(expression)) {
+    return expression.properties.some((item) => {
+      if (ts.isPropertyAssignment(item)) return containsAuthority(item.initializer, owner, provenance)
+      if (ts.isShorthandPropertyAssignment(item)) return owned(item.name, owner, provenance)
+      if (ts.isMethodDeclaration(item)) return !!captures(item, owner, provenance)
+      return false
+    })
+  }
+  if (ts.isArrayLiteralExpression(expression)) {
+    return expression.elements.some((item) => containsAuthority(item, owner, provenance))
+  }
+  if (ts.isConditionalExpression(expression)) {
+    return (
+      containsAuthority(expression.whenTrue, owner, provenance) ||
+      containsAuthority(expression.whenFalse, owner, provenance)
+    )
+  }
+  const callable = callbackOf(expression, provenance)
+  return !!callable && !!captures(callable, owner, provenance)
+}
+
+function rootOf(expression: ts.Expression): ts.Expression {
+  let root = unwrap(expression)
+  while (ts.isPropertyAccessExpression(root) || ts.isElementAccessExpression(root)) {
+    root = unwrap(root.expression)
+  }
+  return root
+}
+
+function globalTarget(expression: ts.Expression, provenance: NativeProvenance): boolean {
+  const root = rootOf(expression)
+  const global = provenance.checker.resolveName('globalThis', undefined, ts.SymbolFlags.Value, false)
+  return global !== undefined && global === valueSymbol(root, provenance)
+}
+
+function writeTarget(node: ts.Node): ts.Expression | undefined {
+  if (
+    ts.isBinaryExpression(node) &&
+    node.operatorToken.kind >= ts.SyntaxKind.FirstAssignment &&
+    node.operatorToken.kind <= ts.SyntaxKind.LastAssignment
+  )
+    return node.left
+  if (
+    (ts.isPrefixUnaryExpression(node) || ts.isPostfixUnaryExpression(node)) &&
+    (node.operator === ts.SyntaxKind.PlusPlusToken || node.operator === ts.SyntaxKind.MinusMinusToken)
+  )
+    return node.operand
+  if (ts.isDeleteExpression(node)) return node.expression
+}
+
+function ambientCall(
+  call: ts.CallExpression,
+  phase: Phase,
+  program: ts.Program,
+  provenance: NativeProvenance,
+): string | undefined {
+  const declaration = provenance.checker.getResolvedSignature(call)?.declaration
+  const called = member(call.expression)
+  const nodeOrigin = provenance.fromPackage(declaration, '@types/node')
+  if (called && nodeOrigin && processEffects.has(called.name) && provenance.process(called.base)) {
+    return 'process.' + called.name
+  }
+  const symbol = valueSymbol(call.expression, provenance)
+  const name = called && globalTarget(called.base, provenance) ? called.name : symbol?.name
+  if (!name || !ambientFunctions.has(name) || !declaration) return
+  const source = declaration.getSourceFile()
+  if (!nodeOrigin && !program.isSourceFileDefaultLibrary(source)) return
+  if (phase === 'activation') return name
+  // A directly installed repeating timer persists beyond the call. A timer
+  // iterator and ordinary awaited business I/O stay within the callback contract.
+  if (name === 'setInterval' && !/(^|[/\\])promises\.d\.ts$/.test(source.fileName)) {
+    return name
+  }
+}
+
+function officialMethod(call: ts.CallExpression, provenance: NativeProvenance): string | undefined {
+  const declaration = provenance.checker.getResolvedSignature(call)?.declaration
+  if (
+    !declaration ||
+    !ts.isMethodSignature(declaration) ||
+    !ts.isIdentifier(declaration.name) ||
+    !ts.isInterfaceDeclaration(declaration.parent) ||
+    !origin(declaration)
+  )
+    return
+  if (['ActivationScope', 'CallScope', 'RegistryCapability'].includes(declaration.parent.name.text)) {
+    return declaration.name.text
+  }
+}
+
+function promiseLike(expression: ts.Expression, checker: ts.TypeChecker): boolean {
+  const type = checker.getTypeAtLocation(expression)
+  if (type.isUnion())
+    return type.types.every((value) => {
+      const awaited = checker.getAwaitedType(value)
+      return awaited !== undefined && awaited !== value && !!checker.getPropertyOfType(value, 'then')
+    })
+  const awaited = checker.getAwaitedType(type)
+  return awaited !== undefined && awaited !== type && !!checker.getPropertyOfType(type, 'then')
+}
+
+function inspectComponent(
+  call: ts.CallExpression,
+  program: ts.Program,
+  provenance: NativeProvenance,
+  diagnostics: AnalysisDiagnostic[],
+  obligations: DirectEffectObligation[],
+): void {
+  const activation = callbackOf(call.arguments[1], provenance)
+  const location = range(activation ?? call)
+  diagnostics.push(
+    sourceIssue(
+      {
+        code: 'EFFECTS_INCOMPLETE',
+        path: [],
+        message: activation
+          ? 'Direct effect coverage is incomplete for arbitrary TypeScript and host callbacks.'
+          : 'The activation callback could not be resolved for direct effect auditing.',
+      },
+      'unknown',
+      location,
+    ),
+  )
+
+  const tested = new Set<Callback>()
+  function check(phase: Phase, target: ts.Node, issues: ReadonlySet<Check>): void {
+    const tests: readonly Check[] =
+      phase === 'activation'
+        ? ['synchronous-activation', 'scope-lifetime', 'managed-effects']
+        : ['scope-lifetime', 'managed-effects']
+    for (const obligation of tests) {
+      const runtimeGate =
+        obligation === 'synchronous-activation'
+          ? 'synchronous-activation'
+          : obligation === 'scope-lifetime'
+            ? 'revoked-capability'
+            : undefined
+      obligations.push({
+        kind: 'direct-effects',
+        phase,
+        check: obligation,
+        verdict: issues.has(obligation) ? 'refuted' : 'unknown',
+        evidence: { kind: 'direct-effect-source', ...(runtimeGate ? { runtimeGate } : {}) },
+        ...range(target),
+      })
+    }
+  }
+
+  function scopeIssue(node: ts.Node, message: string): void {
+    diagnostics.push(
+      sourceIssue({ code: 'EFFECTS_SCOPE_ESCAPE', path: [], message }, 'refusal', range(node)),
+    )
+  }
+
+  function inspect(callback: Callback, phase: Phase, scopeIndex?: number, outer?: Owner): void {
+    if (tested.has(callback)) return
+    tested.add(callback)
+    const parameter = scopeIndex === undefined ? undefined : callback.parameters[scopeIndex]
+    const owner = { symbols: scopeSymbols(parameter, provenance) }
+    const issues = new Set<Check>()
+    const reject = (kind: Check, node: ts.Node, code: string, message: string) => {
+      issues.add(kind)
+      diagnostics.push(sourceIssue({ code, path: [], message }, 'refusal', range(node)))
+    }
+    const synchronous = (node: ts.Node) => {
+      if (issues.has('synchronous-activation')) return
+      reject(
+        'synchronous-activation',
+        node,
+        'EFFECTS_ASYNC_ACTIVATION',
+        'Activation must complete synchronously. Register asynchronous business work as a handler.',
+      )
+    }
+    if (
+      phase === 'activation' &&
+      ((ts.canHaveModifiers(callback) &&
+        ts.getModifiers(callback)?.some((part) => part.kind === ts.SyntaxKind.AsyncKeyword)) ||
+        ('asteriskToken' in callback && callback.asteriskToken))
+    )
+      synchronous(callback)
+    if (outer) {
+      const retained = captures(callback, outer, provenance)
+      if (retained) {
+        issues.add('scope-lifetime')
+        scopeIssue(
+          retained,
+          'This handler captures activation authority, which closes before dispatch. Use its invocation scope.',
+        )
+      }
+    }
+    function returns(expression: ts.Expression): void {
+      if (phase === 'activation' && promiseLike(expression, provenance.checker)) synchronous(expression)
+      if (containsAuthority(expression, owner, provenance)) {
+        issues.add('scope-lifetime')
+        scopeIssue(
+          expression,
+          'The return value carries effect authority beyond the callback lifetime.',
+        )
+      }
+    }
+    if (callback.body && !ts.isBlock(callback.body)) returns(callback.body)
+
+    directNodes(callback, (node) => {
+      if (phase === 'activation' && ts.isAwaitExpression(node)) synchronous(node)
+      if (ts.isReturnStatement(node) && node.expression) returns(node.expression)
+      const written = writeTarget(node)
+      if (phase === 'activation' && written && globalTarget(written, provenance)) {
+        reject(
+          'managed-effects',
+          written,
+          'EFFECTS_AMBIENT',
+          'Writing to globalThis is an ambient host effect.',
+        )
+      }
+      if (ts.isBinaryExpression(node) && node.operatorToken.kind === ts.SyntaxKind.EqualsToken) {
+        const root = rootOf(node.left)
+        const target = provenance.symbol(root)?.valueDeclaration
+        const external = globalTarget(node.left, provenance) || (target && !inside(target, callback))
+        if (external && containsAuthority(node.right, owner, provenance)) {
+          issues.add('scope-lifetime')
+          scopeIssue(node, 'Effect authority is assigned to storage outside this callback.')
+        }
+      }
+      if (!ts.isCallExpression(node)) return
+      const ambient = ambientCall(node, phase, program, provenance)
+      if (ambient)
+        reject(
+          'managed-effects',
+          node,
+          'EFFECTS_AMBIENT',
+          `Calling ${ambient} directly is an ambient host effect.`,
+        )
+      const name = officialMethod(node, provenance)
+      const accessed = member(node.expression)
+      if (!name || !owned(accessed?.base ?? node.expression, owner, provenance)) return
+      if (phase === 'activation' && name === 'register') {
+        const handler = callbackOf(node.arguments[1], provenance)
+        if (handler) inspect(handler, 'handler', 1, owner)
+      }
+      if (phase === 'activation' && name === 'provide') {
+        for (const method of methodsOf(node.arguments[1], provenance)) {
+          inspect(method.callback, 'handler', undefined, owner)
+        }
+      }
+      if (name === 'acquire') {
+        for (const method of methodsOf(node.arguments[phase === 'activation' ? 0 : 1], provenance)) {
+          if (method.name !== 'release') continue
+          const captured = captures(method.callback, owner, provenance)
+          if (captured) {
+            issues.add('scope-lifetime')
+            scopeIssue(captured, 'Resource cleanup runs after this effect scope has closed.')
+          }
+        }
+      }
+    })
+    check(phase, callback, issues)
+  }
+
+  if (activation) inspect(activation, 'activation', 0)
+  else check('activation', call, new Set())
+}
+
+/** Audit direct execution callbacks without running the application or generating lifecycle IR. */
+export function analyzeEffectsSource(program: ts.Program, source: ts.SourceFile): AnalysisReport {
+  if (program.getSourceFile(source.fileName) !== source) {
+    return report(
+      0,
+      [
+        sourceIssue(
+          {
+            code: 'NO_ANALYSIS_SOURCE',
+            path: [],
+            message: 'The source must belong to the same TypeScript program.',
+          },
+          'unknown',
+          { file: source.fileName },
+        ),
+      ],
+      [],
+      0,
+      'effects',
+    )
+  }
+  let reports = cache.get(program)
+  if (!reports) cache.set(program, (reports = new WeakMap()))
+  const cached = reports.get(source)
+  if (cached) return cached
+  const provenance = new NativeProvenance(program.getTypeChecker())
+  const diagnostics: AnalysisDiagnostic[] = []
+  const obligations: DirectEffectObligation[] = []
+  let components = 0
+  function visit(node: ts.Node): void {
+    if (ts.isCallExpression(node) && isDefinition(node, provenance)) {
+      components++
+      inspectComponent(node, program, provenance, diagnostics, obligations)
+    }
+    ts.forEachChild(node, visit)
+  }
+  visit(source)
+  const result = report(components, diagnostics, obligations, 1, 'effects')
+  reports.set(source, result)
+  return result
+}

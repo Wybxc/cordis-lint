@@ -1,0 +1,194 @@
+import assert from 'node:assert/strict'
+import { test } from 'node:test'
+import {
+  createLifecycleRuntime,
+  defineComponent,
+  defineOperationalService,
+  defineRegistryService,
+} from '../lib/index.js'
+
+const Router = defineRegistryService('router')
+const router = defineComponent({ name: 'router', exports: [Router] }, (ctx) => ctx.provide(Router))
+
+function dispatch(runtime, key) {
+  return runtime.dispatch(Router, key, undefined)
+}
+
+test('sticky activation failure rolls back effects and leaves closed capabilities unusable', async () => {
+  let escaped
+  const plugin = defineComponent({ name: 'plugin', requires: [Router], maxEffects: 1 }, (ctx) => {
+    escaped = ctx.use(Router)
+    escaped.register('/first', () => 1)
+    assert.throws(() => escaped.register('/second', () => 2), /exceeded/)
+  })
+  const runtime = createLifecycleRuntime({ roots: [router, plugin] })
+  runtime.install(router, undefined)
+  const handle = runtime.install(plugin, undefined)
+  await runtime.settle()
+  const failure = runtime.inspect().instances.find(({ component }) => component === 'plugin')
+  assert.equal(failure.phase, 'failed')
+  assert.match(failure.failure.message, /exceeded/)
+  assert.deepEqual(await dispatch(runtime, '/first'), { kind: 'absent' })
+  assert.throws(() => escaped.register('/closed', () => 3), /scope is closed/)
+  await runtime.dispose(handle)
+})
+
+test('orchestrator identities survive supersession and remain reserved during retirement', async () => {
+  const lease = Promise.withResolvers()
+  const close = Promise.withResolvers()
+  const user = defineComponent({ name: 'user', requires: [Router] }, (ctx) => {
+    ctx.use(Router).register('/run', () => {
+      lease.resolve()
+      return close.promise
+    })
+  })
+  const runtime = createLifecycleRuntime({ roots: [router, user] })
+  runtime.install(router, undefined)
+  const first = runtime.install(user, undefined, { instance: 41 })
+  const scope = () => runtime.inspect().instances.find(({ component }) => component === 'user')?.scope
+  assert.deepEqual(scope(), [['root', 41]])
+  await runtime.restart(first)
+  assert.deepEqual(scope(), [['root', 41]])
+  const response = dispatch(runtime, '/run')
+  await lease.promise
+  const disposed = runtime.dispose(first)
+  assert.throws(() => runtime.install(user, undefined, { instance: 41 }), /already live/)
+  assert.deepEqual(await dispatch(runtime, '/run'), { kind: 'absent' })
+  close.resolve('completed')
+  assert.deepEqual(await response, { kind: 'value', value: 'completed' })
+  await disposed
+  runtime.install(user, undefined, { instance: 41 })
+  assert.deepEqual(scope(), [['root', 41]])
+})
+
+test('direct graph requires exact service identities and declared child inheritance', () => {
+  const unrelatedRouter = defineRegistryService('router')
+  const child = defineComponent({ name: 'child', requires: [Router] }, () => {})
+  const parent = defineComponent(
+    { name: 'parent', requires: [unrelatedRouter], children: [child] },
+    (ctx) => ctx.spawn(child, undefined),
+  )
+  assert.throws(() => createLifecycleRuntime({ roots: [router, parent] }), /parent/)
+  assert.throws(() => defineComponent({ name: 'invalid' }, async () => {}), /synchronous/)
+})
+
+test('invocation can own a declared temporary service without exposing the raw resource', async () => {
+  const Scratch = defineOperationalService('scratch', ['read'])
+  const order = []
+  let escaped
+  const plugin = defineComponent(
+    { name: 'temporary resource', requires: [Router], resources: [Scratch] },
+    (ctx) =>
+      ctx.use(Router).register('/scratch', async (_, scope) => {
+        const handle = await scope.acquire(Scratch, {
+          async acquire() {
+            order.push('acquire')
+            return { read: () => ({ value: 42 }), secret: 'host only' }
+          },
+          release(resource) {
+            order.push(resource.secret)
+          },
+        })
+        escaped = handle
+        assert.deepEqual(Object.keys(handle), ['read'])
+        return handle.read()
+      }),
+  )
+  const runtime = createLifecycleRuntime({ roots: [router, plugin] })
+  runtime.install(router, undefined)
+  runtime.install(plugin, undefined)
+  assert.deepEqual(await dispatch(runtime, '/scratch'), { kind: 'value', value: { value: 42 } })
+  assert.deepEqual(order, ['acquire', 'host only'])
+  assert.throws(() => escaped.read(), /scope is closed/)
+})
+
+test('an enclosing call holds its generation until detached nested dispatch drains', async () => {
+  const Events = defineRegistryService('events')
+  const events = defineComponent({ name: 'events', exports: [Events] }, (ctx) => ctx.provide(Events))
+  const entered = Promise.withResolvers()
+  const complete = Promise.withResolvers()
+  const worker = defineComponent({ name: 'worker', requires: [Events] }, (ctx) => {
+    ctx.use(Events).register('update', () => {
+      entered.resolve()
+      return complete.promise
+    })
+  })
+  const publisher = defineComponent({ name: 'publisher', requires: [Router, Events] }, (ctx) => {
+    ctx.use(Router).register('/update', (_, scope) => {
+      void scope.dispatch(Events, 'update', undefined)
+      return 'ok'
+    })
+  })
+  const runtime = createLifecycleRuntime({ roots: [router, events, worker, publisher] })
+  runtime.install(router, undefined)
+  const eventGeneration = runtime.install(events, undefined)
+  runtime.install(worker, undefined)
+  const owner = runtime.install(publisher, undefined)
+  const response = dispatch(runtime, '/update')
+  await entered.promise
+  const draining = runtime.dispose(eventGeneration)
+  const retiring = runtime.dispose(owner)
+  assert.deepEqual(await dispatch(runtime, '/update'), { kind: 'absent' })
+  assert.deepEqual(
+    runtime
+      .inspect()
+      .instances.filter(({ phase }) => phase === 'draining')
+      .map(({ component }) => component),
+    ['events', 'worker', 'publisher'],
+  )
+  complete.resolve()
+  assert.deepEqual(await response, { kind: 'value', value: 'ok' })
+  await Promise.all([draining, retiring])
+  assert.deepEqual(
+    runtime.inspect().instances.map(({ component, phase }) => [component, phase]),
+    [
+      ['router', 'active'],
+      ['worker', 'waiting'],
+    ],
+  )
+})
+
+test('closing a subtree hides all descendant exports before abort listeners can reenter', async () => {
+  const SiblingService = defineOperationalService('sibling', ['ping'])
+  const sibling = defineComponent({ name: 'provider child', exports: [SiblingService] }, (ctx) => {
+    ctx.provide(SiblingService, { ping: () => 1 })
+  })
+  let activated = false
+  const consumer = defineComponent({ name: 'late consumer', requires: [SiblingService] }, () => {
+    activated = true
+  })
+  const watcher = defineComponent({ name: 'watcher child' }, (ctx) => {
+    ctx.signal.addEventListener('abort', () => runtime.install(consumer, undefined), { once: true })
+  })
+  const parent = defineComponent({ name: 'parent', children: [watcher, sibling] }, (ctx) => {
+    ctx.spawn(watcher, undefined)
+    ctx.spawn(sibling, undefined)
+  })
+  const runtime = createLifecycleRuntime({ roots: [parent, consumer] })
+  const handle = runtime.install(parent, undefined)
+  await runtime.dispose(handle)
+  assert.equal(activated, false)
+  assert.deepEqual(
+    runtime.inspect().instances.map(({ component, phase }) => [component, phase]),
+    [['late consumer', 'waiting']],
+  )
+})
+
+test('provider restart retires a failed direct activation view and admits the replacement', async () => {
+  let fail = true
+  const plugin = defineComponent({ name: 'reloadable', requires: [Router] }, (ctx) => {
+    ctx.use(Router).register('/reload', () => 'fresh route')
+    if (fail) throw new Error('startup failed against the old provider')
+  })
+  const runtime = createLifecycleRuntime({ roots: [router, plugin] })
+  const provider = runtime.install(router, undefined)
+  runtime.install(plugin, undefined)
+  await runtime.settle()
+  assert.equal(runtime.inspect().instances.at(-1).phase, 'failed')
+  assert.deepEqual(await dispatch(runtime, '/reload'), { kind: 'absent' })
+
+  fail = false
+  await runtime.restart(provider)
+  assert.equal(runtime.inspect().instances.at(-1).phase, 'active')
+  assert.deepEqual(await dispatch(runtime, '/reload'), { kind: 'value', value: 'fresh route' })
+})

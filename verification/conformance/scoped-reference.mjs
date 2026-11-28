@@ -3,16 +3,56 @@ import { fileURLToPath } from 'node:url'
 import { compareScopedRuntime, encodeScopedPlan } from './scoped-comparison.mjs'
 
 /** Run a finite schedule directly on the extracted Scoped.kstep executable. */
-export function runScopedTrace(run, declarations, actions) {
-  const commands = [
-    ...declarations,
-    'new',
-    ...actions.map((action) => `apply ${Array.isArray(action) ? action[0] : action}`),
-  ]
-  const trace = run(commands.join('\n') + '\n')
+export function runScopedTrace(run, declarations, actions, options = {}) {
+  const rowCount = declarations.filter((line) => line.startsWith('component ')).length
+  const instances = new Map()
+  const baseRows = []
+  const labels = actions.map((action) => (Array.isArray(action) ? action[0] : action))
+  for (const label of [...(options.instanceLabels ?? []), ...labels]) {
+    const [kind, base, instance] = label.split(' ')
+    if (kind !== 'install') continue
+    assert.match(base, /^\d+$/)
+    assert.match(instance, /^\d+$/)
+    const key = base + ' ' + instance
+    if (!instances.has(key)) {
+      instances.set(key, rowCount + instances.size)
+      baseRows.push(Number(base))
+    }
+  }
+  const commands = labels.map((label) =>
+    label.startsWith('install ')
+      ? 'apply install ' + instances.get(label.slice('install '.length))
+      : 'apply ' + label,
+  )
+  const instanceRows = Array.from(instances, ([instance, alias]) =>
+    ['instance', alias, instance].join(' '),
+  )
+  const { ranks, bound, rankBound } = options
+  const certificate = ranks
+    ? [
+        ['certify', bound, rankBound, ranks.concat(baseRows.map((base) => ranks[base])).join(',')].join(
+          ' ',
+        ),
+      ]
+    : []
+  const trace = run(
+    [...declarations, ...instanceRows, ...certificate, 'new', ...commands, ''].join('\n'),
+  )
     .trimEnd()
     .split('\n')
     .map(JSON.parse)
+  if (certificate.length) {
+    assert.deepEqual(trace.shift(), {
+      liveness: true,
+      noStartupSpawn: true,
+      childGlobalsInherited: true,
+    })
+  }
+  for (const state of trace) {
+    for (const fiber of state.fibers) {
+      if (fiber[1] >= rowCount) fiber[1] = baseRows[fiber[1] - rowCount]
+    }
+  }
   assert.equal(trace.length, actions.length + 1)
   assert.equal(trace[0].accepted, true)
   actions.forEach((action, index) => {
@@ -31,9 +71,9 @@ const fiber = (state, id) => state.fibers.find(([n]) => n === id)
 const exportState = (state) => state.exports[0]
 const activate = (id) => [`begin ${id}`, `step ${id}`, `step ${id}`]
 
-function runFixture(api, run, plan, observable, actions) {
+function runFixture(api, run, plan, observable, actions, options) {
   const ids = encodeScopedPlan(plan, observable)
-  const trace = runScopedTrace(run, ids.declarations, actions)
+  const trace = runScopedTrace(run, ids.declarations, actions, options)
   compareScopedRuntime(api, plan, observable, ids, actions, trace)
   return { trace, ids }
 }
@@ -43,8 +83,8 @@ const put = (key, slot, value) => ({ op: 'put', key, slot, value })
 
 function isolatedPrivateScopes(api, run) {
   const installed = [
-    'install 0',
-    'install 0',
+    'install 0 0',
+    'install 0 1',
     'begin 0',
     'step 0',
     'step 0',
@@ -124,16 +164,16 @@ function isolatedPrivateScopes(api, run) {
 
 function globalSelection(api, run) {
   const tie = [
-    'install 0',
-    'install 3',
+    'install 0 0',
+    'install 3 1',
     ...activate(0),
     'begin 1',
     'step 1',
-    'install 1',
+    'install 1 4',
     ...activate(4),
   ]
   const continueWithTie = [['step 1', false], 'divert 1', 'undo 1', 'unloaded 1', ['begin 1', false]]
-  const winner = ['install 2', ...activate(6), ...activate(1)]
+  const winner = ['install 2 6', ...activate(6), ...activate(1)]
   const removeWinner = [
     'dispose 6',
     'leave 6',
@@ -248,12 +288,12 @@ function inheritedChildSelection(api, run) {
     },
   }
   const live = [
-    'install 0',
+    'install 0 0',
     'begin 0',
     'step 0',
     'step 0',
     'step 0',
-    'install 2',
+    'install 2 3',
     'begin 3',
     'step 3',
     'step 3',
@@ -264,7 +304,7 @@ function inheritedChildSelection(api, run) {
     'react 3 0',
   ]
   const switched = [
-    'install 1',
+    'install 1 10',
     ...activate(10),
     ['begin 5', false],
     ['begin 9', false],
@@ -361,7 +401,7 @@ function inheritedChildSelection(api, run) {
 
 function concurrentProvidingReactions(api, run) {
   const installed = [
-    'install 0',
+    'install 0 0',
     'begin 0',
     'step 0',
     'react 0 0',
@@ -491,7 +531,7 @@ function certifiedControlConfluence(api, run) {
     assert.deepEqual(receipt, { liveness, noStartupSpawn: true, childGlobalsInherited: true })
   }
 
-  const start = ['install 0', 'install 1', 'install 2', 'install 3']
+  const start = ['install 0 0', 'install 1 1', 'install 2 2', 'install 3 3']
   const early = runFixture(api, run, plan, observed, [
     ...start,
     ...activate(0),
@@ -537,6 +577,104 @@ function certifiedControlConfluence(api, run) {
   return early.length + late.length
 }
 
+function stableRootIdentities(api, run) {
+  const plan = {
+    roots: ['worker', 'other'],
+    components: {
+      worker: { requires: [], private: [], exports: {}, program: [] },
+      other: { requires: [], private: [], exports: {}, program: [] },
+    },
+  }
+  const actions = [
+    'install 0 702',
+    ['install 1 702', false],
+    'install 0 703',
+    'dispose 0',
+    ['install 0 702', false],
+    'remove 0',
+    'install 0 702',
+  ]
+  const { trace } = runFixture(api, run, plan, [], actions)
+  assert.deepEqual(fiber(trace[1], 0)[6], root(702))
+  assert.deepEqual(fiber(trace[3], 1)[6], root(703))
+  assert.equal(trace[5].next, 2)
+  assert.equal(fiber(trace.at(-1), 0), undefined)
+  assert.deepEqual(fiber(trace.at(-1), 2)[6], root(702))
+  return trace.length
+}
+
+function interleavedStaticAssembly(api, run) {
+  const provider = (priority, value) => ({
+    requires: [],
+    private: [],
+    exports: { catalog: priority },
+    program: [provide('catalog', { source: value })],
+  })
+  const plan = {
+    roots: ['fallback', 'client', 'temporary'],
+    components: {
+      fallback: provider(1, 'fallback'),
+      client: {
+        requires: [{ kind: 'global', key: 'catalog' }],
+        private: [],
+        exports: {},
+        program: [put('catalog', 'client', 'value')],
+      },
+      temporary: provider(2, 'temporary'),
+    },
+  }
+  const observed = ['catalog']
+  const start = ['install 0 500', ...activate(0), 'install 1 501', ...activate(2)]
+  const dynamic = [
+    ...start,
+    'install 2 700',
+    ...activate(4),
+    'leave 2',
+    'undo 2',
+    'unloaded 2',
+    ...activate(2),
+    'dispose 4',
+    'leave 4',
+    'leave 2',
+    'undo 2',
+    'unloaded 2',
+    'undo 4',
+    'unloaded 4',
+    'remove 4',
+    ...activate(2),
+  ]
+  const assembled = ['install 0 500', 'install 1 501', ...activate(0), ...activate(1)]
+  const certificate = { instanceLabels: dynamic, ranks: [0, 1, 0], bound: 1, rankBound: 1 }
+  const left = runFixture(api, run, plan, observed, dynamic, certificate).trace
+  const right = runFixture(api, run, plan, observed, assembled, certificate).trace
+  const lastLeft = left.at(-1)
+  const lastRight = right.at(-1)
+  for (const state of [lastLeft, lastRight]) {
+    assert.deepEqual(state.enabled, [])
+    assert.ok(state.fibers.every((entry) => entry[5] === 0))
+    assert.deepEqual(exportState(state).slice(0, 3), [0, root(500), false])
+  }
+  const observation = (state) => ({
+    fibers: state.fibers.map(([, component, , life, , , scope, view]) => [
+      scope,
+      component,
+      life,
+      view.map(([key]) => key),
+    ]),
+    bindings: state.bindings.map(([key, owner, , visible, entries, slots]) => [
+      key,
+      fiber(state, owner)[6],
+      visible,
+      entries.map(([tag, ...entry]) => [Number(tag > 0), ...entry]),
+      slots,
+    ]),
+    exports: state.exports,
+  })
+  assert.deepEqual(fiber(lastLeft, 2)[6], fiber(lastRight, 1)[6])
+  assert.deepEqual(observation(lastLeft), observation(lastRight))
+  return left.length + right.length
+}
+
 export function verifyScopedReference(api, run) {
   const scenarios = [
     isolatedPrivateScopes,
@@ -546,6 +684,7 @@ export function verifyScopedReference(api, run) {
   ]
   const count = scenarios.reduce((sum, scenario) => sum + scenario(api, run), 0)
   const confluenceStates = certifiedControlConfluence(api, run)
+  const dynamicStates = stableRootIdentities(api, run) + interleavedStaticAssembly(api, run)
   console.log(
     `Rocq scoped-key differential: ${count} matching states across ${scenarios.length} traces.`,
   )
@@ -554,7 +693,12 @@ export function verifyScopedReference(api, run) {
       confluenceStates +
       ' matching states across 2 traces.',
   )
-  return count + confluenceStates
+  console.log(
+    'Rocq stable scoped root IDs and static assembly: ' +
+      dynamicStates +
+      ' matching states across 3 traces.',
+  )
+  return count + confluenceStates + dynamicStates
 }
 
 export function verifyScopedCompiledEffects(api, compileProject, run) {
@@ -597,10 +741,10 @@ export function verifyScopedCompiledEffects(api, compileProject, run) {
     childGlobalsInherited: false,
   })
 
-  const primary = ['install 0', 'begin 0', ...Array(5).fill('step 0'), ...activate(4)]
-  const start = [...primary, 'install 2', ...activate(6)]
+  const primary = ['install 0 0', 'begin 0', ...Array(5).fill('step 0'), ...activate(4)]
+  const start = [...primary, 'install 2 6', ...activate(6)]
   const tie = [
-    'install 1',
+    'install 1 8',
     'begin 8',
     ...Array(5).fill('step 8'),
     ...activate(12),
@@ -627,7 +771,7 @@ export function verifyScopedCompiledEffects(api, compileProject, run) {
   assert.deepEqual(exportState(trace[start.length + tie.length]).slice(0, 3), [0, null, true])
   assert.deepEqual(exportState(trace.at(-1)).slice(0, 3), [0, root(8), false])
   assert.deepEqual(trace.at(-1).enabled, [])
-  const duplicateStart = [...start, 'install 2', ...activate(8), 'restart 6']
+  const duplicateStart = [...start, 'install 2 8', ...activate(8), 'restart 6']
   const duplicates = runFixture(api, run, plan, names, [
     ...duplicateStart,
     'undo 6',
@@ -662,7 +806,7 @@ export function verifyScopedCompiledEffects(api, compileProject, run) {
   const monitor = ids.components.values.indexOf('monitor')
   const monitorStart = [
     ...primary,
-    `install ${monitor}`,
+    `install ${monitor} 6`,
     'begin 6',
     'step 6',
     'step 6',
@@ -671,7 +815,7 @@ export function verifyScopedCompiledEffects(api, compileProject, run) {
     'react 6 0',
   ]
   const monitorTie = [
-    'install 1',
+    'install 1 11',
     'begin 11',
     ...Array(5).fill('step 11'),
     ['begin 7', false],

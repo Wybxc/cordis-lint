@@ -96,9 +96,10 @@ function createConsumer(directory, tarballs) {
     'pnpm-workspace.yaml': JSON.stringify({ overrides: { ...packageFiles, typescript } }),
     'tsconfig.json': JSON.stringify({
       compilerOptions: { module: 'NodeNext', strict: true, target: 'ES2022', outDir: 'out', types: [] },
-      files: ['consumer.ts', 'refused.ts', 'authored.ts', 'configured.ts'],
+      files: ['consumer.ts', 'refused.ts', 'authored.ts', 'configured.ts', 'direct.ts'],
     }),
     'tsconfig.cordis.json': JSON.stringify({ extends: './tsconfig.json', files: ['standalone.ts'] }),
+    'tsconfig.direct.json': JSON.stringify({ extends: './tsconfig.json', files: ['direct.ts'] }),
     'tsconfig.authored.json': JSON.stringify({ extends: './tsconfig.json', files: ['authored.ts'] }),
     'tsconfig.configured.json': JSON.stringify({
       extends: './tsconfig.json',
@@ -164,6 +165,7 @@ const scopedPlan = defineScopedPlan({
 export const scoped = createScopedRuntime(scopedPlan)
 export const strict = plugin.configs.strict
 export const compiledPreset = plugin.configs.compiled
+export const effectsPreset = plugin.configs.effects
 `,
     'authored.ts': `import { createComponentAuthoring, createRuntime, defineService } from 'cordis-safe'
 const menu = defineService('menu', {
@@ -180,14 +182,43 @@ export const plan = elaboratePlan(
 )
 export const constructed = createRuntime(plan)
 `,
+    'direct.ts': `import { createLifecycleRuntime, defineComponent, defineOperationalService, defineRegistryService } from 'cordis-safe'
+const routes = defineRegistryService<string, string>('routes')
+const catalog = defineOperationalService<{ read(path: string): string }>('catalog', ['read'])
+const denied = defineOperationalService<{ denied(): never }>('denied', ['denied'])
+const provider = defineComponent({ name: 'provider', exports: [routes, catalog] }, (ctx) => {
+  ctx.provide(routes)
+  ctx.provide(catalog, { read: path => 'route:' + path })
+})
+const listener = defineComponent({ name: 'listener', requires: [routes, catalog] }, (ctx, config: { slug: string }) => {
+  ctx.use(routes).register(config.slug, async (path, scope) => {
+    void (() => {
+      // @ts-expect-error The invocation has no declaration for this interface.
+      scope.use(denied)
+    })
+    return await scope.use(catalog).read(path)
+  })
+})
+export async function directSmoke() {
+  const runtime = createLifecycleRuntime({ roots: [provider, listener] })
+  runtime.install(provider, undefined)
+  const owned = runtime.install(listener, { slug: 'help' })
+  const answer = await runtime.dispatch(routes, 'help', '/help')
+  await runtime.dispose(owned)
+  return [answer, await runtime.dispatch(routes, 'help', '/help')]
+}
+`,
     'refused.ts': `import { definePlan } from 'cordis-safe'
 export const plan = definePlan(${JSON.stringify(rejected)})
 `,
     'smoke.mjs': `import assert from 'node:assert/strict'
 import { ESLint } from 'eslint'
 import parser from '@typescript-eslint/parser'
-import { analysis, compiledPreset, description, releases, resources, runtime, scoped, strict } from './out/consumer.js'
+import { analysis, compiledPreset, description, effectsPreset, releases, resources, runtime, scoped, strict } from './out/consumer.js'
 import { constructed } from './out/authored.js'
+import { directSmoke } from './out/direct.js'
+
+assert.deepEqual(await directSmoke(), [{ kind: 'value', value: 'route:/help' }, { kind: 'absent' }])
 
 constructed.install('host')
 const help = constructed.install('help')
@@ -240,15 +271,19 @@ const eslint = new ESLint({
       'cordis/closed-plan': 'off',
       'cordis/compiled-plan': ['error', { config: 'settings.json' }],
     },
+  }, {
+    ...effectsPreset, files: ['direct.ts'],
+    rules: { 'cordis/closed-plan': 'off', ...effectsPreset.rules },
   }],
 })
-const [admitted, refused, authored, configured] = await eslint.lintFiles(['consumer.ts', 'refused.ts', 'authored.ts', 'configured.ts'])
+const [admitted, refused, authored, configured, direct] = await eslint.lintFiles(['consumer.ts', 'refused.ts', 'authored.ts', 'configured.ts', 'direct.ts'])
 assert.deepEqual(admitted.messages, [])
 assert.equal(refused.errorCount, 1)
 assert.match(refused.messages[0].message, /^CL1013 /)
 assert.equal(authored.errorCount, 2)
 assert.ok(authored.messages.every((message) => /^CL5001 /.test(message.message)))
 assert.deepEqual(configured.messages, [])
+assert.deepEqual(direct.messages, [])
 `,
   }
   for (const [path, source] of Object.entries(files)) writeFileSync(join(directory, path), source)
@@ -301,6 +336,12 @@ function smoke(directory) {
   const result = JSON.parse(invoke('check', 'cordis.plan.json', '--strict', '--format', 'json'))
   assert.equal(result.verdict, 'admitted')
   assert.deepEqual(result.diagnostics, [])
+  const direct = JSON.parse(
+    invoke('check', '--effects', '--project', 'tsconfig.direct.json', '--format', 'json'),
+  )
+  assert.equal(direct.verdict, 'unknown')
+  assert.equal(direct.components, 2)
+  assert.equal(direct.diagnostics.filter(({ category }) => category === 'refusal').length, 0)
   const typeCheck = JSON.parse(
     invoke('check', '--project', 'tsconfig.cordis.json', '--strict', '--format', 'sarif'),
   )

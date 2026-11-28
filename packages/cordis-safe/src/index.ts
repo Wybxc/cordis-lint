@@ -112,3 +112,35 @@ export type {
   ServiceOperations,
 } from './construction/index.js'
 export { configurationInput } from './construction/configuration.js'
+
+export {
+  defineComponent,
+  defineOperationalService,
+  defineRegistryService,
+  local,
+} from './effects/definitions.js'
+export type {
+  ActivationResourceDriver,
+  ActivationScope,
+  CallScope,
+  ComponentRef,
+  EffectComponentDeclaration,
+  EffectService,
+  LocalServiceDependency,
+  OperationalService,
+  RegistryCapability,
+  RegistryHandler,
+  RegistryService,
+  ServiceExport,
+} from './effects/definitions.js'
+export { createLifecycleRuntime } from './effects/runtime.js'
+export type {
+  ComponentHandle,
+  DispatchOptions,
+  DispatchResult,
+  InstallOptions,
+  LifecycleInspection,
+  LifecycleOptions,
+  LifecycleRuntime,
+} from './effects/runtime.js'
+export type { ResourceDriver as InvocationResourceDriver } from './effects/invocation.js'

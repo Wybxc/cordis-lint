@@ -1,5 +1,11 @@
 # cordis-safe
 
+Run TypeScript components directly with `defineComponent`, `defineRegistryService`,
+`defineOperationalService`, and `createLifecycleRuntime`. Activations record owned effects,
+and asynchronous callbacks use generation-scoped capabilities. [Direct effects guide](../../docs/guide/direct-effects.md)
+
+The reference runtime below also exposes the admitted instruction model used in verification.
+
 Write effects with `defineService` and `createComponentAuthoring`. Component functions
 use typed domain capabilities and ordinary TypeScript helpers, and an explicit elaboration
 call turns their effects into an admitted plan.

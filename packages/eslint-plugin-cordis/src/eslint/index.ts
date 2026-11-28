@@ -1,5 +1,6 @@
 import { resolve } from 'node:path'
 import {
+  analyzeEffectsSource,
   analyzeNativeSource,
   analyzeSource,
   compileSource,
@@ -107,6 +108,18 @@ const nativeLifecycle = sourceRule(
     })),
 )
 
+const directEffects = sourceRule(
+  'direct-effects',
+  'Report definite lifetime and host-effect violations in direct Cordis components.',
+  (program, source) =>
+    analyzeEffectsSource(program, source)
+      .diagnostics.filter(({ category }) => category === 'refusal')
+      .map((issue) => {
+        const detail = renderDiagnostic(issue)
+        return issue.file === source.fileName ? { ...issue, detail } : { detail }
+      }),
+)
+
 const compiledPlan = sourceRule(
   'compiled-plan',
   'Interpret a named component plan and check its generated lifecycle IR.',
@@ -152,8 +165,14 @@ const compiled: Linter.Config = {
   rules: { 'cordis/compiled-plan': 'error' },
 }
 
+const effects: Linter.Config = {
+  name: 'cordis/effects',
+  rules: { 'cordis/direct-effects': 'error' },
+}
+
 export const rules = {
   'closed-plan': closedPlan,
+  'direct-effects': directEffects,
   'compiled-plan': compiledPlan,
   'native-lifecycle': nativeLifecycle,
 } as const
@@ -161,7 +180,8 @@ export const configs: {
   readonly strict: Linter.Config
   readonly compiled: Linter.Config
   readonly native: Linter.Config
-} = { strict, compiled, native }
+  readonly effects: Linter.Config
+} = { strict, compiled, native, effects }
 
 interface CordisLintPlugin {
   readonly meta: { readonly name: string; readonly version: string }
@@ -177,5 +197,6 @@ const plugin: CordisLintPlugin = {
 strict.plugins = { cordis: plugin }
 compiled.plugins = { cordis: plugin }
 native.plugins = { cordis: plugin }
+effects.plugins = { cordis: plugin }
 
 export default plugin

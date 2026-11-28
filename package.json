@@ -8,7 +8,7 @@
   },
   "scripts": {
     "build": "pnpm -r --filter './packages/*' build",
-    "typecheck": "pnpm -r --filter './packages/*' typecheck",
+    "typecheck": "pnpm -r --filter './packages/*' --filter @cordis-lint/example-lifecycle-effects typecheck",
     "lint": "eslint .",
     "format": "prettier --write .",
     "format:check": "prettier --check .",
@@ -16,7 +16,8 @@
     "test:integration": "node --test tests/integration/*.test.mjs",
     "test:pack": "node scripts/pack-smoke.mjs",
     "verify": "pnpm build && node verification/verify.mjs",
-    "benchmark": "pnpm build && node benchmarks/runtime.mjs"
+    "benchmark": "pnpm build && node benchmarks/runtime.mjs",
+    "benchmark:effects": "pnpm build && node benchmarks/effects.mjs"
   },
   "devDependencies": {
     "@types/node": "^24.0.0",

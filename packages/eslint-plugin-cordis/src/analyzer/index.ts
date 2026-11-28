@@ -9,6 +9,7 @@ export {
   type AnalysisCoverage,
   type AnalysisDiagnostic,
   type AnalysisEvidence,
+  type DirectEffectObligation,
   type AnalysisLocation,
   type AnalysisObligation,
   type AnalysisReport,
@@ -18,6 +19,7 @@ export {
 export { analyzeProject, type ProjectAnalysisOptions } from './project.ts'
 export { analyzeSource } from './source.ts'
 export { analyzeNativeSource, type NativeFinding } from './native.ts'
+export { analyzeEffectsSource } from './effects-source.js'
 
 const checks = { checkPlan, checkScopedPlan }
 

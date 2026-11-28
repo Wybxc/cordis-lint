@@ -244,11 +244,11 @@ Proof.
         eqn:Step; [|discriminate].
       eapply IH; [|exact End].
       destruct Inv as [Core Unique]; split.
-      + cbn [Scoped.kstep] in Step.
+      + pose proof (rk_insert_core table start middle root Step) as CoreStep.
         eapply (cinv_step kdec reference_service program bound
           (HK' Nat.eq_dec reference_service table bound BoundedTable)
           (NoSpawn' Nat.eq_dec reference_service table NoChild)
-          (Total' Nat.eq_dec reference_service table Total)); [|exact Core|exact Step].
+          (Total' Nat.eq_dec reference_service table Total)); [|exact Core|exact CoreStep].
         intros n i; discriminate.
       + eapply ScopedSafety.si_kstep; [|exact Unique|exact Step].
         exact (t_wf kdec reference_service program bound start

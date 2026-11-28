@@ -1,5 +1,6 @@
 import { compileProject } from '../packages/eslint-plugin-cordis/lib/analyzer/index.js'
 import { verifyCompiledEffects, verifyConstructedEffects } from './conformance/constructed-effects.mjs'
+import { verifyDirectEffects } from './conformance/direct-effects.mjs'
 import { verifyPreparedReads } from './conformance/prepared-reads.mjs'
 import { verifyFailureConfluence } from './conformance/failures.mjs'
 import { verifyResourceAccounting } from './conformance/resources.mjs'
@@ -34,6 +35,7 @@ await withRocqReference(
     verifyQueuedRuntime(api, run, queueReplay)
     const scopedStates = verifyScopedReference(api, scopedReplay)
     const compiledStates = verifyScopedCompiledEffects(api, compileProject, scopedReplay)
+    await verifyDirectEffects(api, scopedReplay)
     console.log(
       `Rocq scoped token erasure: ${scopedStates + compiledStates} matching concrete and erased observations.`,
     )

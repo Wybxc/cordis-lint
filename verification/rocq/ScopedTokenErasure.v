@@ -233,10 +233,27 @@ Section ScopedSteps.
   Proof. intros Live At; unfold retick; eapply rk_live_after_refiber; eauto. Qed.
 
   Lemma rk_erased_klab (concrete : RefState) (erased : AbsState) label :
-    StateErases concrete erased -> klab reference_service concrete label = klab contrib_service erased label.
+    klab reference_service RTable concrete label = klab contrib_service ATable erased label.
+  Proof. destruct label; reflexivity. Qed.
+
+  Lemma rk_erased_taken (concrete : RefState) (erased : AbsState) instance :
+    StateErases concrete erased ->
+    taken reference_service concrete instance = taken contrib_service erased instance.
   Proof.
-    intros Related; destruct label; try reflexivity.
-    exact (f_equal (fun next => OInsert (mkXC c [Rt next] [] [] 0)) (erase_next Related)).
+    assert (same_inputs : forall (f g : nat -> bool) xs ys,
+      xs = ys -> (forall n, f n = g n) -> existsb f xs = existsb g ys).
+    { intros f g xs ys <- Equal; induction xs as [|n rest IH]; [reflexivity|].
+      cbn [existsb]; now rewrite Equal, IH. }
+    intros Related; unfold taken; apply same_inputs.
+    - exact (f_equal (seq 0) (erase_next Related)).
+    - intros n; pose proof (erase_fibers Related n) as Pair.
+      lazymatch goal with
+      | |- (match ?actual with Some _ => _ | None => _ end) =
+           (match ?abstract with Some _ => _ | None => _ end) =>
+          change (option_erases FiberErases actual abstract) in Pair;
+          destruct actual, abstract; cbn in Pair; try contradiction; [|reflexivity]
+      end.
+      now rewrite (erase_comp Pair).
   Qed.
 End ScopedSteps.
 
@@ -278,7 +295,10 @@ Section ScopedTransitionErasure.
     intros Related Live.
     destruct label as [c|n|n|n|n|n|n|n|n|n|n|n i|n]; cbn [kstep];
       try solve [apply rk_erased_core_step; assumption].
-    - rewrite (rk_erased_klab _ _ (OInsert c) Related).
+    - rewrite (rk_erased_taken concrete erased (xinst reference_service (RTable c)) Related).
+      change (xinst reference_service (RTable c)) with (xinst contrib_service (ATable c)).
+      destruct (taken contrib_service erased (xinst contrib_service (ATable c))); [exact Logic.I|].
+      rewrite (rk_erased_klab rows concrete erased (OInsert c)).
       apply rk_erased_core_step; assumption.
     - paired_scoped_fibers Related n f g Paired At.
       pair_scoped_lives f g Paired LifeMatch.

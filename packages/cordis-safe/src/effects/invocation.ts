@@ -1,0 +1,245 @@
+export interface ResourceDriver<T> {
+  acquire(signal: AbortSignal): T | PromiseLike<T>
+  release(value: T): void | PromiseLike<void>
+}
+
+type Operation = (...args: never[]) => unknown
+
+export type OperationTable = ReadonlyMap<string, Operation>
+export type InvocationOperations = Readonly<Record<string, Operation>>
+
+export interface InvocationOptions {
+  readonly signal?: AbortSignal
+  /** Authorizes the service and projects a private driver result into its operation table. */
+  readonly resourceOf?: (service: object) => ((resource: unknown) => OperationTable) | undefined
+}
+
+type Outcome<T> =
+  { readonly ok: true; readonly value: T } | { readonly ok: false; readonly cause: unknown }
+
+interface OwnedResource {
+  release?: () => void | PromiseLike<void>
+}
+
+function promiseOf(value: unknown): Promise<unknown> | undefined {
+  if (value === null || (typeof value !== 'object' && typeof value !== 'function')) return
+  if (value instanceof Promise) return Promise.resolve(value)
+  const then: unknown = Reflect.get(value, 'then')
+  if (typeof then !== 'function') return
+  return new Promise((resolve, reject) => {
+    queueMicrotask(() => {
+      try {
+        Reflect.apply(then, value, [resolve, reject])
+      } catch (cause) {
+        reject(cause)
+      }
+    })
+  })
+}
+
+/** A detached operation still participates in drain. Its caller can observe the original rejection. */
+function handled<T>(promise: Promise<T>): Promise<T> {
+  void promise.catch(() => {})
+  return promise
+}
+
+export class InvocationScope {
+  readonly #controller = new AbortController()
+  #bindingOf?: (service: object) => OperationTable | undefined
+  #resourceOf: InvocationOptions['resourceOf']
+  readonly #external?: AbortSignal
+  readonly #forwardAbort = () => this.cancel(this.#external?.reason)
+  readonly #capabilities = new WeakMap<object, InvocationOperations>()
+  readonly #operations = new Map<number, Operation>()
+  #nextOperation = 0
+  readonly #pending = new Set<Promise<void>>()
+  readonly #resources: OwnedResource[] = []
+  readonly #cleanupFailures: unknown[] = []
+  #state: 'idle' | 'running' | 'draining' | 'closed' = 'idle'
+
+  constructor(
+    bindingOf: (service: object) => OperationTable | undefined,
+    { signal, resourceOf }: InvocationOptions = {},
+  ) {
+    this.#bindingOf = bindingOf
+    this.#resourceOf = resourceOf
+    this.#external = signal
+    if (signal?.aborted) this.cancel(signal.reason)
+    else signal?.addEventListener('abort', this.#forwardAbort, { once: true })
+  }
+
+  get signal(): AbortSignal {
+    return this.#controller.signal
+  }
+
+  /** Cancellation revokes authority. The body and tracked work still own their pins until drain. */
+  cancel(reason?: unknown): void {
+    if (this.#state !== 'closed') this.#controller.abort(reason)
+  }
+
+  use(service: object): InvocationOperations {
+    this.#requireOpen()
+    const cached = this.#capabilities.get(service)
+    if (cached) return cached
+    const operations = this.#bindingOf?.(service)
+    if (!operations) throw new TypeError('Service is outside this invocation’s pinned bindings.')
+    const capability = this.#facade(operations)
+    this.#requireOpen()
+    this.#capabilities.set(service, capability)
+    return capability
+  }
+
+  track<T>(operation: () => T): T {
+    return this.#call(operation, []) as T
+  }
+
+  acquire<T>(service: object, driver: ResourceDriver<T>): Promise<InvocationOperations> {
+    return handled(this.#acquire(service, driver))
+  }
+
+  run<T>(body: (scope: InvocationScope) => T | PromiseLike<T>): Promise<T> {
+    if (this.#state !== 'idle') return Promise.reject(new TypeError('Invocation already started.'))
+    this.#state = 'running'
+    try {
+      this.#requireOpen()
+      const result = body(this)
+      const promise = promiseOf(result)
+      if (promise) {
+        return promise.then(
+          (value) => this.#finish<T>({ ok: true, value: value as T }),
+          (cause: unknown) => this.#finish<T>({ ok: false, cause }),
+        )
+      }
+      return this.#finish({ ok: true, value: result as T })
+    } catch (cause) {
+      return this.#finish<T>({ ok: false, cause })
+    }
+  }
+
+  #requireOpen(): void {
+    this.signal.throwIfAborted()
+    if (this.#state !== 'running') throw new TypeError('Invocation scope is closed.')
+  }
+
+  #reserve(): () => void {
+    let settle!: () => void
+    const pending = new Promise<void>((resolve) => {
+      settle = resolve
+    })
+    this.#pending.add(pending)
+    return () => {
+      if (this.#pending.delete(pending)) settle()
+    }
+  }
+
+  #facade(operations: OperationTable): InvocationOperations {
+    const facade: Record<string, Operation> = Object.create(null)
+    for (const [name, operation] of operations) {
+      if (typeof name !== 'string' || name === 'then' || typeof operation !== 'function') {
+        throw new TypeError('Expected a named operation; “then” is reserved by the invocation facade.')
+      }
+      const reference = this.#nextOperation++
+      this.#operations.set(reference, operation)
+      facade[name] = (...args: never[]) => this.#call(this.#operations.get(reference)!, args)
+    }
+    return Object.freeze(facade)
+  }
+
+  #call(operation: Operation, args: never[]): unknown {
+    this.#requireOpen()
+    const settle = this.#reserve()
+    let pending = false
+    try {
+      const result = operation(...args)
+      const promise = promiseOf(result)
+      if (!promise) {
+        this.#requireOpen()
+        return result
+      }
+
+      const completion = promise.then(
+        (value) => {
+          settle()
+          this.#requireOpen()
+          return value
+        },
+        (cause: unknown) => {
+          settle()
+          this.#requireOpen()
+          throw cause
+        },
+      )
+      pending = true
+      return handled(completion)
+    } finally {
+      if (!pending) settle()
+    }
+  }
+
+  async #acquire<T>(service: object, driver: ResourceDriver<T>): Promise<InvocationOperations> {
+    this.#requireOpen()
+    const project = this.#resourceOf?.(service)
+    if (!project) throw new TypeError('Resource is outside this invocation’s declarations.')
+    const { acquire, release } = driver
+    if (typeof acquire !== 'function' || typeof release !== 'function') {
+      throw new TypeError('A resource driver requires acquire and release.')
+    }
+    this.#requireOpen()
+
+    const resource: OwnedResource = {}
+    this.#resources.push(resource)
+    const settle = this.#reserve()
+    try {
+      const value = await acquire.call(driver, this.signal)
+      resource.release = () => release.call(driver, value)
+      try {
+        this.#requireOpen()
+        const facade = this.#facade(project(value))
+        this.#requireOpen()
+        return facade
+      } catch (cause) {
+        await this.#release(resource)
+        throw cause
+      }
+    } finally {
+      settle()
+    }
+  }
+
+  async #release(resource: OwnedResource): Promise<void> {
+    const release = resource.release
+    resource.release = undefined
+    if (!release) return
+    try {
+      await release()
+    } catch (cause) {
+      this.#cleanupFailures.push(cause)
+    }
+  }
+
+  async #finish<T>(outcome: Outcome<T>): Promise<T> {
+    // This transition runs before the first await, including for a synchronous handler.
+    this.#state = 'draining'
+    try {
+      await Promise.all(this.#pending)
+      for (let index = this.#resources.length - 1; index >= 0; index--) {
+        await this.#release(this.#resources[index])
+      }
+
+      const result = this.signal.aborted ? { ok: false as const, cause: this.signal.reason } : outcome
+      if (this.#cleanupFailures.length) {
+        const failures = result.ok ? this.#cleanupFailures : [result.cause, ...this.#cleanupFailures]
+        throw new AggregateError(failures, 'Invocation resource cleanup failed.')
+      }
+      if (!result.ok) throw result.cause
+      return result.value
+    } finally {
+      this.#resources.length = 0
+      this.#operations.clear()
+      this.#bindingOf = undefined
+      this.#resourceOf = undefined
+      this.#external?.removeEventListener('abort', this.#forwardAbort)
+      this.#state = 'closed'
+    }
+  }
+}

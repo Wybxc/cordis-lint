@@ -5,6 +5,7 @@ Its TypeScript mode reads compiler bindings and inline declarations without exec
 
 ```sh
 cordis-lint init
+cordis-lint check --effects --project tsconfig.json --format json
 cordis-lint compile --project tsconfig.json --entry src/plan.ts --export plan --output plan.json
 cordis-lint check cordis.plan.json --strict
 cordis-lint check a.plan.json b.plan.json --strict --format json
@@ -26,6 +27,17 @@ the constructor binding. `CL1033` identifies a spawn or reaction edge whose pare
 global dependency that its child must inherit. A component function requires its own elaboration evidence.
 The checker reports CL5001 when that evidence is missing, and reports CL5002 or CL5003
 for recognized ambient operations in the render source.
+
+With `--effects`, analyze TypeScript components written against the direct `defineComponent`
+API. Reports contain the recognized component count and obligations for synchronous activation,
+scope lifetime and managed effects, with source positions. `--strict` rejects `Unknown` coverage.
+Use the typed ESLint `cordis.configs.effects` preset to report definite refusals while editing.
+
+| Obligation             | Recognized evidence                                                                                                                             | Remaining coverage                                                                                            |
+| ---------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------- |
+| Synchronous activation | Direct async and generator activations, known promise returns and deferred work at recognized sites.                                            | Termination and execution bounds across dynamic or opaque code.                                               |
+| Scope lifetime         | Recognized local aliases, escaped contexts and deferred captures of activation authority.                                                       | Interprocedural propagation of unknown aliases, reflection and arbitrary callbacks.                           |
+| Managed effects        | Recognizable unmanaged activation effects and persistent unowned registrations. Model service and driver boundaries use their typed provenance. | Host behavior through unknown calls, method contracts, persistence of business writes and driver correctness. |
 
 With `--native`, run a migration audit on a TypeScript project. The audit uses its
 own scope and reports exact ranges for supported service and resource findings. Its
