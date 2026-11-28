@@ -30,7 +30,7 @@ async function stop(): Promise<void> {
   const closed = once(app.server, 'close')
   app.server.close()
   await closed
-  for (const handle of [...app.notebooks, app.observer!, app.database, app.events, app.http]) {
+  for (const handle of [...app.notebooks, app.observer!, app.database, app.http]) {
     await app.runtime.dispose(handle)
   }
   if (scratch) rmSync(scratch, { recursive: true, force: true })

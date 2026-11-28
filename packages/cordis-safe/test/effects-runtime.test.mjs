@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { AsyncResource } from 'node:async_hooks'
 import { test } from 'node:test'
 import {
   callback,
@@ -413,6 +414,60 @@ test('a mixed protocol shares a generation while each operation retains its phas
   await runtime.dispose(workerHandle)
   assert.deepEqual(await host.render(['a:b', 'c'], 'note'), { kind: 'absent' })
   await runtime.dispose(next)
+})
+
+test('a bound protocol cannot turn managed work into host dispatch on another runtime', async () => {
+  const Routes = defineProtocol('routes', { read: callback() })
+  let calls = 0
+  const Provider = defineComponent({ name: 'provider', exports: [Routes] }, (ctx) => {
+    ctx.provide(Routes)
+    ctx.use(Routes).read(() => ++calls)
+  })
+  const hostRuntime = createLifecycleRuntime({ roots: [Provider] })
+  assert.equal(Reflect.defineProperty(hostRuntime, 'bind', { value: () => ({}) }), false)
+  assert.equal(
+    Reflect.defineProperty(Object.getPrototypeOf(hostRuntime), 'bind', { value: () => ({}) }),
+    false,
+  )
+  const provider = hostRuntime.install(Provider, undefined)
+  const host = hostRuntime.bind(Routes)
+  const hostContext = new AsyncResource('protocol-host')
+  let activationCalls
+
+  const Entry = defineProtocol('entry', { test: callback(), inspect: operation() })
+  const inspect = () => hostContext.runInAsyncScope(host.read, undefined, null)
+  const Component = defineComponent({ name: 'component', exports: [Entry] }, (ctx) => {
+    const sync = hostContext.runInAsyncScope(host.read, undefined, null)
+    const queued = Promise.resolve().then(() => host.read(null))
+    activationCalls = Promise.all([
+      assert.rejects(sync, /activation scope/),
+      assert.rejects(queued, /activation scope/),
+    ])
+    assert.throws(() => hostRuntime.restart(provider), /activation scope/)
+    ctx.provide(Entry, { inspect })
+    ctx.use(Entry).test(async (_, scope) => {
+      await assert.rejects(inspect(), /invocation scope/)
+      await assert.rejects(host.read(null), /invocation scope/)
+      await assert.rejects(scope.use(Entry).inspect(), /invocation scope/)
+      return 'finished'
+    })
+  })
+
+  const managedRuntime = createLifecycleRuntime({ roots: [Component] })
+  const component = managedRuntime.install(Component, undefined)
+  try {
+    await activationCalls
+    assert.deepEqual(await managedRuntime.bind(Entry).test(null), {
+      kind: 'value',
+      value: 'finished',
+    })
+    assert.equal(calls, 0)
+    assert.deepEqual(await host.read(null), { kind: 'value', value: 1 })
+  } finally {
+    hostContext.emitDestroy()
+    await managedRuntime.dispose(component)
+    await hostRuntime.dispose(provider)
+  }
 })
 
 test('registry key snapshots are structural and reject exotic or cyclic values without reading getters', async () => {

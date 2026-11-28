@@ -1,4 +1,22 @@
+import { AsyncLocalStorage } from 'node:async_hooks'
 import type { CleanupReason, InvocationTraceScope, TracedProviders } from './trace.js'
+
+const businessWork = new AsyncLocalStorage<true>()
+let businessDepth = 0
+
+export function isBusinessInvocation(): boolean {
+  return businessDepth !== 0 || businessWork.getStore() === true
+}
+
+function runBusiness<T>(work: () => T): T {
+  // An existing AsyncResource can restore its context during a synchronous operation.
+  businessDepth++
+  try {
+    return businessWork.getStore() ? work() : businessWork.run(true, work)
+  } finally {
+    businessDepth--
+  }
+}
 
 export interface ResourceDriver<T> {
   acquire(signal: AbortSignal): T | PromiseLike<T>
@@ -106,28 +124,30 @@ export class InvocationScope {
   }
 
   acquire<T>(service: object, driver: ResourceDriver<T>): Promise<InvocationOperations> {
-    return handled(this.#acquire(service, driver))
+    return runBusiness(() => handled(this.#acquire(service, driver)))
   }
 
   run<T>(body: (scope: InvocationScope) => T | PromiseLike<T>): Promise<T> {
     if (this.#state !== 'idle') return Promise.reject(new TypeError('Invocation already started.'))
     this.#state = 'running'
-    try {
-      if (this.#external?.aborted) this.cancel(this.#external.reason)
-      else this.#external?.addEventListener('abort', this.#forwardAbort, { once: true })
-      this.#requireOpen()
-      const result = body(this)
-      const promise = promiseOf(result)
-      if (promise) {
-        return promise.then(
-          (value) => this.#finish<T>({ ok: true, value: value as T }),
-          (cause: unknown) => this.#finish<T>({ ok: false, cause }),
-        )
+    return runBusiness(() => {
+      try {
+        if (this.#external?.aborted) this.cancel(this.#external.reason)
+        else this.#external?.addEventListener('abort', this.#forwardAbort, { once: true })
+        this.#requireOpen()
+        const result = body(this)
+        const promise = promiseOf(result)
+        if (promise) {
+          return promise.then(
+            (value) => this.#finish<T>({ ok: true, value: value as T }),
+            (cause: unknown) => this.#finish<T>({ ok: false, cause }),
+          )
+        }
+        return this.#finish({ ok: true, value: result as T })
+      } catch (cause) {
+        return this.#finish<T>({ ok: false, cause })
       }
-      return this.#finish({ ok: true, value: result as T })
-    } catch (cause) {
-      return this.#finish<T>({ ok: false, cause })
-    }
+    })
   }
 
   #requireOpen(): void {
@@ -176,32 +196,35 @@ export class InvocationScope {
     const ticket = trace ? this.#nextWorkTicket++ : 0
     trace?.startWork(ticket, providers)
     const settle = this.#reserve(trace && (() => trace.emit({ kind: 'operation-finish', ticket })))
-    let pending = false
-    try {
-      const result = typeof operation === 'function' ? operation(...args) : operation!.run(ticket, args)
-      const promise = promiseOf(result)
-      if (!promise) {
-        this.#requireOpen()
-        return result
-      }
+    return runBusiness(() => {
+      let pending = false
+      try {
+        const result =
+          typeof operation === 'function' ? operation(...args) : operation!.run(ticket, args)
+        const promise = promiseOf(result)
+        if (!promise) {
+          this.#requireOpen()
+          return result
+        }
 
-      const completion = promise.then(
-        (value) => {
-          settle()
-          this.#requireOpen()
-          return value
-        },
-        (cause: unknown) => {
-          settle()
-          this.#requireOpen()
-          throw cause
-        },
-      )
-      pending = true
-      return handled(completion)
-    } finally {
-      if (!pending) settle()
-    }
+        const completion = promise.then(
+          (value) => {
+            settle()
+            this.#requireOpen()
+            return value
+          },
+          (cause: unknown) => {
+            settle()
+            this.#requireOpen()
+            throw cause
+          },
+        )
+        pending = true
+        return handled(completion)
+      } finally {
+        if (!pending) settle()
+      }
+    })
   }
 
   async #acquire<T>(service: object, driver: ResourceDriver<T>): Promise<InvocationOperations> {
@@ -256,7 +279,7 @@ export class InvocationScope {
     const { ticket } = resource
     this.#trace?.emit({ kind: 'claim', ticket, reason })
     try {
-      await release()
+      await runBusiness(() => Promise.resolve(release()))
       this.#trace?.emit({ kind: 'released', ticket })
     } catch (cause) {
       this.#cleanupFailures.push(cause)

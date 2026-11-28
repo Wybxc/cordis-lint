@@ -62,14 +62,29 @@ type ManagedDescriptor = AnyCallback | AnyMulticast | AnyDataMember
 type MemberDescriptor = ManagedDescriptor | AnyOperation
 
 type MemberName<Name> = Name extends string | number
-  ? `${Name}` extends '' | 'then'
+  ? {} extends Record<Name, unknown>
     ? never
-    : `${Name}`
+    : `${Name}` extends '' | 'then'
+      ? never
+      : `${Name}`
+  : never
+
+type IsUnion<Value, Whole = Value> = Value extends unknown
+  ? [Whole] extends [Value]
+    ? false
+    : true
   : never
 
 type MemberTable<Members> = {
-  readonly [Name in keyof Members]: [MemberName<Name>] extends [never] ? never : MemberDescriptor
+  readonly [Name in keyof Members]-?: [MemberName<Name>] extends [never]
+    ? never
+    : true extends IsUnion<Members[Name]>
+      ? never
+      : MemberDescriptor
 }
+
+// The runtime snapshots precisely one table. Its facade cannot implement open or conditional keys.
+type CompleteMembers<Members> = true extends IsUnion<Members> ? never : MemberTable<Members>
 
 export interface ServiceProtocol<Members = unknown> extends EffectService {
   readonly [protocolType]: (members: Members) => Members
@@ -286,9 +301,9 @@ function buildProtocol<Members>(
   return protocol
 }
 
-export function defineService<const Members extends object & MemberTable<Members>>(
+export function defineService<const Members extends object>(
   name: string,
-  members: Members,
+  members: Members & CompleteMembers<NoInfer<Members>>,
 ): ServiceProtocol<Members> {
   return buildProtocol(name, members)
 }
@@ -300,10 +315,13 @@ type NonOverlappingMembers<Members, Base> = {
 }
 
 /** An extension declares a new service reference. The base and its installed generations are unchanged. */
-export function extendProtocol<
-  Base extends AnyServiceProtocol,
-  const Members extends object & MemberTable<Members> & NonOverlappingMembers<Members, MembersOf<Base>>,
->(base: Base, name: string, members: Members): ServiceProtocol<MembersOf<Base> & Members> {
+export function extendProtocol<Base extends AnyServiceProtocol, const Members extends object>(
+  base: Base,
+  name: string,
+  members: Members &
+    CompleteMembers<NoInfer<Members>> &
+    NonOverlappingMembers<NoInfer<Members>, MembersOf<Base>>,
+): ServiceProtocol<MembersOf<Base> & Members> {
   const metadata = protocolMetadata(base)
   if (!metadata) throw new TypeError('Expected a base service protocol.')
   return buildProtocol(name, members, metadata.members)

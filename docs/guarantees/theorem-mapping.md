@@ -43,6 +43,14 @@ withdrawal, and provider replacement. The comparison supplies lifecycle actions 
 fixture and checks the resulting observations. It provides finite conformance evidence for
 the composition with lifecycle scheduling.
 
+[ManagedProtocol.v](../../verification/rocq/ManagedProtocol.v) proves exact independence of the
+four managed observers at distinct positions within one provider generation. It derives agreement
+of every accepted direct selection and broadcast with the pinned `Contrib` selector and
+`EventBus.Emit` from a checked prefix. The managed observation is conditional on the selected
+generation and its eligible registrations. The mixed runtime fixture supplies finite evidence for
+that correspondence during withdrawal and replacement. Arbitrary business results and the full
+TypeScript simulation remain separate obligations.
+
 Asynchronous startup reserves resource tickets before calling drivers, retains its captured
 dependencies until compensation finishes, and publishes only after preparation succeeds.
 [JointLifecycle.v](../../verification/rocq/JointLifecycle.v) derives the dependency view and

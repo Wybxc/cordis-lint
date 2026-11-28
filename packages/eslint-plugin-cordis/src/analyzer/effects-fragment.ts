@@ -10,7 +10,7 @@ export type ProtocolSignature = 'callback' | 'multicast' | 'data'
 
 export interface ProtocolShape {
   readonly registrations: ReadonlyMap<string, ProtocolRegistration>
-  readonly hasOperations: boolean
+  readonly operations: ReadonlySet<string>
 }
 
 type RegistrationShape = 'registry' | 'event' | ProtocolShape
@@ -34,10 +34,11 @@ export interface ActivationProof extends CallbackProof {
   readonly effectUpperBound?: number
   readonly effectLimit?: number
   readonly handlers: ReadonlyMap<Callback, CallbackProof>
-  readonly startup: readonly StartupCallback[]
+  readonly startup: readonly DeferredCallback[]
+  readonly providers: ReadonlyMap<Callback, CallbackProof & DeferredCallback>
 }
 
-interface StartupCallback {
+interface DeferredCallback {
   readonly node: Callback
   readonly authority: ReadonlySet<ts.Symbol>
 }
@@ -59,6 +60,7 @@ type Value =
   | { readonly kind: 'opaque' }
   | { readonly kind: 'reference'; readonly shape: ReferenceShape }
   | { readonly kind: 'startup-driver'; readonly callbacks: ReadonlyMap<string, Closure> }
+  | { readonly kind: 'operation-table'; readonly callbacks: ReadonlyMap<string, Closure> }
   | { readonly kind: 'scope'; readonly owner: object }
   | {
       readonly kind: 'registration'
@@ -212,7 +214,8 @@ function same(left: Value, right: Value): boolean {
  */
 class Fragment {
   readonly handlers: Closure[] = []
-  readonly startup: StartupCallback[] = []
+  readonly providers: Closure[] = []
+  readonly startup: DeferredCallback[] = []
   readonly #syntax: Syntax
   readonly #owner = {}
   readonly #activation: boolean
@@ -227,9 +230,9 @@ class Fragment {
     this.#activation = activation
   }
 
-  check(closure: Closure): CallbackProof {
+  check(closure: Closure, scopeIndex: number | undefined): CallbackProof {
     const args = closure.node.parameters.map((_, index): Value =>
-      index === (this.#activation ? 0 : 1) ? { kind: 'scope', owner: this.#owner } : opaque,
+      index === scopeIndex ? { kind: 'scope', owner: this.#owner } : opaque,
     )
     try {
       const result = this.#body(closure, args, !this.#activation)
@@ -407,7 +410,9 @@ class Fragment {
     if (literal) return literal
     if (
       symbol &&
-      ts.isIdentifier(expression) &&
+      (ts.isIdentifier(expression) ||
+        ts.isPropertyAccessExpression(expression) ||
+        ts.isElementAccessExpression(expression)) &&
       !this.#resolving.has(symbol) &&
       this.#resolving.size < 128
     ) {
@@ -621,27 +626,41 @@ class Fragment {
       const driver = this.#startupDriver(node, environment)
       if (driver) return driver
       const properties = new Map<string, DataValue>()
+      const callbacks = new Map<string, Closure>()
       for (const property of node.properties) {
-        if (ts.isPropertyAssignment(property)) {
-          const name = propertyName(property.name)
-          if (name === undefined || name === '__proto__')
-            outside(property, 'Objects in this fragment contain only plain data properties.')
-          properties.set(name, this.#plain(property.initializer, environment))
-        } else if (
-          ts.isShorthandPropertyAssignment(property) &&
-          !property.objectAssignmentInitializer
-        ) {
-          properties.set(property.name.text, this.#plain(property.name, environment))
-        } else outside(property, 'Objects in this fragment contain only plain data properties.')
+        const name = property.name && propertyName(property.name)
+        if (name === undefined || name === '__proto__') {
+          outside(property, 'Objects in this fragment need own data or method names.')
+        }
+        const initial = ts.isPropertyAssignment(property)
+          ? property.initializer
+          : ts.isShorthandPropertyAssignment(property) && !property.objectAssignmentInitializer
+            ? property.name
+            : undefined
+        const value = ts.isMethodDeclaration(property)
+          ? { kind: 'callback' as const, node: property, environment: new Map(environment) }
+          : initial && this.#expression(initial, environment)
+        if (value?.kind === 'data') {
+          properties.set(name, value)
+          callbacks.delete(name)
+        } else if (value?.kind === 'callback') {
+          callbacks.set(name, value)
+          properties.delete(name)
+        } else outside(property, 'Objects in this fragment contain only plain data or closed methods.')
       }
+      if (callbacks.size) return { kind: 'operation-table', callbacks }
       return {
         ...data('plain', this.#owner),
         json: [...properties.values()].every((value) => value.json),
         properties,
       }
     }
-    if (ts.isPropertyAccessExpression(node)) {
-      return this.#member(this.#expression(node.expression, environment), node.name.text, node)
+    if (ts.isPropertyAccessExpression(node) || ts.isElementAccessExpression(node)) {
+      const shape = this.#syntax.reference(node)
+      if (shape) return { kind: 'reference', shape }
+      if (ts.isPropertyAccessExpression(node)) {
+        return this.#member(this.#expression(node.expression, environment), node.name.text, node)
+      }
     }
     if (ts.isCallExpression(node)) {
       const target = this.#expression(node.expression, environment)
@@ -739,6 +758,26 @@ class Fragment {
       return this.#effectStartup(node, second, true)
     }
     if (
+      method.name === 'provide' &&
+      first?.kind === 'reference' &&
+      typeof first.shape === 'object' &&
+      first.shape.operations.size > 0 &&
+      (second?.kind === 'operation-table' || second?.kind === 'startup-driver') &&
+      args.length === 2
+    ) {
+      const provided: Closure[] = []
+      for (const name of first.shape.operations) {
+        const operation = second.callbacks.get(name)
+        if (!operation) {
+          return outside(node, 'The operational protocol provider lacks an inspectable own method.')
+        }
+        provided.push(operation)
+      }
+      for (const operation of provided) this.providers.push(operation)
+      this.count++
+      return data('undefined')
+    }
+    if (
       first?.kind === 'reference' &&
       first.shape !== 'component' &&
       first.shape !== 'operational' &&
@@ -752,7 +791,7 @@ class Fragment {
         case 'optional':
           return { kind: 'registration', shape: first.shape, owner: this.#owner, optional: true }
         case 'provide':
-          if (typeof first.shape === 'object' && first.shape.hasOperations)
+          if (typeof first.shape === 'object' && first.shape.operations.size)
             return outside(node, 'An operational protocol provider needs implementation evidence.')
           this.count++
           return data('undefined')
@@ -781,13 +820,29 @@ export function proveActivation(
 ): ActivationProof {
   const callback = immutableCallback(input, syntax)
   const handlers = new Map<Callback, CallbackProof>()
-  if (!callback) return { complete: false, synchronous: false, handlers, startup: [] }
+  const providers = new Map<Callback, CallbackProof & DeferredCallback>()
+  if (!callback) return { complete: false, synchronous: false, handlers, startup: [], providers }
   const fragment = new Fragment(syntax, true)
-  const activation = fragment.check({ kind: 'callback', node: callback, environment: new Map() })
+  const activation = fragment.check({ kind: 'callback', node: callback, environment: new Map() }, 0)
   for (const closure of fragment.handlers) {
-    const proof = new Fragment(syntax, false).check(closure)
+    const proof = new Fragment(syntax, false).check(closure, 1)
     const previous = handlers.get(closure.node)
     if (!previous || previous.complete) handlers.set(closure.node, proof)
+  }
+  for (const closure of fragment.providers) {
+    const proof = new Fragment(syntax, false).check(closure, undefined)
+    const previous = providers.get(closure.node)
+    const authority = new Set(previous?.authority)
+    for (const [symbol, value] of closure.environment) {
+      if (value.kind === 'scope' || value.kind === 'registration' || value.kind === 'method') {
+        authority.add(symbol)
+      }
+    }
+    providers.set(closure.node, {
+      ...(!previous || previous.complete ? proof : previous),
+      node: closure.node,
+      authority,
+    })
   }
   return {
     ...activation,
@@ -796,5 +851,6 @@ export function proveActivation(
     effectLimit: declaration && declaredLimit(declaration, syntax),
     handlers,
     startup: fragment.startup,
+    providers,
   }
 }

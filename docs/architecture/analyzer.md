@@ -10,15 +10,17 @@ host callbacks to their own contracts. ESLint and the CLI adapt those results.
 
 The direct-effects analyzer authenticates protocol descriptors and phase-specific facades against
 the installed package. Immutable aliases and inspectable helper parameters and returns preserve
-known service provenance. Each recognized activation registration counts toward the effect
-bound. Handler analysis checks known ambient operations and authority escaping its original
-phase. The evidence distinguishes the following cases.
+known service provenance. When the base and added descriptors are inspectable, an explicit
+protocol extension carries those member definitions into the analysis. Each recognized activation
+registration and provision counts toward the effect bound. The analyzer checks provider
+implementations in the operation phase and registered callbacks in the handler phase.
 
-| Input                                                                                                    | Evidence                                                                                  |
-| -------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------- |
-| Closed descriptor table, default finite tuple keys, inspectable handlers and closed JSON contributions   | Verified phase, lifetime and effect bounds when the supported fragment covers every path. |
-| Known closed capability used by a deferred handler or a known unmanaged host effect                      | Refused with a source witness.                                                            |
-| Opaque service choice, dynamic projection, explicit protocol extension or unresolved invocation behavior | Unknown when the separate evidence for that operation is unavailable.                     |
+| Input                                                                                                        | Evidence                                                                                  |
+| ------------------------------------------------------------------------------------------------------------ | ----------------------------------------------------------------------------------------- |
+| Closed descriptor table or extension, finite tuple keys, inspectable callbacks and closed JSON contributions | Verified phase, lifetime and effect bounds when the supported fragment covers every path. |
+| Activation capability captured by a deferred handler or provider operation                                   | Refused with a source witness, including capture through inspected immutable helpers.     |
+| Known host dispatch used inside an activation, handler or provider operation                                 | Refused when the runtime and facade provenance can be traced through immutable bindings.  |
+| Opaque service choice, dynamic extension or projection, or unresolved provider and invocation behavior       | Unknown when the separate evidence for that operation is unavailable.                     |
 
 Startup analysis recognizes reservations through `start` and `provideAsync`. It counts
 each inspectable reservation as an activation effect and tracks activation authority

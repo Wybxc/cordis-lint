@@ -18,12 +18,13 @@ const Registry = defineRegistryService<string, string>('routes')
 const Host = defineOperationalService('host', { send: method<(value: string) => string>() })
 `
 
-function fixture(context, contents) {
+function fixture(context, contents, imported = {}) {
   const root = mkdtempSync(join(directory, '.cordis-test-'))
   context.after(() => rmSync(root, { recursive: true, force: true }))
   const file = join(root, 'effects.ts')
   const config = join(root, 'tsconfig.json')
   writeFileSync(file, contents)
+  for (const [name, source] of Object.entries(imported)) writeFileSync(join(root, name), source)
   writeFileSync(
     config,
     JSON.stringify({
@@ -296,6 +297,183 @@ component({ name: 'subscriber', requires: [Site], maxEffects: 1 }, (ctx) => {
     [1, 1],
   )
   assert.equal(result.obligations.filter(({ phase }) => phase === 'handler').length, 3)
+})
+
+test('extended mixed protocols keep their inherited callback and operational members in distinct phases', (context) => {
+  const item = fixture(
+    context,
+    preamble +
+      `
+import { extendProtocol, multicast } from 'cordis-safe'
+import * as Vendor from './vendor.js'
+const Site = extendProtocol(Vendor.Base, 'site', {
+  changed: multicast<{ id: number }>(),
+})
+const Alias = Site
+component({ name: 'site provider', exports: [Site], maxEffects: 1 }, (ctx) => {
+  const api = {
+    async lookup(_id: string) { return 'notes' },
+    ignored() { process.on('exit', () => {}) },
+  }
+  ctx.provide(Site, api)
+})
+component({ name: 'subscriber', requires: [Alias], maxEffects: 2 }, (ctx) => {
+  const facade = ctx.use(Alias)
+  const render = facade.render
+  render(['/notes', 'index'], async () => 'notes')
+  facade.changed(async () => {})
+})
+`,
+    {
+      'vendor.ts': `
+import { callback, defineService, operation } from 'cordis-safe'
+export const Base = defineService('third party site', {
+  lookup: operation<(id: string) => Promise<string>>(),
+  render: callback<[readonly [path: string, section: string]], string, string>(),
+})
+`,
+    },
+  )
+  assert.deepEqual(ts.getPreEmitDiagnostics(item.program), [])
+  const result = analyzeEffectsSource(item.program, item.source)
+  assert.equal(result.verdict, 'admitted', JSON.stringify(result.diagnostics))
+  assert.deepEqual(refused(result), [])
+  assert.equal(result.obligations.filter(({ phase }) => phase === 'operation').length, 3)
+  assert.equal(result.obligations.filter(({ phase }) => phase === 'handler').length, 6)
+  assert.deepEqual(
+    result.obligations
+      .filter(({ phase, check }) => phase === 'activation' && check === 'bounded-effects')
+      .map(({ evidence }) => evidence.effectUpperBound),
+    [1, 2],
+  )
+})
+
+test('protocol operation contracts track deferred activation capture and leave opaque calls unknown', (context) => {
+  const item = fixture(
+    context,
+    preamble +
+      `
+import { callback, defineService, extendProtocol, multicast, operation } from 'cordis-safe'
+const Base = defineService('base', { lookup: operation<(path: string) => string>() })
+const Site = extendProtocol(Base, 'site', {
+  render: callback<[path: string], string, string>(),
+  changed: multicast<number>(),
+})
+component({ name: 'capturing provider', exports: [Site], maxEffects: 1 }, (ctx) => {
+  const create = (captured: typeof ctx) => {
+    const isActive = () => captured.has(Site)
+    return { lookup() { return isActive() ? 'active' : 'closed' } }
+  }
+  ctx.provide(Site, create(ctx))
+})
+component({ name: 'business calls', requires: [Site], maxEffects: 2 }, (ctx) => {
+  ctx.use(Site).render('/notes', (path, scope) => scope.use(Site).lookup(path))
+  ctx.use(Site).changed(async (revision, scope) => {
+    await scope.use(Site).render('/notes', String(revision))
+  })
+})
+const Unknown = extendProtocol(Site, 'opaque', loadDescriptors())
+declare function loadDescriptors(): { extra: ReturnType<typeof multicast<boolean>> }
+component({ name: 'opaque extension', requires: [Unknown] }, (ctx) => {
+  ctx.use(Unknown).extra(() => {})
+})
+`,
+  )
+  assert.deepEqual(ts.getPreEmitDiagnostics(item.program), [])
+  const result = analyzeEffectsSource(item.program, item.source)
+  assert.deepEqual(
+    refused(result).map(({ stableCode }) => stableCode),
+    ['CL6002'],
+  )
+  assert.match(refused(result)[0].message, /operation captures activation authority/)
+  assert.equal(
+    result.obligations.filter(({ phase, verdict }) => phase === 'operation' && verdict === 'refuted')
+      .length,
+    1,
+  )
+  assert.ok(
+    result.obligations.some(
+      ({ phase, check, verdict, evidence }) =>
+        phase === 'activation' &&
+        check === 'bounded-effects' &&
+        verdict === 'verified' &&
+        evidence.effectUpperBound === 1,
+    ),
+  )
+  assert.ok(
+    result.obligations
+      .filter(({ phase }) => phase === 'handler')
+      .every(({ verdict }) => verdict === 'unknown'),
+  )
+  assert.ok(
+    result.obligations.some(
+      ({ phase, check, verdict }) =>
+        phase === 'activation' && check === 'bounded-effects' && verdict === 'unknown',
+    ),
+  )
+})
+
+test('actual runtime binding and escaped host members are refused in all managed phases', (context) => {
+  const item = fixture(
+    context,
+    preamble +
+      `
+import { callback, createLifecycleRuntime, defineService, operation, type LifecycleRuntime } from 'cordis-safe'
+const Site = defineService('site', {
+  read: callback<[], string, string>(),
+  inspect: operation<() => void>(),
+})
+const create = createLifecycleRuntime
+const hostRuntime = create({ roots: [] })
+const aliasedRuntime = hostRuntime
+const host = hostRuntime.bind(Site)
+const { read: hostRead } = host
+const escaped = hostRead
+void escaped('allowed at the host')
+
+const fakeRuntime = { bind() { return host } } as unknown as LifecycleRuntime
+const fakeHost = { read: () => Promise.resolve(undefined) } as unknown as typeof host
+declare function chooseRuntime(): LifecycleRuntime
+const opaqueRuntime = chooseRuntime()
+
+component({ name: 'managed', exports: [Site] }, (ctx) => {
+  aliasedRuntime.bind(Site)
+  void escaped('activation')
+  fakeRuntime.bind(Site)
+  opaqueRuntime.bind(Site)
+  void fakeHost.read('unknown')
+
+  ctx.provide(Site, { inspect() { void escaped('provider') } })
+  ctx.use(Site).read(async (request, scope) => {
+    hostRuntime.bind(Site)
+    const invoke = escaped
+    await invoke(request)
+    scope.use(Site).inspect()
+    await fakeHost.read(request)
+    return request
+  })
+})
+`,
+  )
+  assert.deepEqual(ts.getPreEmitDiagnostics(item.program), [])
+  const result = analyzeEffectsSource(item.program, item.source)
+  const findings = refused(result)
+  assert.equal(findings.length, 5, JSON.stringify(findings))
+  assert.ok(findings.every(({ stableCode }) => stableCode === 'CL6003'))
+  assert.equal(findings.filter(({ message }) => message.startsWith('runtime.bind')).length, 2)
+  assert.equal(
+    findings.filter(({ message }) => message.startsWith('bound host protocol member')).length,
+    3,
+  )
+  assert.equal(findings.filter(({ message }) => message.includes('activation scope')).length, 2)
+  assert.equal(findings.filter(({ message }) => message.includes('invocation scope')).length, 3)
+  assert.deepEqual(
+    result.obligations
+      .filter(({ check, verdict }) => check === 'managed-effects' && verdict === 'refuted')
+      .map(({ phase }) => phase)
+      .sort(),
+    ['activation', 'handler', 'operation'],
+  )
 })
 
 test('closed protocol data writes preserve evidence through typed helpers and aliases', (context) => {

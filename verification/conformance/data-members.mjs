@@ -4,10 +4,12 @@ import { internKey, makeInterner } from './runtime.mjs'
 const setting = 'setting'
 const tags = 'tags'
 const badge = 'badge'
+const changed = 'changed'
 const member = new Map([
   [setting, 0],
   [tags, 1],
   [badge, 2],
+  [changed, 3],
 ])
 const policy = new Map([
   [setting, 'priority'],
@@ -23,15 +25,18 @@ const catalog = {
   fallback: [
     [setting, 'fallback', 1],
     [tags, 'z'],
+    [changed, 'publisher'],
   ],
   left: [
     [setting, { label: 'equal', versions: [1] }, 5],
     [tags, 'a'],
     [tags, 'z'],
+    [changed, 'review'],
   ],
   right: [
     [setting, { versions: [1], label: 'equal' }, 5],
     [tags, 'z'],
+    [changed, 'review'],
   ],
   conflict: [
     [setting, { label: 'other', versions: [2] }, 5],
@@ -40,10 +45,13 @@ const catalog = {
   high: [
     [setting, null, 8],
     [tags, 'a'],
+    [changed, 'override'],
   ],
   fresh: [
     [setting, 'fresh', 2],
     [tags, 'new'],
+    [badge, 1],
+    [changed, 'publisher'],
   ],
 }
 
@@ -74,6 +82,13 @@ const canonicalOrder = (a, b) => {
 }
 
 function decode(reply, mode, values) {
+  if (mode === 'broadcast') {
+    if (reply.kind !== 'value') return { receipt: reply, listeners: [] }
+    const listeners = reply.value.map(([id, count]) => ({ value: values[id], count }))
+    const fulfilled = listeners.reduce((total, { count }) => total + count, 0)
+    const receipt = fulfilled ? { kind: 'delivered', fulfilled, rejected: [] } : { kind: 'absent' }
+    return { receipt, listeners }
+  }
   if (reply.kind !== 'value') return reply
   if (mode === 'multiset') {
     return {
@@ -89,19 +104,31 @@ async function runDataSchedule(api, replay, order) {
     setting: api.priorityRegister(),
     tags: api.multiset(),
     badge: api.callback(),
+    changed: api.multicast(),
+    generation: api.operation(),
     inspectBoth: api.callback(),
     hold: api.callback(),
   })
-  const source = api.defineComponent({ name: 'data source', exports: [Protocol] }, (ctx) => {
-    ctx.provide(Protocol)
+  const source = api.defineComponent({ name: 'data source', exports: [Protocol] }, (ctx, id) => {
+    ctx.provide(Protocol, { generation: () => id })
   })
+  function registerBadge(register) {
+    register.badge(included(), (_, scope) => scope.use(Protocol).generation())
+  }
+  function subscribe(register, label) {
+    register.changed((delivered, scope) => {
+      delivered.push({ label, generation: scope.use(Protocol).generation() })
+    })
+  }
   const entered = Promise.withResolvers()
   const finishHeld = Promise.withResolvers()
   const writer = api.defineComponent({ name: 'writer', requires: [Protocol] }, (ctx, config) => {
     const register = ctx.use(Protocol)
     for (const [name, value, priority] of config.entries) {
       if (name === setting) register.setting(included(), { value, priority })
-      else register.tags(included(), value)
+      else if (name === tags) register.tags(included(), value)
+      else if (name === badge) registerBadge(register)
+      else subscribe(register, value)
     }
     if (config.hold) {
       register.hold(included(), async (_, scope) => {
@@ -113,7 +140,8 @@ async function runDataSchedule(api, replay, order) {
   })
   const reader = api.defineComponent({ name: 'reader', requires: [Protocol] }, (ctx) => {
     const register = ctx.use(Protocol)
-    register.badge(included(), () => 'callback')
+    registerBadge(register)
+    subscribe(register, 'audit')
     register.inspectBoth(included(), async (_, scope) => {
       const owned = scope.use(Protocol)
       return Promise.all([owned.setting(equivalent()), owned.tags(equivalent())])
@@ -124,7 +152,8 @@ async function runDataSchedule(api, replay, order) {
   const values = makeInterner(
     [
       ...Object.values(catalog).flatMap((entries) => entries.map(([, value]) => value)),
-      'callback',
+      0,
+      'audit',
     ].sort(canonicalOrder),
   )
   const encodeKey = keyEncoder()
@@ -137,7 +166,7 @@ async function runDataSchedule(api, replay, order) {
   let nextToken = 0
 
   async function publish(id) {
-    const handle = runtime.install(source, undefined)
+    const handle = runtime.install(source, id)
     await runtime.settle()
     commands.push(`provider ${id} 0`)
     return handle
@@ -147,8 +176,9 @@ async function runDataSchedule(api, replay, order) {
     const owner = nextOwner++
     const tokens = entries.map(([field, value, priority = 0]) => {
       const token = nextToken++
+      const key = field === changed ? [] : included()
       commands.push(
-        `put ${generation} ${owner} ${token} ${member.get(field)} ${encodeKey(included())} ${priority} ${values.intern(value)}`,
+        `put ${generation} ${owner} ${token} ${member.get(field)} ${encodeKey(key)} ${priority} ${values.intern(value)}`,
       )
       return token
     })
@@ -181,6 +211,22 @@ async function runDataSchedule(api, replay, order) {
         observed.push({ label, mode, field, snapshot })
       }
     }
+    // The extracted multiset supplies the listener witness at a separate member
+    // coordinate. Runtime delivery additionally checks the scope of every listener.
+    commands.push(`observe multiset ${member.get(changed)} ${encodeKey([])}`)
+    const delivered = []
+    const receipt = await host.changed(delivered)
+    const counts = new Map()
+    for (const { label, generation: captured } of delivered) {
+      assert.equal(captured, generation)
+      counts.set(label, (counts.get(label) ?? 0) + 1)
+    }
+    const listeners = [...counts]
+      .sort(([left], [right]) => canonicalOrder(left, right))
+      .map(([value, count]) => ({ value, count }))
+    const broadcast = { receipt, listeners }
+    actual.push(broadcast)
+    observed.push({ label, mode: 'broadcast', field: changed, snapshot: broadcast })
     snapshots.set(label, actual)
     return actual
   }
@@ -188,7 +234,10 @@ async function runDataSchedule(api, replay, order) {
   await observe('no provider')
   const first = await publish(generation)
   await observe('empty')
-  recordOwner('reader', runtime.install(reader, undefined), [[badge, 'callback']])
+  recordOwner('reader', runtime.install(reader, undefined), [
+    [badge, generation],
+    [changed, 'audit'],
+  ])
   await runtime.settle()
   await install('fallback')
   await observe('fallback')

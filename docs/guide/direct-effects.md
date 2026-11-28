@@ -15,6 +15,11 @@ one identity and one provider generation. Its members can have different executi
 inferred types. A provider supplies its operational implementations through `ctx.provide`.
 The runtime supplies storage for the managed members in each provider generation.
 
+Use an exact member object or `satisfies` to check reusable declarations while preserving their
+keys. Index signatures, optional members and conditional member tables cannot describe a precise
+facade. For protocols that vary by configuration, define each protocol statically and choose the
+reference where the configuration is applied.
+
 ```ts
 const Workspace = defineService('workspace', {
   save: operation<(document: string) => void>(),
@@ -44,8 +49,10 @@ Within a business callback, `scope.use(Workspace).save(document)` calls the impl
 its pinned generation. `scope.use(Workspace).changed(document)` and `scope.use(Workspace).render(format, document)`
 also use that generation and participate in the enclosing call's drain. A host can create a
 dispatch facade with `runtime.bind(Workspace, { signal })`. Every call on a bound host facade
-selects the current export. Host dispatch is refused when called from a managed business callback,
-including its ordinary asynchronous continuations.
+selects the current export. Managed activation, startup and business work cannot dispatch through
+a host facade, including one bound to another runtime. This check covers direct calls and normal
+async continuations. Keep host adapters at application entry points and out of plugin dependencies
+that can schedule work in an independent host context.
 
 ## Identity and keys
 
@@ -63,7 +70,10 @@ key space. The namespace requires matching request and response types.
 A third-party module can use `extendProtocol(Base, name, extraMembers)` to add typed operations
 without editing the original declaration. The resulting protocol has its own service identity.
 Its provider and consumers declare it explicitly. Inherited members keep their operation
-definitions, and a duplicate member name is rejected.
+definitions, and a duplicate member name is rejected. Library authors can also package reusable
+descriptor constructors. For example, a URL library can return a `callback` descriptor with a
+normalization projector, leaving registration and withdrawal with the framework's selection
+algebra. Projectors need deterministic, side-effect-free inputs and behavior.
 
 Structural keys support strings, finite numbers, booleans, bigints, null and dense, nested tuples.
 `-0` and `0` identify the same number. `defineIdentityKey(name)` creates a reference key that
@@ -133,9 +143,12 @@ retired. The lookup can still select an eligible fallback.
 An emission reserves all eligible listener invocations before running their bodies. Closing an
 activation excludes its subscriptions from later emissions. Accepted listeners hold the necessary
 generations until their calls and cleanup complete. Registering the same function twice creates
-two independently owned effects. Delivery reports a fulfilled count and the rejected invocations;
-one listener's failure leaves the other deliveries intact. `absent` means no eligible listener
-or provider. `conflict` means the public provider selection tied at the highest priority.
+two independently owned effects. Listener bodies start in subscription order and their async work
+can overlap. Delivery waits for the whole batch and reports a fulfilled count and the rejected
+invocations in subscription order. A listener failure leaves the other deliveries intact.
+A nested emission takes a fresh snapshot subject to the caller's pinned generation.
+`absent` means no eligible listener or provider. `conflict` means the public provider selection tied
+at the highest priority.
 Listeners share the application-supplied payload. Subscription membership has an order-independent
 observation, and arbitrary listener side effects follow the business code's own semantics.
 

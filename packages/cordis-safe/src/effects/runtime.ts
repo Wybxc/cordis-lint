@@ -27,6 +27,7 @@ import {
 } from './definitions.js'
 import {
   InvocationScope,
+  isBusinessInvocation,
   type InvocationOperation,
   type InvocationOperationTable,
   type OperationTable,
@@ -103,8 +104,9 @@ interface Binding {
   data?: DataCatalog<Episode>
 }
 
-const businessInvocation = new AsyncLocalStorage<true>()
+const activationWork = new AsyncLocalStorage<true>()
 const startupWork = new AsyncLocalStorage<true>()
+let activationDepth = 0
 
 interface Instance {
   readonly id: number
@@ -233,7 +235,6 @@ class DirectRuntime implements LifecycleRuntime {
   #nextToken = 0
   #nextCall = 0
   #pumping = false
-  #activating = false
   readonly #memberCalls: MemberCalls<Binding> = {
     select: (binding, key, input, signal, request) =>
       this.#dispatch(binding, key, input, signal, request),
@@ -649,52 +650,50 @@ class DirectRuntime implements LifecycleRuntime {
           },
         },
       )
-      const value = await businessInvocation.run(true, () =>
-        invocation.run((scope) => {
-          const facade = Object.freeze({
-            signal: scope.signal,
-            use: scope.use.bind(scope),
-            acquire: scope.acquire.bind(scope),
-            dispatch: (service: EffectService, target: RegistryKey, request: unknown) =>
-              scope.track((work) => {
-                const destination = view.get(service)
-                if (!destination || serviceMetadata(service).registration !== 'selection') {
-                  throw new TypeError('Registry is outside this invocation’s pinned bindings.')
-                }
-                const route = this.#lifecycle?.route(
-                  service,
-                  'selection',
-                  'value',
-                  destination.episode.id,
-                  { caller: call!, work },
-                )
-                return this.#dispatch(
-                  destination,
-                  rawRegistryPosition(target),
-                  request,
-                  scope.signal,
-                  route,
-                )
-              }, service),
-            emit: (service: EffectService, topic: string, payload: unknown) =>
-              scope.track((work) => {
-                const destination = view.get(service)
-                if (!destination || serviceMetadata(service).registration !== 'broadcast') {
-                  throw new TypeError('Event service is outside this invocation’s pinned bindings.')
-                }
-                const route = this.#lifecycle?.route(
-                  service,
-                  'broadcast',
-                  'value',
-                  destination.episode.id,
-                  { caller: call!, work },
-                )
-                return this.#emit(destination, topic, payload, scope.signal, route)
-              }, service),
-          }) as unknown as CallScope
-          return handler(input, facade)
-        }),
-      )
+      const value = await invocation.run((scope) => {
+        const facade = Object.freeze({
+          signal: scope.signal,
+          use: scope.use.bind(scope),
+          acquire: scope.acquire.bind(scope),
+          dispatch: (service: EffectService, target: RegistryKey, request: unknown) =>
+            scope.track((work) => {
+              const destination = view.get(service)
+              if (!destination || serviceMetadata(service).registration !== 'selection') {
+                throw new TypeError('Registry is outside this invocation’s pinned bindings.')
+              }
+              const route = this.#lifecycle?.route(
+                service,
+                'selection',
+                'value',
+                destination.episode.id,
+                { caller: call!, work },
+              )
+              return this.#dispatch(
+                destination,
+                rawRegistryPosition(target),
+                request,
+                scope.signal,
+                route,
+              )
+            }, service),
+          emit: (service: EffectService, topic: string, payload: unknown) =>
+            scope.track((work) => {
+              const destination = view.get(service)
+              if (!destination || serviceMetadata(service).registration !== 'broadcast') {
+                throw new TypeError('Event service is outside this invocation’s pinned bindings.')
+              }
+              const route = this.#lifecycle?.route(
+                service,
+                'broadcast',
+                'value',
+                destination.episode.id,
+                { caller: call!, work },
+              )
+              return this.#emit(destination, topic, payload, scope.signal, route)
+            }, service),
+        }) as unknown as CallScope
+        return handler(input, facade)
+      })
       return { kind: 'value', value }
     } finally {
       view.clear()
@@ -745,12 +744,14 @@ class DirectRuntime implements LifecycleRuntime {
 
   #assertHostDispatch(): void {
     this.#assertOrchestration()
-    if (businessInvocation.getStore())
+    if (isBusinessInvocation())
       throw new TypeError('Use the invocation scope for calls from a business callback.')
   }
 
   #assertOrchestration(): void {
-    if (this.#activating) throw new TypeError('Use the activation scope during component activation.')
+    if (activationDepth !== 0 || activationWork.getStore()) {
+      throw new TypeError('Use the activation scope during component activation.')
+    }
     if (startupWork.getStore())
       throw new TypeError('Startup drivers cannot orchestrate or dispatch through a lifecycle runtime.')
   }
@@ -1140,13 +1141,16 @@ class DirectRuntime implements LifecycleRuntime {
         }),
     })
 
-    this.#activating = true
+    activationDepth++
     try {
-      const result = definition.activate(scope, instance.config)
-      if (thenable(result)) void Promise.resolve(result).catch(() => {})
-      if (fault) throw fault.error
-      if (result !== undefined)
-        throw new TypeError('A component activation must finish synchronously and return undefined.')
+      activationWork.run(true, () => {
+        const result = definition.activate(scope, instance.config)
+        if (thenable(result)) void Promise.resolve(result).catch(() => {})
+        if (fault) throw fault.error
+        if (result !== undefined) {
+          throw new TypeError('A component activation must finish synchronously and return undefined.')
+        }
+      })
       if (episode.provided.size !== definition.provisions.size)
         throw new TypeError(`${definition.name} omitted a provision.`)
       if (tickets.length === 0) {
@@ -1175,7 +1179,7 @@ class DirectRuntime implements LifecycleRuntime {
       trace?.emit({ kind: 'fault', generation: episode.id })
       this.#close(episode)
     } finally {
-      this.#activating = false
+      activationDepth--
     }
   }
 
@@ -1303,6 +1307,10 @@ class DirectRuntime implements LifecycleRuntime {
   }
 }
 
+Object.freeze(DirectRuntime.prototype)
+
 export function createLifecycleRuntime(options: LifecycleOptions): LifecycleRuntime {
-  return new DirectRuntime(options)
+  const runtime = new DirectRuntime(options)
+  Object.freeze(runtime)
+  return runtime
 }

@@ -25,10 +25,12 @@ Tenant routes use tuple keys such as `['alpha', '/notes']`. The adapter builds a
 fresh tuple for each request. A scalar string and a tuple are separate keys.
 
 The two notebooks instantiate one component with distinct tenant and route settings.
-SQLite declares `generation`, `list`, and `insert` with `operation<Signature>()`.
-The provider uses `ctx.provideAsync` to create the database directory and acquire a
-SQLite connection. Its driver builds the operation table from the acquired lease
-and closes that connection on retirement. The dependent routes become available
+The `Notes` protocol declares the SQLite operations `generation`, `list` and
+`insert`, tenant contributions `policy` and `tags`, and the `created` multicast.
+One provider publishes these members in the same generation. It uses
+`ctx.provideAsync` to create the database directory and acquire a SQLite
+connection. Its driver builds the operation table from the lease and closes that
+connection on retirement. Dependent routes and note subscriptions become available
 once the provider is ready. Cancelling a pending generation signals its driver,
 and the runtime closes any lease that subsequently arrives.
 
@@ -67,21 +69,26 @@ the selected limit receives HTTP 422 before any insert.
 Profiles follow the SQLite provider across restart. Committed notes remain in the
 database when a policy or tag changes.
 
-## Typed note events
+## Note creation in the SQLite generation
 
-The note event protocol declares `created: multicast<Note>()`. Listeners subscribe
-with `ctx.use(NoteEvents).created(handler)`. A POST writes the note to SQLite and
-then awaits `scope.use(NoteEvents).created(note)`. An external host can emit with
-`runtime.bind(NoteEvents).created(note)`. The delivery result reports successful and
+Listeners subscribe with `ctx.use(Notes).created(handler)`. A POST uses one
+invocation facade to write the note with `notes.insert(tenant, text)` and await
+`notes.created(note)`. An external host can emit with
+`runtime.bind(Notes).created(note)`. The delivery result reports successful and
 failed listeners. A committed SQLite write survives listener failures.
+
+Restarting the SQLite provider also recreates its subscriptions. When an event
+handler is already running, its database reads retain the old generation until
+the delivery finishes. Each dependent installs a fresh subscription on the
+replacement generation.
 
 An application created by `createNotesApplication` can install `NoteAudit` alongside its
 background observer. They own separate listeners, so disposing the audit leaves the
 observer subscribed.
 
 ```ts
-const audit = app.runtime.install(NoteAudit, (note) => {
-  console.log('Audit note', note.id, note.tenant)
+const audit = app.runtime.install(NoteAudit, (note, database) => {
+  console.log('Audit note', note.id, note.tenant, database.generation())
 })
 await app.runtime.settle()
 // Later, remove only the audit subscription.

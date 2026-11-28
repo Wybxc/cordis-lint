@@ -43,18 +43,18 @@ export const HttpRoutes = defineService('http routes', {
   get: callback<[route: RouteKey], HttpRequest, HttpResponse>(),
   post: callback<[route: RouteKey], HttpRequest, HttpResponse>(),
 })
-export const NoteEvents = defineService('note events', { created: multicast<Note>() })
 
 type NotePolicy = { readonly maxLength: number }
 type NoteTag = string
 
 const notesIdentity = Symbol('notes database')
-const Notes = withIdentity(
+export const Notes = withIdentity(
   notesIdentity,
   defineService('notes database', {
     generation: operation<() => number>(),
     list: operation<(tenant: string) => Note[]>(),
     insert: operation<(tenant: string, text: string) => Note>(),
+    created: multicast<Note>(),
     policy: priorityRegister<[tenant: string], NotePolicy>(),
     tags: multiset<[tenant: string], NoteTag>(),
   }),
@@ -66,10 +66,6 @@ const Tenant = defineService('tenant identity', { name: operation<() => string>(
 
 const Http = defineComponent({ name: 'http routes', exports: [HttpRoutes] }, (ctx) => {
   ctx.provide(HttpRoutes)
-})
-
-const Events = defineComponent({ name: 'note events', exports: [NoteEvents] }, (ctx) => {
-  ctx.provide(NoteEvents)
 })
 
 interface DatabaseConfig {
@@ -183,7 +179,7 @@ const TenantBadge = defineComponent(
 const Notebook = defineComponent(
   {
     name: 'notebook',
-    requires: [HttpRoutes, Notes, NoteEvents],
+    requires: [HttpRoutes, Notes],
     optional: [Search],
     provides: [Tenant],
     children: [TenantBadge],
@@ -243,7 +239,7 @@ const Notebook = defineComponent(
         }
       }
       const note = notes.insert(config.tenant, value)
-      await scope.use(NoteEvents).created(note)
+      await notes.created(note)
       return { status: 201, body: note }
     })
   },
@@ -286,7 +282,7 @@ function beginWorker(config: ObserverOptions, pending: Note[]) {
 }
 
 const Observer = defineComponent(
-  { name: 'notes observer', requires: [NoteEvents] },
+  { name: 'notes observer', requires: [Notes] },
   (ctx, config: ObserverOptions) => {
     const pending: Note[] = []
     ctx.acquire({
@@ -310,17 +306,19 @@ const Observer = defineComponent(
         }
       },
     })
-    ctx.use(NoteEvents).created((note) => {
+    ctx.use(Notes).created((note) => {
       config.onEvent(note)
       if (config.onFlush) pending.push(note)
     })
   },
 )
 
+type AuditDatabase = Pick<OperationsOf<typeof Notes>, 'generation' | 'list'>
+
 export const NoteAudit = defineComponent(
-  { name: 'note audit', requires: [NoteEvents] },
-  (ctx, record: (note: Note) => void | Promise<void>) => {
-    ctx.use(NoteEvents).created((note) => record(note))
+  { name: 'note audit', requires: [Notes] },
+  (ctx, record: (note: Note, database: AuditDatabase) => void | Promise<void>) => {
+    ctx.use(Notes).created((note, scope) => record(note, scope.use(Notes)))
   },
 )
 
@@ -364,11 +362,10 @@ export interface ApplicationOptions {
 
 export function createNotesApplication(options: ApplicationOptions) {
   const runtime = createLifecycleRuntime({
-    roots: [Http, Events, Database, Notebook, Observer, NoteAudit, SearchIndex, TenantProfile, Preview],
+    roots: [Http, Database, Notebook, Observer, NoteAudit, SearchIndex, TenantProfile, Preview],
   })
   let generation = 0
   const http = runtime.install(Http, undefined)
-  const events = runtime.install(Events, undefined)
   const database = runtime.install(Database, {
     filename: options.filename,
     nextGeneration: () => ++generation,
@@ -411,5 +408,5 @@ export function createNotesApplication(options: ApplicationOptions) {
       send(response, 500, { error: 'handler failed' })
     }
   })
-  return { runtime, server, http, events, database, notebooks, observer }
+  return { runtime, server, http, database, notebooks, observer }
 }

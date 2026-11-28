@@ -192,6 +192,7 @@ function callbackOf(
   input: ts.Expression | undefined,
   provenance: NativeProvenance,
   seen = new Set<ts.Symbol>(),
+  namedFunctions = true,
 ): Callback | undefined {
   if (!input) return
   const value = unwrap(input)
@@ -201,18 +202,20 @@ function callbackOf(
   seen.add(symbol)
   const declaration = symbol.valueDeclaration
   if (
+    namedFunctions &&
     declaration &&
     (ts.isFunctionDeclaration(declaration) || ts.isMethodDeclaration(declaration)) &&
     declaration.body
   ) {
     return declaration
   }
-  return callbackOf(constInitializer(symbol), provenance, seen)
+  return callbackOf(constInitializer(symbol), provenance, seen, namedFunctions)
 }
 
 function methodsOf(
   input: ts.Expression | undefined,
   provenance: NativeProvenance,
+  namedFunctions = true,
 ): readonly { name: string; callback: Callback }[] {
   const object = input && unwrap(input)
   if (!object || !ts.isObjectLiteralExpression(object)) return []
@@ -223,20 +226,25 @@ function methodsOf(
   ) {
     return []
   }
-  const methods: { name: string; callback: Callback }[] = []
+  const methods = new Map<string, Callback>()
+  const callable = (expression: ts.Expression) =>
+    callbackOf(expression, provenance, undefined, namedFunctions)
   for (const item of object.properties) {
     const name = item.name
-    if (!name || (!ts.isIdentifier(name) && !ts.isStringLiteral(name))) continue
+    if (!name || !(ts.isIdentifier(name) || ts.isStringLiteral(name) || ts.isNumericLiteral(name))) {
+      continue
+    }
     const body = ts.isMethodDeclaration(item)
       ? item
       : ts.isPropertyAssignment(item)
-        ? callbackOf(item.initializer, provenance)
+        ? callable(item.initializer)
         : ts.isShorthandPropertyAssignment(item)
-          ? callbackOf(item.name, provenance)
+          ? callable(item.name)
           : undefined
-    if (body?.body) methods.push({ name: name.text, callback: body })
+    if (body?.body) methods.set(name.text, body)
+    else methods.delete(name.text)
   }
-  return methods
+  return [...methods].map(([name, callback]) => ({ name, callback }))
 }
 
 function scopeSymbols(
@@ -650,15 +658,69 @@ function directFactory(
   }
 }
 
+function runtimeOrigin(node: ts.Node): boolean {
+  const file = node.getSourceFile().fileName
+  return /(?:^|[/\\])effects[/\\]runtime\.(?:d\.)?ts$/.test(file) && inInstalledPackage(file)
+}
+
+function knownCall(input: ts.Expression, provenance: NativeProvenance): ts.CallExpression | undefined {
+  const visited = new Set<ts.Symbol>()
+  let expression: ts.Expression | undefined = input
+  while (expression) {
+    const value = unwrap(expression)
+    if (ts.isCallExpression(value)) return ts.isOptionalChain(value) ? undefined : value
+    const binding = provenSymbol(value, provenance)
+    if (!binding || visited.has(binding) || visited.size >= 128) return
+    visited.add(binding)
+    expression = constInitializer(binding)
+  }
+}
+
+function knownHostBind(call: ts.CallExpression, provenance: NativeProvenance): boolean {
+  if (ts.isOptionalChain(call)) return false
+  const callee = member(call.expression)
+  if (callee?.name !== 'bind') return false
+  const binder = provenance.checker.getResolvedSignature(call)?.declaration
+  if (
+    !binder ||
+    !ts.isMethodSignature(binder) ||
+    !ts.isIdentifier(binder.name) ||
+    binder.name.text !== 'bind' ||
+    !ts.isInterfaceDeclaration(binder.parent) ||
+    binder.parent.name.text !== 'LifecycleRuntime' ||
+    !runtimeOrigin(binder)
+  ) {
+    return false
+  }
+  const runtime = knownCall(callee.base, provenance)
+  return (
+    !!runtime &&
+    directFactory(runtime.expression, provenance, runtimeOrigin) === 'createLifecycleRuntime'
+  )
+}
+
+function hostProtocolCall(call: ts.CallExpression, provenance: NativeProvenance): string | undefined {
+  if (knownHostBind(call, provenance)) return 'runtime.bind'
+  if (ts.isOptionalChain(call)) return
+  const member = registrationMethod(call.expression, provenance)
+  const host = member && knownCall(member.base, provenance)
+  if (!host || !knownHostBind(host, provenance)) return
+  const protocol = constructionReference(host.arguments[0], provenance)
+  if (typeof protocol === 'object' && protocol.registrations.has(member.name)) {
+    return 'bound host protocol member ' + JSON.stringify(member.name)
+  }
+}
+
 function protocolShape(
   expression: ts.Expression | undefined,
   provenance: NativeProvenance,
+  base?: ProtocolShape,
 ): ProtocolShape | undefined {
   const table = expression && unwrap(expression)
   if (!table || !ts.isObjectLiteralExpression(table)) return
-  const registrations = new Map<string, ProtocolRegistration>()
-  const names = new Set<string>()
-  let hasOperations = false
+  const registrations = new Map<string, ProtocolRegistration>(base?.registrations)
+  const operations = new Set(base?.operations)
+  const names = new Set([...registrations.keys(), ...operations])
   for (const item of table.properties) {
     if (
       !ts.isPropertyAssignment(item) ||
@@ -687,10 +749,10 @@ function protocolShape(
       }) === 'method' &&
       descriptor.arguments.length === 0
     ) {
-      hasOperations = true
+      operations.add(name)
     } else return
   }
-  return { registrations, hasOperations }
+  return { registrations, operations }
 }
 
 function constructionReference(
@@ -700,8 +762,8 @@ function constructionReference(
 ): 'registry' | 'event' | 'component' | 'operational' | ProtocolShape | undefined {
   if (!input) return
   const expression = unwrap(input)
-  if (ts.isIdentifier(expression)) {
-    const symbol = provenance.symbol(expression)
+  if (ts.isIdentifier(expression) || member(expression)) {
+    const symbol = provenSymbol(expression, provenance)
     if (!symbol || seen.has(symbol) || seen.size >= 128) return
     seen.add(symbol)
     return constructionReference(constInitializer(symbol), provenance, seen)
@@ -722,6 +784,10 @@ function constructionReference(
   const factory = directFactory(expression.expression, provenance, protocolOrigin)
   if (factory === 'defineService' || factory === 'defineProtocol') {
     return protocolShape(expression.arguments[1], provenance)
+  }
+  if (factory === 'extendProtocol' && expression.arguments.length === 3) {
+    const base = constructionReference(expression.arguments[0], provenance, seen)
+    if (typeof base === 'object') return protocolShape(expression.arguments[2], provenance, base)
   }
 }
 
@@ -753,14 +819,15 @@ function inspectComponent(
     method: (operation) => officialMethod(operation, provenance),
   })
   const firstObligation = obligations.length
-  const tested = new Set<Callback>()
+  const tested = new Map<Callback, Set<Phase>>()
   function check(phase: Phase, target: ts.Node, issues: ReadonlySet<Check>, callback?: Callback): void {
     const tests: readonly Check[] =
       phase === 'activation'
         ? ['synchronous-activation', 'scope-lifetime', 'managed-effects', 'bounded-effects']
         : ['scope-lifetime', 'managed-effects', 'bounded-effects']
+    const callbacks = phase === 'operation' ? proof.providers : proof.handlers
     const complete =
-      phase === 'activation' ? proof.complete : !!(callback && proof.handlers.get(callback)?.complete)
+      phase === 'activation' ? proof.complete : !!(callback && callbacks.get(callback)?.complete)
     for (const obligation of tests) {
       let verified = complete
       if (phase === 'activation' && obligation === 'synchronous-activation')
@@ -769,7 +836,9 @@ function inspectComponent(
         verified =
           complete &&
           proof.startup.length === 0 &&
-          [...proof.handlers.values()].every((handler) => handler.complete)
+          [...proof.handlers.values(), ...proof.providers.values()].every(
+            (deferred) => deferred.complete,
+          )
       }
       if (phase === 'activation' && obligation === 'managed-effects' && proof.startup.length !== 0) {
         verified = false
@@ -821,8 +890,10 @@ function inspectComponent(
   }
 
   function inspect(callback: Callback, phase: Phase, scopeIndex?: number, outer?: Owner): void {
-    if (tested.has(callback)) return
-    tested.add(callback)
+    let phases = tested.get(callback)
+    if (!phases) tested.set(callback, (phases = new Set()))
+    if (phases.has(phase)) return
+    phases.add(phase)
     const parameter = scopeIndex === undefined ? undefined : callback.parameters[scopeIndex]
     const owner = { symbols: scopeSymbols(parameter, provenance) }
     const issues = new Set<Check>()
@@ -847,12 +918,23 @@ function inspectComponent(
     )
       synchronous(callback)
     if (outer) {
-      const retained = captures(callback, outer, provenance)
+      const operation = phase === 'operation' ? proof.providers.get(callback) : undefined
+      const sources = operation
+        ? { symbols: new Set([...outer.symbols, ...operation.authority]) }
+        : outer
+      const retained = captures(
+        callback,
+        sources,
+        provenance,
+        phase === 'operation' ? activation : undefined,
+      )
       if (retained) {
         issues.add('scope-lifetime')
         scopeIssue(
           retained,
-          'This handler captures activation authority, which closes before dispatch. Use its invocation scope.',
+          phase === 'operation'
+            ? 'This operation captures activation authority, which closes before the operation runs.'
+            : 'This handler captures activation authority, which closes before dispatch. Use its invocation scope.',
         )
       }
     }
@@ -901,6 +983,16 @@ function inspectComponent(
         }
       }
       if (!ts.isCallExpression(node)) return
+      const host = hostProtocolCall(node, provenance)
+      if (host) {
+        const scope = phase === 'activation' ? 'activation scope' : 'invocation scope'
+        reject(
+          'managed-effects',
+          node,
+          'EFFECTS_AMBIENT',
+          `${host} belongs at the host boundary. Use the ${scope} in this callback.`,
+        )
+      }
       const ambient = ambientCall(node, phase, program, provenance)
       if (ambient)
         reject(
@@ -929,8 +1021,21 @@ function inspectComponent(
         if (handler) inspect(handler, 'handler', 1, owner)
       }
       if (phase === 'activation' && name === 'provide') {
-        for (const method of methodsOf(node.arguments[1], provenance)) {
-          inspect(method.callback, 'handler', undefined, owner)
+        const reference = node.arguments[0] && constructionReference(node.arguments[0], provenance)
+        if (typeof reference === 'object' || reference === 'operational') {
+          // A named binding may be reassigned before a mixed provider captures it.
+          const methods = methodsOf(node.arguments[1], provenance, reference === 'operational')
+          if (typeof reference === 'object') {
+            const known = new Set(methods.map(({ name }) => name))
+            if ([...reference.operations].some((name) => !known.has(name))) return
+          }
+          for (const method of methods) {
+            if (typeof reference === 'object' && reference.operations.has(method.name)) {
+              inspect(method.callback, 'operation', undefined, owner)
+            } else if (reference === 'operational') {
+              inspect(method.callback, 'handler', undefined, owner)
+            }
+          }
         }
       }
       if (phase === 'activation' && (name === 'start' || name === 'provideAsync')) {
@@ -971,11 +1076,13 @@ function inspectComponent(
     inspect(activation, 'activation', 0)
     const owner = { symbols: scopeSymbols(activation.parameters[0], provenance) }
     for (const handler of proof.handlers.keys()) inspect(handler, 'handler', 1, owner)
+    for (const method of proof.providers.keys()) inspect(method, 'operation', undefined, owner)
   } else check('activation', call, new Set())
   if (obligations.slice(firstObligation).some(({ verdict }) => verdict === 'unknown')) {
     const incomplete =
       proof.obstruction ??
-      [...proof.handlers.values()].find((handler) => !handler.complete)?.obstruction
+      [...proof.handlers.values(), ...proof.providers.values()].find((deferred) => !deferred.complete)
+        ?.obstruction
     const driver = proof.startup[0]
     diagnostics.push(
       sourceIssue(

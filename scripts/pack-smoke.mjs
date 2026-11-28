@@ -208,6 +208,25 @@ void (() => {
   const mistaken: typeof messages = extended
   return mistaken
 })
+void (() => {
+  const open: Record<string, typeof members.read> = { read: members.read }
+  const patterned: Record<\`event:\${string}\`, typeof members.created> = {}
+  const optional: Partial<typeof members> = members
+  const conditional = Math.random() < 0.5 ? { read: members.read } : { created: members.created }
+  const ambiguous = Math.random() < 0.5 ? members.read : members.created
+  // @ts-expect-error A runtime member snapshot cannot implement an open method index.
+  defineService('open', open)
+  // @ts-expect-error A template-literal index is also open.
+  defineService('patterned', patterned)
+  // @ts-expect-error An optional operation might be present at runtime and require an implementation.
+  defineService('optional', optional)
+  // @ts-expect-error Define the service in each branch so its member table is precise.
+  defineService('conditional', conditional)
+  // @ts-expect-error An operation and multicast member have different phase interfaces.
+  defineService('ambiguous', { change: ambiguous })
+  // @ts-expect-error An extension likewise needs a finite member table.
+  extendProtocol(messages, 'invalid extension', open)
+})
 let providerClosed = false
 const provider = defineComponent({ name: 'provider', exports: [catalog] }, (ctx) => {
   ctx.provideAsync(catalog, {

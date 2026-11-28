@@ -9,7 +9,7 @@ import {
   createNotesApplication,
   HttpRoutes,
   NoteAudit,
-  NoteEvents,
+  Notes,
   Preview,
   SearchIndex,
   TenantProfile,
@@ -31,7 +31,7 @@ async function start(context, options = {}, { waitForReady = true } = {}) {
     ...options,
   })
   const { runtime, server } = app
-  const handles = new Set([...app.notebooks, app.observer, app.database, app.events, app.http])
+  const handles = new Set([...app.notebooks, app.observer, app.database, app.http])
   handles.delete(undefined)
   context.after(async () => {
     try {
@@ -127,9 +127,12 @@ test(
     assert.deepEqual(await app.request(alpha + '?q=missing'), before)
 
     for (let restart = 0; restart < 3; restart++) {
-      await app.runtime.restart(app.events)
+      await app.runtime.restart(app.database)
       await app.runtime.settle()
       assert.equal(ownListeners(), 1)
+      const betaNotes = await app.request(beta)
+      assert.equal(betaNotes.body.generation, restart + 2)
+      assert.deepEqual(betaNotes.body.notes, [betaNote])
     }
     assert.deepEqual(phases, [
       'started',
@@ -152,7 +155,7 @@ test(
     await app.dispose(app.http)
     assert.deepEqual(await app.request(beta), absent)
     const independent = { id: 42, tenant: 'beta', text: 'event without HTTP registry' }
-    assert.deepEqual(await app.runtime.bind(NoteEvents).created(independent), {
+    assert.deepEqual(await app.runtime.bind(Notes).created(independent), {
       kind: 'delivered',
       fulfilled: 1,
       rejected: [],
@@ -162,7 +165,7 @@ test(
     await app.dispose(app.observer)
     assert.equal(ownListeners(), 0)
     assert.equal(phases.at(-1), 'stopped')
-    assert.deepEqual(await app.runtime.bind(NoteEvents).created(independent), {
+    assert.deepEqual(await app.runtime.bind(Notes).created(independent), {
       kind: 'absent',
     })
   },
@@ -387,7 +390,7 @@ test(
       await draining.promise
       assert.deepEqual(phases, ['started', 'draining'])
       assert.equal(ownListeners(), 1)
-      assert.deepEqual(await app.runtime.bind(NoteEvents).created(note), { kind: 'absent' })
+      assert.deepEqual(await app.runtime.bind(Notes).created(note), { kind: 'absent' })
     } finally {
       unblock.resolve()
       await disposal
@@ -427,7 +430,7 @@ test(
     assert.deepEqual((await app.request(alpha)).body.notes, [first, second])
 
     const probe = { id: 42, tenant: 'beta', text: failedText }
-    assert.deepEqual(await app.runtime.bind(NoteEvents).created(probe), {
+    assert.deepEqual(await app.runtime.bind(Notes).created(probe), {
       kind: 'delivered',
       fulfilled: 1,
       rejected: [auditError],
@@ -441,6 +444,70 @@ test(
     assert.deepEqual((await app.request(alpha)).body.notes, [first, second, third])
     assert.deepEqual(indexed, [first, second, probe, third])
     assert.deepEqual(audited, [first, second, probe])
+  },
+)
+
+test(
+  'an in-flight note event retains the SQLite generation across provider restart',
+  { timeout: 15_000 },
+  async (context) => {
+    const opened = []
+    const closed = []
+    const seen = []
+    const entered = Promise.withResolvers()
+    const resume = Promise.withResolvers()
+    context.signal.addEventListener('abort', () => resume.resolve(), { once: true })
+    const app = await start(context, {
+      onOpen: (generation) => opened.push(generation),
+      onClose: (generation) => closed.push(generation),
+    })
+    const first = { id: 1, tenant: 'alpha', text: 'audit across restart' }
+    const second = { id: 2, tenant: 'alpha', text: 'audit from new generation' }
+    app.install(NoteAudit, async (note, database) => {
+      const before = database.generation()
+      if (note.text === first.text) {
+        entered.resolve({ before, saved: database.list(note.tenant) })
+        await resume.promise
+      }
+      seen.push({ note, before, after: database.generation(), saved: database.list(note.tenant) })
+    })
+    await app.runtime.settle()
+
+    const posting = app.post(alpha, first.text)
+    let restarting
+    try {
+      assert.deepEqual(await Promise.race([entered.promise, posting]), {
+        before: 1,
+        saved: [first],
+      })
+      restarting = app.runtime.restart(app.database)
+      assert.deepEqual(await app.runtime.bind(Notes).created(first), { kind: 'absent' })
+      assert.deepEqual(await app.request(alpha), absent)
+      assert.deepEqual(opened, [1])
+      assert.deepEqual(closed, [])
+      assert.deepEqual(seen, [])
+
+      resume.resolve()
+      assert.deepEqual(await posting, { status: 201, body: first })
+      await restarting
+      assert.deepEqual(opened, [1, 2])
+      assert.deepEqual(closed, [1])
+      assert.deepEqual(seen, [{ note: first, before: 1, after: 1, saved: [first] }])
+
+      assert.deepEqual(await app.post(alpha, second.text), { status: 201, body: second })
+      assert.deepEqual(seen, [
+        { note: first, before: 1, after: 1, saved: [first] },
+        { note: second, before: 2, after: 2, saved: [first, second] },
+      ])
+      assert.deepEqual((await app.request(alpha)).body.notes, [first, second])
+      await app.dispose(app.database)
+      assert.deepEqual(closed, [1, 2])
+      assert.deepEqual(await app.runtime.bind(Notes).created(second), { kind: 'absent' })
+      assert.deepEqual(app.runtime.inspect().cleanupFailures, [])
+    } finally {
+      resume.resolve()
+      await Promise.allSettled([posting, restarting])
+    }
   },
 )
 

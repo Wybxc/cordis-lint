@@ -347,6 +347,19 @@ exact withdrawal, and a closing contributor hidden before its pinned invocation 
 It also checks an unrelated callback and key, scoped reads, and absent, tied and replaced
 providers. The fixture supplies provider publication and owner visibility at each stage.
 
+[ManagedProtocol.v](rocq/ManagedProtocol.v) proves that an accepted direct `Select` after a
+checked prefix observes the pinned upstream contribution selector or `EventBus.Emit`, according
+to the route's mode. The proof derives unique operation tokens from the accepted prefix. It
+also proves that insertion and exact withdrawal at one structural position preserve selection,
+ordered multicast, priority and counted multiset observations at every other position. Two
+callback names that share a namespace and project the same key observe one position. Distinct
+top-priority tokens still tie when their handlers are equal.
+
+The product proof covers one provider generation with a fixed eligibility predicate. The
+data-member replay interleaves all four managed observers and a scoped business method in the same
+actual generation, including partial withdrawal and provider replacement. JavaScript handler
+behavior and the general refinement from runtime state to the Rocq checker have separate premises.
+
 The [scoped-key scenarios](conformance/scoped-reference.mjs) give the same declarations to
 `defineScopedPlan` and the extracted upstream `Scoped.kstep`. They compare accepted and refused
 actions, allocator state, enabled rules, fiber scopes, committed views, inverse stacks, scoped

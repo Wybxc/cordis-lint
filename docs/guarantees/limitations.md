@@ -39,8 +39,11 @@ sequences and observations for engineering acceptance.
 
 The [direct HTTP and SQLite tests](../../tests/integration/lifecycle-effects.test.mjs) also exercise
 partial-startup route withdrawal, exact conflict recovery, optional-service changes, provider restart,
-listener and worker ownership, and independently owned event listeners receiving the same database write. The event test covers partial delivery failure and preserves delivery to the other subscriber after unload. The test that crosses
-SQLite restart with an accepted request checks the additional invocation lifetime obligation.
+listener and worker ownership, and independently owned event listeners receiving the same database
+write. The event test covers partial delivery failure and preserves delivery to the other subscriber
+after unload. During SQLite restart, an admitted subscriber can finish reading its pinned connection.
+The retiring generation accepts neither new events nor new HTTP calls. After replacement, fresh
+requests and their subscribers use the new service generation and see the persisted rows.
 
 These fixtures isolate host contracts and observable behavior from the report. The report's
 application reproductions and its rejected stubs are separate evidence. Run the product

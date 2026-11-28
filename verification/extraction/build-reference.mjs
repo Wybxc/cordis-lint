@@ -141,6 +141,7 @@ export async function withRocqReference(
       'ScopedSelection.v',
       'DirectLifecycle.v',
       'ContributionMembers.v',
+      'ManagedProtocol.v',
     ]) {
       copyFileSync(join(verification, 'rocq', proof), join(scratch, proof))
       run('rocq', ['compile', ...namespaces, proof], { cwd: scratch })
