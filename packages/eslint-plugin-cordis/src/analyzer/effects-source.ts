@@ -116,7 +116,16 @@ function namespaceSymbol(
 
 function provenSymbol(expression: ts.Expression, provenance: NativeProvenance): ts.Symbol | undefined {
   const value = unwrap(expression)
-  if (ts.isIdentifier(value)) return provenance.symbol(value)
+  if (ts.isIdentifier(value)) {
+    const parent = value.parent
+    if (!ts.isShorthandPropertyAssignment(parent) || parent.name !== value) {
+      return provenance.symbol(value)
+    }
+    const symbol = provenance.checker.getShorthandAssignmentValueSymbol(parent)
+    return symbol && symbol.flags & ts.SymbolFlags.Alias
+      ? provenance.checker.getAliasedSymbol(symbol)
+      : symbol
+  }
   const property = member(value)
   const namespace = property && namespaceSymbol(property.base, provenance)
   if (!property || !namespace) return
@@ -722,8 +731,14 @@ function protocolShape(
   const operations = new Set(base?.operations)
   const names = new Set([...registrations.keys(), ...operations])
   for (const item of table.properties) {
+    const initial = ts.isPropertyAssignment(item)
+      ? item.initializer
+      : ts.isShorthandPropertyAssignment(item) && !item.objectAssignmentInitializer
+        ? item.name
+        : undefined
     if (
-      !ts.isPropertyAssignment(item) ||
+      !initial ||
+      !item.name ||
       !(ts.isIdentifier(item.name) || ts.isStringLiteral(item.name) || ts.isNumericLiteral(item.name))
     ) {
       return
@@ -731,8 +746,8 @@ function protocolShape(
     const name = item.name.text
     if (name === '__proto__' || name === 'then' || !name.trim() || names.has(name)) return
     names.add(name)
-    const descriptor = unwrap(item.initializer)
-    if (!ts.isCallExpression(descriptor)) return
+    const descriptor = knownCall(initial, provenance)
+    if (!descriptor) return
     const factory = directFactory(descriptor.expression, provenance, protocolOrigin)
     if (factory === 'multicast' && descriptor.arguments.length === 0) {
       registrations.set(name, 'multicast')

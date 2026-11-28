@@ -304,10 +304,12 @@ test('extended mixed protocols keep their inherited callback and operational mem
     context,
     preamble +
       `
-import { extendProtocol, multicast } from 'cordis-safe'
+import { extendProtocol } from 'cordis-safe'
 import * as Vendor from './vendor.js'
+import { Notice as changed } from './vendor.js'
 const Site = extendProtocol(Vendor.Base, 'site', {
-  changed: multicast<{ id: number }>(),
+  changed,
+  restarted: Vendor.Notice,
 })
 const Alias = Site
 component({ name: 'site provider', exports: [Site], maxEffects: 1 }, (ctx) => {
@@ -326,11 +328,12 @@ component({ name: 'subscriber', requires: [Alias], maxEffects: 2 }, (ctx) => {
 `,
     {
       'vendor.ts': `
-import { callback, defineService, operation } from 'cordis-safe'
-export const Base = defineService('third party site', {
-  lookup: operation<(id: string) => Promise<string>>(),
-  render: callback<[readonly [path: string, section: string]], string, string>(),
-})
+import { callback, defineService, multicast, operation } from 'cordis-safe'
+export const Notice = multicast<{ id: number }>()
+const lookup = operation<(id: string) => Promise<string>>()
+const descriptor = callback<[readonly [path: string, section: string]], string, string>()
+const render = descriptor
+export const Base = defineService('third party site', { lookup, render })
 `,
     },
   )
@@ -345,6 +348,40 @@ export const Base = defineService('third party site', {
       .filter(({ phase, check }) => phase === 'activation' && check === 'bounded-effects')
       .map(({ evidence }) => evidence.effectUpperBound),
     [1, 2],
+  )
+})
+
+test('mutable and opaque protocol descriptor compositions remain unknown', (context) => {
+  const item = fixture(
+    context,
+    preamble +
+      `
+import { defineService, multicast } from 'cordis-safe'
+const original = multicast<number>()
+let changed = original
+const Mutable = defineService('mutable binding', { changed })
+const Wrapped = defineService('opaque wrapper', { changed: wrap(original) })
+declare function wrap<V>(value: V): V
+const table = { changed: original }
+const Shared = defineService('mutable container', table)
+const Picked = defineService('mutable property', { changed: table.changed })
+
+component({ name: 'mutable', requires: [Mutable] }, (ctx) => ctx.use(Mutable).changed(() => {}))
+component({ name: 'opaque', requires: [Wrapped] }, (ctx) => ctx.use(Wrapped).changed(() => {}))
+component({ name: 'container', requires: [Shared] }, (ctx) => ctx.use(Shared).changed(() => {}))
+component({ name: 'property', requires: [Picked] }, (ctx) => ctx.use(Picked).changed(() => {}))
+`,
+  )
+  assert.deepEqual(ts.getPreEmitDiagnostics(item.program), [])
+  const result = analyzeEffectsSource(item.program, item.source)
+  assert.equal(result.verdict, 'unknown')
+  assert.deepEqual(refused(result), [])
+  assert.equal(
+    result.obligations.filter(
+      ({ phase, check, verdict }) =>
+        phase === 'activation' && check === 'bounded-effects' && verdict === 'unknown',
+    ).length,
+    4,
   )
 })
 

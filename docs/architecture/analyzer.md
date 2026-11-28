@@ -11,8 +11,9 @@ host callbacks to their own contracts. ESLint and the CLI adapt those results.
 The direct-effects analyzer authenticates protocol descriptors and phase-specific facades against
 the installed package. Immutable aliases and inspectable helper parameters and returns preserve
 known service provenance. When the base and added descriptors are inspectable, an explicit
-protocol extension carries those member definitions into the analysis. Each recognized activation
-registration and provision counts toward the effect bound. The analyzer checks provider
+protocol extension carries those member definitions into the analysis. A member can refer to a
+descriptor through a local constant or an imported binding, including object shorthand.
+Each recognized activation registration and provision counts toward the effect bound. The analyzer checks provider
 implementations in the operation phase and registered callbacks in the handler phase.
 
 | Input                                                                                                        | Evidence                                                                                  |
