@@ -176,6 +176,25 @@ async function openManagedPrompt(drafts: PromptDrafts) {
   } satisfies PromptAdapter & { evidence(): unknown }
 }
 
+type ResourceTrace = Awaited<ReturnType<typeof batchPrompt>>['resources']
+
+function assertSameResources(managed: ResourceTrace, native: ResourceTrace) {
+  function byDraft(resources: ResourceTrace) {
+    return {
+      attempts: resources.attempts,
+      opened: [...resources.opened].sort(),
+      returned: [...resources.returned].sort(),
+      closed: [...resources.closed].sort(),
+      physical: [...resources.physical].sort(([left], [right]) =>
+        left < right ? -1 : left === right ? 0 : 1,
+      ),
+    }
+  }
+  // Independent SQLite and file cleanup can complete in either order across drafts.
+  // Stable sorting preserves the full physical order within each draft.
+  assert.deepEqual(byDraft(managed), byDraft(native))
+}
+
 /** Controlled dsh-ops prompt workload over real HTTP, owned files, and matched native Cordis. */
 export async function runPromptPublicationEvidence() {
   const { engine, ...managed } = await dynamicPrompt(openManagedPrompt)
@@ -188,8 +207,8 @@ export async function runPromptPublicationEvidence() {
   assert.deepEqual(managed.fresh, native.fresh)
   assert.deepEqual(managed.recovered, native.recovered)
   assert.deepEqual(managed.oldResponse, native.oldResponse)
-  assert.deepEqual(managed.resources, native.resources)
-  assert.deepEqual(managedAssembly.resources, nativeAssembly.resources)
+  assertSameResources(managed.resources, native.resources)
+  assertSameResources(managedAssembly.resources, nativeAssembly.resources)
   assert.deepEqual(managedAssembly.fresh, nativeAssembly.fresh)
   return {
     dynamic: { ...managed, ...engine.evidence() },
@@ -205,6 +224,6 @@ export async function runPromptBatchPublicationEvidence() {
   const native = await batchPrompt(openNativePrompt)
   assert.deepEqual(managed.before, native.before)
   assert.deepEqual(managed.after, native.after)
-  assert.deepEqual(managed.resources, native.resources)
+  assertSameResources(managed.resources, native.resources)
   return { managed: { ...managed, ...engine.evidence() } }
 }

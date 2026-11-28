@@ -6,7 +6,7 @@ import type { PriorityObservation } from './data-catalog.js'
 import type { ResourceDriver } from './invocation.js'
 import type { RegistryKey } from './key-space.js'
 import type { MethodSignature } from './operational.js'
-import type { CapabilityProjection } from './projection.js'
+import type { AnyCapabilityProjection, CapabilityProjection } from './projection.js'
 import type {
   AnyServiceProtocol,
   DataMemberDescriptor,
@@ -48,6 +48,62 @@ export type ObservationOf<Reference, Member extends WatchMember<Reference>> = Re
   InputOf<Reference, Member>['value']
 >
 
+type Reference = AnyServiceProtocol | AnyCapabilityProjection
+
+export interface ReactiveCoordinate {
+  readonly service: Reference
+  readonly member: string
+  readonly keys: readonly RegistryKey[]
+}
+
+export type ReactiveCoordinates = readonly [ReactiveCoordinate, ...ReactiveCoordinate[]]
+
+type InvalidMember<Ref extends Reference, Member, Keys> =
+  Member extends WatchMember<Ref>
+    ? Keys extends ReactiveSource<Ref, Member>['keys']
+      ? never
+      : Member
+    : Member
+
+type InvalidReference<Ref, Member, Keys> = Ref extends Reference
+  ? InvalidMember<Ref, Member, Keys>
+  : Ref
+
+type ValidateSource<Available, Source> = Source extends {
+  readonly service: infer Ref extends Available
+  readonly member: infer Member
+  readonly keys: infer Keys
+}
+  ? [InvalidReference<Ref, Member, Keys>] extends [never]
+    ? Source
+    : never
+  : never
+
+export type ValidateReactiveCoordinates<Available, Sources extends ReactiveCoordinates> = {
+  readonly [Index in keyof Sources]: ValidateSource<Available, Sources[Index]>
+}
+
+type SourceObservation<Ref, Member> = Ref extends Reference
+  ? Member extends WatchMember<Ref>
+    ? ObservationOf<Ref, Member>['observation']
+    : never
+  : never
+
+export interface ReactiveObservations<Sources extends ReactiveCoordinates> {
+  readonly revision: number
+  readonly observations: {
+    readonly [Index in keyof Sources]: SourceObservation<
+      Sources[Index]['service'],
+      Sources[Index]['member']
+    >
+  }
+}
+
+interface GroupTraceSource {
+  readonly service: number
+  readonly provider: number
+}
+
 type ReactiveAction =
   | {
       readonly kind: 'watch'
@@ -56,7 +112,18 @@ type ReactiveAction =
       readonly service?: number
       readonly tokens: readonly number[]
     }
+  | {
+      readonly kind: 'watch-group'
+      readonly owner: number
+      readonly sources: readonly GroupTraceSource[]
+      readonly tokens: readonly (readonly number[])[]
+    }
   | { readonly kind: 'revision'; readonly revision: number; readonly tokens: readonly number[] }
+  | {
+      readonly kind: 'revision-group'
+      readonly revision: number
+      readonly tokens: readonly (readonly number[])[]
+    }
   | { readonly kind: 'attempt'; readonly revision: number; readonly draft: number }
   | { readonly kind: 'publish'; readonly revision: number; readonly draft: number }
   | {
@@ -83,24 +150,33 @@ interface Snapshot {
   readonly observation: PriorityObservation<JsonValue>
 }
 type Table = ReadonlyMap<string, MethodSignature>
+type Observations = readonly PriorityObservation<JsonValue>[]
+type BuildInput =
+  ReactiveObservation<JsonValue> | { readonly revision: number; readonly observations: Observations }
+type WatchTrace = {
+  readonly id: number
+  readonly owner: number
+  readonly emit: (event: ReactiveTraceEvent, observations?: Observations) => void
+} & (
+  | {
+      readonly source: { readonly provider: number; readonly service?: number }
+      readonly sources?: never
+    }
+  | { readonly sources: readonly GroupTraceSource[]; readonly source?: never }
+)
 
 interface WatchOptions {
-  readonly snapshot: () => Snapshot
+  readonly grouped: boolean
+  readonly snapshots: readonly (() => Snapshot)[]
   readonly current: () => boolean
   readonly name: string
   readonly maxLeases: number
-  readonly build: (input: ReactiveObservation<JsonValue>, scope: DerivationScope) => unknown
+  readonly build: (input: BuildInput, scope: DerivationScope) => unknown
   readonly normalize: (raw: unknown) => Table
   readonly context: <Result>(body: () => Result) => Result
   readonly change: () => void
   readonly failure: (error: unknown) => void
-  readonly trace?: {
-    readonly id: number
-    readonly owner: number
-    readonly provider: number
-    readonly service?: number
-    readonly emit: (event: ReactiveTraceEvent, observation?: PriorityObservation<JsonValue>) => void
-  }
+  readonly trace?: WatchTrace
 }
 
 interface Draft {
@@ -119,7 +195,7 @@ const attemptWork = new AsyncLocalStorage<Draft>()
 export class ReactiveWatch {
   readonly #unfinished = new Set<Draft>()
   #open = false
-  #snapshot?: Snapshot
+  #snapshot?: readonly Snapshot[]
   #published?: Draft
   #latest?: Draft
   #failure?: DerivationFailure
@@ -142,22 +218,34 @@ export class ReactiveWatch {
     return this.#unfinished.size === 0
   }
 
-  #emit(event: ReactiveAction, observation?: PriorityObservation<JsonValue>): void {
+  #emit(event: ReactiveAction, observations?: Observations): void {
     if (this.options.trace)
-      this.options.trace.emit({ ...event, watch: this.options.trace.id }, observation)
+      this.options.trace.emit({ ...event, watch: this.options.trace.id }, observations)
+  }
+
+  #observe(): readonly Snapshot[] {
+    return this.options.snapshots.map((read) => read())
   }
 
   open(): void {
-    this.#snapshot = this.options.snapshot()
+    this.#snapshot = this.#observe()
     this.#open = true
-    const { owner, provider, service } = this.options.trace ?? {}
-    if (owner !== undefined && provider !== undefined) {
+    const trace = this.options.trace
+    if (trace?.sources) {
+      this.#emit({
+        kind: 'watch-group',
+        owner: trace.owner,
+        sources: trace.sources,
+        tokens: Object.freeze(this.#snapshot.map(({ tokens }) => tokens)),
+      })
+    } else if (trace) {
+      const { service, provider } = trace.source
       this.#emit({
         kind: 'watch',
-        owner,
+        owner: trace.owner,
         provider,
         ...(service !== undefined && { service }),
-        tokens: this.#snapshot.tokens,
+        tokens: this.#snapshot[0]!.tokens,
       })
     }
     this.#schedule()
@@ -169,14 +257,31 @@ export class ReactiveWatch {
       this.close()
       return
     }
-    const next = this.options.snapshot()
-    const current = this.#snapshot!.tokens
-    if (next.tokens.length === current.length && next.tokens.every((token, i) => token === current[i]))
+    const next = this.#observe()
+    const previous = this.#snapshot!
+    if (
+      next.every(({ tokens }, i) => {
+        const current = previous[i]!.tokens
+        return (
+          tokens.length === current.length && tokens.every((token, index) => token === current[index])
+        )
+      })
+    )
       return
     this.#snapshot = next
     this.#failure = undefined
     this.#revision++
-    this.#emit({ kind: 'revision', revision: this.#revision, tokens: next.tokens })
+    if (this.options.trace) {
+      if (this.options.grouped) {
+        this.#emit({
+          kind: 'revision-group',
+          revision: this.#revision,
+          tokens: Object.freeze(next.map(({ tokens }) => tokens)),
+        })
+      } else {
+        this.#emit({ kind: 'revision', revision: this.#revision, tokens: next[0]!.tokens })
+      }
+    }
     this.#invalidate()
     this.#schedule()
   }
@@ -208,10 +313,10 @@ export class ReactiveWatch {
       calls: 0,
     }
     this.#latest = draft
-    const observation = this.#snapshot!.observation
+    const observations = this.#snapshot!.map(({ observation }) => observation)
     queueMicrotask(() => {
       if (!this.#current(draft)) return
-      void this.#run(draft, observation)
+      void this.#run(draft, observations)
     })
   }
 
@@ -219,9 +324,9 @@ export class ReactiveWatch {
     return this.#open && this.#latest === draft && this.options.current()
   }
 
-  async #run(draft: Draft, observation: PriorityObservation<JsonValue>): Promise<void> {
+  async #run(draft: Draft, observations: Observations): Promise<void> {
     this.#unfinished.add(draft)
-    this.#emit({ kind: 'attempt', draft: draft.id, revision: draft.revision }, observation)
+    this.#emit({ kind: 'attempt', draft: draft.id, revision: draft.revision }, observations)
     let scopeOpen = true
     let failure: { error: unknown } | undefined
     let acquisition: Promise<unknown> | undefined
@@ -283,10 +388,11 @@ export class ReactiveWatch {
     })
     let table: Table | undefined
     try {
+      const input = this.options.grouped
+        ? { revision: draft.revision, observations: Object.freeze(observations) }
+        : { revision: draft.revision, observation: observations[0]! }
       const result = this.options.context(() =>
-        attemptWork.run(draft, () =>
-          this.options.build(Object.freeze({ revision: draft.revision, observation }), scope),
-        ),
+        attemptWork.run(draft, () => this.options.build(Object.freeze(input), scope)),
       )
       // A synchronous builder closes in the same turn. An asynchronous builder owns the scope
       // until its result settles, including any work it actually awaited.

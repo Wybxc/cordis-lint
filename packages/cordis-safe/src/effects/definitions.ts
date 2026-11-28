@@ -31,7 +31,15 @@ import {
   type ProjectionStartup,
   type ServiceAccess,
 } from './projection.js'
-import type { DerivationScope, ObservationOf, ReactiveSource, WatchMember } from './reactive.js'
+import type {
+  DerivationScope,
+  ObservationOf,
+  ReactiveCoordinates,
+  ReactiveObservations,
+  ReactiveSource,
+  ValidateReactiveCoordinates,
+  WatchMember,
+} from './reactive.js'
 import type { DispatchResult } from './runtime.js'
 import {
   protocolMetadata,
@@ -316,6 +324,14 @@ export interface ActivationScope<
     output: Output & AsyncOperationProtocol<NoInfer<Output>>,
     build: (
       observation: ObservationOf<Source, Member>,
+      scope: DerivationScope,
+    ) => NoInfer<ProviderOf<Output>> | PromiseLike<NoInfer<ProviderOf<Output>>>,
+  ): void
+  derive<const Sources extends ReactiveCoordinates, Output extends Provisions & AnyServiceProtocol>(
+    inputs: Sources & NoInfer<ValidateReactiveCoordinates<StartupAvailable, Sources>>,
+    output: Output & AsyncOperationProtocol<NoInfer<Output>>,
+    build: (
+      observation: ReactiveObservations<Sources>,
       scope: DerivationScope,
     ) => NoInfer<ProviderOf<Output>> | PromiseLike<NoInfer<ProviderOf<Output>>>,
   ): void

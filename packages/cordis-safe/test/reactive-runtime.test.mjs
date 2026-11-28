@@ -477,3 +477,211 @@ test('reactive types require exact observed phase grants and async operational o
     [],
   )
 })
+
+function groupedComponents(onVector) {
+  const Prompts = defineService('prompts', { prompt: priorityRegister() })
+  const Mode = defineService('mode', { mode: priorityRegister() })
+  const Read = select(Prompts, { invoke: ['prompt'] })
+  const SecondRead = select(Prompts, { invoke: ['prompt'] })
+  const Output = defineService('response', { read: operation() })
+  const Gate = defineService('close wave', { signal: operation() })
+  const Providers = defineComponent({ name: 'sources', exports: [Prompts, Mode] }, (ctx) => {
+    ctx.provide(Prompts)
+    ctx.provide(Mode)
+    ctx.use(Prompts).prompt(['target'], { value: 'default' })
+    ctx.use(Mode).mode({ value: false })
+  })
+  const Derived = defineComponent(
+    { name: 'grouped reader', requires: [Read, Mode, SecondRead], provides: [Output] },
+    (ctx) => {
+      const key = ['target']
+      const inputs = [
+        { service: Read, member: 'prompt', keys: [key] },
+        { service: Mode, member: 'mode', keys: [] },
+        { service: SecondRead, member: 'prompt', keys: [['target']] },
+      ]
+      ctx.derive(inputs, Output, ({ revision, observations }) => {
+        assert.ok(Object.isFrozen(observations))
+        assert.ok(observations.every(Object.isFrozen))
+        onVector({ revision, values: observations.map(({ value }) => value) })
+        return {
+          async read() {
+            return observations
+          },
+        }
+      })
+      key[0] = 'neighbor'
+      inputs.splice(0, inputs.length)
+    },
+  )
+  const Together = defineComponent({ name: 'both changes', requires: [Prompts, Mode] }, (ctx) => {
+    ctx.use(Prompts).prompt(['target'], { value: 'update', priority: 1 })
+    ctx.use(Mode).mode({ value: true, priority: 1 })
+  })
+  const Neighbor = defineComponent({ name: 'other key', requires: [Prompts] }, (ctx) => {
+    ctx.use(Prompts).prompt(['neighbor'], { value: 'ineligible', priority: 50 })
+  })
+  const Trigger = defineComponent({ name: 'trigger', exports: [Gate] }, (ctx) =>
+    ctx.provide(Gate, { signal() {} }),
+  )
+  const First = defineComponent({ name: 'first peer', requires: [Prompts, Gate] }, (ctx) => {
+    ctx.use(Prompts).prompt(['target'], { value: 'peer', priority: 2 })
+  })
+  const Second = defineComponent({ name: 'second peer', requires: [Mode, Gate] }, (ctx) => {
+    ctx.use(Mode).mode({ value: true, priority: 2 })
+  })
+  return { Providers, Derived, Together, Neighbor, Trigger, First, Second }
+}
+
+test('one grouped revision observes all affected coordinates across atomic publish and close', async () => {
+  const builds = []
+  const { Providers, Derived, Together, Neighbor, Trigger, First, Second } = groupedComponents(
+    (vector) => builds.push(vector),
+  )
+  const runtime = createLifecycleRuntime({
+    roots: [Providers, Derived, Together, Neighbor, Trigger, First, Second],
+    traceChronological: true,
+  })
+  const providers = runtime.install(Providers, undefined)
+  const derived = runtime.install(Derived, undefined)
+  await runtime.settle()
+  const both = runtime.install(Together, undefined)
+  await runtime.settle()
+  const neighbor = runtime.install(Neighbor, undefined)
+  await runtime.settle()
+  assert.equal(builds.length, 2)
+  const trigger = runtime.install(Trigger, undefined)
+  const first = runtime.install(First, undefined)
+  await runtime.settle()
+  const second = runtime.install(Second, undefined)
+  await runtime.settle()
+  await runtime.dispose(trigger)
+  await runtime.settle()
+  await runtime.dispose(both)
+  await runtime.settle()
+  assert.deepEqual(builds, [
+    { revision: 0, values: ['default', false, 'default'] },
+    { revision: 1, values: ['update', true, 'update'] },
+    { revision: 2, values: ['peer', true, 'peer'] },
+    { revision: 3, values: ['peer', true, 'peer'] },
+    { revision: 4, values: ['update', true, 'update'] },
+    { revision: 5, values: ['default', false, 'default'] },
+  ])
+  const raw = runtime.takeLifecycleTrace()
+  const intent = raw.find((event) => event.kind === 'provide' && event.derive).derive
+  assert.equal(intent.sources.length, 3)
+  assert.equal(intent.sources[0].position, intent.sources[2].position)
+  assert.equal(intent.sources[0].service, intent.sources[2].service)
+  assert.notEqual(intent.sources[0].authority.projection, intent.sources[2].authority.projection)
+  const receipts = runtime.takeReactiveTrace()
+  const session = receipts.find(({ kind }) => kind === 'watch-group')
+  assert.equal(session.watch, intent.watch)
+  assert.deepEqual(
+    session.sources,
+    intent.sources.map(({ service, provider }) => ({ service, provider })),
+  )
+  const revisions = receipts.filter(({ kind }) => kind === 'revision-group')
+  assert.deepEqual(
+    revisions.map(({ revision }) => revision),
+    [1, 2, 3, 4, 5],
+  )
+  assert.deepEqual(revisions[0].tokens, revisions[3].tokens)
+  assert.deepEqual(session.tokens, revisions[4].tokens)
+  assert.deepEqual(revisions[2].tokens[0], revisions[2].tokens[2])
+  assert.ok(
+    receipts.every(({ kind, observations }) => kind !== 'attempt' || observations === undefined),
+  )
+  const chronological = runtime.takeChronologicalTrace()
+  const sweep = chronological.findIndex(
+    ({ kind, action, generations }) =>
+      kind === 'visibility-cut' && action === 'close' && generations.length === 2,
+  )
+  assert.ok(sweep > 0)
+  assert.deepEqual(
+    chronological.slice(sweep + 1, sweep + 3).map(({ kind, event }) => event?.kind ?? kind),
+    ['revision-group', 'visibility-end'],
+  )
+  const change = chronological[sweep + 1].event
+  assert.deepEqual(change.tokens, revisions[3].tokens)
+  const attempt = chronological.find(
+    ({ event }) => event?.kind === 'attempt' && event.revision === change.revision,
+  ).event
+  assert.deepEqual(attempt.observations, [
+    { kind: 'value', value: '"update"' },
+    { kind: 'value', value: 'true' },
+    { kind: 'value', value: '"update"' },
+  ])
+  await Promise.all(
+    [neighbor, first, second, derived, providers].map((handle) => runtime.dispose(handle)),
+  )
+})
+
+test('standalone trace drains retain group provenance independently and invalid grouping opens no watch', async () => {
+  const { Providers, Derived } = groupedComponents(() => {})
+  for (const flag of ['traceLifecycle', 'traceReactive']) {
+    const runtime = createLifecycleRuntime({ roots: [Providers, Derived], [flag]: true })
+    const sources = runtime.install(Providers, undefined)
+    const target = runtime.install(Derived, undefined)
+    await runtime.settle()
+    const physical = runtime
+      .takeLifecycleTrace()
+      .find((event) => event.kind === 'provide' && event.derive)
+    const group = runtime.takeReactiveTrace().find(({ kind }) => kind === 'watch-group')
+    if (flag === 'traceLifecycle') {
+      assert.equal(group, undefined)
+      assert.equal(physical.derive.sources.length, 3)
+      assert.equal(physical.derive.sources[0].position, physical.derive.sources[2].position)
+    } else {
+      assert.equal(physical, undefined)
+      const [first, other, repeated] = group.sources
+      assert.notEqual(first.service, other.service)
+      assert.deepEqual(first, repeated)
+    }
+    assert.deepEqual(runtime.takeChronologicalTrace(), [])
+    await Promise.all([target, sources].map((handle) => runtime.dispose(handle)))
+  }
+
+  const Data = defineService('projections', { value: priorityRegister() })
+  const Allowed = select(Data, { invoke: ['value'] })
+  const Unlisted = select(Data, { invoke: ['value'] })
+  const Output = defineService('blocked output', { read: operation() })
+  const Source = defineComponent({ name: 'source', exports: [Data] }, (ctx) => ctx.provide(Data))
+  const valid = { service: Allowed, member: 'value', keys: [] }
+  let effects = 0
+  const invalid = [
+    [valid, { ...valid, service: Unlisted }],
+    [
+      valid,
+      {
+        ...valid,
+        get keys() {
+          effects++
+          return []
+        },
+      },
+    ],
+    [],
+  ]
+  const Bad = invalid.map((coordinates, i) =>
+    defineComponent({ name: `bad group ${i}`, requires: [Allowed], provides: [Output] }, (ctx) => {
+      ctx.derive(coordinates, Output, () => {
+        effects++
+        return { async read() {} }
+      })
+    }),
+  )
+  const runtime = createLifecycleRuntime({ roots: [Source, ...Bad], traceChronological: true })
+  const handles = [Source, ...Bad].map((component) => runtime.install(component, undefined))
+  await runtime.settle()
+  assert.deepEqual(
+    runtime.inspect().instances.map(({ phase }) => phase),
+    ['active', 'failed', 'failed', 'failed'],
+  )
+  assert.equal(effects, 0)
+  assert.ok(
+    runtime
+      .takeChronologicalTrace()
+      .every(({ event }) => !event?.derive && event?.kind !== 'watch-group'),
+  )
+  await Promise.all(handles.map((handle) => runtime.dispose(handle)))
+})

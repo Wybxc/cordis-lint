@@ -29,6 +29,7 @@ import {
   type ChronologicalTraceEvent,
   type TraceDataOwnership,
   type TraceDeriveProvision,
+  type TraceDeriveSource,
 } from './chronological-trace.js'
 import {
   componentMetadata,
@@ -213,6 +214,11 @@ type StartupJob =
       run(startup: PendingStartup, current: () => boolean, job: number): Promise<boolean>
     }
 
+interface ReactiveSubscription {
+  readonly bindings: ReadonlySet<Binding>
+  readonly watch: ReactiveWatch
+}
+
 interface Episode {
   readonly id: number
   readonly instance: Instance
@@ -222,7 +228,7 @@ interface Episode {
   readonly children: Set<Instance>
   readonly undo: Undo[]
   readonly stop: AbortController
-  derivations?: { readonly source: Binding; readonly watch: ReactiveWatch }[]
+  derivations?: ReactiveSubscription[]
   dataUpdates?: Set<Binding>
   phase: Phase
   startup?: PendingStartup
@@ -325,7 +331,9 @@ class DirectRuntime implements LifecycleRuntime {
   readonly #chronological?: ChronologicalTrace
   #startupTrace?: StartupTraceEvent[]
   #reactiveTrace?: ReactiveTraceEvent[]
-  #reactiveWatches?: Map<Binding, Set<ReactiveWatch>>
+  #reactiveWatches?: Map<Binding, Set<ReactiveSubscription>>
+  #reactiveLanes?: WeakMap<Lane, number>
+  #nextReactiveLane = 0
   #nextWatch = 0
   readonly #instances = new Set<Instance>()
   readonly #handles = new WeakMap<ComponentHandle, Instance>()
@@ -1509,28 +1517,54 @@ class DirectRuntime implements LifecycleRuntime {
     this.#chronological?.emit({ kind: 'visibility-cut', action: 'publish', generations: [episode.id] })
     if (episode.derivations) {
       const index = (this.#reactiveWatches ??= new Map())
-      for (const { source, watch } of episode.derivations) {
-        let watches = index.get(source)
-        if (!watches) index.set(source, (watches = new Set()))
-        watches.add(watch)
-        watch.open()
+      for (const subscription of episode.derivations) {
+        for (const binding of subscription.bindings) {
+          let entries = index.get(binding)
+          if (!entries) index.set(binding, (entries = new Set()))
+          entries.add(subscription)
+        }
+        subscription.watch.open()
       }
     }
-    if (episode.dataUpdates) this.#refreshReactive(episode.dataUpdates)
+    if (episode.dataUpdates) {
+      this.#refreshReactive(episode.dataUpdates, episode.derivations && new Set(episode.derivations))
+    }
     this.#chronological?.emit({ kind: 'visibility-end' })
   }
 
-  #refreshReactive(bindings: Iterable<Binding>): void {
+  #reactiveLane(lane: Lane): number {
+    if (this.#lifecycle) return this.#lifecycle.service(lane)
+    const lanes = (this.#reactiveLanes ??= new WeakMap())
+    const known = lanes.get(lane)
+    if (known !== undefined) return known
+    const id = this.#nextReactiveLane++
+    lanes.set(lane, id)
+    return id
+  }
+
+  #unsubscribeReactive(
+    subscription: ReactiveSubscription,
+    index: Map<Binding, Set<ReactiveSubscription>>,
+  ): void {
+    for (const binding of subscription.bindings) {
+      const entries = index.get(binding)
+      entries?.delete(subscription)
+      if (!entries?.size) index.delete(binding)
+    }
+  }
+
+  #refreshReactive(bindings: Iterable<Binding>, opened?: ReadonlySet<ReactiveSubscription>): void {
     const index = this.#reactiveWatches
     if (!index?.size) return
+    const affected = new Set<ReactiveSubscription>()
     for (const binding of bindings) {
-      const watches = index.get(binding)
-      if (!watches) continue
-      for (const watch of watches) {
-        watch.refresh()
-        if (watch.closed) watches.delete(watch)
+      for (const subscription of index.get(binding) ?? []) {
+        if (!opened?.has(subscription)) affected.add(subscription)
       }
-      if (!watches.size) index.delete(binding)
+    }
+    for (const subscription of affected) {
+      subscription.watch.refresh()
+      if (subscription.watch.closed) this.#unsubscribeReactive(subscription, index)
     }
   }
 
@@ -1803,7 +1837,8 @@ class DirectRuntime implements LifecycleRuntime {
             service: name,
             asynchronous,
           }
-          if (derive) trace.emit(receipt, { derive })
+          if (derive && 'sources' in derive) trace.emit({ ...receipt, derive })
+          else if (derive) trace.emit(receipt, { derive })
           else trace.emit(receipt)
         } else {
           trace.emit({ kind: 'startup-provide', generation: episode.id, service: name, job })
@@ -1908,28 +1943,47 @@ class DirectRuntime implements LifecycleRuntime {
       derive: (input: unknown, output: EffectService, build: unknown) =>
         effect(() => {
           const admission = new Admission()
-          const source = admission.record(input, [], ['service', 'member', 'keys'])
-          const keys = admission.array(source?.keys, ['keys'])
-          const reference = source?.service as ServiceAccess
-          const member = source?.member
-          if (
-            !keys ||
-            admission.diagnostics.length ||
-            typeof member !== 'string' ||
-            !definition.grants.has(reference)
-          )
-            throw new TypeError('Expected a declared priority register observation.')
-          const service = physicalService(reference)
-          const binding = view.get(service)
-          const descriptor = serviceMetadata(service).protocol?.members.get(member)
-          const projection = projectionMetadata(reference)
-          if (
-            !binding ||
-            descriptor?.kind !== 'data' ||
-            descriptor.policy !== 'priority' ||
-            (projection && !projection.invoke.has(member))
-          )
-            throw new TypeError('The priority register observation is unavailable.')
+          const grouped = Array.isArray(input)
+          const coordinates = grouped ? admission.array(input, []) : [input]
+          if (!coordinates?.length || admission.diagnostics.length) {
+            throw new TypeError(
+              'A derivation requires a nonempty tuple of priority register observations.',
+            )
+          }
+          const sources = coordinates.map((coordinate, index) => {
+            const path = grouped ? [index] : []
+            const cursor = admission.record(coordinate, path, ['service', 'member', 'keys'])
+            const keys = admission.array(cursor?.keys, [...path, 'keys'])
+            const reference = cursor?.service as ServiceAccess
+            const member = cursor?.member
+            if (
+              !keys ||
+              admission.diagnostics.length ||
+              typeof member !== 'string' ||
+              !definition.grants.has(reference)
+            ) {
+              throw new TypeError('Expected a declared priority register observation.')
+            }
+            const service = physicalService(reference)
+            const binding = view.get(service)
+            const descriptor = serviceMetadata(service).protocol?.members.get(member)
+            const projection = projectionMetadata(reference)
+            if (
+              !binding ||
+              descriptor?.kind !== 'data' ||
+              descriptor.policy !== 'priority' ||
+              (projection && !projection.invoke.has(member))
+            ) {
+              throw new TypeError('The priority register observation is unavailable.')
+            }
+            return {
+              binding,
+              key: dataPosition(descriptor.namespace, keys),
+              reference,
+              member,
+              projection,
+            }
+          })
           const { name, protocol: target } = serviceMetadata(output)
           if (
             !target?.members.size ||
@@ -1941,24 +1995,32 @@ class DirectRuntime implements LifecycleRuntime {
             throw new TypeError('Expected a derivation builder function.')
           }
           const chronological = this.#chronological
-          const catalog = this.#catalog(binding)
-          let position: number | undefined
-          const snapshot = catalog.watchPriority(
-            dataPosition(descriptor.namespace, keys),
-            (owner) => owner.phase === 'active',
-            chronological &&
-              ((canonical) => {
-                position = trace!.position(catalog, canonical)
-              }),
-          )
-          const watchId = this.#reactiveTrace ? this.#nextWatch++ : undefined
-          const sourceId = watchId !== undefined ? trace?.service(binding.lane) : undefined
+          const coordinatesTrace = grouped || chronological ? trace : undefined
+          const watchId = this.#reactiveTrace || coordinatesTrace ? this.#nextWatch++ : undefined
+          const positions: TraceDeriveSource[] | undefined = coordinatesTrace ? [] : undefined
+          const snapshots = sources.map(({ binding, key, reference, member, projection }) => {
+            const catalog = this.#catalog(binding)
+            return catalog.watchPriority(
+              key,
+              (owner) => owner.phase === 'active',
+              coordinatesTrace &&
+                ((canonical) => {
+                  positions!.push({
+                    service: coordinatesTrace.service(binding.lane),
+                    provider: binding.episode.id,
+                    position: coordinatesTrace.position(catalog, canonical),
+                    ...(projection && {
+                      authority: coordinatesTrace.authority(reference, member, binding.lane),
+                    }),
+                  })
+                }),
+            )
+          })
+          const bindings = new Set(sources.map(({ binding }) => binding))
           const watch = new ReactiveWatch({
-            snapshot,
-            current: () =>
-              episode.phase === 'active' &&
-              binding.episode.phase === 'active' &&
-              this.#current(episode),
+            grouped,
+            snapshots,
+            current: () => episode.phase === 'active' && this.#current(episode),
             name,
             maxLeases: definition.maxEffects,
             build: (observation, scope) => Reflect.apply(build, undefined, [observation, scope]),
@@ -1971,52 +2033,58 @@ class DirectRuntime implements LifecycleRuntime {
                 generation: episode.id,
                 error,
               }),
-            trace:
-              watchId !== undefined
+            trace: this.#reactiveTrace && {
+              id: watchId!,
+              owner: episode.id,
+              ...(grouped
                 ? {
-                    id: watchId,
-                    owner: episode.id,
-                    provider: binding.episode.id,
-                    service: sourceId,
-                    emit: (event, observation) => {
-                      this.#reactiveTrace!.push(event)
-                      chronological?.emit({
-                        kind: 'reactive',
-                        event:
-                          event.kind === 'attempt' && observation
-                            ? {
-                                ...event,
-                                observation:
-                                  observation.kind === 'value'
-                                    ? { kind: 'value', value: canonicalJson(observation.value) }
-                                    : { kind: observation.kind },
-                              }
-                            : event,
-                      })
-                    },
+                    sources: Object.freeze(
+                      sources.map(({ binding }) =>
+                        Object.freeze({
+                          service: this.#reactiveLane(binding.lane),
+                          provider: binding.episode.id,
+                        }),
+                      ),
+                    ),
                   }
-                : undefined,
+                : {
+                    source: {
+                      provider: sources[0]!.binding.episode.id,
+                      service: trace?.service(sources[0]!.binding.lane),
+                    },
+                  }),
+              emit: (event, observations) => {
+                this.#reactiveTrace!.push(event)
+                if (!chronological) return
+                if (event.kind === 'attempt' && observations) {
+                  const encoded = observations.map((observation) =>
+                    observation.kind === 'value'
+                      ? { kind: 'value' as const, value: canonicalJson(observation.value) }
+                      : { kind: observation.kind },
+                  )
+                  chronological.emit({
+                    kind: 'reactive',
+                    event: grouped
+                      ? { ...event, observations: encoded }
+                      : { ...event, observation: encoded[0]! },
+                  })
+                } else {
+                  chronological.emit({ kind: 'reactive', event })
+                }
+              },
+            },
           })
           const implementation: Record<string, (...args: never[]) => Promise<unknown>> =
             Object.create(null)
           for (const name of target.members.keys()) {
             implementation[name] = (...args) => watch.call(name, args)
           }
-          provision(
-            output,
-            implementation,
-            false,
-            undefined,
-            chronological && {
-              watch: watchId!,
-              service: sourceId!,
-              provider: binding.episode.id,
-              position: position!,
-              ...(projection && { authority: trace!.authority(reference, member, binding.lane) }),
-            },
-          )
+          const intent =
+            positions &&
+            (grouped ? { watch: watchId!, sources: positions } : { watch: watchId!, ...positions[0]! })
+          provision(output, implementation, false, undefined, intent)
           const derivations = (episode.derivations ??= [])
-          derivations.push({ source: binding, watch })
+          derivations.push({ bindings, watch })
         }),
       provideAsync: <Lease>(service: EffectService, driver: StartupProviderDriver<Lease, object>) =>
         effect(() => {
@@ -2178,11 +2246,9 @@ class DirectRuntime implements LifecycleRuntime {
     if (index?.size) {
       const changed = new Set<Binding>()
       for (const episode of closed) {
-        for (const { source, watch } of episode.derivations ?? []) {
-          watch.close()
-          const watches = index.get(source)
-          watches?.delete(watch)
-          if (!watches?.size) index.delete(source)
+        for (const subscription of episode.derivations ?? []) {
+          subscription.watch.close()
+          this.#unsubscribeReactive(subscription, index)
         }
         for (const binding of episode.provided.values()) {
           if (index.has(binding)) changed.add(binding)

@@ -9,6 +9,9 @@ let nat word =
 let tokens word =
   if word = "-" then [] else List.map nat (String.split_on_char ',' word)
 
+let groups word =
+  if word = "!" then [] else List.map tokens (String.split_on_char '/' word)
+
 let observed = function
   | "0" -> false
   | "1" -> true
@@ -27,8 +30,10 @@ let lease = function
 let draft watch number event = DraftEventAt (nat watch, nat number, event)
 
 let command = function
-  | ["watch"; id; owner; provider; entries] -> Register (nat id, nat owner, nat provider, tokens entries)
-  | ["revision"; id; rev; entries] -> Revision (nat id, nat rev, tokens entries)
+  | ["watch"; id; owner; provider; entries] -> Register (nat id, nat owner, [nat provider], [tokens entries])
+  | ["watch-group"; id; owner; providers; entries] -> Register (nat id, nat owner, tokens providers, groups entries)
+  | ["revision"; id; rev; entries] -> Revision (nat id, nat rev, [tokens entries])
+  | ["revision-group"; id; rev; entries] -> Revision (nat id, nat rev, groups entries)
   | ["attempt"; id; rev; number] -> Attempt (nat id, nat rev, nat number)
   | ["lease"; id; number; ticket; action] -> draft id number (Lease (nat ticket, lease action))
   | ["attempt-end"; id; number; successful] -> draft id number (EndAttempt (observed successful))

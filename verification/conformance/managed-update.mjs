@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict'
 
 const list = (tokens) => (tokens.length ? tokens.join(',') : '-')
+export const wireVector = (items, encode) => (items.length ? items.map(encode).join('/') : '!')
+const wireBuckets = (buckets) => wireVector(buckets, list)
 const draftKey = ({ watch, draft }) => watch + ':' + draft
 const members = (tokens) => [...tokens].sort((a, b) => a - b).join(',')
 
@@ -9,8 +11,12 @@ export function wireManagedUpdate(event) {
   switch (kind) {
     case 'watch':
       return `watch ${watch} ${event.owner} ${event.provider} ${list(event.tokens)}`
+    case 'watch-group':
+      return `watch-group ${watch} ${event.owner} ${list(event.sources.map(({ provider }) => provider))} ${wireBuckets(event.tokens)}`
     case 'revision':
       return `revision ${watch} ${revision} ${list(event.tokens)}`
+    case 'revision-group':
+      return `revision-group ${watch} ${revision} ${wireBuckets(event.tokens)}`
     case 'attempt':
     case 'publish':
       return kind === 'attempt'
@@ -157,25 +163,34 @@ function verifyPhysicalEvidence({ trace, reactiveTrace }) {
   )
   const watches = new Map()
   for (const event of reactiveTrace) {
-    if (event.kind === 'watch') {
-      const { owner, provider, service } = event
-      assert.ok(
-        begins
-          .get(owner)
-          ?.view.some(([lane, generation]) => lane === service && generation === provider),
-        'The watch must use an exact binding captured by its owner.',
-      )
-      watches.set(event.watch, { owner, binding: [service, provider] })
+    if (event.kind === 'watch' || event.kind === 'watch-group') {
+      const { owner } = event
+      const sources = event.kind === 'watch' ? [event] : event.sources
+      const bindings = sources.map(({ service, provider }) => {
+        assert.ok(
+          begins
+            .get(owner)
+            ?.view.some(([lane, generation]) => lane === service && generation === provider),
+          'The watch must use an exact binding captured by its owner.',
+        )
+        return [service, provider]
+      })
+      watches.set(event.watch, { owner, bindings })
     }
-    if (event.kind === 'watch' || event.kind === 'revision') {
+    const single = event.kind === 'watch' || event.kind === 'revision'
+    if (single || event.kind === 'watch-group' || event.kind === 'revision-group') {
       const anchored = watches.get(event.watch)
       assert.ok(anchored)
-      for (const token of event.tokens) {
-        assert.deepEqual(
-          contributions.get(token),
-          anchored.binding,
-          'Every watched token is an owned contribution to the physical input.',
-        )
+      const groups = single ? [event.tokens] : event.tokens
+      assert.equal(groups.length, anchored.bindings.length)
+      for (const [index, tokens] of groups.entries()) {
+        for (const token of tokens) {
+          assert.deepEqual(
+            contributions.get(token),
+            anchored.bindings[index],
+            'Every watched token is an owned contribution to that input.',
+          )
+        }
       }
     }
     if (event.kind === 'close') {
@@ -195,4 +210,14 @@ export function verifyManagedUpdates(replay, dynamic, staticAssembly) {
   console.log(
     `Rocq managed update replay: ${dynamic.reactiveTrace.length + staticAssembly.reactiveTrace.length} runtime observations and ${probes.length} refused transitions.`,
   )
+}
+
+export function verifyGroupedManagedUpdates(replay, ...profiles) {
+  let observations = 0
+  for (const profile of profiles) {
+    verifyPhysicalEvidence(profile)
+    replayTrace(replay, profile.reactiveTrace)
+    observations += profile.reactiveTrace.length
+  }
+  console.log(`Rocq grouped managed drafts: ${observations} runtime observations.`)
 }

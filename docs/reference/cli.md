@@ -53,9 +53,10 @@ declarations remain Unknown. A verified read site establishes its declared grant
 optional availability and termination of the whole job have separate obligations.
 The analysis distinguishes the expiring startup facade from a copied immutable value.
 
-The `derivation-authority` obligation checks the exact declared input reference, the named
-priority member and its invocation grant, and the exact declared output protocol.
-`CL6005` reports known violations. The prepare callback gets separate effect and lifetime
+The `derivation-authority` obligation checks the exact declared references and readable
+priority members for all inputs in an inline tuple. It also checks the declared output protocol.
+`CL6005` identifies a proven violation at the corresponding input when available. An opaque
+tuple remains Unknown. The prepare callback gets separate effect and lifetime
 obligations, including checks for returning or retaining its acquisition authority.
 The bounded-effects obligation records the per-attempt lease limit as a runtime guard.
 The guard caps admitted starts. Whether a builder stays within the limit, its drivers honor

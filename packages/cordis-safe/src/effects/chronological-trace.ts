@@ -26,13 +26,20 @@ export interface TraceDataOwnership {
   readonly value: string
 }
 
-export interface TraceDeriveProvision {
-  readonly watch: number
+export interface TraceDeriveSource {
   readonly service: number
   readonly provider: number
   readonly position: number
   readonly authority?: LifecycleProjectionAuthority
 }
+
+export interface TraceGroupedDeriveProvision {
+  readonly watch: number
+  readonly sources: readonly TraceDeriveSource[]
+}
+
+export type TraceDeriveProvision =
+  (TraceDeriveSource & { readonly watch: number }) | TraceGroupedDeriveProvision
 
 export type TracePriorityObservation =
   { readonly kind: 'absent' | 'conflict' } | { readonly kind: 'value'; readonly value: string }
@@ -40,12 +47,15 @@ export type TracePriorityObservation =
 export type ChronologicalLifecycleEvent =
   | Exclude<LifecycleTraceEvent, { readonly kind: 'own' | 'provide' }>
   | (Extract<LifecycleTraceEvent, { kind: 'own' }> & { readonly data?: TraceDataOwnership })
-  | (Extract<LifecycleTraceEvent, { kind: 'provide' }> & { readonly derive?: TraceDeriveProvision })
+  | (Omit<Extract<LifecycleTraceEvent, { kind: 'provide' }>, 'derive'> & {
+      readonly derive?: TraceDeriveProvision
+    })
 
 export type ChronologicalReactiveEvent =
   | Exclude<ReactiveTraceEvent, { kind: 'attempt' }>
   | (Extract<ReactiveTraceEvent, { kind: 'attempt' }> & {
       readonly observation?: TracePriorityObservation
+      readonly observations?: readonly TracePriorityObservation[]
     })
 
 export type ChronologicalTraceEvent =

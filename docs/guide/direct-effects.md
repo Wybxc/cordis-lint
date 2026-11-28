@@ -156,31 +156,38 @@ write facade. Live observations can drive an owned derivation.
 
 ## Deriving an owned service from live data
 
-Use `ctx.derive(source, Output, build)` to build an operation service from one priority-register
-coordinate. Declare the source as a dependency and the output in `provides` or `exports`.
-A projected source needs invocation rights to the named member. The source provider must be
-present at enrollment. An empty or tied register in that provider gives the builder an
-`absent` or `conflict` observation.
+Use `ctx.derive(source, Output, build)` for a single priority-register coordinate.
+Pass a nonempty tuple of coordinates when the artifact needs several inputs. The builder then
+receives one revision and a typed `observations` tuple in declaration order. Declare each source
+as a dependency and the output in `provides` or `exports`. A projected source needs invocation
+rights to its named member. Each source provider must be present at enrollment. An empty
+or tied register in an enrolled provider gives that slot an `absent` or `conflict` observation.
 
 ```ts
 const Policy = defineService('policy', { version: priorityRegister<[string], string>() })
+const Sections = defineService('prompt sections', { text: priorityRegister<[], string>() })
 const Index = defineService('derived index', { get: operation<(id: string) => Promise<string>>() })
 const PolicyReader = select(Policy, { invoke: ['version'] })
 
 const BuildIndex = defineComponent(
-  { name: 'index builder', requires: [PolicyReader], exports: [Index], maxEffects: 2 },
+  { name: 'index builder', requires: [PolicyReader, Sections], exports: [Index], maxEffects: 2 },
   (ctx) => {
     ctx.derive(
-      { service: PolicyReader, member: 'version', keys: ['global'] },
+      [
+        { service: PolicyReader, member: 'version', keys: ['global'] },
+        { service: Sections, member: 'text', keys: [] },
+      ],
       Index,
-      async ({ observation }, attempt) => {
-        if (observation.kind !== 'value') throw new Error('An index needs a selected policy')
+      async ({ observations: [policy, sections] }, attempt) => {
+        if (policy.kind !== 'value' || sections.kind !== 'value') {
+          throw new Error('An index needs a selected policy and sections')
+        }
         const snapshot = await attempt.acquire({
-          acquire: (signal) => openPolicySnapshot(observation.value, signal),
+          acquire: (signal) => openPolicySnapshot(policy.value, signal),
           release: (owned) => owned.close(),
         })
         const index = await attempt.acquire({
-          acquire: (signal) => openIndex(snapshot, signal),
+          acquire: (signal) => openIndex(snapshot, sections.value, signal),
           release: (owned) => owned.close(),
         })
         return {
@@ -194,9 +201,12 @@ const BuildIndex = defineComponent(
 )
 ```
 
-Each change to the eligible contribution identities advances the watched coordinate's revision.
-This includes replacement by an equal value and withdrawal back to an earlier value. The builder
-gets immutable input and can acquire leases in sequence. Await each acquisition before starting
+A visibility cut that changes eligible contribution identities advances the revision once.
+This includes replacement by an equal value and withdrawal back to an earlier value. For a tuple,
+the runtime reads all slots from the same cut before advancing the revision. Repeated coordinates
+retain their declared positions. Separate derivations can publish at different times, so keep
+inputs needed by the same artifact in one derivation. The builder gets immutable input and can
+acquire leases in sequence. Await each acquisition before starting
 the next. Each attempt gets its own `maxEffects` acquisition budget from the component declaration.
 A new revision can prepare while an obsolete driver is still returning. Only the current revision
 can publish its whole operation table. The runtime requests cancellation for the old attempt and
@@ -220,7 +230,8 @@ table.
 Hosts can enable `traceChronological` to audit a revision against the owned data at its actual
 visibility cut. Read the ordered batches through `runtime.takeChronologicalTrace()` at the host
 boundary. The trace includes canonical data values.
-[Prompt publication integration](../../tests/integration/prompt-publication.test.mjs)
+[Prompt publication integration](../../tests/integration/prompt-publication.test.mjs) ·
+[Grouped HTTP and SQLite integration](../../tests/integration/grouped-observation.test.mjs)
 
 ## Visibility and multicast
 

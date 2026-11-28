@@ -1482,6 +1482,62 @@ defineComponent({ name: 'retains scope', requires: [Reader], exports: [Result] }
   })
 })
 
+test('grouped derivation checks every exact input and keeps opaque tuples unknown', (context) => {
+  const { program, source } = fixture(
+    context,
+    `
+import { defineComponent, defineService, operation, priorityRegister, select } from 'cordis-safe'
+const Sections = defineService('sections', { text: priorityRegister<[], string>() })
+const Policy = defineService('policy', { level: priorityRegister<[string], number>() })
+const Reader = select(Sections, { invoke: ['text'] })
+const SameMask = select(Sections, { invoke: ['text'] })
+const Output = defineService('draft', { read: operation<() => Promise<string>>() })
+const reader = Reader
+const build = () => ({ async read() { return 'draft' } })
+declare const opaque: () => readonly [{ readonly service: typeof Reader; readonly member: 'text'; readonly keys: readonly [] }]
+defineComponent({ name: 'complete tuple', requires: [Reader, Policy], exports: [Output] }, ctx => {
+  ctx.derive([
+    { service: Policy, member: 'level', keys: ['tenant'] },
+    { service: reader, member: 'text', keys: [] },
+  ], Output, async ({ observations: [level, text] }) => {
+    const threshold: number = level.kind === 'value' ? level.value : 0
+    const section: string = text.kind === 'value' ? text.value : ''
+    return { async read() { return section.slice(0, threshold) } }
+  })
+})
+defineComponent({ name: 'wrong grant', requires: [Reader, Policy], exports: [Output] }, ctx => {
+  ctx.derive([
+    { service: Policy, member: 'level', keys: ['tenant'] },
+    { service: SameMask as typeof Reader, member: 'text', keys: [] },
+  ], Output, build)
+})
+defineComponent({ name: 'opaque', requires: [Reader], exports: [Output] }, ctx => {
+  ctx.derive(opaque(), Output, build)
+})
+defineComponent({ name: 'empty', requires: [Reader], exports: [Output] }, ctx => {
+  ctx.derive([] as unknown as ReturnType<typeof opaque>, Output, build)
+})
+`,
+  )
+  assert.deepEqual(
+    ts
+      .getPreEmitDiagnostics(program)
+      .map((item) => ts.flattenDiagnosticMessageText(item.messageText, '\n')),
+    [],
+  )
+  const result = analyzeEffectsSource(program, source)
+  assert.deepEqual(
+    result.obligations
+      .filter(({ check }) => check === 'derivation-authority')
+      .map(({ verdict }) => verdict),
+    ['verified', 'refuted', 'unknown', 'refuted'],
+  )
+  const refusals = result.diagnostics.filter(({ stableCode }) => stableCode === 'CL6005')
+  assert.equal(refusals.length, 2)
+  assert.match(refusals[0].message, /input 2/)
+  assert.match(refusals[1].message, /at least one input/)
+})
+
 test('source assembly retains a startup grant and admits an inspectable published provider', (context) => {
   const item = fixture(
     context,

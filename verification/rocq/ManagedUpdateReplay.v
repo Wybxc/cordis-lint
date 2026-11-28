@@ -16,13 +16,21 @@ Local Notation "'let?' x ':=' value 'in' body" :=
   (D.then_check value (fun x => body))
   (at level 10, x name, value at level 100, body at level 200).
 
+Definition Buckets := list (list nat).
+Definition buckets_eq := list_eq_dec (list_eq_dec Nat.eq_dec).
+Definition same_buckets before after := if buckets_eq before after then true else false.
+Lemma same_buckets_exact before after : same_buckets before after = true <-> before = after.
+Proof. unfold same_buckets. destruct (buckets_eq before after); intuition congruence. Qed.
+Definition valid_buckets (providers : list nat) (groups : Buckets) :=
+  D.nonempty providers && Nat.eqb (length providers) (length groups) && forallb D.unique_ids groups.
+
 Inductive Phase := Running | Ready | Rejected | Shown | Retired | Finished.
 Definition phase_eq (a b : Phase) : {a = b} + {a <> b}.
 Proof. decide equality. Defined.
 
 Record Draft := draft {
   captured_revision : nat;
-  captured_tokens : list nat;
+  captured_tokens : Buckets;
   phase : Phase;
   lease : option S.Attempt;
   calls : list nat
@@ -36,31 +44,31 @@ Definition with_calls a c := draft (captured_revision a) (captured_tokens a) (ph
 
 Record Watch := watch {
   owner_generation : nat;
-  provider_generation : nat;
+  provider_generations : list nat;
   revision : nat;
-  tokens : list nat;
+  tokens : Buckets;
   closed : bool;
   published : option nat;
   drafts : D.Map Draft;
   used_calls : list nat
 }.
 Definition with_revision w rev ts :=
-  watch (owner_generation w) (provider_generation w) rev ts (closed w) (published w) (drafts w) (used_calls w).
+  watch (owner_generation w) (provider_generations w) rev ts (closed w) (published w) (drafts w) (used_calls w).
 Definition with_drafts w items :=
-  watch (owner_generation w) (provider_generation w) (revision w) (tokens w) (closed w)
+  watch (owner_generation w) (provider_generations w) (revision w) (tokens w) (closed w)
     (published w) items (used_calls w).
 Definition remember w id a := with_drafts w (D.put (drafts w) id a).
 Definition with_pointer w pointer :=
-  watch (owner_generation w) (provider_generation w) (revision w) (tokens w) (closed w)
+  watch (owner_generation w) (provider_generations w) (revision w) (tokens w) (closed w)
     pointer (drafts w) (used_calls w).
 Definition with_used_call w call :=
-  watch (owner_generation w) (provider_generation w) (revision w) (tokens w) (closed w)
+  watch (owner_generation w) (provider_generations w) (revision w) (tokens w) (closed w)
     (published w) (drafts w) (call :: used_calls w).
 Definition close_watch w :=
-  watch (owner_generation w) (provider_generation w) (revision w) (tokens w) true
+  watch (owner_generation w) (provider_generations w) (revision w) (tokens w) true
     (published w) (drafts w) (used_calls w).
 Definition current w a := negb (closed w) && Nat.eqb (captured_revision a) (revision w) &&
-  D.equal_set (captured_tokens a) (tokens w).
+  same_buckets (captured_tokens a) (tokens w).
 Definition points_to w id :=
   match published w with Some known => Nat.eqb known id | None => false end.
 
@@ -80,7 +88,7 @@ Definition start_lease w a ordinal :=
   let '(prior, reserve) :=
     match lease a with
     | Some existing => (existing, S.ReserveLater ordinal)
-    | None => (S.begin_attempt [provider_generation w], S.Reserve ordinal)
+    | None => (S.begin_attempt (provider_generations w), S.Reserve ordinal)
     end in
   let? reserved := (S.local_next prior reserve) in
   let? started := (S.local_next reserved (S.Start ordinal)) in
@@ -167,12 +175,15 @@ Definition State := D.Map Watch.
 Definition initial : State := [].
 
 Inductive Command :=
-| Register (id owner provider : nat) (tokens : list nat)
-| Revision (id revision : nat) (tokens : list nat)
+| Register (id owner : nat) (providers : list nat) (tokens : Buckets)
+| Revision (id revision : nat) (tokens : Buckets)
 | Attempt (id revision draft : nat)
 | DraftEventAt (id draft : nat) (event : DraftEvent)
 | Close (id : nat)
 | Complete.
+
+Definition register_scalar id owner provider tokens := Register id owner [provider] [tokens].
+Definition revision_scalar id revision tokens := Revision id revision [tokens].
 
 Definition modify (s : State) id f :=
   let? w := (D.get s id) in
@@ -186,12 +197,12 @@ Definition settled (s : State) := forallb (fun '(_, w) => watch_settled w) s.
 
 Definition next (s : State) command :=
   match command with
-  | Register id owner provider tokens =>
-      D.guarded (negb (D.has s id) && D.unique_ids tokens)
-        (D.put s id (watch owner provider 0 tokens false None [] []))
+  | Register id owner providers tokens =>
+      D.guarded (negb (D.has s id) && valid_buckets providers tokens)
+        (D.put s id (watch owner providers 0 tokens false None [] []))
   | Revision id rev new_tokens => modify s id (fun w =>
       D.guarded (negb (closed w) && Nat.eqb rev (S (revision w)) &&
-        D.unique_ids new_tokens && negb (D.equal_set (tokens w) new_tokens))
+        valid_buckets (provider_generations w) new_tokens && negb (same_buckets (tokens w) new_tokens))
         (with_revision w rev new_tokens))
   | Attempt id rev draft_id => modify s id (fun w =>
       D.guarded (negb (closed w) && Nat.eqb rev (revision w) && negb (D.has (drafts w) draft_id) &&
@@ -211,17 +222,9 @@ Proof. apply phase_is_exact. Qed.
 
 Theorem current_is_exact_membership_and_revision w a :
   current w a = true <->
-  closed w = false /\ captured_revision a = revision w /\ NoDup (captured_tokens a) /\
-  NoDup (tokens w) /\ (forall token, In token (captured_tokens a) <-> In token (tokens w)).
+  closed w = false /\ captured_revision a = revision w /\ captured_tokens a = tokens w.
 Proof.
-  unfold current. rewrite !andb_true_iff, negb_true_iff, Nat.eqb_eq, D.equal_set_spec.
-  split.
-  - intros [[Open Stamp] (Captures & Live & Same)]. do 4 (split; [assumption|]).
-    intro token. split.
-    + intro InCapture; exact (Permutation_in token Same InCapture).
-    + intro InLive; exact (Permutation_in token (Permutation_sym Same) InLive).
-  - intros (Open & Stamp & First & Second & Members). repeat split; try assumption.
-    now apply NoDup_Permutation.
+  unfold current. rewrite !andb_true_iff, negb_true_iff, Nat.eqb_eq, same_buckets_exact. tauto.
 Qed.
 
 Theorem revision_is_fresh_and_frames_provider state id rev observed after :
@@ -229,20 +232,52 @@ Theorem revision_is_fresh_and_frames_provider state id rev observed after :
   exists prior current,
     D.get state id = Some prior /\ D.get after id = Some current /\
     rev = S (revision prior) /\ revision current = rev /\
-    owner_generation current = owner_generation prior /\ provider_generation current = provider_generation prior /\
-    tokens current = observed /\ D.equal_set (tokens prior) observed = false /\
+    owner_generation current = owner_generation prior /\ provider_generations current = provider_generations prior /\
+    tokens current = observed /\ same_buckets (tokens prior) observed = false /\
     drafts current = drafts prior /\ published current = published prior.
 Proof.
   cbn [next]. unfold modify.
   destruct (D.get state id) as [prior|] eqn:Earlier; [|discriminate].
   cbn [D.then_check]. unfold D.guarded.
   destruct (negb (closed prior) && (rev =? S (revision prior)) &&
-    D.unique_ids observed && negb (D.equal_set (tokens prior) observed)) eqn:Guard; [|discriminate].
+    valid_buckets (provider_generations prior) observed && negb (same_buckets (tokens prior) observed)) eqn:Guard; [|discriminate].
   cbn [D.then_check]. intros [= <-]. rewrite !andb_true_iff in Guard.
   destruct Guard as [[[_ Rev] _] Changed]. apply Nat.eqb_eq in Rev. apply negb_true_iff in Changed.
   exists prior, (with_revision prior rev observed). rewrite D.get_put_same.
   repeat split; assumption || reflexivity.
 Qed.
+
+Theorem valid_buckets_have_exact_arity_and_per_bucket_uniqueness providers groups :
+  valid_buckets providers groups = true <->
+  providers <> [] /\ length providers = length groups /\ Forall (@NoDup nat) groups.
+Proof.
+  unfold valid_buckets.
+  rewrite !andb_true_iff, Nat.eqb_eq.
+  assert (ForallSpec : forallb D.unique_ids groups = true <-> Forall (@NoDup nat) groups).
+  { rewrite forallb_forall, Forall_forall.
+    split; intros Each group Member.
+    - apply D.unique_ids_spec. now apply Each.
+    - apply D.unique_ids_spec. now apply Each. }
+  rewrite ForallSpec. destruct providers; cbn [D.nonempty]; intuition discriminate.
+Qed.
+
+Theorem accepted_watch_revision_preserves_provider_shape state id rev groups after :
+  next state (Revision id rev groups) = Some after ->
+  exists w,
+    D.get state id = Some w /\
+    length (provider_generations w) = length groups /\ Forall (@NoDup nat) groups.
+Proof.
+  cbn [next]. unfold modify.
+  destruct (D.get state id) as [w|] eqn:At; [|discriminate].
+  cbn [D.then_check].
+  destruct (negb (closed w) && (rev =? S (revision w)) &&
+      valid_buckets (provider_generations w) groups && negb (same_buckets (tokens w) groups)) eqn:Guard;
+    [|discriminate].
+  intros _. rewrite !andb_true_iff in Guard. destruct Guard as [[[_ _] Dimensions] _].
+  apply valid_buckets_have_exact_arity_and_per_bucket_uniqueness in Dimensions as [_ Dimensions].
+  exists w; split; [reflexivity|exact Dimensions].
+Qed.
+
 
 Lemma update_lease_projects a prior ordinal event after :
   update_lease a prior ordinal event = Some after ->
@@ -283,10 +318,10 @@ Theorem publish_uses_current_fixed_capture_and_switches_pointer w id a rev later
   draft_step w id a (Show rev) = Some later ->
   phase a = Ready /\ closed w = false /\ captured_revision a = rev /\ rev = revision w /\
   published later = Some id /\
-  (forall token, In token (captured_tokens a) <-> In token (tokens w)).
+  captured_tokens a = tokens w.
 Proof.
   intros H. apply show_checks_readiness in H as (ReadyState & Current & Rev & Pointer & _).
-  apply current_is_exact_membership_and_revision in Current as (Open & Stamp & _ & _ & Current).
+  apply current_is_exact_membership_and_revision in Current as (Open & Stamp & Current).
   do 5 (split; [try assumption; congruence|]). exact Current.
 Qed.
 
@@ -377,12 +412,12 @@ Theorem valid_first_lease_starts_at_zero w a ordinal after :
   lease a = None -> lease_step w a ordinal Start = Some after ->
   ordinal = 0 /\
   exists reserved started,
-    S.local_step (S.begin_attempt [provider_generation w]) (S.Reserve ordinal) reserved /\
+    S.local_step (S.begin_attempt (provider_generations w)) (S.Reserve ordinal) reserved /\
     S.local_step reserved (S.Start ordinal) started /\ lease after = Some started.
 Proof.
   intros Empty. unfold lease_step. destruct (lease_allowed _ _ _); [|discriminate].
   unfold start_lease. rewrite Empty.
-  set (before := S.begin_attempt [provider_generation w]).
+  set (before := S.begin_attempt (provider_generations w)).
   destruct (S.local_next before (S.Reserve ordinal)) as [reserve|] eqn:Reserved; [|discriminate].
   cbn [D.then_check]. destruct (S.local_next reserve (S.Start ordinal)) as [started|] eqn:Started; [|discriminate].
   cbn [D.then_check]. intros [= <-].
@@ -636,7 +671,7 @@ Theorem accepted_first_lease_starts_an_actual_startup_ledger s id slot ordinal w
   D.get s id = Some w -> D.get (drafts w) slot = Some a -> lease a = None ->
   next s (DraftEventAt id slot (Lease ordinal Start)) = Some after ->
   ordinal = 0 /\ exists started, ledger_of after id slot = Some started /\
-    S.local_execution (S.begin_attempt [provider_generation w]) [S.Reserve ordinal; S.Start ordinal] started.
+    S.local_execution (S.begin_attempt (provider_generations w)) [S.Reserve ordinal; S.Start ordinal] started.
 Proof.
   intros Watch Draft Empty Step. cbn [next] in Step.
   apply modify_checks_watch in Step as (known & later & OnWatch & Edited & ->).
@@ -764,12 +799,12 @@ Definition issue draft ordinal event := draft_event draft (Lease ordinal event).
 Definition acquire draft ordinal :=
   [issue draft ordinal Start; issue draft ordinal Acquired; issue draft ordinal Prepared].
 Definition published_and_pinned :=
-  [Register 0 9 10 []; Attempt 0 0 0] ++ acquire 0 0 ++ acquire 0 1 ++
+  [register_scalar 0 9 10 []; Attempt 0 0 0] ++ acquire 0 0 ++ acquire 0 1 ++
   [draft_event 0 (EndAttempt true); draft_event 0 (Show 0); draft_event 0 (Call 88)].
 Definition replacing_with_pending :=
-  [Revision 0 1 [4]; Attempt 0 1 1] ++ acquire 1 0 ++ [issue 1 1 Start].
+  [revision_scalar 0 1 [4]; Attempt 0 1 1] ++ acquire 1 0 ++ [issue 1 1 Start].
 Definition supersede :=
-  [Revision 0 2 []; Attempt 0 2 2; draft_event 2 (EndAttempt true);
+  [revision_scalar 0 2 []; Attempt 0 2 2; draft_event 2 (EndAttempt true);
    draft_event 2 (Show 2); draft_event 0 Retire].
 Definition before_late := run initial (published_and_pinned ++ replacing_with_pending ++ supersede).
 Definition after_late := D.then_check before_late (fun s => next s (issue 1 1 Acquired)).
@@ -830,3 +865,6 @@ Print Assumptions ManagedUpdate.watched_acquired_lease_has_exact_terminal_outcom
 Print Assumptions ManagedUpdate.watched_cleanup_outcome_cannot_repeat.
 Print Assumptions ManagedUpdate.accepted_foreign_draft_lease_preserves_existing_ledger.
 Print Assumptions ManagedUpdate.OrdinalWitness.stale_second_lease_drains_lifo_while_another_draft_remains_pinned.
+
+Print Assumptions ManagedUpdate.valid_buckets_have_exact_arity_and_per_bucket_uniqueness.
+Print Assumptions ManagedUpdate.accepted_watch_revision_preserves_provider_shape.

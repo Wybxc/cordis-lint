@@ -1,17 +1,26 @@
 import assert from 'node:assert/strict'
 import { wireDirectLifecycle } from './direct-lifecycle.mjs'
-import { wireManagedUpdate } from './managed-update.mjs'
+import { wireManagedUpdate, wireVector } from './managed-update.mjs'
 
 const list = (items) => (items.length ? items.join(',') : '-')
 const utf16 = (value) => list(Array.from({ length: value.length }, (_, i) => value.charCodeAt(i)))
 const authority = (grant) => (grant ? `${grant.projection}:${grant.member}` : '-')
+const observationValue = (item) => (item.kind === 'value' ? utf16(item.value) : '-')
+const wireBuckets = (buckets) => wireVector(buckets, list)
 
 export function wireChronological(receipt) {
   const { kind, event } = receipt
   switch (kind) {
     case 'lifecycle': {
       if (event.kind === 'provide' && event.derive) {
-        const { watch, service, provider, position, authority: grant } = event.derive
+        const { watch } = event.derive
+        if ('sources' in event.derive) {
+          const sources = wireVector(event.derive.sources, (source) =>
+            [source.service, source.provider, source.position, authority(source.authority)].join(','),
+          )
+          return `derive-provide-group ${event.generation} ${event.service} ${watch} ${sources}`
+        }
+        const { service, provider, position, authority: grant } = event.derive
         return `derive-provide ${event.generation} ${event.service} ${watch} ${service} ${provider} ${position} ${authority(grant)}`
       }
       if (event.kind === 'own' && event.data) {
@@ -26,11 +35,22 @@ export function wireChronological(receipt) {
         assert.ok(Number.isSafeInteger(event.service))
         return `reactive watch ${event.watch} ${event.owner} ${event.provider} ${event.service} ${list(event.tokens)}`
       }
+      if (event.kind === 'watch-group') {
+        const sources = wireVector(event.sources, ({ service, provider }) => `${service}:${provider}`)
+        return `reactive watch-group ${event.watch} ${event.owner} ${sources} ${wireBuckets(event.tokens)}`
+      }
       if (event.kind === 'attempt') {
-        const { watch, revision, draft, observation } = event
+        const { watch, revision, draft } = event
+        if ('observations' in event) {
+          const values = wireVector(
+            event.observations,
+            (item) => `${item.kind}:${observationValue(item)}`,
+          )
+          return `reactive attempt-group ${watch} ${revision} ${draft} ${values}`
+        }
+        const { observation } = event
         assert.ok(observation, 'A chronological attempt records the actual observed value.')
-        const value = observation.kind === 'value' ? utf16(observation.value) : '-'
-        return `reactive attempt ${watch} ${revision} ${draft} ${observation.kind} ${value}`
+        return `reactive attempt ${watch} ${revision} ${draft} ${observation.kind} ${observationValue(observation)}`
       }
       return 'reactive ' + wireManagedUpdate(event)
     case 'close-origin':
@@ -398,5 +418,102 @@ export function verifyChronologicalManagedUpdates(
       observations.length +
       scheduler.chronologicalTrace.length
     } receipts and 23 rejected variants.`,
+  )
+}
+
+export function verifyChronologicalGroupedObservations(replay, { dynamic, staticAssembly }) {
+  const trace = dynamic.chronologicalTrace
+  verifyChronology(replay, trace, 'grouped dynamic prompt')
+  verifyChronology(replay, staticAssembly.chronologicalTrace, 'grouped fresh prompt')
+  const openedAt = trace.findIndex(reactive('watch-group'))
+  assert.ok(openedAt >= 0)
+  const opened = trace[openedAt]
+  const { sources, tokens, watch } = opened.event
+  assert.equal(sources.length, 2)
+  assert.notEqual(sources[0].service, sources[1].service)
+  assert.ok(tokens.every((bucket) => bucket.length > 0))
+  assert.notDeepEqual(tokens[0], tokens[1])
+
+  const provisionAt = trace.findIndex(
+    (entry) => deriveProvide(entry) && entry.event.derive.watch === watch,
+  )
+  const provision = trace[provisionAt]
+  const derive = provision.event.derive
+  assert.ok(derive.sources[1].authority, 'The second source must use its exact projection.')
+  const wrongGrant = derive.sources.map((source, index) =>
+    index === 1 ? { ...source, authority: undefined } : source,
+  )
+  const rejectAt = (at, replacements, note) => rejectVariant(replay, trace, at, at, replacements, note)
+  rejectAt(
+    provisionAt,
+    [withEvent(provision, { derive: { ...derive, sources: [] } })],
+    'enroll with an empty source vector',
+  )
+  rejectAt(
+    provisionAt,
+    [withEvent(provision, { derive: { ...derive, sources: wrongGrant } })],
+    'use base authority for a projected tuple slot',
+  )
+  rejectAt(
+    openedAt,
+    [withEvent(opened, { sources: [...sources].reverse() })],
+    'permute source positions independently of the derive provision',
+  )
+  rejectAt(
+    openedAt,
+    [withEvent(opened, { tokens: tokens.slice(0, 1) })],
+    'omit the second bucket at enrollment',
+  )
+
+  let previous = tokens
+  const refreshAt = trace.findIndex((entry, index) => {
+    if (index <= openedAt || !reactive('revision-group')(entry) || entry.event.watch !== watch) {
+      return false
+    }
+    const changed = entry.event.tokens.map(
+      (bucket, position) => list(bucket) !== list(previous[position]),
+    )
+    if (changed.every(Boolean)) return true
+    previous = entry.event.tokens
+    return false
+  })
+  assert.ok(refreshAt > openedAt, 'The fixture must change both buckets at one physical cut.')
+  const refresh = trace[refreshAt]
+  const mixed = refresh.event.tokens.map((bucket, index) => (index === 1 ? previous[index] : bucket))
+  rejectAt(refreshAt, [withEvent(refresh, { tokens: mixed })], 'report a mixed-cut token vector')
+  rejectVariant(
+    replay,
+    trace,
+    refreshAt,
+    closeOfCut(trace, refreshAt),
+    [],
+    'omit the entire grouped revision',
+  )
+  rejectAt(refreshAt, [refresh, refresh], 'report a second revision at the same cut')
+
+  const attemptAt = trace.findIndex(
+    (entry, index) =>
+      index > refreshAt &&
+      reactive('attempt')(entry) &&
+      entry.event.watch === watch &&
+      entry.event.revision === refresh.event.revision,
+  )
+  assert.ok(attemptAt > refreshAt)
+  const attempt = trace[attemptAt]
+  const { observations } = attempt.event
+  assert.equal(observations.length, 2)
+  assert.notDeepEqual(observations[0], observations[1])
+  rejectAt(
+    attemptAt,
+    [withEvent(attempt, { observations: [...observations].reverse() })],
+    'exchange the slots of a checked snapshot',
+  )
+  rejectAt(
+    attemptAt,
+    [withEvent(attempt, { observations: observations.slice(0, 1) })],
+    'launch with only half the captured observation vector',
+  )
+  console.log(
+    `Rocq grouped chronological observations: ${trace.length + staticAssembly.chronologicalTrace.length} receipts and 9 rejected variants.`,
   )
 }

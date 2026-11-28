@@ -20,6 +20,7 @@ import type {
   ChronologicalLifecycleEvent,
   TraceDataOwnership,
   TraceDeriveProvision,
+  TraceGroupedDeriveProvision,
 } from './chronological-trace.js'
 import type { InvocationAction } from './trace.js'
 
@@ -180,6 +181,7 @@ export type LifecycleTraceEvent =
       readonly generation: number
       readonly service: number
       readonly asynchronous: boolean
+      readonly derive?: TraceGroupedDeriveProvision
     }
   | {
       readonly kind: 'spawn'

@@ -276,6 +276,20 @@ projection grants, withdrawal and draft ownership. It also checks each started t
 draft owner's physical `maxEffects` declaration. Replays reject a skipped ordinal, early completion,
 an over-budget acquisition, early or duplicate release, and preparation of a late stale lease.
 
+[Grouped prompt observations](../examples/agent-harness/grouped-observation-evidence.ts)
+compare a route that joins independent publications with a route backed by one grouped draft.
+After the same physical cut, the independent route can combine worktree sections with the old
+disclosure policy. The grouped route keeps serving the coherent old result while SQLite prepares,
+then publishes the redacted result in one revision. A held call keeps its old index, and the
+eventual response agrees with a fresh assembly.
+
+The same replay engine uses singleton tuples for scalar derivations. For grouped derivations it
+checks every source's exact grant at enrollment, recomputes every ordered bucket from one
+physical state, and requires at most one announcement for that watch at each cut. Admission checks
+the complete vector of resolved values. Separate tuple slots can name the same coordinate.
+The conformance gate rejects empty enrollment, projection substitution, reordered bindings or
+values, missing slots and a vector assembled across different cuts.
+
 A nonempty scheduler sweep has a separate origin receipt. [SchedulerSweep.v](rocq/SchedulerSweep.v)
 uses the instance allocation order and recomputes the remaining scan after each accepted close
 tree. It proves that the sweep reaches a state with no stale candidates. The

@@ -32,7 +32,7 @@
 [运行方式](../examples/agent-harness) · [对照验收](../tests/integration/agent-harness.test.mjs)
 
 使用 `cordis-lint check --effects --project examples/agent-harness/tsconfig.json --format json`
-可复验静态分析覆盖。当前 22 个声明的 138 项义务中，48 项有证据、90 项为 Unknown，0 项被拒绝。
+可复验静态分析覆盖。当前 29 个声明的 184 项义务中，60 项有证据、124 项为 Unknown，0 项被拒绝。
 启动读取站点的声明权限已获得证据。主要缺口包括有序中间件的顺序与回调、子作用域中的异步工作和不透明宿主资源，
 严格认证仍拒绝这些 Unknown。
 
@@ -103,6 +103,12 @@ Rocq 在实际 Calculus 中给出同 PID 的观测变化和修订擦除。每次
 中途会短暂出现唯一候选。真实运行因此关闭捕获缺席的观察者。门禁拒绝省略这次关闭，也拒绝拆分一次扫描后虚构修订。
 Rocq 证明受检扫描会终止于固定点。调度器的进入记录仍依赖宿主，驱动释放与一般响应式进展须独立验证。
 [时序观测定理](../verification/rocq/ChronologicalBucketCut.v) · [扫描定理](../verification/rocq/SchedulerSweep.v) · [可选依赖与重入回归](../verification/conformance/scheduler-origin-evidence.mjs)
+
+分组派生在同一可见性切点读取有序输入元组。Agent Harness 原子撤回旧段落和旧披露策略后，独立派生的 HTTP 路由
+短暂用旧策略渲染新段落，返回合成的私有路径。分组路由在 SQLite 索引准备期间保留完整旧结果，随后一次发布
+已脱敏的新结果。旧请求仍可完成，过期索引独立清理。Rocq 在同一物理状态重算各槽成员和优先级结果，
+并拒绝缺少输入、投影不符、槽位互换和跨切点拼接。
+[HTTP 对照](../tests/integration/grouped-observation.test.mjs) · [联合回放](../verification/conformance/chronological-managed.mjs)
 
 调用确认记录仍先于清理。只有退役代际失去最后一个调用持有时，确认路径才再次推进退役调度。
 Realm Agent Harness 基准分别测量无 I/O 调用、实际文件与 SQLite 工作，以及撤回后排空。

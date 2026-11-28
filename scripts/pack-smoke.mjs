@@ -372,28 +372,35 @@ const listener = defineComponent({ name: 'listener', requires: [Contribute, Read
     return business.read(path)
   })
 })
-const ReactiveInput = defineService('reactive input', { value: priorityRegister<[string], number>() })
-const ReactiveReader = select(ReactiveInput, { invoke: ['value'] })
+const ReactiveInput = defineService('reactive input', {
+  value: priorityRegister<[string], number>(),
+  label: priorityRegister<[], string>(),
+})
+const ReactiveReader = select(ReactiveInput, { invoke: ['value', 'label'] })
 const ReactiveResult = defineService('reactive result', { read: operation<() => Promise<number>>() })
 const ReactiveEndpoint = defineService('reactive endpoint', { get: callback<[], void, number>() })
 const reactiveHost = defineComponent({ name: 'reactive host', exports: [ReactiveInput, ReactiveEndpoint] }, ctx => {
   ctx.provide(ReactiveInput)
   ctx.provide(ReactiveEndpoint)
   ctx.use(ReactiveInput).value('key', { value: 1 })
+  ctx.use(ReactiveInput).label({ value: 'ready' })
 })
 const reactivePublisher = defineComponent({
   name: 'snapshot owner', requires: [ReactiveReader, ReactiveEndpoint], provides: [ReactiveResult],
 }, ctx => {
-  ctx.derive({ service: ReactiveReader, member: 'value', keys: ['key'] }, ReactiveResult, async ({ observation }, draft) => {
+  ctx.derive([
+    { service: ReactiveReader, member: 'value', keys: ['key'] },
+    { service: ReactiveReader, member: 'label', keys: [] },
+  ], ReactiveResult, async ({ observations: [number, label] }, draft) => {
     const first = await draft.acquire({
-      acquire: () => observation.kind === 'value' ? observation.value : -1,
+      acquire: () => number.kind === 'value' ? number.value : -1,
       release() {},
     })
     const second = await draft.acquire({
-      acquire: () => ({ value: first }),
+      acquire: () => ({ value: first, label: label.kind === 'value' ? label.value : '' }),
       release() {},
     })
-    return { async read() { return second.value } }
+    return { async read() { return second.label === 'ready' ? second.value : -1 } }
   })
   ctx.use(ReactiveEndpoint).get((_request, scope) => scope.use(ReactiveResult).read())
 })
@@ -418,10 +425,13 @@ export async function reactiveSmoke() {
   const closed = runtime.takeReactiveTrace().some(({ kind }) => kind === 'close')
   const chronological = runtime.takeChronologicalTrace()
   const provision = chronological.some(entry => entry.kind === 'lifecycle' &&
-    entry.event.kind === 'provide' && entry.event.derive !== undefined)
+    entry.event.kind === 'provide' && entry.event.derive !== undefined &&
+    'sources' in entry.event.derive && entry.event.derive.sources.length === 2)
+  const captured = chronological.some(entry => entry.kind === 'reactive' &&
+    entry.event.kind === 'watch-group' && entry.event.tokens.length === 2)
   const secondLease = chronological.some(entry => entry.kind === 'reactive' &&
     entry.event.kind === 'lease' && entry.event.ticket === 1 && entry.event.action === 'released')
-  return [initial, updated, closed && provision && secondLease && chronological.some(({ kind }) => kind === 'visibility-end')]
+  return [initial, updated, closed && provision && captured && secondLease && chronological.some(({ kind }) => kind === 'visibility-end')]
 }
 export async function directSmoke() {
   const runtime = createLifecycleRuntime({ roots: [provider, listener], traceLifecycle: true })

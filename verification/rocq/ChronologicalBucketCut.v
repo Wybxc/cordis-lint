@@ -20,11 +20,13 @@ Proof. decide equality; apply Nat.eq_dec. Defined.
 Definition exact_source x y := if source_eq x y then true else false.
 Definition same_binding x y := Nat.eqb (lane x) (lane y) && Nat.eqb (provider x) (provider y).
 
-Record Watch := watch { owner : nat; input : Source; output : nat }.
+Definition AuthorizedSource := (Source * option (nat * nat))%type.
+Record Watch := watch { owner : nat; inputs : list Source; output : nat }.
+Definition source_bindings sources := map (fun input => (lane input, provider input)) sources.
 Inductive VisibilityCut := Published (owner : nat) | Closed (owners : list nat).
 Inductive Announcement :=
-| Opened (id owner provider lane : nat) (contents : list nat)
-| Refreshed (id revision : nat) (contents : list nat)
+| Opened (id owner : nat) (sources : list (nat * nat)) (contents : M.Buckets)
+| Refreshed (id revision : nat) (contents : M.Buckets)
 | Retired (id : nat).
 
 Definition read_data_positions (s : D.State) known input :=
@@ -37,6 +39,8 @@ Definition read_data_positions (s : D.State) known input :=
     else []) (D.episodes s) in
   filter (fun token => D.has relevant token) (rev (D.used_tokens s)).
 
+
+Definition read_buckets s known sources := map (read_data_positions s known) sources.
 
 Lemma has_token_reflects {A} (rows : D.Map A) token :
   D.has rows token = true <-> exists item, In (token, item) rows.
@@ -88,35 +92,38 @@ Definition touched_by (s : D.State) known contributor (input : Source) :=
 
 Definition active_watch (s : D.State) (w : Watch) :=
   match D.episode_at s (owner w) with
-  | Some e => D.active e && D.active_id s (provider (input w)) && D.current s e
+  | Some e => D.active e && forallb (fun input => D.active_id s (provider input)) (inputs w) && D.current s e
   | None => false
   end.
 
 Definition expected_for s known managed cut '(id, w) :=
-  let contents := read_data_positions s known (input w) in
+  let contents := read_buckets s known (inputs w) in
+  let touched g := existsb (touched_by s known g) (inputs w) in
   let refresh accepted :=
     if active_watch s w then
-      if D.equal_set (M.tokens accepted) contents then []
+      if M.same_buckets (M.tokens accepted) contents then []
       else [Refreshed id (S (M.revision accepted)) contents]
     else [Retired id] in
   match cut, D.get managed id with
   | Published g, None =>
-      if Nat.eqb g (owner w) then [Opened id (owner w) (provider (input w)) (lane (input w)) contents] else []
+      if Nat.eqb g (owner w) then [Opened id (owner w) (source_bindings (inputs w)) contents] else []
   | Published g, Some accepted =>
-      if negb (M.closed accepted) && touched_by s known g (input w) then refresh accepted else []
+      if negb (M.closed accepted) && touched g then refresh accepted else []
   | Closed _, None => []
   | Closed owners, Some accepted =>
       if M.closed accepted then [] else
       if D.member (owner w) owners then [Retired id] else
-      if D.member (provider (input w)) owners ||
-        existsb (fun g => touched_by s known g (input w)) owners then refresh accepted else []
+      if existsb (fun input => D.member (provider input) owners) (inputs w) ||
+        existsb touched owners then refresh accepted else []
   end.
 
 Definition expected s positions declared managed cut :=
   flat_map (expected_for s positions managed cut) declared.
 
 Definition announcement_eq (x y : Announcement) : {x = y} + {x <> y}.
-Proof. decide equality; try apply list_eq_dec; apply Nat.eq_dec. Defined.
+Proof.
+  decide equality; first [apply M.buckets_eq | apply list_eq_dec, D.view_pair_eq | apply Nat.eq_dec].
+Defined.
 
 Fixpoint take (announcement : Announcement) reported :=
   match reported with
@@ -127,7 +134,7 @@ Fixpoint take (announcement : Announcement) reported :=
 
 Definition projected_command e :=
   match e with
-  | Opened id owner provider _ tokens => M.Register id owner provider tokens
+  | Opened id owner sources tokens => M.Register id owner (map snd sources) tokens
   | Refreshed id rev tokens => M.Revision id rev tokens
   | Retired id => M.Close id
   end.
@@ -158,6 +165,28 @@ Definition observe_priority (payloads : D.Map Payload) tokens :=
   | RConflict => Conflict
   | ROne _ (_, value) => Value value
   end.
+
+Definition observe_buckets values (groups : M.Buckets) := map (observe_priority values) groups.
+Definition observations_eq := list_eq_dec observation_eq.
+
+Theorem every_group_observes_one_physical_state s positions payloads sources ordinal coordinate :
+  nth_error sources ordinal = Some coordinate ->
+  nth_error (read_buckets s positions sources) ordinal =
+    Some (read_data_positions s positions coordinate) /\
+  nth_error (observe_buckets payloads (read_buckets s positions sources)) ordinal =
+    Some (observe_priority payloads (read_data_positions s positions coordinate)).
+Proof.
+  intro At. unfold read_buckets, observe_buckets. now rewrite !nth_error_map, At.
+Qed.
+
+Theorem a_watch_announces_at_most_once_per_physical_cut s positions managed cut id intent :
+  length (expected_for s positions managed cut (id, intent)) <= 1.
+Proof.
+  unfold expected_for. destruct cut; destruct (D.get managed id) as [registered|]; cbn [fst snd].
+  all: repeat match goal with |- context [if ?guard then _ else _] => destruct guard end;
+    cbn [length]; auto with arith.
+Qed.
+
 
 Definition visibility_eq (x y : VisibilityCut) : {x = y} + {x <> y}.
 Proof. decide equality; try apply list_eq_dec; apply Nat.eq_dec. Defined.
@@ -212,12 +241,12 @@ Definition reopen s frame := with_managed s (managed s) frame.
 Inductive Command :=
 | Lifecycle (command : PhysicalCommand)
 | OwnData (owner token : nat) (source : Source) (data : Payload) (authority : option (nat * nat))
-| DeriveProvide (owner output watch : nat) (source : Source) (authority : option (nat * nat))
+| DeriveProvide (owner output watch : nat) (sources : list AuthorizedSource)
 | StartSweep
 | VisibilityBegin (kind : VisibilityCut)
 | VisibilityEnd
 | Announce (event : Announcement)
-| AttemptInput (watch revision draft : nat) (value : Observation)
+| AttemptInput (watch revision draft : nat) (values : list Observation)
 | Reactive (command : M.Command).
 
 Definition is_data_label item :=
@@ -287,10 +316,9 @@ Definition accept_announcement s remaining event :=
 Definition checked_attempt model s id rev draft value :=
   let? pair := (watch_at s id) in
   let '(intent, active) := pair in
-  let tokens := read_data_positions (physical_state model (base s)) (positions s) (input intent) in
-  if current_intent model s id &&
-    (if list_eq_dec Nat.eq_dec (M.tokens active) tokens then true else false) &&
-    (if observation_eq (observe_priority (payloads s) tokens) value then true else false)
+  let tokens := read_buckets (physical_state model (base s)) (positions s) (inputs intent) in
+  if current_intent model s id && M.same_buckets (M.tokens active) tokens &&
+    (if observations_eq (observe_buckets (payloads s) tokens) value then true else false)
   then
     let? m := (M.next (managed s) (M.Attempt id rev draft)) in
     Some (with_managed s m Idle)
@@ -319,6 +347,10 @@ Definition after_idle_event d (event : option D.Command) :=
   | Some (D.Publish g) => Pending (Published g)
   | _ => Idle
   end.
+
+Definition source_allowed model s actor (input : AuthorizedSource) :=
+  watch_allowed (physical_state model (base s)) actor (fst input) &&
+  can_watch model (base s) actor (lane (fst input)) (snd input).
 
 Definition next (model : Adapter) (s : State) command :=
   match frame s, command with
@@ -362,12 +394,10 @@ Definition next (model : Adapter) (s : State) command :=
       let? d := (physical_step model (base s) (physical_own model owner token target auth)) in
       Some (state d (D.put (positions s) token target) (D.put (payloads s) token data) (intents s)
         (managed s) Idle)
-  | Idle, DeriveProvide owner target id source_key auth =>
-      if negb (D.has (intents s) id) &&
-        watch_allowed (physical_state model (base s)) owner source_key &&
-        can_watch model (base s) owner (lane source_key) auth then
+  | Idle, DeriveProvide owner target id sources =>
+      if negb (D.has (intents s) id) && D.nonempty sources && forallb (source_allowed model s owner) sources then
         let? d := (physical_step model (base s) (physical_provide model owner target)) in
-        Some (state d (positions s) (payloads s) (D.put (intents s) id (watch owner source_key target))
+        Some (state d (positions s) (payloads s) (D.put (intents s) id (watch owner (map fst sources) target))
           (managed s) Idle)
       else None
   | Idle, AttemptInput id rev draft value => checked_attempt model s id rev draft value
@@ -416,21 +446,25 @@ Proof.
   repeat split; try apply D.get_put_same; assumption || reflexivity.
 Qed.
 
-Theorem accepted_derive_is_an_authorized_physical_provision model s actor target id coordinate auth after :
-  next model s (DeriveProvide actor target id coordinate auth) = Some after ->
-  watch_allowed (physical_state model (base s)) actor coordinate = true /\
-  can_watch model (base s) actor (lane coordinate) auth = true /\
+Theorem accepted_derive_is_an_authorized_physical_provision model s actor target id supplied after :
+  next model s (DeriveProvide actor target id supplied) = Some after ->
+  supplied <> [] /\
+  (forall coordinate auth, In (coordinate, auth) supplied ->
+    watch_allowed (physical_state model (base s)) actor coordinate = true /\
+    can_watch model (base s) actor (lane coordinate) auth = true) /\
   physical_step model (base s) (physical_provide model actor target) = Some (base after) /\
-  D.get (intents after) id = Some (watch actor coordinate target).
+  D.get (intents after) id = Some (watch actor (map fst supplied) target).
 Proof.
   unfold next. destruct (frame s) as [|root rest seen|[g|ids]|[|announcement pending] [[due_watch due_draft]|]]; try discriminate.
-  destruct (negb (D.has (intents s) id) &&
-    watch_allowed (physical_state model (base s)) actor coordinate &&
-    can_watch model (base s) actor (lane coordinate) auth) eqn:Guard; [|discriminate].
+  destruct (negb (D.has (intents s) id) && D.nonempty supplied &&
+    forallb (source_allowed model s actor) supplied) eqn:Guard; [|discriminate].
   destruct (physical_step _ _ _) as [updated|] eqn:Accepted; [|discriminate].
   cbn [D.then_check]. intros [= <-].
-  rewrite !andb_true_iff in Guard. destruct Guard as [[_ Exact] Authorized].
-  repeat split; try assumption; try reflexivity; apply D.get_put_same.
+  rewrite !andb_true_iff in Guard. destruct Guard as [[_ Nonempty] Authorized].
+  split; [intro Empty; now rewrite Empty in Nonempty|]. split.
+  - intros coordinate auth At. rewrite forallb_forall in Authorized.
+    specialize (Authorized _ At). unfold source_allowed in Authorized. now apply andb_true_iff in Authorized.
+  - split; [reflexivity|apply D.get_put_same].
 Qed.
 
 Theorem accepted_attempt_has_current_exact_physical_membership_and_priority model s id rev draft observed after :
@@ -438,8 +472,8 @@ Theorem accepted_attempt_has_current_exact_physical_membership_and_priority mode
   exists plan active,
     D.get (intents s) id = Some plan /\ D.get (managed s) id = Some active /\
     current_intent model s id = true /\
-    M.tokens active = read_data_positions (physical_state model (base s)) (positions s) (input plan) /\
-    observe_priority (payloads s) (M.tokens active) = observed /\
+    M.tokens active = read_buckets (physical_state model (base s)) (positions s) (inputs plan) /\
+    observe_buckets (payloads s) (M.tokens active) = observed /\
     M.next (managed s) (M.Attempt id rev draft) = Some (managed after).
 Proof.
   unfold next. destruct (frame s) as [|root rest seen|[g|ids]|[|announcement pending] [[due_watch due_draft]|]]; try discriminate.
@@ -449,10 +483,11 @@ Proof.
   cbn [D.then_check].
   destruct (current_intent model s id) eqn:Current; [|discriminate].
   cbn [andb].
-  destruct (list_eq_dec Nat.eq_dec (M.tokens active)
-    (read_data_positions (physical_state model (base s)) (positions s) (input plan))) as [Exact|]; [|discriminate].
-  destruct (observation_eq
-    (observe_priority (payloads s) (read_data_positions (physical_state model (base s)) (positions s) (input plan)))
+  unfold M.same_buckets.
+  destruct (M.buckets_eq (M.tokens active)
+    (read_buckets (physical_state model (base s)) (positions s) (inputs plan))) as [Exact|]; [|discriminate].
+  destruct (observations_eq
+    (observe_buckets (payloads s) (read_buckets (physical_state model (base s)) (positions s) (inputs plan)))
     observed) as [Observed|]; [|discriminate].
   destruct (M.next (managed s) (M.Attempt id rev draft)) as [next_managed|] eqn:Taken; [|discriminate].
   cbn [D.then_check]. intros [= <-]. exists plan, active. rewrite Exact.
@@ -671,7 +706,7 @@ Definition provider_events :=
 Definition derived_events reports :=
   plain [D.Declare 1 (D.declaration 1 [D.dependency 10 false false] [(20, Some 1)] []);
     D.Root 1 1 1; D.Begin 1 1 [(10, 0)]; D.Effect 1] ++
-  [DeriveProvide 1 20 0 (source 10 0 7) None] ++ plain [D.EffectEnd 1 true; D.Publish 1]
+  [DeriveProvide 1 20 0 [(source 10 0 7, None)]] ++ plain [D.EffectEnd 1 true; D.Publish 1]
     ++ done_visibility (Published 1) reports.
 Definition contribution position :=
   plain [D.Declare 2 (D.declaration 1 [D.dependency 10 false false] [] []);
@@ -685,14 +720,57 @@ Definition joined position declared provided lost :=
     done_visibility (Published 2) provided ++ closing ++ done_visibility (Closed [2]) lost)).
 
 Theorem actual_joined_membership_witness_rejects_omitted_watch_epoch_and_neighbors :
-  joined 7 [Opened 0 1 0 10 []] [Refreshed 0 1 [4]] [Refreshed 0 2 []] = Some (Some 2) /\
-  joined 7 [] [Refreshed 0 1 [4]] [Refreshed 0 2 []] = None /\
-  joined 7 [Opened 0 1 0 10 []] [] [] = None /\
-  joined 7 [Opened 0 1 0 10 []] [Refreshed 0 1 [4]] [] = None /\
-  joined 8 [Opened 0 1 0 10 []] [] [] = Some (Some 0) /\
-  joined 8 [Opened 0 1 0 10 []] [Refreshed 0 1 [4]] [Refreshed 0 2 []] = None.
+  joined 7 [Opened 0 1 [(10, 0)] [[]]] [Refreshed 0 1 [[4]]] [Refreshed 0 2 [[]]] = Some (Some 2) /\
+  joined 7 [] [Refreshed 0 1 [[4]]] [Refreshed 0 2 [[]]] = None /\
+  joined 7 [Opened 0 1 [(10, 0)] [[]]] [] [] = None /\
+  joined 7 [Opened 0 1 [(10, 0)] [[]]] [Refreshed 0 1 [[4]]] [] = None /\
+  joined 8 [Opened 0 1 [(10, 0)] [[]]] [] [] = Some (Some 0) /\
+  joined 8 [Opened 0 1 [(10, 0)] [[]]] [Refreshed 0 1 [[4]]] [Refreshed 0 2 [[]]] = None.
 Proof. vm_compute. repeat split. Qed.
 End CutWitness.
+
+Module GroupWitness.
+Import CutWitness.
+Definition one_source := source 10 0 7.
+Definition other_source := source 11 1 8.
+Definition provider generation service :=
+  plain [D.Begin generation generation []; D.Effect generation; D.Provide generation service false;
+    D.EffectEnd generation true; D.Publish generation] ++ done_visibility (Published generation) [].
+Definition reader :=
+  [D.dependency 10 false false; D.dependency 11 false false].
+Definition stage_sources :=
+  plain [D.Declare 0 (D.declaration 1 [] [(10, Some 1)] []);
+    D.Declare 1 (D.declaration 1 [] [(11, Some 1)] []);
+    D.Declare 2 (D.declaration 1 reader [(20, Some 1)] []);
+    D.Declare 3 (D.declaration 2 reader [] []);
+    D.Root 0 0 0; D.Root 1 1 1; D.Root 2 2 2; D.Root 3 3 3] ++ provider 0 10 ++ provider 1 11.
+Definition publish_watch sources :=
+  plain [D.Begin 2 2 [(10, 0); (11, 1)]; D.Effect 2] ++
+  [DeriveProvide 2 20 0 (map (fun input => (input, None)) sources)] ++
+  plain [D.EffectEnd 2 true; D.Publish 2] ++
+  done_visibility (Published 2) [Opened 0 2 (source_bindings sources) [[]; []]].
+Definition simultaneous :=
+  plain [D.Begin 3 3 [(10, 0); (11, 1)]; D.Effect 3] ++
+  [OwnData 3 4 one_source (1, [65]) None] ++
+  plain [D.EffectEnd 3 true; D.Effect 3] ++
+  [OwnData 3 5 other_source (9, [66]) None] ++
+  plain [D.EffectEnd 3 true; D.Publish 3].
+Definition observed_revision_and_buckets (s : @State D.State) :=
+  option_map (fun watch => (M.revision watch, M.tokens watch)) (D.get (managed s) 0).
+Definition after_inputs sources contents observed :=
+  option_map observed_revision_and_buckets (run witness_model (initial witness_model)
+    (stage_sources ++ publish_watch sources ++ simultaneous ++
+    done_visibility (Published 3) [Refreshed 0 1 contents] ++ [AttemptInput 0 1 0 observed])).
+
+Theorem simultaneous_inputs_have_one_revision_and_reject_torn_attempts :
+  after_inputs [one_source; other_source] [[4]; [5]] [Value [65]; Value [66]] =
+    Some (Some (1, [[4]; [5]])) /\
+  after_inputs [one_source; other_source] [[4]; []] [Value [65]; Missing] = None /\
+  after_inputs [one_source; other_source] [[4]; [5]] [Value [66]; Value [65]] = None /\
+  after_inputs [one_source; one_source] [[4]; [4]] [Value [65]; Value [65]] =
+    Some (Some (1, [[4]; [4]])).
+Proof. vm_compute. repeat split. Qed.
+End GroupWitness.
 
 End ChronologicalBucket.
 
@@ -706,3 +784,7 @@ Print Assumptions ChronologicalBucket.accepted_sweep_consumes_exact_recomputed_r
 Print Assumptions ChronologicalBucket.cut_starts_only_after_exact_accepted_physical_group.
 Print Assumptions ChronologicalBucket.completed_visibility_cut_has_every_and_only_required_announcement.
 Print Assumptions ChronologicalBucket.CutWitness.actual_joined_membership_witness_rejects_omitted_watch_epoch_and_neighbors.
+
+Print Assumptions ChronologicalBucket.every_group_observes_one_physical_state.
+Print Assumptions ChronologicalBucket.a_watch_announces_at_most_once_per_physical_cut.
+Print Assumptions ChronologicalBucket.GroupWitness.simultaneous_inputs_have_one_revision_and_reject_torn_attempts.

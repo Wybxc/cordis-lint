@@ -401,6 +401,20 @@ let chron_observation kind contents =
 let chron_source lane provider position : Chronology.coq_Source =
   { lane = nat lane; provider = nat provider; position = nat position }
 
+let vector parse word =
+  if word = "!" then [] else List.map parse (String.split_on_char '/' word)
+
+let source_grant word =
+  match String.split_on_char ',' word with
+  | [lane; provider; position; authorization] ->
+      (chron_source lane provider position, optional pair authorization)
+  | _ -> invalid_arg ("invalid grouped derive source " ^ word)
+
+let observation_entry word =
+  match String.split_on_char ':' word with
+  | [kind; value] -> chron_observation kind value
+  | _ -> invalid_arg ("invalid grouped observation " ^ word)
+
 let reactive_draft watch draft event =
   Chronology.Reactive (Managed.DraftEventAt (nat watch, nat draft, event))
 
@@ -413,17 +427,25 @@ let chron_command = function
   | ["visibility-end"] -> Chronology.VisibilityEnd
   | ["derive-provide"; generation; output; watch; lane; provider; position; authorization] ->
       Chronology.DeriveProvide (nat generation, nat output, nat watch,
-        chron_source lane provider position, optional pair authorization)
+        [(chron_source lane provider position, optional pair authorization)])
+  | ["derive-provide-group"; generation; output; watch; sources] ->
+      Chronology.DeriveProvide (nat generation, nat output, nat watch, vector source_grant sources)
   | ["data-own"; generation; token; lane; provider; position; priority; value; authorization] ->
       Chronology.OwnData (nat generation, nat token, chron_source lane provider position,
         (nat priority, csv nat value), optional pair authorization)
   | ["reactive"; "watch"; watch; owner; provider; lane; members] ->
-      Chronology.Announce (Chronology.Opened (nat watch, nat owner, nat provider, nat lane, csv nat members))
+      Chronology.Announce (Chronology.Opened (nat watch, nat owner, [(nat lane, nat provider)], [csv nat members]))
+  | ["reactive"; "watch-group"; watch; owner; sources; groups] ->
+      Chronology.Announce (Chronology.Opened (nat watch, nat owner, vector pair sources, vector (csv nat) groups))
   | ["reactive"; "revision"; watch; revision; members] ->
-      Chronology.Announce (Chronology.Refreshed (nat watch, nat revision, csv nat members))
+      Chronology.Announce (Chronology.Refreshed (nat watch, nat revision, [csv nat members]))
+  | ["reactive"; "revision-group"; watch; revision; groups] ->
+      Chronology.Announce (Chronology.Refreshed (nat watch, nat revision, vector (csv nat) groups))
   | ["reactive"; "close"; watch] -> Chronology.Announce (Chronology.Retired (nat watch))
   | ["reactive"; "attempt"; watch; revision; draft; kind; contents] ->
-      Chronology.AttemptInput (nat watch, nat revision, nat draft, chron_observation kind contents)
+      Chronology.AttemptInput (nat watch, nat revision, nat draft, [chron_observation kind contents])
+  | ["reactive"; "attempt-group"; watch; revision; draft; values] ->
+      Chronology.AttemptInput (nat watch, nat revision, nat draft, vector observation_entry values)
   | ["reactive"; "publish"; watch; draft; revision] -> reactive_draft watch draft (Managed.Show (nat revision))
   | ["reactive"; "attempt-end"; watch; draft; ok] -> reactive_draft watch draft (Managed.EndAttempt (boolean ok))
   | ["reactive"; "lease"; watch; draft; ticket; action] ->

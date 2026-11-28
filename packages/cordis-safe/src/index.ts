@@ -243,7 +243,10 @@ export type { RealmPlacement } from './effects/admission.js'
 export type {
   DerivationFailure,
   DerivationScope,
+  ReactiveCoordinate,
+  ReactiveCoordinates,
   ReactiveObservation,
+  ReactiveObservations,
   ReactiveSource,
   ReactiveTraceEvent,
 } from './effects/reactive.js'
@@ -254,5 +257,7 @@ export type {
   ChronologicalTraceEvent,
   TraceDataOwnership,
   TraceDeriveProvision,
+  TraceDeriveSource,
+  TraceGroupedDeriveProvision,
   TracePriorityObservation,
 } from './effects/chronological-trace.js'

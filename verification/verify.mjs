@@ -5,6 +5,7 @@ import {
   runOptionalCatalogAssemblyEvidence,
 } from '../examples/agent-harness/catalog-assembly-evidence.mjs'
 import { runLexicalRankEvidence } from '../examples/agent-harness/lexical-assembly-evidence.mjs'
+import { runGroupedObservationEvidence } from '../examples/agent-harness/grouped-observation-evidence.ts'
 import { runPromptOwnershipEvidence } from '../examples/agent-harness/prompt-ownership-evidence.mjs'
 import {
   runPromptBatchPublicationEvidence,
@@ -14,7 +15,10 @@ import { runAgentRealmEvidence } from '../examples/agent-harness/realm-evidence.
 import { runAgentStartupPolicyEvidence } from '../examples/agent-harness/policy-startup-evidence.ts'
 import { compileProject } from '../packages/eslint-plugin-cordis/lib/analyzer/index.js'
 import { verifyCompiledEffects, verifyConstructedEffects } from './conformance/constructed-effects.mjs'
-import { verifyChronologicalManagedUpdates } from './conformance/chronological-managed.mjs'
+import {
+  verifyChronologicalGroupedObservations,
+  verifyChronologicalManagedUpdates,
+} from './conformance/chronological-managed.mjs'
 import { runChronologicalPriorityEvidence } from './conformance/chronological-priority-evidence.mjs'
 import { runSchedulerOriginEvidence } from './conformance/scheduler-origin-evidence.mjs'
 import { verifyDataMembers } from './conformance/data-members.mjs'
@@ -58,7 +62,7 @@ import {
 } from './conformance/scoped-optional-failure-evidence.mjs'
 import { verifyDirectEffects } from './conformance/direct-effects.mjs'
 import { verifyInvocationRuntime } from './conformance/invocation.mjs'
-import { verifyManagedUpdates } from './conformance/managed-update.mjs'
+import { verifyGroupedManagedUpdates, verifyManagedUpdates } from './conformance/managed-update.mjs'
 import { runLocalScopeEvidence, verifyLocalScopeProbes } from './conformance/local-scope-evidence.mjs'
 import { runOrderedContinuationEvidence } from './conformance/ordered-continuation-evidence.mjs'
 import { runPublicationCutEvidence } from './conformance/publication-cut-evidence.mjs'
@@ -203,6 +207,9 @@ await withRocqReference(
       priorityEvidence,
       await runSchedulerOriginEvidence(api),
     )
+    const grouped = await runGroupedObservationEvidence()
+    verifyChronologicalGroupedObservations(chronologicalReplay, grouped)
+    verifyGroupedManagedUpdates(managedUpdateReplay, grouped.dynamic, grouped.staticAssembly)
     const publicationCuts = await Promise.all(
       [false, true].map(async (throughRelay) => ({
         trace: await runPublicationCutEvidence(api, { throughRelay }),

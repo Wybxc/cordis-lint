@@ -1244,35 +1244,45 @@ function inspectComponent(
       provenance,
       new Set(['provides', 'exports']),
     )
-    const source = derivationSource(node.arguments[0])
+    const input = node.arguments[0] && unwrap(node.arguments[0])
+    const grouped = input && ts.isArrayLiteralExpression(input)
+    const entries =
+      grouped && !input.elements.some(ts.isSpreadElement)
+        ? input.elements
+        : [grouped ? undefined : input]
+    const inputs = entries.map((entry) => {
+      const source = derivationSource(entry)
+      const identity = source && singletonReference(source.service, provenance)
+      const shape = source && constructionReference(source.service, provenance)
+      if (!declaredServices || !source || !identity || !shape) return 'unknown'
+      const member =
+        typeof shape === 'object'
+          ? (shape.projection?.invocationRegistrations ?? shape.registrations).get(source.name)
+          : undefined
+      return declaredServices.has(identity) && member === 'priority' ? 'verified' : 'refuted'
+    })
+    const badInput = inputs.indexOf('refuted')
     const output = node.arguments[1]
-    const sourceIdentity = source && singletonReference(source.service, provenance)
-    const outputIdentity = output && singletonReference(output, provenance)
-    const inputShape = source && constructionReference(source.service, provenance)
-    const outputShape = output && constructionReference(output, provenance)
-    const memberKind =
-      source && typeof inputShape === 'object'
-        ? (inputShape.projection?.invocationRegistrations ?? inputShape.registrations).get(source.name)
-        : undefined
-    const verdict =
-      !declaredServices ||
-      !declaredOutputs ||
-      !sourceIdentity ||
-      !outputIdentity ||
-      !inputShape ||
-      !outputShape
+    const identity = output && singletonReference(output, provenance)
+    const shape = output && constructionReference(output, provenance)
+    const outputVerdict =
+      !declaredOutputs || !identity || !shape
         ? 'unknown'
-        : declaredServices.has(sourceIdentity) &&
-            declaredOutputs.has(outputIdentity) &&
-            memberKind === 'priority' &&
-            typeof outputShape === 'object' &&
-            !outputShape.projection &&
-            outputShape.operations.size > 0 &&
-            outputShape.registrations.size === 0 &&
-            outputShape.published.size === 0
+        : declaredOutputs.has(identity) &&
+            typeof shape === 'object' &&
+            !shape.projection &&
+            shape.operations.size > 0 &&
+            shape.registrations.size === 0 &&
+            shape.published.size === 0
           ? 'verified'
           : 'refuted'
-    const location = range(node)
+    const verdict =
+      !inputs.length || badInput >= 0 || outputVerdict === 'refuted'
+        ? 'refuted'
+        : inputs.includes('unknown') || outputVerdict === 'unknown'
+          ? 'unknown'
+          : 'verified'
+    const location = range((grouped && entries[badInput]) || node)
     obligations.push({
       kind: 'direct-effects',
       phase: 'derivation-scope',
@@ -1292,13 +1302,17 @@ function inspectComponent(
               code: 'EFFECTS_DERIVATION_AUTHORITY',
               path: [],
               message:
-                'A derivation needs an exact declared dependency with a readable priority member and a declared operational output.',
+                grouped && badInput >= 0
+                  ? `Derivation input ${badInput + 1} needs its exact declared dependency and a readable priority member.`
+                  : grouped && !inputs.length
+                    ? 'A derivation needs at least one input.'
+                    : 'A derivation needs exact declared dependencies with readable priority members and a declared operational output.',
             }
           : {
               code: 'EFFECTS_INCOMPLETE',
               path: [],
               message:
-                'Could not establish the exact input, member rights and output of the derivation.',
+                'Could not establish all exact inputs, member rights and the output of the derivation.',
             },
         verdict === 'refuted' ? 'refusal' : 'unknown',
         location,

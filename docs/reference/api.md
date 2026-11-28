@@ -23,8 +23,10 @@
   `ActivationScope.start(driver)` and `ActivationScope.provideAsync` support single-driver jobs.
   `StartupProviderDriver` projects named operations from a private lease.
   `ActivationScope.derive(source, Output, build)` publishes a versioned async operation table from
-  a declared priority-register observation. `ReactiveSource` and `ObservationOf` type the member
-  and its revisioned value. `DerivationScope.acquire` attaches leases to the draft in sequence.
+  one coordinate or a nonempty tuple of declared priority-register coordinates.
+  `ReactiveSource` and `ObservationOf` type the scalar form. `ReactiveCoordinates` and
+  `ReactiveObservations` type the tuple and its ordered snapshot. Each visibility cut updates
+  the tuple under one revision. `DerivationScope.acquire` attaches leases to the draft in sequence.
   Each draft receives a fresh `maxEffects` acquisition budget. Its leases withdraw in reverse order
   after its calls drain, and its trace records a `ticket` ordinal on each lease event.
   `LifecycleRuntime.takeReactiveTrace` reads the sequence of watch, attempt, publication, call

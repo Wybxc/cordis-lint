@@ -5,6 +5,7 @@ import {
   operation,
   priorityRegister,
   select,
+  type ImmutableData,
 } from 'cordis-safe'
 
 interface Prompt {
@@ -86,5 +87,96 @@ void defineComponent(
         return ''
       },
     }))
+  },
+)
+
+const Policies = defineService('policies', {
+  mode: priorityRegister<[], 'allow' | 'deny'>(),
+  prompt: priorityRegister<[number], number>(),
+})
+const Mode = select(Policies, { invoke: ['mode'] })
+const OtherMode = select(Policies, { startup: [], invoke: ['mode', 'prompt'] })
+void defineComponent(
+  { name: 'group', requires: [Read, Write, Input, Mode, Policies], exports: [Output] },
+  (ctx) => {
+    ctx.derive(
+      [
+        { service: Read, member: 'prompt', keys: ['key'] },
+        { service: Mode, member: 'mode', keys: [] },
+        { service: Input, member: 'other', keys: [] },
+      ],
+      Output,
+      async ({ revision, observations: [items, mode, count] }, attempt) => {
+        const first = await attempt.acquire({ acquire: () => new Set<string>(), release() {} })
+        const second = await attempt.acquire({ acquire: () => 1, release() {} })
+        first.add(String(second))
+        if (items.kind === 'value') {
+          first.add(items.value.rows[0].value)
+          // @ts-expect-error observations remain recursively readonly
+          items.value.rows.push({ value: 'mutable' })
+        }
+        if (mode.kind === 'value') {
+          const access: 'allow' | 'deny' = mode.value
+          first.add(access)
+        }
+        if (count.kind === 'value') {
+          const entries: number = count.value
+          first.add(String(entries))
+        }
+        return {
+          async read() {
+            return String(revision)
+          },
+        }
+      },
+    )
+    const build = () => ({
+      async read() {
+        return 'ok'
+      },
+    })
+    // @ts-expect-error groups are nonempty
+    ctx.derive([], Output, build)
+    // @ts-expect-error second coordinate has the wrong tuple key
+    ctx.derive(
+      [
+        { service: Read, member: 'prompt', keys: ['key'] },
+        { service: Mode, member: 'mode', keys: [1] },
+      ],
+      Output,
+      build,
+    )
+    // @ts-expect-error second coordinate has no read right
+    ctx.derive(
+      [
+        { service: Read, member: 'prompt', keys: ['key'] },
+        { service: Write, member: 'prompt', keys: ['key'] },
+      ],
+      Output,
+      build,
+    )
+    // @ts-expect-error second coordinate is outside the declared capture
+    ctx.derive(
+      [
+        { service: Read, member: 'prompt', keys: ['key'] },
+        { service: OtherMode, member: 'mode', keys: [] },
+      ],
+      Output,
+      build,
+    )
+    const ambiguous = Math.random() < 0.5 ? Input : Policies
+    // @ts-expect-error same-named members have incompatible keys on the two possible sources
+    ctx.derive([{ service: ambiguous, member: 'prompt', keys: [1] }], Output, build)
+    const correlated =
+      Math.random() < 0.5
+        ? ({ service: Input, member: 'prompt', keys: ['key'] } as const)
+        : ({ service: Policies, member: 'prompt', keys: [1] } as const)
+    ctx.derive([correlated], Output, ({ observations: [item] }) => {
+      if (item.kind === 'value') {
+        const value: number | ImmutableData<Prompt> = item.value
+        void value
+      }
+      return build()
+    })
   },
 )
