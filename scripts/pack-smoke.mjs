@@ -186,7 +186,7 @@ export const plan = elaboratePlan(
 )
 export const constructed = createRuntime(plan)
 `,
-    'direct.ts': `import { callback, callbackNamespace, createLifecycleRuntime, defineComponent, defineService, extendProtocol, multicast, multiset, operation, priorityRegister, withIdentity } from 'cordis-safe'
+    'direct.ts': `import { callback, callbackNamespace, createLifecycleRuntime, defineComponent, defineService, executable, extendProtocol, multicast, multiset, operation, orderedContinuations, priorityRegister, withIdentity } from 'cordis-safe'
 import type { ActivationOf, CallScope, EffectService, InvocationOf, LifecycleTraceEvent, OperationsOf, ProviderOf } from 'cordis-safe'
 
 interface Setting { title: string; labels: string[] }
@@ -195,6 +195,7 @@ const externalId = Symbol('external catalog')
 const members = {
   get: callback<[route: readonly [string, string]], string, string>(),
   created: multicast<{ path: string }>(),
+  request: executable<[section: string], string, string>(orderedContinuations()),
   setting: priorityRegister<[section: string], Setting>(),
   tags: multiset<[section: string], string>(),
   read: operation<(path: string) => string>(),
@@ -330,6 +331,13 @@ const listener = defineComponent({ name: 'listener', requires: [catalog] }, (ctx
   activation.tags('docs', 'reference')
   activation.tags('docs', 'reference')
   activation.created(({ path }) => { observed.push(path) })
+  activation.request('docs', { key: 'outer', priority: 10 }, async (path, next) => {
+    const result = await next(path + ':inner')
+    return result.kind === 'value' ? { kind: 'value', value: result.value + ':outer' } : result
+  })
+  activation.request('docs', { key: 'end' }, (path, _next, scope) => ({
+    kind: 'value', value: scope.use(catalog).read(path),
+  }))
   activation.get(['docs', config.slug], (path, scope) => {
     const business: InvocationOf<typeof catalog> = scope.use(catalog)
     void (() => {
@@ -374,7 +382,12 @@ export async function directSmoke() {
     selected.labels.push('unmanaged')
   })
   const tags = await host.tags('docs')
+  const middleware = await host.request('docs', '/help')
+  if (middleware.kind !== 'value' || middleware.value !== 'route:/help:inner:outer')
+    throw new Error('Expected the ordered middleware response.')
   await runtime.dispose(owned)
+  if ((await host.request('docs', '/help')).kind !== 'absent')
+    throw new Error('Expected both middleware contributions to be withdrawn.')
   const after = [await host.get(['docs', 'help'], '/help'), await host.created({ path: '/missing' }),
     await host.setting('docs'), await host.tags('docs')]
   await runtime.dispose(providerHandle)
@@ -396,6 +409,8 @@ export async function directSmoke() {
       && item.registrations.includes(admission.registration))
     && trace.some((item) => item.kind === 'route-end' && item.request === admission.request
       && item.successful)
+    && trace.filter((item) => item.kind === 'ordered-enter').length === 2
+    && trace.filter((item) => item.kind === 'ordered-next').length === 1
     && trace.at(-1)?.kind === 'remove'
     && runtime.takeLifecycleTrace().length === 0
   return [answer, after[0], event, after[1], observed, selected.title, tags, after[2], after[3], providerClosed, replayFacts]

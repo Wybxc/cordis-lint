@@ -13,7 +13,7 @@ export type LifecycleTraceView = readonly LifecycleTraceBinding[]
 
 export type LifecycleTraceResource = 'registry' | 'data' | 'sync-resource' | 'startup'
 
-export type LifecycleTraceDispatchMode = 'selection' | 'broadcast'
+export type LifecycleTraceDispatchMode = 'selection' | 'broadcast' | 'ordered'
 
 export type LifecycleTraceSelectionResult = 'value' | 'absent' | 'conflict'
 
@@ -105,6 +105,7 @@ export type LifecycleTraceEvent =
       readonly binding?: LifecycleTraceBinding
       readonly position?: number
       readonly priority?: number
+      readonly orderKey?: string
     }
   | {
       readonly kind: 'fault' | 'starting' | 'startup-done' | 'publish' | 'clean' | 'finish'
@@ -150,6 +151,19 @@ export type LifecycleTraceEvent =
       readonly service: number
       readonly generation: number
       readonly pins: readonly number[]
+    }
+  | {
+      readonly kind: 'ordered-enter' | 'ordered-discard'
+      readonly request: number
+      readonly index: number
+      readonly call: number
+    }
+  | {
+      readonly kind: 'ordered-next'
+      readonly request: number
+      readonly index: number
+      readonly call: number
+      readonly work: number
     }
   | {
       readonly kind: 'local-scope'

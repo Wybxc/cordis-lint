@@ -1118,6 +1118,52 @@ const Unselected = defineComponent({ name: 'not a root' }, () => { throw new Err
   }
 })
 
+test('ordered executable handlers track continuation and invocation authority separately', (context) => {
+  const item = fixture(
+    context,
+    preamble +
+      `
+import { createLifecycleRuntime, defineService, executable, orderedContinuations } from 'cordis-safe'
+const Pipeline = defineService('pipeline', {
+  route: executable<[], string, string>(orderedContinuations())
+})
+const host = createLifecycleRuntime({ roots: [] }).bind(Pipeline)
+let retained: unknown
+component({ name: 'middleware', requires: [Pipeline, Host] }, (ctx) => {
+  const { route } = ctx.use(Pipeline)
+  const register = route
+  register({ key: 'audit', priority: 10 }, (input, next, scope) => {
+    const resume = next
+    retained = resume
+    return resume(scope.use(Host).send(input))
+  })
+  register({ key: 'boundary', priority: 20 }, (input, next) => {
+    return next(input)
+  })
+  register({ key: 'outside', priority: 30 }, (input) => {
+    return host.route(input)
+  })
+  const fake = ((..._args: unknown[]) => {}) as typeof register
+  fake({ key: 'unmanaged' }, (input, next) => {
+    retained = next
+    return next(input)
+  })
+})
+`,
+  )
+  assert.deepEqual(ts.getPreEmitDiagnostics(item.program), [])
+  const result = analyzeEffectsSource(item.program, item.source)
+  const handlers = result.obligations.filter(({ phase }) => phase === 'handler')
+  assert.equal(handlers.length, 9)
+  assert.equal(handlers.filter(({ verdict }) => verdict === 'refuted').length, 2)
+  assert.equal(handlers.filter(({ verdict }) => verdict === 'unknown').length, 7)
+  const lineOf = (text) => item.contents.split('\n').findIndex((line) => line.includes(text)) + 1
+  assert.deepEqual(
+    refused(result).map(({ line }) => line),
+    [lineOf('retained = resume'), lineOf('return host.route(input)')],
+  )
+})
+
 test('startup scope authority is inspected separately and arbitrary work remains unknown', (context) => {
   const item = fixture(
     context,

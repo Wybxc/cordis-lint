@@ -433,7 +433,7 @@ Proof.
   all: try (destruct (D.active_batch (D.routing_state s)) eqn:Batch in Accepted;
     [discriminate|]).
   all: cbv [D.ordinary_next D.declare D.install D.request D.begin_generation D.charge_effect
-    D.end_effect D.stage_provision D.spawn_child D.own_entry D.note_fault D.mark_starting D.schedule_startup
+    D.end_effect D.stage_provision D.spawn_child D.own_ordered_entry D.own_entry D.note_fault D.mark_starting D.schedule_startup
     D.start_startup_job D.reserve_startup_lease D.provide_from_startup D.end_startup_job
     D.mark_startup_done D.publish_generation D.close_generation D.start_route D.select_registrations
     D.routing_complete D.admit_routed_call D.admit_call D.admit_provider_call D.admit_local_scope D.finish_route D.cleanup D.claim_entry
@@ -449,6 +449,7 @@ Proof.
       | (match ?test with _ :: _ => _ | [] => _ end) = Some _ => destruct test
       | (match ?test with (_, _) => _ end) = Some _ => destruct test
       | (match ?test with D.Dispose => _ | D.Restart => _ end) = Some _ => destruct test
+      | (match ?test with D.Registry => _ | _ => _ end) = Some _ => destruct test
       | Some _ = Some _ => injection Accepted as <-
       | None = Some _ => discriminate
       end ].
@@ -462,13 +463,18 @@ Proof.
       apply D.member_false_spec, negb_true_iff;
       repeat rewrite andb_true_iff in Guard; tauto
     end].
-  match goal with
+  all: match goal with
     | Admission : D.then_check (D.episode_at ?before ?handler) _ = Some _ |- _ =>
         destruct (D.episode_at before handler); [|discriminate];
         cbn [D.then_check] in Admission;
-        apply D.guarded_accept in Admission as [_ ->]
+        apply D.guarded_accept in Admission as [_ ->]; exact Unique
+    | Entry : D.guarded ?test _ = Some _ |- _ =>
+        apply D.guarded_accept in Entry as [Guard ->];
+        cbn [D.with_routing D.add_token D.used_tokens];
+        constructor; [|exact Unique];
+        apply D.member_false_spec, negb_true_iff;
+        repeat rewrite andb_true_iff in Guard; tauto
   end.
-  exact Unique.
 Qed.
 
 Theorem accepted_prefix_has_unique_used_tokens commands after :
@@ -499,16 +505,18 @@ Theorem accepted_route_has_upstream_member_observation prefix s after request sl
     | D.Broadcast =>
         let audience := hooks (fun _ => true) path state in
         @run event_service (Emit nat) reader audience = Some (audience, id, reported)
+    | D.Middleware => D.choose_middleware (D.order_keys (D.routing_state s)) candidates = (decision, chosen)
     end.
 Proof.
   intros Prefix Accepted.
   pose proof (accepted_prefix_has_unique_used_tokens _ _ Prefix) as Distinct.
   apply D.selected_admission_batch_is_exact in Accepted as (req & chosen & Pending & Chosen & Tokens & _).
   exists req, chosen. split; [exact Pending|]. split; [exact Tokens|].
-  cbn zeta. destruct (D.route_mode req).
+  cbn zeta. unfold D.choose_routed_registrations in Chosen. destruct (D.route_mode req).
   - rewrite <- Chosen. apply routing_selection_agrees_with_pinned_contrib.
     now apply eligible_registration_tokens_are_exact_and_unique.
   - rewrite Tokens. exact (routing_broadcast_agrees_with_ordered_eventbus path _ _ _ reader Chosen).
+  - exact Chosen.
 Qed.
 
 End ManagedProtocol.

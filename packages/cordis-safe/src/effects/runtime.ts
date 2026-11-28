@@ -7,6 +7,7 @@ import {
   eventCapability,
   rawRegistryPosition,
   registryCapability,
+  type RegisteredHandler,
 } from './capability.js'
 import { DataCatalog } from './data-catalog.js'
 import {
@@ -23,13 +24,13 @@ import {
   type EffectService,
   type EmissionResult,
   type EventService,
-  type RegistryHandler,
   type RegistryService,
 } from './definitions.js'
 import {
   InvocationScope,
   isBusinessInvocation,
   type InvocationOptions,
+  type CleanupFailure,
   type InvocationOperation,
   type InvocationOperationTable,
   type ResourceDriver,
@@ -52,6 +53,7 @@ import {
   type ProviderOperationTable,
   type ScopedOperation,
 } from './provider-operation.js'
+import { continueOnce, executableResult, orderExecutables } from './executable.js'
 import { protocolMetadata, type AnyServiceProtocol, type HostOf } from './service-protocol.js'
 import { CallbackRegistry, selectByPriority, type RegistryEntry, type Selection } from './registry.js'
 import {
@@ -101,7 +103,7 @@ export interface DispatchOptions {
   readonly signal?: AbortSignal
 }
 
-type Callback = RegistryHandler<unknown, unknown>
+type Callback = RegisteredHandler
 
 interface Binding {
   readonly service: EffectService
@@ -118,6 +120,12 @@ interface InvocationEnvironment {
   readonly view: Map<EffectService, Binding>
   readonly path?: ProviderPath
   readonly own?: number
+}
+
+interface PreparedInvocation {
+  readonly environment: InvocationEnvironment
+  readonly pins: ReadonlySet<Episode>
+  readonly ancestors: readonly number[]
 }
 
 interface InvocationExecution {
@@ -275,6 +283,8 @@ class DirectRuntime implements LifecycleRuntime {
       this.#dispatch(binding, key, input, signal, request, path),
     emit: (binding, key, input, signal, request, path) =>
       this.#emit(binding, key, input, signal, request, path),
+    ordered: (binding, key, input, signal, request, path) =>
+      this.#ordered(binding, key, input, signal, request, path),
     priority: (binding, key) =>
       this.#catalog(binding).observePriority(key, (owner) => owner.phase === 'active'),
     multiset: (binding, key) =>
@@ -657,30 +667,195 @@ class DirectRuntime implements LifecycleRuntime {
     request?: number,
     path?: ProviderPath,
   ): Promise<DispatchResult<unknown>> {
-    const view = new Map([...owner.view, ...owner.provided])
-    const invocationPins = this.#pinInvocation(owner, binding, view)
-    if (!invocationPins) {
+    const invocation = this.#prepareInvocation(owner, binding, path)
+    if (!invocation) {
       if (!deferBody) this.#endRoute(request, true)
       return { kind: 'absent' }
     }
-    const lifecycle = this.#lifecycle
-    const call = lifecycle ? this.#nextCall++ : undefined
-    lifecycle?.emit({
-      kind: 'call',
-      request: request!,
-      call: call!,
-      owner: owner.id,
-      registry: binding.episode.id,
-      registration: registration!,
-      pins: [...invocationPins.pins].map(({ id }) => id),
-    })
+    const call = this.#recordCall(invocation, registration, request)
     if (!deferBody) this.#endRoute(request, true)
     const value = await this.#runInvocation(
-      { owner, registry: binding, view, path },
-      { ...invocationPins, call, signal, deferBody },
+      invocation.environment,
+      { pins: invocation.pins, ancestors: invocation.ancestors, call, signal, deferBody },
       (facade) => handler(input, facade as CallScope),
     )
     return { kind: 'value', value }
+  }
+
+  #prepareInvocation(
+    owner: Episode,
+    binding: Binding,
+    path?: ProviderPath,
+  ): PreparedInvocation | undefined {
+    const view = new Map([...owner.view, ...owner.provided])
+    const retention = this.#pinInvocation(owner, binding, view)
+    return retention && { ...retention, environment: { owner, registry: binding, view, path } }
+  }
+
+  #releaseInvocation(pins: ReadonlySet<Episode>, view: Map<EffectService, Binding>): void {
+    view.clear()
+    for (const episode of pins) episode.calls--
+  }
+
+  #recordCall(
+    { environment, pins }: PreparedInvocation,
+    registration: number | undefined,
+    request: number | undefined,
+  ): number | undefined {
+    const trace = this.#lifecycle
+    if (!trace) return undefined
+    const call = this.#nextCall++
+    trace.emit({
+      kind: 'call',
+      request: request!,
+      call,
+      owner: environment.owner.id,
+      registry: environment.registry.episode.id,
+      registration: registration!,
+      pins: [...pins].map(({ id }) => id),
+    })
+    return call
+  }
+
+  async #ordered(
+    binding: Binding,
+    key: RegistryKey,
+    input: unknown,
+    signal?: AbortSignal,
+    request?: number,
+    path?: ProviderPath,
+  ): Promise<Selection<unknown>> {
+    const trace = this.#lifecycle
+    let position: number | undefined
+    let selection: ReturnType<typeof orderExecutables<Episode, Callback>>
+    try {
+      if (signal !== undefined) {
+        signal = AbortSignal.any([signal])
+        signal.throwIfAborted()
+      }
+      const available = this.#activeLineage(binding.episode)
+      const eligible = binding.registry.activeEntries(
+        key,
+        (owner) => available && this.#activeView(owner),
+        trace &&
+          ((canonical) => {
+            position = trace.position(binding.registry, canonical)
+          }),
+      )
+      selection = orderExecutables(eligible)
+    } catch (error) {
+      this.#endRoute(request, false)
+      throw error
+    }
+
+    const plans: { prepared: PreparedInvocation; entry: RegistryEntry<Episode, Callback> }[] = []
+    if (selection.kind === 'value') {
+      for (const entry of selection.value) {
+        const prepared = this.#prepareInvocation(entry.owner, binding, path)
+        if (!prepared) {
+          this.#endRoute(request, false)
+          for (const item of plans) {
+            this.#releaseInvocation(item.prepared.pins, item.prepared.environment.view)
+          }
+          return { kind: 'absent' }
+        }
+        plans.push({ prepared, entry })
+      }
+    }
+    if (trace && request !== undefined) {
+      trace.emit({
+        kind: 'select',
+        request,
+        position: position!,
+        result: selection.kind,
+        registrations: plans.map(({ entry }) => entry.registration!),
+      })
+    }
+
+    const failures = new Set<CleanupFailure>()
+    const ordered = plans.map(({ prepared, entry }) => {
+      const execution: InvocationExecution = {
+        call: this.#recordCall(prepared, entry.registration, request),
+        pins: prepared.pins,
+        ancestors: prepared.ancestors,
+        signal,
+        reportCleanupFailure: (failure) => failures.add(failure),
+      }
+      return {
+        environment: prepared.environment,
+        execution,
+        scope: this.#createInvocation(prepared.environment, execution),
+        handler: entry.handler,
+        unopened: true,
+      }
+    })
+    this.#endRoute(request, true)
+    if (selection.kind !== 'value') return selection
+
+    const discard = async (index: number): Promise<void> => {
+      const item = ordered[index]
+      if (!item?.unopened) return
+      item.unopened = false
+      trace?.emit({ kind: 'ordered-discard', request: request!, index, call: item.execution.call! })
+      try {
+        await item.scope.discard()
+      } finally {
+        this.#endInvocation(item.environment, item.execution)
+      }
+    }
+    const enter = async (
+      index: number,
+      input: unknown,
+      currentSignal?: AbortSignal,
+    ): Promise<Selection<unknown>> => {
+      const item = ordered[index]
+      if (!item) return { kind: 'absent' }
+      if (currentSignal?.aborted) {
+        await discard(index)
+        throw currentSignal.reason
+      }
+      item.unopened = false
+      trace?.emit({ kind: 'ordered-enter', request: request!, index, call: item.execution.call! })
+      try {
+        const raw = await item.scope.run((scope) => {
+          const { environment, execution } = item
+          return item.handler(
+            input,
+            this.#callFacade(scope, environment.view, execution.call, environment.path) as CallScope,
+            continueOnce(
+              scope,
+              input,
+              (forwarded, abort) => enter(index + 1, forwarded, abort),
+              (work) =>
+                trace?.emit({
+                  kind: 'ordered-next',
+                  request: request!,
+                  index,
+                  call: execution.call!,
+                  work,
+                }),
+            ),
+          )
+        })
+        return executableResult(raw)
+      } finally {
+        this.#endInvocation(item.environment, item.execution)
+      }
+    }
+    try {
+      const result = await enter(0, input, signal)
+      if (failures.size) {
+        throw new AggregateError(
+          [...failures].map(({ cause }) => cause),
+          'Executable cleanup failed.',
+        )
+      }
+      return result
+    } finally {
+      for (let index = 0; index < ordered.length; index++) {
+        await discard(index)
+      }
+    }
   }
 
   #pinInvocation(owner: Episode, binding: Binding, view: View) {
@@ -698,53 +873,63 @@ class DirectRuntime implements LifecycleRuntime {
     return { pins, ancestors }
   }
 
+  #createInvocation(
+    environment: InvocationEnvironment,
+    { pins, ancestors, call, signal, reportCleanupFailure }: InvocationExecution,
+  ): InvocationScope {
+    const { owner, registry, view, path } = environment
+    const trace = this.#traceAdmission(owner, registry, view, pins !== undefined, ancestors, call)
+    const invocation: InvocationScope = new InvocationScope(
+      (reference) => {
+        const service = reference as EffectService
+        const found = view.get(service)
+        if (!found || serviceMetadata(service).registration) return undefined
+        return this.#invocationOperations(service, found, invocation.signal, call, path)
+      },
+      {
+        signal,
+        trace,
+        reportCleanupFailure,
+        forkScope: (work, body, reportCleanupFailure) => {
+          const lifecycle = this.#lifecycle
+          const child = lifecycle ? this.#nextCall++ : undefined
+          lifecycle?.emit({ kind: 'local-scope', parent: call!, work, call: child! })
+          return this.#runInvocation(
+            environment,
+            { call: child, signal: invocation.signal, reportCleanupFailure },
+            body,
+          )
+        },
+        resourceOf: (reference) => {
+          const service = reference as EffectService
+          if (!owner.instance.definition.resources.has(service)) return undefined
+          return (raw) => operationTable(service, raw)
+        },
+      },
+    )
+    return invocation
+  }
+
+  #endInvocation({ view }: InvocationEnvironment, { pins, call }: InvocationExecution): void {
+    if (pins) this.#releaseInvocation(pins, view)
+    if (call !== undefined) this.#lifecycle?.emit({ kind: 'ack', call })
+    if (pins) this.#pump()
+  }
+
   async #runInvocation<T>(
     environment: InvocationEnvironment,
-    { pins, ancestors, call, signal, deferBody, reportCleanupFailure }: InvocationExecution,
+    execution: InvocationExecution,
     body: (facade: object) => T | PromiseLike<T>,
   ): Promise<T> {
-    const { owner, registry, view, path } = environment
+    const { view, path, own } = environment
     try {
-      const trace = this.#traceAdmission(owner, registry, view, pins !== undefined, ancestors, call)
-      if (deferBody) await Promise.resolve()
-      const invocation: InvocationScope = new InvocationScope(
-        (reference) => {
-          const service = reference as EffectService
-          const found = view.get(service)
-          if (!found || serviceMetadata(service).registration) return undefined
-          return this.#invocationOperations(service, found, invocation.signal, call, path)
-        },
-        {
-          signal,
-          trace,
-          reportCleanupFailure,
-          forkScope: (work, body, reportCleanupFailure) => {
-            const lifecycle = this.#lifecycle
-            const child = lifecycle ? this.#nextCall++ : undefined
-            lifecycle?.emit({ kind: 'local-scope', parent: call!, work, call: child! })
-            return this.#runInvocation(
-              environment,
-              { call: child, signal: invocation.signal, reportCleanupFailure },
-              body,
-            )
-          },
-          resourceOf: (reference) => {
-            const service = reference as EffectService
-            if (!owner.instance.definition.resources.has(service)) return undefined
-            return (raw) => operationTable(service, raw)
-          },
-        },
-      )
+      const invocation = this.#createInvocation(environment, execution)
+      if (execution.deferBody) await Promise.resolve()
       return await invocation.run((scope) =>
-        body(this.#callFacade(scope, view, call, path, environment.own)),
+        body(this.#callFacade(scope, view, execution.call, path, own)),
       )
     } finally {
-      if (pins) {
-        view.clear()
-        for (const episode of pins) episode.calls--
-      }
-      if (call !== undefined) this.#lifecycle?.emit({ kind: 'ack', call })
-      if (pins) this.#pump()
+      this.#endInvocation(environment, execution)
     }
   }
 
@@ -999,7 +1184,7 @@ class DirectRuntime implements LifecycleRuntime {
     resource: LifecycleTraceResource,
     binding?: Binding,
     token = this.#lifecycle ? this.#nextToken++ : undefined,
-    registration?: { readonly position: number; readonly priority: number },
+    registration?: { readonly position: number; readonly priority: number; readonly orderKey?: string },
   ): void {
     const trace = this.#lifecycle
     if (!trace || token === undefined) {
@@ -1202,7 +1387,7 @@ class DirectRuntime implements LifecycleRuntime {
     }
     const capability = (service: EffectService, binding: Binding | undefined) => {
       if (!binding) throw new TypeError('The construction capability is unavailable.')
-      const commit = (key: RegistryKey, handler: Callback, priority?: number) => {
+      const commit = (key: RegistryKey, handler: Callback, priority?: number, orderKey?: string) => {
         if (typeof handler !== 'function') throw new TypeError('Expected a registration callback.')
         const registration = trace ? this.#nextToken++ : undefined
         const rank = priorityOf(priority)
@@ -1217,6 +1402,7 @@ class DirectRuntime implements LifecycleRuntime {
             ((canonical) => {
               position = trace.position(binding.registry, canonical)
             }),
+          orderKey,
         )
         this.#own(
           episode,
@@ -1224,7 +1410,9 @@ class DirectRuntime implements LifecycleRuntime {
           'registry',
           binding,
           registration,
-          position === undefined ? undefined : { position, priority: rank },
+          position === undefined
+            ? undefined
+            : { position, priority: rank, ...(orderKey !== undefined && { orderKey }) },
         )
       }
       const { protocol, registration, projectors } = serviceMetadata(service)

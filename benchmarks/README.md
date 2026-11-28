@@ -43,6 +43,26 @@ Each sample ran 250 four-route lifecycle cycles or 5,000 dispatches.
 The native result uses Cordis `4.0.0-rc.13` for lifecycle and the unpinned map adapter
 for dispatch. The script reports every sample mean and verifies the resulting behavior.
 
+## Ordered middleware
+
+```sh
+node benchmarks/effects.mjs middleware 250 5000 7
+```
+
+Each of four paths uses an offset layer and a terminal handler. The native
+adapter sorts the same coordinate snapshots, detects ties, permits one
+continuation per layer, and withdraws registrations through `ctx.effect`.
+Measurements are sequential and taken with a stable provider. The direct
+runtime holds the admitted frames and drains their nested work. Paired HTTP
+retirement is exercised separately. [HTTP and SQLite regression](../tests/integration/ordered-continuation-evidence.test.mjs)
+
+The same machine and Node 24.22.3 produced these median sample means.
+
+| Workload                           | Direct Cordis Safe median | Native Cordis median |
+| ---------------------------------- | ------------------------: | -------------------: |
+| Eight-registration lifecycle cycle |                  18.07 µs |             94.34 µs |
+| Sequential two-layer dispatch      |                  3.711 µs |             0.250 µs |
+
 ## TypeScript effect analysis
 
 Run the analyzer against the same real TypeScript project as the compiler-only

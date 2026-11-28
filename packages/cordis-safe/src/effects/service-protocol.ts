@@ -14,6 +14,12 @@ import type {
   RegistryHandler,
 } from './definitions.js'
 import {
+  isOrderedContinuations,
+  type ExecutableHandler,
+  type ExecutableOrder,
+  type OrderedContinuations,
+} from './executable.js'
+import {
   defineIdentityKey,
   isCallbackNamespace,
   type CallbackNamespace,
@@ -30,11 +36,16 @@ import type { DispatchResult } from './runtime.js'
 
 export { method as operation }
 
+declare const executableType: unique symbol
 declare const callbackType: unique symbol
 declare const multicastType: unique symbol
 declare const dataType: unique symbol
 declare const protocolType: unique symbol
 declare const activationAuthority: unique symbol
+
+export interface ExecutableDescriptor<Keys extends readonly RegistryKey[], Input, Output> {
+  readonly [executableType]: readonly [Keys, Input, Output]
+}
 
 export interface CallbackDescriptor<Keys extends readonly RegistryKey[], Input, Output> {
   readonly [callbackType]: readonly [Keys, Input, Output]
@@ -58,7 +69,8 @@ type AnyCallback = CallbackDescriptor<readonly RegistryKey[], unknown, unknown>
 type AnyMulticast = MulticastDescriptor<unknown>
 type AnyOperation = MethodDescriptor<MethodSignature>
 type AnyDataMember = DataMemberDescriptor<readonly RegistryKey[], unknown, DataPolicy>
-type ManagedDescriptor = AnyCallback | AnyMulticast | AnyDataMember
+type AnyExecutable = ExecutableDescriptor<readonly RegistryKey[], unknown, unknown>
+type ManagedDescriptor = AnyCallback | AnyMulticast | AnyDataMember | AnyExecutable
 type MemberDescriptor = ManagedDescriptor | AnyOperation
 
 type MemberName<Name> = Name extends string | number
@@ -103,20 +115,30 @@ export type ProviderOf<Protocol extends AnyServiceProtocol> = {
 }
 
 type RegistrationMember<Member, Available extends EffectService, Resources extends EffectService> =
-  Member extends CallbackDescriptor<infer Keys, infer Input, infer Output>
-    ? (...args: [...keys: Keys, handler: RegistryHandler<Input, Output, Available, Resources>]) => void
-    : Member extends MulticastDescriptor<infer Payload>
-      ? (handler: EventHandler<Payload, Available, Resources>) => void
-      : Member extends DataMemberDescriptor<infer Keys, infer Value, infer Policy>
-        ? (
-            ...args: [
-              ...keys: Keys,
-              contribution: Policy extends 'priority'
-                ? PriorityContribution<Value>
-                : ImmutableData<Value>,
-            ]
-          ) => void
-        : never
+  Member extends ExecutableDescriptor<infer Keys, infer Input, infer Output>
+    ? (
+        ...args: [
+          ...keys: Keys,
+          order: ExecutableOrder,
+          body: ExecutableHandler<Input, Output, Available, Resources>,
+        ]
+      ) => void
+    : Member extends CallbackDescriptor<infer Keys, infer Input, infer Output>
+      ? (
+          ...args: [...keys: Keys, handler: RegistryHandler<Input, Output, Available, Resources>]
+        ) => void
+      : Member extends MulticastDescriptor<infer Payload>
+        ? (handler: EventHandler<Payload, Available, Resources>) => void
+        : Member extends DataMemberDescriptor<infer Keys, infer Value, infer Policy>
+          ? (
+              ...args: [
+                ...keys: Keys,
+                contribution: Policy extends 'priority'
+                  ? PriorityContribution<Value>
+                  : ImmutableData<Value>,
+              ]
+            ) => void
+          : never
 
 export type ActivationOf<
   Protocol extends AnyServiceProtocol,
@@ -136,17 +158,19 @@ export type ActivationOf<
 }
 
 type HostMember<Member> =
-  Member extends CallbackDescriptor<infer Keys, infer Input, infer Output>
+  Member extends ExecutableDescriptor<infer Keys, infer Input, infer Output>
     ? (...args: [...keys: Keys, input: Input]) => Promise<DispatchResult<Output>>
-    : Member extends MulticastDescriptor<infer Payload>
-      ? (payload: Payload) => Promise<EmissionResult>
-      : Member extends DataMemberDescriptor<infer Keys, infer Value, infer Policy>
-        ? (
-            ...keys: Keys
-          ) => Promise<
-            Policy extends 'priority' ? PriorityObservation<Value> : MultisetObservation<Value>
-          >
-        : never
+    : Member extends CallbackDescriptor<infer Keys, infer Input, infer Output>
+      ? (...args: [...keys: Keys, input: Input]) => Promise<DispatchResult<Output>>
+      : Member extends MulticastDescriptor<infer Payload>
+        ? (payload: Payload) => Promise<EmissionResult>
+        : Member extends DataMemberDescriptor<infer Keys, infer Value, infer Policy>
+          ? (
+              ...keys: Keys
+            ) => Promise<
+              Policy extends 'priority' ? PriorityObservation<Value> : MultisetObservation<Value>
+            >
+          : never
 
 export type HostOf<Protocol extends AnyServiceProtocol> = {
   readonly [
@@ -169,6 +193,7 @@ interface CallbackSpec {
 }
 
 export type ProtocolMember =
+  | { readonly kind: 'executable'; readonly namespace: IdentityKey }
   | { readonly kind: 'operation' }
   | ({ readonly kind: 'callback'; readonly namespace: IdentityKey } & CallbackSpec)
   | { readonly kind: 'multicast'; readonly namespace: IdentityKey }
@@ -179,6 +204,7 @@ export interface ServiceProtocolMetadata {
   readonly members: ReadonlyMap<string, ProtocolMember>
 }
 
+const executableDescriptors = new WeakSet<object>()
 const callbackSpecs = new WeakMap<object, CallbackSpec>()
 const multicastDescriptors = new WeakSet<object>()
 const dataDescriptors = new WeakMap<object, DataPolicy>()
@@ -206,6 +232,15 @@ function ownData(input: unknown, subject: string): ReadonlyMap<string, unknown> 
     entries.set(key, property.value)
   }
   return entries
+}
+
+export function executable<Keys extends readonly RegistryKey[], Input, Output>(
+  policy: OrderedContinuations,
+): ExecutableDescriptor<Keys, Input, Output> {
+  if (!isOrderedContinuations(policy)) throw new TypeError('Expected an executable member policy.')
+  const descriptor = identity<ExecutableDescriptor<Keys, Input, Output>>()
+  executableDescriptors.add(descriptor)
+  return descriptor
 }
 
 export function callback<Keys extends readonly RegistryKey[], Input, Output>(
@@ -288,6 +323,8 @@ function buildProtocol<Members>(
     } else if (spec) {
       const namespace = spec.namespace ?? defineIdentityKey(member)
       definitions.set(member, { ...spec, kind: 'callback', namespace })
+    } else if (executableDescriptors.has(descriptor)) {
+      definitions.set(member, { kind: 'executable', namespace: defineIdentityKey(member) })
     } else if (multicastDescriptors.has(descriptor)) {
       definitions.set(member, { kind: 'multicast', namespace: defineIdentityKey(member) })
     } else if (policy) {

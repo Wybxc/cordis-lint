@@ -1,6 +1,7 @@
 import { types } from 'node:util'
 import {
   priorityOf,
+  type CallScope,
   type CallbackMethodMetadata,
   type CallbackProjector,
   type CallbackRegistration,
@@ -9,10 +10,19 @@ import {
 } from './definitions.js'
 import { defineIdentityKey, isIdentityKey, type RegistryKey } from './key-space.js'
 
+import type { Continuation } from './executable.js'
+
+export type RegisteredHandler = (
+  input: unknown,
+  scope: CallScope,
+  next?: Continuation<unknown, unknown>,
+) => unknown
+
 export type Register = (
   key: RegistryKey,
-  callback: RegistryHandler<unknown, unknown>,
+  callback: RegisteredHandler,
   priority?: number,
+  orderKey?: string,
 ) => void
 
 const rawRegistry = defineIdentityKey('raw registry')

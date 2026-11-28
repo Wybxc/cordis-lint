@@ -46,6 +46,11 @@ report stale activation authority, an escaped startup scope or a release driver
 capturing that scope. It leaves general startup termination, detached work and
 driver contracts unknown.
 
+For genuine ordered protocol members, the checker resolves the middleware's
+continuation and invocation scope separately. It reports definite authority
+escape or host facade calls from managed code. Opaque ordering and handler
+behavior remain unknown.
+
 A verified obligation reports the named property under runtime declaration admission and
 ordinary JavaScript semantics. Startup success, graph admission, and arbitrary captured
 configuration remain separate from these source facts. Unknown callees, property access on

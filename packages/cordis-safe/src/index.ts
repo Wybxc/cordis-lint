@@ -161,6 +161,7 @@ export {
   defineProtocol,
   defineService,
   extendProtocol,
+  executable,
   multicast,
   multiset,
   operation,
@@ -172,6 +173,7 @@ export type {
   CallbackDescriptor,
   CallbackOptions,
   DataMemberDescriptor,
+  ExecutableDescriptor,
   HostOf,
   InvocationOf,
   MulticastDescriptor,
@@ -208,3 +210,11 @@ export type {
   LifecycleTraceSelectionResult,
   LifecycleTraceView,
 } from './effects/lifecycle-trace.js'
+
+export { orderedContinuations } from './effects/executable.js'
+export type {
+  Continuation,
+  ExecutableHandler,
+  ExecutableOrder,
+  OrderedContinuations,
+} from './effects/executable.js'

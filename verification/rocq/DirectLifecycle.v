@@ -2,10 +2,11 @@
     callback positions, host faults, and startup completion are supplied by
     the trace. The checker derives bindings, winners, and admission batches. *)
 From Stdlib Require Import List Bool PeanoNat Permutation Lia.
-Require Import ScopedSelection.
+Require Import ScopedSelection MiddlewareOrder.
 Import ListNotations.
 
 Module DirectReplay.
+Module O := OrderedMiddleware.
 
 Definition Map (A : Type) := list (nat * A).
 Definition get {A} (table : Map A) id :=
@@ -105,7 +106,7 @@ Record Call := call {
   pins : list nat
 }.
 
-Inductive RouteMode := Selection | Broadcast.
+Inductive RouteMode := Selection | Broadcast | Middleware.
 Inductive RouteResult := RouteValue | RouteAbsent | RouteConflict.
 Record RouteRequest := route_request {
   route_service : nat;
@@ -128,9 +129,12 @@ Record Batch := batch {
 Record Routing := routing {
   pending_routes : Map RouteRequest;
   used_requests : list nat;
-  active_batch : option Batch
+  active_batch : option Batch;
+  order_keys : Map (list nat)
 }.
-Definition initial_routing := routing [] [] None.
+Definition initial_routing := routing [] [] None [].
+Definition update_routes previous pending used batch :=
+  routing pending used batch (order_keys previous).
 
 Record State := state {
   declarations : Map Declaration;
@@ -466,6 +470,7 @@ Inductive Command :=
 | Provide (generation service : nat) (async : bool)
 | Spawn (generation instance component slot : nat)
 | Own (generation token : nat) (item : Owned)
+| OwnOrdered (generation token : nat) (item : Owned) (order_key : list nat)
 | Fault (generation : nat)
 | StartingEvent (generation : nat)
 | StartupJob (generation job : nat) (scoped : bool)
@@ -721,7 +726,7 @@ Definition start_route s request caller name mode decision g :=
     end in
   guard (negb (member request (used_requests routes)) &&
     (if binding_result_eq (decision, g) expected then true else false))
-    return with_routing s (routing pending (request :: used_requests routes) None).
+    return with_routing s (update_routes routes pending (request :: used_requests routes) None).
 
 Definition matching_registration req slot item : option nat :=
   match kind item, binding item, position item, priority item with
@@ -763,6 +768,34 @@ Definition choose_registrations (mode : RouteMode) (entries : list (Admission * 
       | [] => (RouteAbsent, [])
       | _ => (RouteValue, map fst entries)
       end
+  | Middleware => (RouteConflict, [])
+  end.
+
+(** The coordinate is attached to the exact live registry token. Every
+    candidate has already passed binding, position and complete pin eligibility. *)
+Fixpoint attach_order_keys keys (entries : list (Admission * nat)) : option (list (Admission * O.Coordinate)) :=
+  match entries with
+  | [] => Some []
+  | (entry, rank) :: rest =>
+      let? key := (get keys (registered_token (admitted_registration entry))) in
+      let? ordered := (attach_order_keys keys rest) in
+      Some ((entry, (rank, key)) :: ordered)
+  end.
+
+Definition choose_middleware keys entries :=
+  match attach_order_keys keys entries with
+  | None => (RouteConflict, [])
+  | Some [] => (RouteAbsent, [])
+  | Some bag =>
+      if O.distinct (map snd bag) then (RouteValue, map fst (O.sort snd bag))
+      else (RouteConflict, [])
+  end.
+
+Definition choose_routed_registrations s req slot :=
+  let entries := eligible_registrations s req slot in
+  match route_mode req with
+  | Middleware => choose_middleware (order_keys (routing_state s)) entries
+  | mode => choose_registrations mode entries
   end.
 
 Definition admission_tokens entries :=
@@ -771,10 +804,10 @@ Definition admission_tokens entries :=
 Definition select_registrations s request slot decision reported :=
   let routes := routing_state s in
   let? req := (get (pending_routes routes) request) in
-  let '(result, chosen) := choose_registrations (route_mode req) (eligible_registrations s req slot) in
+  let '(result, chosen) := choose_routed_registrations s req slot in
   guard ((if route_result_eq decision result then true else false) &&
     (if list_eq_dec Nat.eq_dec reported (admission_tokens chosen) then true else false))
-    return with_routing s (routing (pending_routes routes) (used_requests routes)
+    return with_routing s (update_routes routes (pending_routes routes) (used_requests routes)
       (Some (batch request (route_generation req) chosen))).
 
 Definition admit_routed_call s request i owner provider token reported :=
@@ -787,7 +820,7 @@ Definition admit_routed_call s request i owner provider token reported :=
          Nat.eqb provider (batch_generation current) && Nat.eqb token (registered_token entry) &&
          equal_set reported (admitted_pins expected) then
         let? admitted := (admit_call s i owner provider token reported) in
-        Some (with_routing admitted (routing (pending_routes routes) (used_requests routes)
+        Some (with_routing admitted (update_routes routes (pending_routes routes) (used_requests routes)
           (Some (batch request provider rest))))
       else None
   | [] => None
@@ -795,7 +828,7 @@ Definition admit_routed_call s request i owner provider token reported :=
 
 Definition finish_route s request successful :=
   let routes := routing_state s in
-  let next_routes := routing (drop (pending_routes routes) request) (used_requests routes) None in
+  let next_routes := update_routes routes (drop (pending_routes routes) request) (used_requests routes) None in
   let allowed := match active_batch routes, successful with
     | Some current, true =>
         Nat.eqb request (batch_request current) && negb (nonempty (remaining_admissions current))
@@ -836,6 +869,16 @@ Definition remove s i :=
   guard (negb (is_wanted x) && match current_generation x with None => true | Some _ => false end)
     return with_instances s (drop (instances s) i).
 
+Definition own_ordered_entry s g e token item key :=
+  match kind item with
+  | Registry =>
+      let? after := (own_entry s g e token item) in
+      let routes := routing_state after in
+      Some (with_routing after (routing (pending_routes routes) (used_requests routes)
+        (active_batch routes) (put (order_keys routes) token key)))
+  | _ => None
+  end.
+
 Definition ordinary_next s command :=
   match command with
   | Declare c d => declare s c d
@@ -847,6 +890,7 @@ Definition ordinary_next s command :=
   | Provide g name async => let? e := (episode_at s g) in stage_provision s g e name async
   | Spawn g i c slot => let? e := (episode_at s g) in spawn_child s g e i c slot
   | Own g token item => let? e := (episode_at s g) in own_entry s g e token item
+  | OwnOrdered g token item key => let? e := (episode_at s g) in own_ordered_entry s g e token item key
   | Fault g => let? e := (episode_at s g) in note_fault s e
   | StartingEvent g => let? e := (episode_at s g) in mark_starting s g e
   | StartupJob g id scoped => let? e := (episode_at s g) in schedule_startup s g e id scoped
@@ -1229,7 +1273,7 @@ Qed.
 Theorem selected_admission_batch_is_exact s after request slot decision reported :
   next s (Select request slot decision reported) = Some after ->
   exists req chosen, get (pending_routes (routing_state s)) request = Some req /\
-    choose_registrations (route_mode req) (eligible_registrations s req slot) = (decision, chosen) /\
+    choose_routed_registrations s req slot = (decision, chosen) /\
     reported = admission_tokens chosen /\
     active_batch (routing_state after) = Some (batch request (route_generation req) chosen).
 Proof.
@@ -1237,13 +1281,69 @@ Proof.
   cbn [ordinary_next]. unfold select_registrations.
   destruct (get (pending_routes (routing_state s)) request) as [req|] eqn:Route; [|discriminate].
   cbn [then_check].
-  destruct (choose_registrations (route_mode req) (eligible_registrations s req slot))
+  destruct (choose_routed_registrations s req slot)
     as [result chosen] eqn:Chosen.
   intros Accepted. apply guarded_accept in Accepted as [Guard ->].
   apply andb_true_iff in Guard as [Kind Tokens].
   destruct (route_result_eq decision result) as [->|]; [|discriminate].
   destruct (list_eq_dec Nat.eq_dec reported (admission_tokens chosen)) as [->|]; [|discriminate].
   exists req, chosen; auto.
+Qed.
+
+Lemma attach_order_keys_input keys entries bag :
+  attach_order_keys keys entries = Some bag ->
+  map (fun row => (fst row, fst (snd row))) bag = entries /\
+  Forall (fun row => get keys (registered_token (admitted_registration (fst row))) = Some (snd (snd row))) bag.
+Proof.
+  revert bag. induction entries as [|[entry rank] rest IH]; intros bag; cbn [attach_order_keys].
+  - intros [= <-]. split; [reflexivity|constructor].
+  - destruct (get keys (registered_token (admitted_registration entry))) as [key|] eqn:Key;
+      cbn [then_check]; [|discriminate].
+    destruct (attach_order_keys keys rest) as [tail|] eqn:Tail; cbn [then_check]; [|discriminate].
+    intros [= <-]. destruct (IH tail eq_refl) as [Entries Coordinates].
+    cbn [map fst snd]. split; [now rewrite Entries|]. now constructor.
+Qed.
+
+Theorem accepted_middleware_has_exact_ordered_snapshot s after request slot reported req :
+  get (pending_routes (routing_state s)) request = Some req -> route_mode req = Middleware ->
+  next s (Select request slot RouteValue reported) = Some after ->
+  exists (bag : list (Admission * O.Coordinate)) chosen,
+    attach_order_keys (order_keys (routing_state s)) (eligible_registrations s req slot) = Some bag /\
+    NoDup (map snd bag) /\
+    chosen = map fst (O.sort snd bag) /\
+    Permutation chosen (map fst (eligible_registrations s req slot)) /\
+    reported = admission_tokens chosen /\
+    active_batch (routing_state after) = Some (batch request (route_generation req) chosen) /\
+    map O.quote (map snd (O.sort snd bag)) =
+      ContribOrder.chain unit unit O.Coordinate O.unit_eq_dec (fun a b => O.comes_first (snd a) (snd b))
+        (map O.quote (map snd bag)) tt.
+Proof.
+  intros At Mode Accepted.
+  apply selected_admission_batch_is_exact in Accepted as (resolved & chosen & Route & Chosen & Tokens & Locked).
+  assert (resolved = req) by congruence; subst resolved.
+  unfold choose_routed_registrations, choose_middleware in Chosen. rewrite Mode in Chosen.
+  destruct (attach_order_keys (order_keys (routing_state s)) (eligible_registrations s req slot))
+    as [[|first tail]|] eqn:Attached; try discriminate.
+  destruct (O.distinct (map snd (first :: tail))) eqn:Unique; [|discriminate].
+  injection Chosen as <-. apply O.distinct_spec in Unique.
+  exists (first :: tail), (map fst (O.sort snd (first :: tail))).
+  assert (Inventory : Permutation (map fst (O.sort snd (first :: tail)))
+    (map fst (eligible_registrations s req slot))).
+  { apply attach_order_keys_input in Attached as [Input _].
+    rewrite <- Input, map_map. apply Permutation_map, O.ordered_receipts_preserve_bag. }
+  repeat split; try assumption; try reflexivity. apply O.ordered_coordinates_are_upstream_chain.
+Qed.
+
+Theorem duplicate_middleware_coordinate_rejects_a_value_batch s after request slot reported req bag :
+  get (pending_routes (routing_state s)) request = Some req -> route_mode req = Middleware ->
+  attach_order_keys (order_keys (routing_state s)) (eligible_registrations s req slot) = Some bag ->
+  ~ NoDup (map snd bag) ->
+  next s (Select request slot RouteValue reported) <> Some after.
+Proof.
+  intros At Mode Attached Duplicate Accepted.
+  apply (accepted_middleware_has_exact_ordered_snapshot _ _ _ _ _ _ At Mode) in Accepted.
+  destruct Accepted as (expected & ? & Expected & Unique & _).
+  assert (expected = bag) by congruence; now subst expected.
 Qed.
 
 Lemma get_recorded {A} (table : Map A) id value :
@@ -1442,7 +1542,7 @@ Corollary finalized_selection_has_exact_call_prefix s selected after final reque
   next after RoutingComplete = Some final ->
   exists req chosen events suffix,
     get (pending_routes (routing_state s)) request = Some req /\
-    choose_registrations (route_mode req) (eligible_registrations s req slot) = (decision, chosen) /\
+    choose_routed_registrations s req slot = (decision, chosen) /\
     reported = admission_tokens chosen /\
     commands = events ++ RouteEnd request true :: suffix /\
     AdmissionPrefix request (route_generation req) chosen events.

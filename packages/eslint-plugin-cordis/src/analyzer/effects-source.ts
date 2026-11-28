@@ -721,30 +721,31 @@ function protocolRegistrationSignature(
       return 'multicast'
     case 'DataMemberDescriptor':
       return 'data'
+    case 'ExecutableDescriptor':
+      return 'executable'
   }
 }
 
-function isProtocolRegistration(
+function protocolHandlerScopeIndex(
   call: ts.CallExpression,
   owner: Owner,
   provenance: NativeProvenance,
-): boolean {
+): 1 | 2 | undefined {
   const signature = protocolRegistrationSignature(
     provenance.checker.getResolvedSignature(call)?.declaration,
   )
-  return (
-    (signature === 'callback' || signature === 'multicast') &&
-    fromActivationCapability(
-      call.expression,
-      owner,
-      provenance,
-      (declaration) =>
-        ts.isTypeAliasDeclaration(declaration) &&
-        declaration.name.text === 'ActivationOf' &&
-        protocolOrigin(declaration),
-      (candidate) => protocolRegistrationSignature(candidate.declaration) === signature,
-    )
+  if (!signature || signature === 'data') return
+  const authentic = fromActivationCapability(
+    call.expression,
+    owner,
+    provenance,
+    (declaration) =>
+      ts.isTypeAliasDeclaration(declaration) &&
+      declaration.name.text === 'ActivationOf' &&
+      protocolOrigin(declaration),
+    (candidate) => protocolRegistrationSignature(candidate.declaration) === signature,
   )
+  if (authentic) return signature === 'executable' ? 2 : 1
 }
 
 function directFactory(
@@ -844,6 +845,18 @@ function protocolShape(
       registrations.set(name, 'multicast')
     } else if (factory === 'callback') {
       registrations.set(name, descriptor.arguments.length === 0 ? 'callback' : 'projected')
+    } else if (factory === 'executable' && descriptor.arguments.length === 1) {
+      const policy = knownCall(descriptor.arguments[0], provenance)
+      if (
+        !policy ||
+        policy.arguments.length !== 0 ||
+        directFactory(policy.expression, provenance, (node) => {
+          const file = node.getSourceFile().fileName
+          return /(?:^|[/\\])effects[/\\]executable\.(?:d\.)?ts$/.test(file) && inInstalledPackage(file)
+        }) !== 'orderedContinuations'
+      )
+        return
+      registrations.set(name, 'executable')
     } else if (factory === 'priorityRegister' && descriptor.arguments.length === 0) {
       registrations.set(name, 'priority')
     } else if (factory === 'multiset' && descriptor.arguments.length === 0) {
@@ -1012,7 +1025,10 @@ function inspectComponent(
   const activation = callbackOf(call.arguments[1], provenance)
   const proof = activationProof(call, provenance)
   const firstObligation = obligations.length
-  const tested = new Map<Callback, Set<Phase | 'scoped-operation' | 'provider-local-scope'>>()
+  const tested = new Map<
+    Callback,
+    Set<Phase | 'scoped-operation' | 'provider-local-scope' | 'continuation-handler'>
+  >()
   let localCall: ts.CallExpression | undefined
   let scopedStartup: ts.CallExpression | undefined
   function check(
@@ -1101,19 +1117,28 @@ function inspectComponent(
     scopeIndex?: number,
     outer?: Owner,
     providerScope = false,
+    continuationIndex?: number,
   ): void {
-    const audit = providerScope
-      ? phase === 'local-scope'
-        ? 'provider-local-scope'
-        : 'scoped-operation'
-      : phase
+    const audit =
+      continuationIndex !== undefined
+        ? 'continuation-handler'
+        : providerScope
+          ? phase === 'local-scope'
+            ? 'provider-local-scope'
+            : 'scoped-operation'
+          : phase
     let phases = tested.get(callback)
     if (!phases) tested.set(callback, (phases = new Set()))
     if (phases.has(audit)) return
     phases.add(audit)
     const parameter = scopeIndex === undefined ? undefined : callback.parameters[scopeIndex]
+    const continuation =
+      continuationIndex === undefined ? undefined : callback.parameters[continuationIndex]
     const owner = {
-      symbols: scopeSymbols(parameter, provenance),
+      symbols: new Set([
+        ...scopeSymbols(parameter, provenance),
+        ...scopeSymbols(continuation, provenance),
+      ]),
       scope: parameter,
       providerScope,
       localScope: phase === 'local-scope',
@@ -1261,14 +1286,16 @@ function inspectComponent(
           'EFFECTS_AMBIENT',
           `Calling ${ambient} directly is an ambient host effect.`,
         )
-      if (
-        phase === 'activation' &&
-        (isProtocolRegistration(node, owner, provenance) ||
-          isDomainRegistration(node, owner, provenance))
-      ) {
-        const handler = callbackOf(node.arguments.at(-1), provenance)
-        if (handler) inspect(handler, 'handler', 1, owner)
-        return
+      if (phase === 'activation') {
+        const scopeIndex =
+          protocolHandlerScopeIndex(node, owner, provenance) ??
+          (isDomainRegistration(node, owner, provenance) ? 1 : undefined)
+        if (scopeIndex !== undefined) {
+          const handler = callbackOf(node.arguments.at(-1), provenance)
+          if (handler)
+            inspect(handler, 'handler', scopeIndex, owner, false, scopeIndex === 2 ? 1 : undefined)
+          return
+        }
       }
       const name = officialMethod(node, provenance)
       const accessed = member(node.expression)

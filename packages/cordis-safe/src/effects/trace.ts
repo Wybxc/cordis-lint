@@ -45,7 +45,7 @@ export interface InvocationTraceScope {
   emit(action: Exclude<InvocationAction, { kind: 'call-start' | 'reserve' }>): void
   providers(service: object): TracedProviders | undefined
   startWork(ticket: number, providers?: TracedProviders): void
-  startLocalScope(ticket: number): void
+  startNestedWork(ticket: number): void
   reserve(ticket: number, resource: object): void
 }
 
@@ -79,7 +79,7 @@ export function invocationTraceScope(
         )
       }
     },
-    startLocalScope(ticket) {
+    startNestedWork(ticket) {
       for (const target of targets) {
         if (target.legacy) target.emit({ kind: 'operation-start', ticket })
       }

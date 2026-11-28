@@ -16,8 +16,9 @@ import {
 export type Callback =
   ts.ArrowFunction | ts.FunctionExpression | ts.FunctionDeclaration | ts.MethodDeclaration
 
-export type ProtocolRegistration = 'callback' | 'multicast' | 'projected' | 'priority' | 'multiset'
-export type ProtocolSignature = 'callback' | 'multicast' | 'data'
+export type ProtocolRegistration =
+  'callback' | 'multicast' | 'projected' | 'priority' | 'multiset' | 'executable'
+export type ProtocolSignature = 'callback' | 'multicast' | 'data' | 'executable'
 
 export interface ProtocolShape {
   readonly registrations: ReadonlyMap<string, ProtocolRegistration>
@@ -766,6 +767,12 @@ class Fragment {
       )
     }
     if (protocol) {
+      if (registration === 'executable') {
+        return outside(
+          node,
+          'Ordered continuation registration requires separate order and body evidence.',
+        )
+      }
       const tail = args.at(-1)
       const keys = args.slice(0, -1)
       if (contributesData) {

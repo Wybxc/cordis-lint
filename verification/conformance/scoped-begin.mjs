@@ -2,6 +2,12 @@ import assert from 'node:assert/strict'
 import { wireDirectLifecycle } from './direct-lifecycle.mjs'
 
 const list = (values) => (values.length ? values.join(',') : '-')
+const jointOnly = ({ kind }) =>
+  kind === 'invocation' ||
+  kind === 'startup' ||
+  kind === 'ordered-enter' ||
+  kind === 'ordered-discard' ||
+  kind === 'ordered-next'
 
 function structuralRows(trace) {
   const rows = new Map()
@@ -119,7 +125,7 @@ function shadowSchedule(trace, probes, failureCheckpoints = new Map()) {
   }
   for (const event of trace) {
     // The joint checker also handles the local invocation and startup ticket transitions.
-    if (event.kind === 'invocation' || event.kind === 'startup') continue
+    if (jointOnly(event)) continue
     for (const probe of probes.get(event) ?? []) {
       commands.push({ command: wireDirectLifecycle(probe), expected: { accepted: false } })
     }
@@ -458,7 +464,7 @@ export function verifyScopedEndpointAgreement(replay, dynamic) {
   function project(trace) {
     // Invocation scopes are checked by the joint replay of the complete trace.
     return trace
-      .filter(({ kind }) => kind !== 'invocation' && kind !== 'startup')
+      .filter((event) => !jointOnly(event))
       .map((event) => ({ command: wireDirectLifecycle(event), expected: accepted }))
   }
 

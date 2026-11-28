@@ -39,6 +39,7 @@ import {
 import { verifyDirectEffects } from './conformance/direct-effects.mjs'
 import { verifyInvocationRuntime } from './conformance/invocation.mjs'
 import { runLocalScopeEvidence, verifyLocalScopeProbes } from './conformance/local-scope-evidence.mjs'
+import { runOrderedContinuationEvidence } from './conformance/ordered-continuation-evidence.mjs'
 import { verifyPreparedReads } from './conformance/prepared-reads.mjs'
 import {
   runProviderScopeEvidence,
@@ -127,7 +128,9 @@ await withRocqReference(
     const structuredStartup = await runStructuredStartupEvidence(api)
     const mixedStartup = await runMixedStructuredStartupEvidence(api)
     const leaseFreeStartup = await runLeaseFreeStructuredStartupEvidence(api)
+    const ordered = await runOrderedContinuationEvidence(api)
     await verifyDirectLifecycle(api, directReplay, [
+      { ...ordered, note: 'ordered HTTP middleware, exact next and SQLite retirement' },
       { ...structuredStartup, note: 'atomic SQLite and index startup during blue-green replacement' },
       { ...mixedStartup, note: 'mixed legacy and scoped startup order and cleanup' },
       { ...leaseFreeStartup, note: 'resource-free scoped jobs and complete provision' },

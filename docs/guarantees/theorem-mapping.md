@@ -30,6 +30,15 @@ independent withdrawal of owned registration tokens and permutation equivalence 
 audience after successful additions. The audience observation excludes the order and business results
 of arbitrary listener code.
 
+[MiddlewareOrder.v](../../verification/rocq/MiddlewareOrder.v) connects the
+priority and UTF-16 coordinate order to upstream `ContribOrder.chain`. It
+establishes permutation-invariant conflicts and exact ordered admissions for
+distinct coordinates. [JointLifecycle.v](../../verification/rocq/JointLifecycle.v)
+checks route closure before entering the admitted chain, one-shot continuation
+work and exact frame acknowledgment. The [paired HTTP and SQLite fixture](../../verification/conformance/ordered-continuation-evidence.mjs)
+checks resource validity on both sides of an await through `next()`. Handler
+execution and requests' business state remain host observations.
+
 For scoped async provider operations, the joint checker proves actual invocation admission under
 the provider's own committed bindings and resources. It derives the child pins and ties the
 child to one live caller work ticket. That ticket cannot finish before the child acknowledges.

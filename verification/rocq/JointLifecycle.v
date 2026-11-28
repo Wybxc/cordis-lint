@@ -44,7 +44,10 @@ Inductive Command :=
     (mode : D.RouteMode) (result : D.RouteResult) (generation : option nat)
 | Local (call : nat) (action : I.LocalAction)
 | JointComplete
-| StartupEvent (generation ticket : nat) (event : TicketEvent).
+| StartupEvent (generation ticket : nat) (event : TicketEvent)
+| OrderedEnter (request index call : nat)
+| OrderedNext (request index call work : nat)
+| OrderedDiscard (request index call : nat).
 
 Definition authority s g :=
   let? e := (D.episode_at (base s) g) in
@@ -321,7 +324,7 @@ Definition next_lifecycle s command :=
       start_route s request caller ticket name mode decision provider
   | Local call action => local_next s call action
   | JointComplete => complete s
-  | StartupEvent _ _ _ => None
+  | StartupEvent _ _ _ | OrderedEnter _ _ _ | OrderedNext _ _ _ _ | OrderedDiscard _ _ _ => None
   end.
 
 Definition replay_lifecycle_one s command :=
@@ -1092,6 +1095,9 @@ Proof.
   - intros Accepted. apply joint_complete_has_no_open_route_or_outer_call in Accepted as (_ & _ & _ & ->).
     exact Safe.
   - discriminate.
+  - discriminate.
+  - discriminate.
+  - discriminate.
 Qed.
 
 Fixpoint replay s commands : list bool * State :=
@@ -1126,14 +1132,210 @@ Proof.
   intros g (i & view & status & At & _). discriminate.
 Qed.
 
+(** The route batch produces real, pinned invocations before releasing the
+    dispatcher lock. The extra state authorizes body entry and records which
+    exact work receipt owns the next admitted body's completion. *)
+Inductive OrderedPhase := ReservedBody | EnteredBody | DiscardedBody.
+Record OrderedReceipt := ordered_receipt {
+  ordered_call : nat;
+  body_phase : OrderedPhase;
+  forwarded_work : option nat
+}.
+Record OrderedChain := ordered_chain {
+  route_sealed : bool;
+  ordered_receipts : list OrderedReceipt
+}.
+Record OrderedBook := ordered_book {
+  ordered_chains : D.Map OrderedChain;
+  ordered_location : D.Map (nat * nat)
+}.
+Definition empty_ordered := ordered_book [] [].
+
+Definition update_ordered book request next :=
+  ordered_book (D.put (ordered_chains book) request next) (ordered_location book).
+Definition ordered_chain_at book request := D.get (ordered_chains book) request.
+Definition receipt_at chain index := nth_error (ordered_receipts chain) index.
+
+Definition reserve_ordered book request call : option OrderedBook :=
+  match ordered_chain_at book request with
+  | None => Some book
+  | Some chain =>
+      let members := ordered_receipts chain in
+      D.guarded (negb (route_sealed chain) && negb (D.has (ordered_location book) call))
+        (ordered_book (D.put (ordered_chains book) request
+          (ordered_chain false (members ++ [ordered_receipt call ReservedBody None])))
+          (D.put (ordered_location book) call (request, length members)))
+  end.
+
+Definition seal_ordered book request :=
+  match ordered_chain_at book request with
+  | None => book
+  | Some chain => update_ordered book request (ordered_chain true (ordered_receipts chain))
+  end.
+
+Definition order_slot book request index call :=
+  let? chain := (ordered_chain_at book request) in
+  let? receipt := (receipt_at chain index) in
+  D.guarded (route_sealed chain && Nat.eqb (ordered_call receipt) call) (chain, receipt).
+
+Definition replace_receipt book request chain index receipt :=
+  update_ordered book request (ordered_chain (route_sealed chain)
+    (I.replace_at index receipt (ordered_receipts chain))).
+
+Definition local_status s call := option_map snd (I.invocations (C.model (invocation s)) call).
+Definition can_enter_body s call :=
+  C.lookup_matches bool_dec (option_map C.enterb (local_status s call)) true && ancestor_authority s call.
+Definition has_body_ended s call :=
+  match local_status s call with
+  | Some status => match I.phase status with I.Running => false | _ => true end
+  | None => false
+  end.
+Definition not_revoked s call :=
+  C.lookup_matches bool_dec (option_map I.revoked (local_status s call)) false.
+Definition prefix_allows s chain index :=
+  forallb (fun entry => not_revoked s (ordered_call entry)) (firstn index (ordered_receipts chain)).
+
+Definition slot_for_call book call :=
+  let? place := (D.get (ordered_location book) call) in
+  let '(request, index) := place in
+  let? slot := (order_slot book request index call) in Some (index, slot).
+
+Definition ordered_body_authority s book call :=
+  match D.get (ordered_location book) call with
+  | None => true
+  | Some _ =>
+      match slot_for_call book call with
+      | Some (index, (chain, receipt)) =>
+          match body_phase receipt with
+          | EnteredBody => prefix_allows s chain index
+          | _ => false
+          end
+      | None => false
+      end
+  end.
+
+Fixpoint ordered_path_allows fuel s book call : bool :=
+  ordered_body_authority s book call &&
+  match D.get (child_parents (linkage s)) call with
+  | None => true
+  | Some (parent, _) =>
+      match fuel with
+      | 0 => false
+      | S remaining => ordered_path_allows remaining s book parent
+      end
+  end.
+Definition ordered_parents_allow s book call :=
+  match D.get (child_parents (linkage s)) call with
+  | None => true
+  | Some (parent, _) => ordered_path_allows (length (child_parents (linkage s))) s book parent
+  end.
+Definition ordered_entry_allowed s book chain index call :=
+  can_enter_body s call && ordered_parents_allow s book call && prefix_allows s chain index.
+
+Definition previous_forwarded chain index :=
+  match index with
+  | 0 => true
+  | S previous =>
+      match receipt_at chain previous with
+      | Some receipt => match body_phase receipt, forwarded_work receipt with
+        | EnteredBody, Some _ => true | _, _ => false end
+      | None => false
+      end
+  end.
+Definition body_pending receipt :=
+  match body_phase receipt with ReservedBody => true | _ => false end.
+Definition next_pending chain index :=
+  match receipt_at chain (S index) with None => true | Some later => body_pending later end.
+Definition previous_stopped s chain index :=
+  match index with
+  | 0 => false
+  | S previous =>
+      match receipt_at chain previous with
+      | Some receipt => match body_phase receipt, forwarded_work receipt with
+        | DiscardedBody, _ => true
+        | EnteredBody, None => has_body_ended s (ordered_call receipt)
+        | _, _ => false end
+      | None => false
+      end
+  end.
+
+Definition enter_ordered s book request index call :=
+  let? slot := (order_slot book request index call) in
+  let '(chain, receipt) := slot in
+  D.guarded (body_pending receipt && previous_forwarded chain index &&
+    ordered_entry_allowed s book chain index call)
+    (replace_receipt book request chain index (ordered_receipt call EnteredBody None)).
+
+Definition forward_ordered s book request index call work :=
+  let? slot := (order_slot book request index call) in
+  let '(chain, receipt) := slot in
+  match body_phase receipt, forwarded_work receipt with
+  | EnteredBody, None =>
+      D.guarded (ordered_entry_allowed s book chain index call && next_pending chain index)
+        (replace_receipt book request chain index (ordered_receipt call EnteredBody (Some work)))
+  | _, _ => None
+  end.
+
+Definition discard_ordered s book request index call :=
+  let? slot := (order_slot book request index call) in
+  let '(chain, receipt) := slot in
+  D.guarded (body_pending receipt && (negb (ordered_entry_allowed s book chain index call) ||
+    previous_stopped s chain index))
+    (replace_receipt book request chain index (ordered_receipt call DiscardedBody None)).
+
+Definition ordered_drainb s chain index receipt work :=
+  match forwarded_work receipt, receipt_at chain (S index) with
+  | Some expected, Some child =>
+      negb (Nat.eqb expected work) || negb (D.has (D.calls (base s)) (ordered_call child))
+  | _, _ => true
+  end.
+Definition ordered_local_allowed s book call action :=
+  let authority := ordered_path_allows (length (child_parents (linkage s))) s book call in
+  match D.get (ordered_location book) call with
+  | None => if opens_authority action then authority else true
+  | Some _ =>
+      match slot_for_call book call with
+      | None => false
+      | Some (index, (chain, receipt)) =>
+          match body_phase receipt, action with
+          | ReservedBody, I.Signal => true
+          | ReservedBody, _ => false
+          | DiscardedBody, (I.Signal | I.BodyFinished | I.Acknowledge) => true
+          | DiscardedBody, _ => false
+          | EnteredBody, I.FinishWork ticket => ordered_drainb s chain index receipt ticket
+          | EnteredBody, _ => if opens_authority action then authority else true
+          end
+      end
+  end.
+
+Definition ordered_plan s book command : option OrderedBook :=
+  let permits call := ordered_path_allows (length (child_parents (linkage s))) s book call in
+  match command with
+  | Route request caller _ _ mode decision _ =>
+      let allowed := match caller with None => true | Some call => permits call end in
+      let updated := match mode, decision with
+        | D.Middleware, D.RouteValue => update_ordered book request (ordered_chain false [])
+        | _, _ => book end in
+      D.guarded allowed updated
+  | Lifecycle (D.CallEvent request call _ _ _ _) => reserve_ordered book request call
+  | Lifecycle (D.RouteEnd request _) => Some (seal_ordered book request)
+  | Lifecycle (D.ProviderCall parent _ _ _ _ _ | D.LocalScope parent _ _) => D.guarded (permits parent) book
+  | Local call action => D.guarded (ordered_local_allowed s book call action) book
+  | OrderedEnter request index call => enter_ordered s book request index call
+  | OrderedNext request index call ticket => forward_ordered s book request index call ticket
+  | OrderedDiscard request index call => discard_ordered s book request index call
+  | _ => Some book
+  end.
+
 (** The startup ledger is driven by the same base events. The only additional
     observations are the driver ticket transitions between those events. *)
 Record CombinedState := combined {
   lifecycle : State;
   startup_ledger : P.State;
-  reservation_tokens : D.Map (list nat)
+  reservation_tokens : D.Map (list nat);
+  pending_ordered : OrderedBook
 }.
-Definition initial := combined initial_lifecycle P.initial [].
+Definition initial := combined initial_lifecycle P.initial [] empty_ordered.
 Definition direct s := base (lifecycle s).
 
 Definition startup_dependencies d e :=
@@ -1334,6 +1536,12 @@ Definition startup_plan s command :=
 Definition lifecycle_projection s command :=
   match command with
   | StartupEvent _ _ _ => Some (lifecycle s)
+  | OrderedNext _ _ call ticket => local_next (lifecycle s) call (I.StartTracked ticket)
+  | OrderedEnter _ _ _ | OrderedDiscard _ _ _ =>
+      match D.active_batch (D.routing_state (direct s)) with
+      | None => Some (lifecycle s)
+      | Some _ => None
+      end
   | _ => next_lifecycle (lifecycle s) command
   end.
 
@@ -1345,13 +1553,168 @@ Fixpoint execute_startup ledger actions :=
 
 Definition next s command :=
   let? d := (lifecycle_projection s command) in
+  let? book := (ordered_plan (lifecycle s) (pending_ordered s) command) in
   let? plan := (startup_plan s command) in
   let '(tokens, actions) := plan in
   let? ledger := (execute_startup (startup_ledger s) actions) in
-  Some (combined d ledger tokens).
+  Some (combined d ledger tokens book).
 
 Definition replay_one s command :=
   match next s command with Some after => (true, after) | None => (false, s) end.
+
+Lemma accepted_ordered_projection s command after :
+  next s command = Some after ->
+  lifecycle_projection s command = Some (lifecycle after) /\
+  ordered_plan (lifecycle s) (pending_ordered s) command = Some (pending_ordered after).
+Proof.
+  unfold next.
+  destruct (lifecycle_projection s command) as [l|]; [|discriminate].
+  cbn [D.then_check].
+  destruct (ordered_plan (lifecycle s) (pending_ordered s) command) as [book|]; [|discriminate].
+  cbn [D.then_check]. destruct (startup_plan s command) as [[tokens actions]|]; [|discriminate].
+  cbn [D.then_check]. destruct (execute_startup (startup_ledger s) actions); [|discriminate].
+  cbn [D.then_check]. intros [= <-]. split; reflexivity.
+Qed.
+
+Lemma checked_ordered_slot book request index call chain receipt :
+  order_slot book request index call = Some (chain, receipt) ->
+  ordered_chain_at book request = Some chain /\ receipt_at chain index = Some receipt /\
+  route_sealed chain = true /\ ordered_call receipt = call.
+Proof.
+  unfold order_slot.
+  destruct (ordered_chain_at book request) as [known|] eqn:Chain; [|discriminate].
+  cbn [D.then_check]. destruct (receipt_at known index) as [entry|] eqn:Entry; [|discriminate].
+  cbn [D.then_check]. intros Accepted. apply D.guarded_accept in Accepted as [Guard [= <- <-]].
+  apply andb_true_iff in Guard as [Sealed Call]. apply Nat.eqb_eq in Call. auto.
+Qed.
+
+Lemma replaced_ordered_slot book request index call chain previous updated :
+  receipt_at chain index = Some previous -> route_sealed chain = true -> ordered_call updated = call ->
+  order_slot (replace_receipt book request chain index updated) request index call =
+  Some (ordered_chain (route_sealed chain) (I.replace_at index updated (ordered_receipts chain)), updated).
+Proof.
+  intros At Sealed Call. unfold order_slot, replace_receipt, update_ordered, ordered_chain_at.
+  cbn [ordered_chains]. rewrite D.get_put_same. cbn [D.then_check route_sealed].
+  unfold receipt_at in *. cbn [ordered_receipts].
+  rewrite (I.replace_at_same _ _ _ _ At). cbn [D.then_check].
+  now rewrite Sealed, Call, Nat.eqb_refl.
+Qed.
+
+Theorem ordered_admission_reserves_actual_call_at_next_slot s after request call owner provider token pins chain :
+  ordered_chain_at (pending_ordered s) request = Some chain ->
+  next s (Lifecycle (D.CallEvent request call owner provider token pins)) = Some after ->
+  let index := length (ordered_receipts chain) in
+  ordered_chain_at (pending_ordered after) request =
+    Some (ordered_chain false (ordered_receipts chain ++ [ordered_receipt call ReservedBody None])) /\
+  D.get (ordered_location (pending_ordered after)) call = Some (request, index).
+Proof.
+  intros Chain Accepted. apply accepted_ordered_projection in Accepted as [_ Book].
+  cbn [ordered_plan] in Book. unfold reserve_ordered in Book. rewrite Chain in Book.
+  apply D.guarded_accept in Book as [_ ->]. unfold ordered_chain_at.
+  cbn [ordered_chains ordered_location]. now rewrite !D.get_put_same.
+Qed.
+
+Lemma forwarded_previous_slot chain index :
+  previous_forwarded chain index = true ->
+  index = 0 \/ exists previous receipt ticket, index = S previous /\
+      receipt_at chain previous = Some receipt /\ body_phase receipt = EnteredBody /\
+      forwarded_work receipt = Some ticket.
+Proof.
+  destruct index as [|previous]; [auto|]. cbn [previous_forwarded].
+  destruct (receipt_at chain previous) as [entry|] eqn:At; [|discriminate].
+  destruct entry as [call phase [ticket|]]; destruct phase; try discriminate.
+  right. exists previous, (ordered_receipt call EnteredBody (Some ticket)), ticket. auto.
+Qed.
+
+Theorem ordered_entry_needs_exact_reservation_and_live_authority s after request index call :
+  next s (OrderedEnter request index call) = Some after ->
+  exists chain receipt view status,
+    ordered_chain_at (pending_ordered s) request = Some chain /\
+    receipt_at chain index = Some receipt /\ ordered_call receipt = call /\
+    body_phase receipt = ReservedBody /\
+    (index = 0 \/ exists previous prior ticket, index = S previous /\
+      receipt_at chain previous = Some prior /\ body_phase prior = EnteredBody /\
+      forwarded_work prior = Some ticket) /\
+    I.invocations (C.model (invocation (lifecycle s))) call = Some (view, status) /\ I.may_enter status /\
+    ancestor_authority (lifecycle s) call = true /\
+    ordered_parents_allow (lifecycle s) (pending_ordered s) call = true /\
+    prefix_allows (lifecycle s) chain index = true.
+Proof.
+  intros Accepted. apply accepted_ordered_projection in Accepted as [_ Book].
+  cbn [ordered_plan] in Book. unfold enter_ordered in Book.
+  destruct (order_slot (pending_ordered s) request index call) as [[chain receipt]|] eqn:Slot in Book;
+    [|discriminate]. cbn [D.then_check] in Book.
+  apply D.guarded_accept in Book as [Guard _].
+  apply checked_ordered_slot in Slot as (Chain & At & _ & Call).
+  unfold ordered_entry_allowed, can_enter_body, local_status in Guard.
+  repeat rewrite andb_true_iff in Guard.
+  destruct Guard as [[Pending Previous] [[[Local Ancestors] Parent] Prefix]].
+  apply forwarded_previous_slot in Previous.
+  apply C.lookup_matches_spec in Local.
+  destruct (I.invocations (C.model (invocation (lifecycle s))) call) as [[view status]|] eqn:Status;
+    [|discriminate]. cbn [option_map snd] in Local. injection Local as Enter.
+  apply C.enterb_spec in Enter. unfold body_pending in Pending.
+  destruct (body_phase receipt) eqn:Phase; [|discriminate|discriminate].
+  exists chain, receipt, view, status. tauto.
+Qed.
+
+Theorem ordered_next_starts_fresh_work_and_is_one_shot s after request index call ticket :
+  C.covers (invocation (lifecycle s)) ->
+  next s (OrderedNext request index call ticket) = Some after ->
+  I.step no_dispatch (fun _ => base_ready (direct s))
+    (C.model (invocation (lifecycle s))) (I.Perform call (I.StartTracked ticket))
+    (C.model (invocation (lifecycle after))) /\
+  forall state other, forward_ordered state (pending_ordered after) request index call other = None.
+Proof.
+  intros Cover Accepted. apply accepted_ordered_projection in Accepted as [Base Book].
+  cbn [lifecycle_projection] in Base. change (next_lifecycle (lifecycle s) (Local call (I.StartTracked ticket)) =
+    Some (lifecycle after)) in Base.
+  apply (accepted_local_checks_lifetime _ _ _ _ Cover) in Base as (_ & Step & _). split; [exact Step|].
+  cbn [ordered_plan] in Book. unfold forward_ordered in Book.
+  destruct (order_slot (pending_ordered s) request index call) as [[chain receipt]|] eqn:Slot in Book;
+    [|discriminate]. cbn [D.then_check] in Book.
+  destruct (body_phase receipt), (forwarded_work receipt) in Book; try discriminate.
+  apply D.guarded_accept in Book as [_ ->].
+  apply checked_ordered_slot in Slot as (_ & Index & Sealed & _).
+  intros state other. unfold forward_ordered.
+  rewrite (replaced_ordered_slot (pending_ordered s) request index call chain receipt
+    (ordered_receipt call EnteredBody (Some ticket)) Index Sealed eq_refl).
+  reflexivity.
+Qed.
+
+Theorem discarded_ordered_slot_cannot_enter s after request index call :
+  next s (OrderedDiscard request index call) = Some after ->
+  forall state, enter_ordered state (pending_ordered after) request index call = None.
+Proof.
+  intros Accepted. apply accepted_ordered_projection in Accepted as [_ Book].
+  cbn [ordered_plan] in Book. unfold discard_ordered in Book.
+  destruct (order_slot (pending_ordered s) request index call) as [[chain receipt]|] eqn:Slot in Book;
+    [|discriminate]. cbn [D.then_check] in Book.
+  apply D.guarded_accept in Book as [_ ->].
+  apply checked_ordered_slot in Slot as (_ & Index & Sealed & _).
+  intros state. unfold enter_ordered.
+  rewrite (replaced_ordered_slot (pending_ordered s) request index call chain receipt
+    (ordered_receipt call DiscardedBody None) Index Sealed eq_refl).
+  reflexivity.
+Qed.
+
+Theorem ordered_work_finish_requires_exact_child_outer_ack s after call ticket index chain receipt child :
+  slot_for_call (pending_ordered s) call = Some (index, (chain, receipt)) ->
+  forwarded_work receipt = Some ticket -> receipt_at chain (S index) = Some child ->
+  next s (Local call (I.FinishWork ticket)) = Some after ->
+  D.get (D.calls (direct s)) (ordered_call child) = None.
+Proof.
+  intros Slot Ticket Child Accepted. apply accepted_ordered_projection in Accepted as [_ Book].
+  cbn [ordered_plan] in Book. apply D.guarded_accept in Book as [Guard _].
+  unfold ordered_local_allowed in Guard.
+  assert (Located : exists place, D.get (ordered_location (pending_ordered s)) call = Some place).
+  { unfold slot_for_call in Slot. destruct (D.get _ _) as [found|] eqn:At; [eauto|discriminate]. }
+  destruct Located as [place At]. rewrite At, Slot in Guard.
+  destruct (body_phase receipt); try discriminate. unfold ordered_drainb in Guard.
+  rewrite Ticket, Child, Nat.eqb_refl in Guard. cbn [negb orb] in Guard.
+  apply negb_true_iff in Guard. unfold D.has in Guard.
+  destruct (D.get _ _); [discriminate|reflexivity].
+Qed.
 
 Inductive StartupExecution : P.State -> list P.Command -> P.State -> Prop :=
 | startup_exec_done ledger : StartupExecution ledger [] ledger
@@ -1380,6 +1743,8 @@ Theorem accepted_startup_projection s command after :
 Proof.
   unfold next.
   destruct (lifecycle_projection s command) as [d|] eqn:Base; [|discriminate].
+  cbn [D.then_check].
+  destruct (ordered_plan (lifecycle s) (pending_ordered s) command) as [book|]; [|discriminate].
   cbn [D.then_check].
   destruct (startup_plan s command) as [[tokens actions]|] eqn:Planned; [|discriminate].
   cbn [D.then_check].
@@ -1716,7 +2081,7 @@ Lemma startup_plan_recording s command tokens actions :
   (exists g prior token, D.get (reservation_tokens s) g = Some prior /\
     tokens = D.put (reservation_tokens s) g (prior ++ [token])).
 Proof.
-  destruct command as [event | | | | | g ticket action]; cbn [startup_plan].
+  destruct command as [event | | | | | g ticket action | | | ]; cbn [startup_plan].
   - destruct event; cbn [lifecycle_plan]; try solve [intros Eq; inversion Eq; now left].
     all: try solve [intros Accepted; apply D.guarded_accept in Accepted as [_ Eq]; inversion Eq; now left].
     + destruct (D.episode_at (direct s) generation0) as [e|]; [|discriminate].
@@ -1743,6 +2108,9 @@ Proof.
     cbn [D.then_check]. destruct (ticket_token s g ticket); [|discriminate].
     cbn [D.then_check]. intros Accepted; apply D.guarded_accept in Accepted as [_ Eq].
     inversion Eq; now left.
+- intros Eq; inversion Eq; now left.
+  - intros Eq; inversion Eq; now left.
+  - intros Eq; inversion Eq; now left.
 Qed.
 
 Lemma checked_attempt_preserves_ticket_token s command after g prior ticket token :

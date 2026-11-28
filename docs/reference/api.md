@@ -1,7 +1,8 @@
 # Package API
 
 - `defineService` and `extendProtocol` compose `operation`, `callback`, `multicast`,
-  `priorityRegister` and `multiset` as direct service protocols.
+  `priorityRegister`, `multiset` and `executable` as direct service protocols.
+  `orderedContinuations` supplies the deterministic middleware policy for an executable member.
   `defineProtocol` is an alias for `defineService`.
   `ProviderOf`, `ActivationOf`, `InvocationOf`, and `OperationsOf` derive phase-specific interfaces.
   `defineComponent`, `local`, and `createLifecycleRuntime` admit and execute the declared service graph.

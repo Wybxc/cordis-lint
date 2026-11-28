@@ -3,7 +3,14 @@ import { readFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { cpus, release } from 'node:os'
 import { performance } from 'node:perf_hooks'
-import { callback, createLifecycleRuntime, defineComponent, defineProtocol } from 'cordis-safe'
+import {
+  callback,
+  createLifecycleRuntime,
+  defineComponent,
+  defineProtocol,
+  executable,
+  orderedContinuations,
+} from 'cordis-safe'
 
 const nativeManifest = new URL('../examples/existing-cordis/package.json', import.meta.url)
 const requireNative = createRequire(nativeManifest)
@@ -15,6 +22,10 @@ assert.equal(nativeVersion, pinnedVersion, 'The benchmark requires the pinned na
 const paths = ['/ready', '/notes', '/notes/count', '/notes/export']
 const absent = { kind: 'absent' }
 const handler = async (input) => input + 7
+const middleware = [
+  { key: 'offset', priority: 10, handle: (input, next) => next(input + 1) },
+  { key: 'answer', priority: 0, handle: async (input) => ({ kind: 'value', value: input + 6 }) },
+]
 
 function positiveInteger(input, fallback, name, min = 1) {
   const count = input === undefined ? fallback : Number(input)
@@ -24,14 +35,20 @@ function positiveInteger(input, fallback, name, min = 1) {
   return count
 }
 
-async function createDirect() {
-  const Routes = defineProtocol('benchmark routes', { get: callback() })
+async function createDirect(ordered) {
+  const Routes = defineProtocol('benchmark routes', {
+    get: ordered ? executable(orderedContinuations()) : callback(),
+  })
   const Provider = defineComponent({ name: 'routes', exports: [Routes] }, (ctx) => {
     ctx.provide(Routes)
   })
   const Plugin = defineComponent({ name: 'route plugin', requires: [Routes] }, (ctx) => {
     const routes = ctx.use(Routes)
-    for (const path of paths) routes.get(path, handler)
+    for (const path of paths) {
+      if (ordered) {
+        for (const { handle, ...order } of middleware) routes.get(path, order, handle)
+      } else routes.get(path, handler)
+    }
   })
   const runtime = createLifecycleRuntime({ roots: [Provider, Plugin] })
   const provider = runtime.install(Provider, undefined)
@@ -49,10 +66,9 @@ async function createDirect() {
   }
 }
 
-async function createNative() {
-  const service = 'benchmarkRoutes'
+function nativeCallbacks() {
   const entries = new Map()
-  const routes = {
+  return {
     register(path, callback) {
       if (entries.has(path)) throw new Error(`Duplicate route ${path}.`)
       const entry = { callback }
@@ -61,7 +77,57 @@ async function createNative() {
         if (entries.get(path) === entry) entries.delete(path)
       }
     },
+    async dispatch(path, input) {
+      const entry = entries.get(path)
+      if (!entry) return absent
+      return { kind: 'value', value: await entry.callback(input) }
+    },
   }
+}
+
+function nativeMiddleware() {
+  const entries = new Map()
+  return {
+    register(path, layer) {
+      let bag = entries.get(path)
+      if (!bag) entries.set(path, (bag = new Set()))
+      const entry = { ...layer }
+      bag.add(entry)
+      return () => {
+        bag.delete(entry)
+        if (!bag.size && entries.get(path) === bag) entries.delete(path)
+      }
+    },
+    async dispatch(path, input) {
+      const snapshot = [...(entries.get(path) ?? [])].sort(
+        (a, b) => b.priority - a.priority || (a.key < b.key ? -1 : Number(a.key > b.key)),
+      )
+      if (
+        snapshot.some(
+          ({ priority, key }, index) =>
+            snapshot[index + 1]?.priority === priority && snapshot[index + 1]?.key === key,
+        )
+      ) {
+        return { kind: 'conflict' }
+      }
+      function enter(index, request) {
+        const layer = snapshot[index]
+        if (!layer) return absent
+        let called = false
+        return layer.handle(request, (...args) => {
+          if (called) throw new TypeError('Continuation has already been used.')
+          called = true
+          return Promise.resolve().then(() => enter(index + 1, args.length ? args[0] : request))
+        })
+      }
+      return enter(0, input)
+    },
+  }
+}
+
+async function createNative(ordered) {
+  const service = 'benchmarkRoutes'
+  const routes = ordered ? nativeMiddleware() : nativeCallbacks()
   const host = new Context()
   const provider = host.use((ctx) => {
     ctx.provide(service, routes)
@@ -72,7 +138,9 @@ async function createNative() {
     apply(ctx) {
       const routes = ctx.get(service)
       for (const path of paths) {
-        ctx.effect(() => routes.register(path, handler))
+        if (ordered) {
+          for (const layer of middleware) ctx.effect(() => routes.register(path, layer))
+        } else ctx.effect(() => routes.register(path, handler))
       }
     },
   }
@@ -83,11 +151,7 @@ async function createNative() {
       await plugin
       return () => plugin.dispose()
     },
-    async dispatch(path, input) {
-      const entry = entries.get(path)
-      if (!entry) return absent
-      return { kind: 'value', value: await entry.callback(input) }
-    },
+    dispatch: routes.dispatch,
     shutdown: () => provider.dispose(),
   }
 }
@@ -166,9 +230,13 @@ async function compare(engines, batch, { warmup, iterations, samples }) {
 }
 
 async function main() {
-  const [cycles, calls, sampleCount, ...extra] = process.argv.slice(2)
+  const args = process.argv.slice(2)
+  const ordered = args[0] === 'middleware'
+  const [cycles, calls, sampleCount, ...extra] = ordered ? args.slice(1) : args
   if (extra.length) {
-    throw new TypeError('Usage: node benchmarks/effects.mjs [cycles] [dispatch calls] [samples]')
+    throw new TypeError(
+      'Usage: node benchmarks/effects.mjs [middleware] [cycles] [dispatch calls] [samples]',
+    )
   }
   const samples = positiveInteger(sampleCount, 7, 'samples', 2)
   const lifecycle = { iterations: positiveInteger(cycles, 250, 'cycles'), samples }
@@ -176,7 +244,7 @@ async function main() {
   const lifecycleWork = { ...lifecycle, warmup: Math.min(lifecycle.iterations, 150) }
   const dispatchWork = { ...dispatch, warmup: Math.min(dispatch.iterations, 1000) }
 
-  const engines = [await createDirect(), await createNative()]
+  const engines = [await createDirect(ordered), await createNative(ordered)]
   try {
     for (const engine of engines) await verifyCycle(engine)
     const lifecycleResults = await compare(engines, lifecycleBatch, lifecycleWork)
@@ -192,6 +260,7 @@ async function main() {
     console.log(
       JSON.stringify(
         {
+          workload: ordered ? 'ordered middleware' : 'callback routes',
           nativeCordis: nativeVersion,
           environment: {
             node: process.version,
@@ -200,7 +269,7 @@ async function main() {
             arch: process.arch,
             cpu: cpus()[0]?.model,
           },
-          registrationsPerCycle: paths.length,
+          registrationsPerCycle: paths.length * (ordered ? middleware.length : 1),
           lifecycle: { ...lifecycleWork, results: lifecycleResults },
           dispatch: { ...dispatchWork, results: dispatchResults },
         },

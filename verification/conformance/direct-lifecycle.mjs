@@ -48,7 +48,12 @@ export function wireDirectLifecycle(event) {
     case 'own': {
       const code = resourceCodes[event.resource]
       assert.ok(code !== undefined)
-      return `own ${generation} ${token} ${code} ${event.binding ? pair(event.binding) : '-'} ${optional(event.position)} ${optional(event.priority)}`
+      const entry = `${generation} ${token} ${code} ${event.binding ? pair(event.binding) : '-'} ${optional(event.position)} ${optional(event.priority)}`
+      const key = event.orderKey
+      if (key === undefined) return `own ${entry}`
+      assert.equal(typeof key, 'string')
+      const units = Array.from({ length: key.length }, (_, index) => key.charCodeAt(index))
+      return `own-ordered ${entry} ${list(units)}`
     }
     case 'close':
       return `close ${generation} ${list(event.generations)}`
@@ -62,6 +67,11 @@ export function wireDirectLifecycle(event) {
       return `local-scope ${event.parent} ${event.work} ${event.call}`
     case 'provider-call':
       return `provider-call ${event.parent} ${event.work} ${event.call} ${event.service} ${generation} ${list(event.pins)}`
+    case 'ordered-enter':
+    case 'ordered-discard':
+      return `${kind} ${event.request} ${event.index} ${event.call}`
+    case 'ordered-next':
+      return `${kind} ${event.request} ${event.index} ${event.call} ${event.work}`
     case 'route-end':
       return `route-end ${event.request} ${Number(event.successful)}`
     case 'routing-complete':
@@ -1023,6 +1033,168 @@ function startupIntersectionProbes({ trace, parent, child, faulted, skippedTicke
   return variants
 }
 
+async function runOrderedNextAbort(api) {
+  const { createLifecycleRuntime, defineComponent, defineService, executable, orderedContinuations } =
+    api
+  const Requests = defineService('cancel ordered next', { run: executable(orderedContinuations()) })
+  const controller = new AbortController()
+  const reason = new Error('cancel before downstream entry')
+  const Provider = defineComponent({ name: 'abort chain', exports: [Requests] }, (ctx) => {
+    ctx.provide(Requests)
+  })
+  const First = defineComponent({ name: 'abort after next', requires: [Requests] }, (ctx) => {
+    ctx.use(Requests).run({ key: 'abort', priority: 20 }, (_request, next) => {
+      const forwarded = next()
+      controller.abort(reason)
+      return forwarded
+    })
+  })
+  const released = []
+  const Tail = defineComponent({ name: 'unused tail', requires: [Requests] }, (ctx, key) => {
+    ctx.acquire({
+      acquire: () => key,
+      release: (value) => {
+        released.push(value)
+      },
+    })
+    ctx.use(Requests).run({ key }, () => assert.fail('A canceled tail must not enter.'))
+  })
+  const runtime = createLifecycleRuntime({ roots: [Provider, First, Tail], traceLifecycle: true })
+  const handles = [
+    runtime.install(Provider, undefined),
+    runtime.install(First, undefined),
+    runtime.install(Tail, 'audit'),
+    runtime.install(Tail, 'metrics'),
+  ]
+  await runtime.settle()
+  const host = runtime.bind(Requests, { signal: controller.signal })
+  await assert.rejects(host.run('request'), (error) => error === reason)
+  const admission = runtime.takeLifecycleTrace()
+  const calls = admission.filter(({ kind }) => kind === 'call')
+  const entered = admission.filter(({ kind }) => kind === 'ordered-enter')
+  const discarded = admission.filter(({ kind }) => kind === 'ordered-discard')
+  const drained = admission.filter(({ kind }) => kind === 'ack')
+  const forwarded = admission.find(({ kind }) => kind === 'ordered-next')
+  const canceled = admission.find(
+    ({ kind, call, action }) =>
+      kind === 'invocation' && call === calls[0].call && action.kind === 'signal',
+  )
+  assert.equal(calls.length, 3)
+  assert.deepEqual(
+    entered.map(({ call }) => call),
+    [calls[0].call],
+  )
+  assert.deepEqual(
+    discarded.map(({ call }) => call),
+    calls.slice(1).map(({ call }) => call),
+  )
+  assert.deepEqual(
+    drained.map(({ call }) => call).sort((a, b) => a - b),
+    calls.map(({ call }) => call),
+  )
+  assert.ok(forwarded && canceled && admission.indexOf(forwarded) < admission.indexOf(canceled))
+  await Promise.all(handles.map((handle) => runtime.dispose(handle)))
+  assert.deepEqual(released.sort(), ['audit', 'metrics'])
+  const trace = [...admission, ...runtime.takeLifecycleTrace()]
+  const probes = [
+    {
+      index: trace.indexOf(canceled),
+      event: discarded[0],
+      reason: 'discard the reserved successor while its forwarded work is still authorized',
+    },
+    {
+      index: trace.indexOf(discarded[0]),
+      event: { ...discarded[0], kind: 'ordered-enter' },
+      reason: 'enter the accepted successor after its parent aborted',
+    },
+  ]
+  return { trace, probes, note: 'ordered continuation canceled before downstream entry' }
+}
+
+async function runDetachedOrderedNext(api) {
+  const {
+    createLifecycleRuntime,
+    defineComponent,
+    defineService,
+    executable,
+    operation,
+    orderedContinuations,
+  } = api
+  const Requests = defineService('detached ordered next', { run: executable(orderedContinuations()) })
+  const Lease = defineService('scoped business operation', { read: operation() })
+  const entered = Promise.withResolvers()
+  const resume = Promise.withResolvers()
+  let physicallyHeld = false
+  const Provider = defineComponent({ name: 'detached chain', exports: [Requests] }, (ctx) => {
+    ctx.provide(Requests)
+  })
+  const First = defineComponent({ name: 'start detached next', requires: [Requests] }, (ctx) => {
+    ctx.use(Requests).run({ key: 'outer', priority: 10 }, (_, next) => {
+      void next()
+      return { kind: 'value', value: 'outer' }
+    })
+  })
+  const Tail = defineComponent(
+    { name: 'tail owns a lease', requires: [Requests], resources: [Lease] },
+    (ctx) => {
+      ctx.use(Requests).run({ key: 'inner' }, async (_, _next, scope) => {
+        const lease = await scope.acquire(Lease, {
+          acquire() {
+            physicallyHeld = true
+            return { read: () => physicallyHeld }
+          },
+          release() {
+            physicallyHeld = false
+          },
+        })
+        entered.resolve()
+        await resume.promise
+        assert.equal(lease.read(), true)
+        return { kind: 'value', value: 'inner' }
+      })
+    },
+  )
+  const runtime = createLifecycleRuntime({ roots: [Provider, First, Tail], traceLifecycle: true })
+  const handles = [Provider, First, Tail].map((component) => runtime.install(component, undefined))
+  await runtime.settle()
+  const result = runtime.bind(Requests).run('request')
+  try {
+    assert.equal(
+      await Promise.race([entered.promise.then(() => 'entered'), result.then(() => 'finished')]),
+      'entered',
+    )
+    const retired = runtime.dispose(handles[2])
+    assert.equal(physicallyHeld, true)
+    resume.resolve()
+    assert.deepEqual(await result, value('outer'))
+    await retired
+    assert.equal(physicallyHeld, false)
+  } finally {
+    resume.resolve()
+    await Promise.all(handles.map((handle) => runtime.dispose(handle)))
+  }
+  const trace = runtime.takeLifecycleTrace()
+  const forwarded = trace.find(({ kind }) => kind === 'ordered-next')
+  const tail = trace.find(({ kind, index }) => kind === 'ordered-enter' && index === 1)
+  const outerEnd = trace.find(
+    ({ kind, call, action }) =>
+      kind === 'invocation' && call === forwarded?.call && action.kind === 'body-end',
+  )
+  assert.ok(forwarded && outerEnd && tail && trace.indexOf(outerEnd) < trace.indexOf(tail))
+  const probes = [
+    {
+      index: trace.indexOf(tail),
+      event: {
+        kind: 'invocation',
+        call: forwarded.call,
+        action: { kind: 'operation-finish', ticket: forwarded.work },
+      },
+      reason: 'finish detached work when its exact successor has yet to enter',
+    },
+  ]
+  return { trace, probes, note: 'detached ordered continuation drains after the outer body ends' }
+}
+
 export async function verifyDirectLifecycle(api, replay, additionalScenarios = []) {
   const result = await runLifecycle(api)
   const refused = assertReplay(replay, result.trace, lifecycleProbes(result), 'providers and calls')
@@ -1044,8 +1216,12 @@ export async function verifyDirectLifecycle(api, replay, additionalScenarios = [
   )
   const named = await runNamedCallbackEvidence(api)
   const blueGreen = await runManagedBlueGreen(api)
+  const nextAbort = await runOrderedNextAbort(api)
+  const nextDetached = await runDetachedOrderedNext(api)
   const others = [
     ...additionalScenarios,
+    nextAbort,
+    nextDetached,
     { trace: named, note: 'legacy named callback' },
     { trace: blueGreen, note: 'HTTP and SQLite blue-green handover' },
   ]

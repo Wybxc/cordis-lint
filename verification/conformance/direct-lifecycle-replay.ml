@@ -22,6 +22,7 @@ let optional parse = function
 let mode = function
   | "selection" -> Selection
   | "broadcast" -> Broadcast
+  | "ordered" -> Middleware
   | word -> invalid_arg ("unknown routing mode " ^ word)
 
 let result = function
@@ -66,6 +67,13 @@ let declaration budget deps provisions children = {
   children = csv nat children;
 }
 
+let owned code binding position priority = {
+  kind = kind code;
+  binding = optional pair binding;
+  position = optional nat position;
+  priority = optional nat priority;
+}
+
 let lifecycle_command = function
   | ["root"; instance; component; root] -> Root (nat instance, nat component, nat root)
   | ["request"; instance; "restart"] -> Request (nat instance, Restart)
@@ -78,12 +86,9 @@ let lifecycle_command = function
   | ["spawn"; generation; instance; component; slot] ->
       Spawn (nat generation, nat instance, nat component, nat slot)
   | ["own"; generation; token; code; binding; position; priority] ->
-      Own (nat generation, nat token, {
-        kind = kind code;
-        binding = optional pair binding;
-        position = optional nat position;
-        priority = optional nat priority;
-      })
+      Own (nat generation, nat token, owned code binding position priority)
+  | ["own-ordered"; generation; token; code; binding; position; priority; key] ->
+      OwnOrdered (nat generation, nat token, owned code binding position priority, csv nat key)
   | ["fault"; generation] -> Fault (nat generation)
   | ["starting"; generation] -> StartingEvent (nat generation)
   | ["startup-job"; generation; job; scoped] -> StartupJob (nat generation, nat job, boolean scoped)
@@ -156,6 +161,12 @@ let command = function
       JointReplay.Route (nat request, optional nat caller, optional nat work,
         nat service, mode dispatch, result observed, optional nat generation)
   | "invocation" :: id :: action -> JointReplay.Local (nat id, local_action action)
+  | ["ordered-enter"; request; index; call] ->
+      JointReplay.OrderedEnter (nat request, nat index, nat call)
+  | ["ordered-next"; request; index; call; work] ->
+      JointReplay.OrderedNext (nat request, nat index, nat call, nat work)
+  | ["ordered-discard"; request; index; call] ->
+      JointReplay.OrderedDiscard (nat request, nat index, nat call)
   | ["startup"; generation; ticket; action] ->
       JointReplay.StartupEvent (nat generation, nat ticket, ticket_action action)
   | words -> JointReplay.Lifecycle (lifecycle_command words)

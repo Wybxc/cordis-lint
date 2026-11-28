@@ -50,6 +50,15 @@ takes the report's A′ and C2 observations as acceptance criteria. It checks bo
 identities and actual resource use while a replacement fails, becomes obsolete, and
 finally publishes. It uses a controlled HTTP application with real SQLite and files.
 
+The [ordered middleware comparison](../../tests/integration/ordered-continuation-evidence.test.mjs)
+builds the same HTTP chain with Cordis Safe and native Cordis. Both adapters sort
+the same coordinates and own their withdrawals. The test retires an audit layer
+before downstream entry and while downstream work is active. Cordis Safe keeps
+the admitted SQLite lease until the audit frame acknowledges. The native fixture
+releases it on plugin disposal and reproduces a closed-connection error in the old
+request. The comparison exercises the report's observable registration and
+handover failures in a controlled application.
+
 These fixtures isolate host contracts and observable behavior from the report. The report's
 application reproductions and its rejected stubs are separate evidence. Run the product
 fixtures with `pnpm test:integration`.

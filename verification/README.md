@@ -102,6 +102,28 @@ the unique maximum under the upstream ranking policy. Multicast takes the comple
 audience, admits the exact calls and pins as one batch, and requires that batch to end before
 the next scheduler or routing action. The completed-trace check also rejects an open request.
 
+Ordered executable members use that same atomic admission batch. The checker
+selects every eligible layer, rejects duplicate priority and key coordinates,
+and derives the exact order and pins before any body entry. Keys are transmitted
+as UTF-16 code units. [MiddlewareOrder.v](rocq/MiddlewareOrder.v) projects the
+coordinate sequence to the upstream `ContribOrder.chain` and proves that
+reordering the contribution bag preserves the ordered receipts when its
+coordinates are distinct. Conflict detection is also invariant under permutation.
+
+The joint replay tracks each pre-admitted frame through entry or discard.
+A continuation starts a single tracked work receipt tied to the exact next
+frame. The parent work cannot finish before the child acknowledges. Unentered
+tail frames can close without a body, and each frame retains its exact pins
+until acknowledgment. [OrderedBatchTrace.v](rocq/OrderedBatchTrace.v) establishes
+that an accepted batch seals exactly the actual admission sequence.
+The [paired HTTP and SQLite fixture](conformance/ordered-continuation-evidence.mjs)
+checks old and new requests during two retirement interleavings, order ties,
+short-circuiting, thrown callbacks and cancellation. It also checks that forged
+order, continuation and disposal receipts are refused.
+The [joint scenarios](conformance/direct-lifecycle.mjs) also replay a cancellation
+between scheduling and successor entry, and a detached continuation whose child
+owns a resource after its parent's body has ended.
+
 [The runtime scenarios](conformance/dispatch-evidence.mjs) exercise projector reentry, dependency
 retirement between export selection and key lookup, structured keys, equal priorities, duplicate
 listeners, and old invocations during provider handover. The verifier refuses malformed variants

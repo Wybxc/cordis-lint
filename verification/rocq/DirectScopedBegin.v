@@ -642,7 +642,7 @@ Definition next s command :=
   | D.Close g _ => close_step s d g
   | D.Finish g => finish_step s d g
   | D.Remove i => remove_step s d i
-  | D.Effect _ | D.EffectEnd _ _ | D.Own _ _ _ | D.StartingEvent _ | D.StartupDone _ |
+  | D.Effect _ | D.EffectEnd _ _ | D.Own _ _ _ | D.OwnOrdered _ _ _ _ | D.StartingEvent _ | D.StartupDone _ |
     D.StartupJob _ _ _ | D.StartupJobStart _ _ | D.StartupLease _ _ _ _ | D.StartupJobEnd _ _ _ |
     D.Route _ _ _ _ _ _ | D.Select _ _ _ _ | D.CallEvent _ _ _ _ _ _ | D.ProviderCall _ _ _ _ _ _ |
     D.LocalScope _ _ _ | D.RouteEnd _ _ |

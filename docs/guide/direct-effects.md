@@ -3,13 +3,14 @@
 Define services with `defineService` and components with `defineComponent`. A protocol has
 one identity and one provider generation. Its members can have different execution semantics.
 
-| Member                                | Provider              | Activation scope            | Invocation scope                                    |
-| ------------------------------------- | --------------------- | --------------------------- | --------------------------------------------------- |
-| `operation<Signature>()`              | Implements the method |                             | Calls the implementation                            |
-| `callback<Keys, Request, Response>()` |                       | Registers an owned callback | Calls the unique highest-priority eligible callback |
-| `multicast<Payload>()`                |                       | Registers an owned listener | Delivers to all eligible listeners                  |
-| `priorityRegister<Keys, Value>()`     |                       | Adds an owned, ranked value | Reads the highest-priority value or a conflict      |
-| `multiset<Keys, Value>()`             |                       | Adds an owned value         | Reads value counts in stable order                  |
+| Member                                | Provider              | Activation scope                    | Invocation scope                                    |
+| ------------------------------------- | --------------------- | ----------------------------------- | --------------------------------------------------- |
+| `operation<Signature>()`              | Implements the method |                                     | Calls the implementation                            |
+| `callback<Keys, Request, Response>()` |                       | Registers an owned callback         | Calls the unique highest-priority eligible callback |
+| `multicast<Payload>()`                |                       | Registers an owned listener         | Delivers to all eligible listeners                  |
+| `executable(orderedContinuations())`  |                       | Registers an owned middleware layer | Runs an ordered chain with scoped continuations     |
+| `priorityRegister<Keys, Value>()`     |                       | Adds an owned, ranked value         | Reads the highest-priority value or a conflict      |
+| `multiset<Keys, Value>()`             |                       | Adds an owned value                 | Reads value counts in stable order                  |
 
 `ProviderOf<S>`, `ActivationOf<S>`, `InvocationOf<S>`, and `OperationsOf<S>` expose the
 inferred types. A provider supplies its operational implementations through `ctx.provide`.
@@ -151,6 +152,45 @@ A nested emission takes a fresh snapshot subject to the caller's pinned generati
 at the highest priority.
 Listeners share the application-supplied payload. Subscription membership has an order-independent
 observation, and arbitrary listener side effects follow the business code's own semantics.
+
+## Ordered middleware
+
+Use `executable(orderedContinuations())` for an owned middleware chain within a
+protocol. Like a callback member, it has its own structural key space. Components
+can install and withdraw individual layers.
+
+```ts
+const Http = defineService('http', {
+  request: executable<[path: string], HttpRequest, HttpResponse>(orderedContinuations()),
+})
+
+const CacheLayer = defineComponent({ name: 'cache', requires: [Http, Cache] }, (ctx) => {
+  ctx.use(Http).request('/notes', { key: 'cache', priority: 100 }, async (request, next, scope) => {
+    const cached = scope.use(Cache).read(request)
+    if (cached) return { kind: 'value', value: cached }
+    return next()
+  })
+})
+```
+
+The result is `value` with a response, `absent` when the chain or its tail is empty,
+or `conflict` when two eligible layers claim the same priority and key. Higher
+priorities run first. Equal priorities compare keys in UTF-16 order. You can reuse a
+key at a different priority. A terminal layer returns a response directly as a
+`value`. A layer can skip the rest of the chain by returning its own result.
+
+The runtime admits all eligible layers and fixes each one's service view before
+running the first body. `next()` forwards the current request. `next(request)`
+replaces it. A layer can call its own continuation once, and only while its scope
+remains open in that invocation. Accepted downstream work drains even when the
+caller drops its promise. Short-circuiting releases the reservations for unentered
+layers. A fresh request excludes retired layers; an admitted continuation can still
+enter its reserved old layer and use its pinned services.
+
+The ordering and exact withdrawal guarantees concern managed contributions.
+Middleware bodies can perform ordered business effects, and the same set of
+layers can return different results for different requests or external states.
+[HTTP and SQLite regression](../../tests/integration/ordered-continuation-evidence.test.mjs)
 
 ## Managed startup resources
 

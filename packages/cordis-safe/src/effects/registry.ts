@@ -27,6 +27,7 @@ export interface RegistryEntry<Owner, Handler> {
   readonly handler: Handler
   readonly registration?: number
   readonly priority: number
+  readonly orderKey?: string
 }
 
 export class CallbackRegistry<Owner, Handler> {
@@ -40,6 +41,7 @@ export class CallbackRegistry<Owner, Handler> {
     priority: number,
     registration?: number,
     observePosition?: (canonical: string) => void,
+    orderKey?: string,
   ): () => void {
     const code = this.#keys.canonical(key)
     observePosition?.(code)
@@ -47,6 +49,7 @@ export class CallbackRegistry<Owner, Handler> {
       owner,
       handler,
       priority,
+      ...(orderKey !== undefined && { orderKey }),
       ...(registration !== undefined && { registration }),
     })
     let slot = this.#slots.get(code)

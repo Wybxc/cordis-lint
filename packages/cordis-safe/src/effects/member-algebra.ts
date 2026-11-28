@@ -1,6 +1,7 @@
 import { types } from 'node:util'
 import { callbackPosition, lastHandler, type Register } from './capability.js'
 import type { EmissionResult } from './definitions.js'
+import { executableOrder, type ExecutableHandler } from './executable.js'
 import type { IdentityKey, RegistryKey } from './key-space.js'
 import type { LifecycleTraceDispatchMode } from './lifecycle-trace.js'
 import type { Selection } from './registry.js'
@@ -28,6 +29,14 @@ export interface MemberCalls<Binding, Context> {
     request?: number,
     context?: Context,
   ): Promise<EmissionResult>
+  ordered(
+    binding: Binding,
+    key: RegistryKey,
+    input: unknown,
+    signal?: AbortSignal,
+    request?: number,
+    context?: Context,
+  ): Promise<Selection<unknown>>
   priority(binding: Binding, key: RegistryKey): Selection<unknown>
   multiset(binding: Binding, key: RegistryKey): Selection<unknown>
 }
@@ -110,6 +119,30 @@ function multicastAlgebra(namespace: IdentityKey): MemberAlgebra {
   }
 }
 
+function executableAlgebra(namespace: IdentityKey): MemberAlgebra {
+  return {
+    routing: 'ordered',
+    activate(effects, args) {
+      const layer = lastHandler(args) as unknown as ExecutableHandler<unknown, unknown>
+      const { key, priority } = executableOrder(args.pop())
+      effects.register(
+        dataPosition(namespace, args),
+        (input, scope, next) => {
+          if (!next) throw new TypeError('Executable registration requires a continuation owner.')
+          return layer(input, next, scope)
+        },
+        priority,
+        key,
+      )
+    },
+    call(calls, binding, args, signal, request, context) {
+      if (args.length === 0) throw new TypeError('Expected an executable request.')
+      const input = args.pop()
+      return calls.ordered(binding, dataPosition(namespace, args), input, signal, request, context)
+    },
+  }
+}
+
 function dataAlgebra({ namespace, policy }: Extract<ManagedMember, { kind: 'data' }>): MemberAlgebra {
   return {
     activate(effects, args) {
@@ -140,6 +173,9 @@ export function memberAlgebras(protocol: ServiceProtocolMetadata): ReadonlyMap<s
         break
       case 'multicast':
         members.set(name, multicastAlgebra(member.namespace))
+        break
+      case 'executable':
+        members.set(name, executableAlgebra(member.namespace))
         break
       case 'data':
         members.set(name, dataAlgebra(member))

@@ -4,6 +4,18 @@ import type { CleanupReason, InvocationTraceScope, TracedProviders } from './tra
 
 const businessWork = new AsyncLocalStorage<true>()
 let businessDepth = 0
+const invocationWork = new AsyncLocalStorage<InvocationScope>()
+let executingScope: InvocationScope | undefined
+
+function runOwned<T>(scope: InvocationScope, work: () => T): T {
+  const previous = executingScope
+  executingScope = scope
+  try {
+    return invocationWork.run(scope, work)
+  } finally {
+    executingScope = previous
+  }
+}
 
 export function isBusinessInvocation(): boolean {
   return businessDepth !== 0 || businessWork.getStore() === true
@@ -54,7 +66,7 @@ interface OwnedResource {
   release?: () => void | PromiseLike<void>
 }
 
-interface CleanupFailure {
+export interface CleanupFailure {
   readonly cause: unknown
 }
 
@@ -115,6 +127,10 @@ export class InvocationScope {
     this.#forkScope = forkScope
   }
 
+  ownsExecution(): boolean {
+    return (executingScope ?? invocationWork.getStore()) === this
+  }
+
   get signal(): AbortSignal {
     return this.#signal
   }
@@ -143,13 +159,22 @@ export class InvocationScope {
     return this.#call({ run: operation }, [], providers) as T
   }
 
+  trackContinuation<T>(operation: () => T, start: (work: number) => void): T {
+    return this.#call(operation, [], undefined, start) as T
+  }
+
+  discard(): Promise<void> {
+    if (this.#state !== 'idle') return Promise.reject(new TypeError('Invocation already entered.'))
+    return this.#finish({ ok: true, value: undefined }, false)
+  }
+
   fork(body: (facade: object) => unknown): Promise<unknown> {
     this.#requireOpen()
     const start = this.#forkScope
     if (!start) throw new TypeError('This invocation does not support nested scopes.')
     const trace = this.#trace
     const ticket = trace ? this.#nextWorkTicket++ : 0
-    trace?.startLocalScope(ticket)
+    trace?.startNestedWork(ticket)
     const settle = this.#reserve(trace && (() => trace.emit({ kind: 'operation-finish', ticket })))
     try {
       return handled(
@@ -177,8 +202,10 @@ export class InvocationScope {
           )
         }
         this.#requireOpen()
-        const result = body(this)
-        const promise = promiseOf(result)
+        const { result, promise } = runOwned(this, () => {
+          const result = body(this)
+          return { result, promise: promiseOf(result) }
+        })
         if (promise) {
           return promise.then(
             (value) => this.#finish<T>({ ok: true, value: value as T }),
@@ -232,15 +259,21 @@ export class InvocationScope {
     operation: InvocationOperation | undefined,
     args: never[],
     providers?: TracedProviders,
+    start?: (work: number) => void,
   ): unknown {
     this.#requireOpen()
     const trace = this.#trace
     const ticket = trace ? this.#nextWorkTicket++ : 0
-    trace?.startWork(ticket, providers)
     const settle = this.#reserve(trace && (() => trace.emit({ kind: 'operation-finish', ticket })))
     return runBusiness(() => {
       let pending = false
       try {
+        if (start) {
+          trace?.startNestedWork(ticket)
+          start(ticket)
+        } else {
+          trace?.startWork(ticket, providers)
+        }
         const result =
           typeof operation === 'function' ? operation(...args) : operation!.run(ticket, args)
         const promise = promiseOf(result)
@@ -334,7 +367,7 @@ export class InvocationScope {
     this.#reportCleanupFailure?.(failure)
   }
 
-  async #finish<T>(outcome: Outcome<T>): Promise<T> {
+  async #finish<T>(outcome: Outcome<T>, honorAbort = true): Promise<T> {
     // This transition runs before the first await, including for a synchronous handler.
     this.#state = 'draining'
     this.#trace?.emit({ kind: 'body-end' })
@@ -344,7 +377,8 @@ export class InvocationScope {
         await this.#release(this.#resources[index], 'body')
       }
 
-      const result = this.signal.aborted ? { ok: false as const, cause: this.signal.reason } : outcome
+      const result =
+        honorAbort && this.signal.aborted ? { ok: false as const, cause: this.signal.reason } : outcome
       if (this.#cleanupFailures.size) {
         const accounted =
           !result.ok && typeof result.cause === 'object' && result.cause !== null
