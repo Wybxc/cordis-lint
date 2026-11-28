@@ -1,13 +1,13 @@
-import { createComponentAuthoring, defineService } from 'cordis-safe'
+import { createComponentAuthoring, defineRenderService } from 'cordis-safe'
 
 type PageResponse = { readonly status: string }
 type Page = { readonly path: string; readonly response: PageResponse }
 type SiteConfig = { readonly pages: readonly Page[]; readonly searchLabel: string }
 
-const routes = defineService('routes', {
+const routes = defineRenderService('routes', {
   register: (path: string, value: PageResponse) => ({ slot: path, value }),
 })
-const search = defineService('search', {
+const search = defineRenderService('search', {
   index: (label: string) => ({ slot: 'queryable', value: label }),
 })
 const site = createComponentAuthoring({ routes, search })

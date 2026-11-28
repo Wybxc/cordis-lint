@@ -227,8 +227,8 @@ test('closed plan admission leaves ordinary TypeScript render elaboration unknow
   const source = fixture(
     context,
     literalDeclaration(empty) +
-      `import { createComponentAuthoring, defineService } from 'cordis-safe'
-const menu = defineService('menu', { register: (name: string) => ({ slot: name, value: '/' + name }) })
+      `import { createComponentAuthoring, defineRenderService } from 'cordis-safe'
+const menu = defineRenderService('menu', { register: (name: string) => ({ slot: name, value: '/' + name }) })
 const { defineComponent: describe } = createComponentAuthoring({ menu })
 export const component = describe({ requires: ['menu'] }, (ctx) => {
   const entries: string[] = []

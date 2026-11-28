@@ -319,11 +319,15 @@ function identity<Reference extends object>(): Reference {
 const namedIdentities = new Map<symbol, WeakRef<object>>()
 const nominalReferences = new WeakMap<object, symbol>()
 
+export type WithIdentity<Reference, Identity extends symbol> = Reference & {
+  readonly [declaredIdentity]: Identity
+}
+
 /** Associates a stable static symbol with an already-opaque reference. */
 export function withIdentity<
   const Identity extends symbol,
   Reference extends EffectService | AnyComponent,
->(id: Identity, reference: Reference): Reference & { readonly [declaredIdentity]: Identity } {
+>(id: Identity, reference: Reference): WithIdentity<Reference, Identity> {
   if (
     typeof id !== 'symbol' ||
     (!lookupService(reference as EffectService) && !components.has(reference as AnyComponent))
@@ -337,7 +341,7 @@ export function withIdentity<
   }
   nominalReferences.set(reference, id)
   namedIdentities.set(id, new WeakRef(reference))
-  return reference as Reference & { readonly [declaredIdentity]: Identity }
+  return reference as WithIdentity<Reference, Identity>
 }
 
 function named(value: string, subject: string): void {

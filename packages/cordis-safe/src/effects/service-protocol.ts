@@ -286,12 +286,14 @@ function buildProtocol<Members>(
   return protocol
 }
 
-export function defineProtocol<const Members extends object & MemberTable<Members>>(
+export function defineService<const Members extends object & MemberTable<Members>>(
   name: string,
   members: Members,
 ): ServiceProtocol<Members> {
   return buildProtocol(name, members)
 }
+
+export { defineService as defineProtocol }
 
 type NonOverlappingMembers<Members, Base> = {
   [Name in keyof Members]: MemberName<Name> extends MemberName<keyof Base> ? never : Members[Name]

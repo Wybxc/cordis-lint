@@ -7,13 +7,14 @@ import {
   callback,
   createLifecycleRuntime,
   defineComponent,
-  defineProtocol,
+  defineService,
   local,
   multicast,
   multiset,
   operation,
   priorityRegister,
   withIdentity,
+  type OperationsOf,
 } from 'cordis-safe'
 
 export interface Note {
@@ -38,17 +39,11 @@ function routeKey(path: string): RouteKey {
   return boundary === -1 ? path : [path.slice(1, boundary), path.slice(boundary)]
 }
 
-export const HttpRoutes = defineProtocol('http routes', {
+export const HttpRoutes = defineService('http routes', {
   get: callback<[route: RouteKey], HttpRequest, HttpResponse>(),
   post: callback<[route: RouteKey], HttpRequest, HttpResponse>(),
 })
-export const NoteEvents = defineProtocol('note events', { created: multicast<Note>() })
-
-interface NotesOperations {
-  generation(): number
-  list(tenant: string): Note[]
-  insert(tenant: string, text: string): Note
-}
+export const NoteEvents = defineService('note events', { created: multicast<Note>() })
 
 type NotePolicy = { readonly maxLength: number }
 type NoteTag = string
@@ -56,18 +51,18 @@ type NoteTag = string
 const notesIdentity = Symbol('notes database')
 const Notes = withIdentity(
   notesIdentity,
-  defineProtocol('notes database', {
-    generation: operation<NotesOperations['generation']>(),
-    list: operation<NotesOperations['list']>(),
-    insert: operation<NotesOperations['insert']>(),
+  defineService('notes database', {
+    generation: operation<() => number>(),
+    list: operation<(tenant: string) => Note[]>(),
+    insert: operation<(tenant: string, text: string) => Note>(),
     policy: priorityRegister<[tenant: string], NotePolicy>(),
     tags: multiset<[tenant: string], NoteTag>(),
   }),
 )
-const Search = defineProtocol('search', {
+const Search = defineService('search', {
   matches: operation<(text: string, query: string) => boolean>(),
 })
-const Tenant = defineProtocol('tenant identity', { name: operation<() => string>() })
+const Tenant = defineService('tenant identity', { name: operation<() => string>() })
 
 const Http = defineComponent({ name: 'http routes', exports: [HttpRoutes] }, (ctx) => {
   ctx.provide(HttpRoutes)
@@ -148,7 +143,7 @@ export interface NotebookOptions {
   readonly path: string
   readonly tenant: string
   readonly beforeRead?: (
-    database: NotesOperations,
+    database: OperationsOf<typeof Notes>,
     url: URL,
     signal: AbortSignal,
   ) => void | Promise<void>

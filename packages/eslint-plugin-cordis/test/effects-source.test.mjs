@@ -231,9 +231,9 @@ test('strict direct checks count closed tuple registrations and multicast protoc
     context,
     preamble +
       `
-import { callback, defineProtocol, multicast, withIdentity } from 'cordis-safe'
+import { callback, defineService, multicast, withIdentity } from 'cordis-safe'
 const SiteIdentity = Symbol('site identity')
-const Site = withIdentity(SiteIdentity, defineProtocol('site', {
+const Site = withIdentity(SiteIdentity, defineService('site', {
   render: callback<[readonly [string, string]], string, string>(),
   changed: multicast<{ id: number }>(),
 }))

@@ -686,7 +686,8 @@ function constructionReference(
     case 'withIdentity':
       return constructionReference(expression.arguments[1], provenance, seen)
   }
-  if (directFactory(expression.expression, provenance, protocolOrigin) === 'defineProtocol') {
+  const factory = directFactory(expression.expression, provenance, protocolOrigin)
+  if (factory === 'defineService' || factory === 'defineProtocol') {
     return protocolShape(expression.arguments[1], provenance)
   }
 }

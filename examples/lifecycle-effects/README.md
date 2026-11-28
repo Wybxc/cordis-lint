@@ -13,7 +13,7 @@ curl -s http://127.0.0.1:4174/alpha/notes
 curl -s http://127.0.0.1:4174/beta/notes
 ```
 
-The example declares its services with `defineProtocol`. The HTTP protocol defines
+The example declares its services with `defineService`. The HTTP protocol defines
 `get` and `post` with `callback` descriptors. During activation, notebooks register
 ordinary async handlers with `ctx.use(HttpRoutes).get(key, handler)` and
 `ctx.use(HttpRoutes).post(key, handler)`. The adapter binds the same protocol with

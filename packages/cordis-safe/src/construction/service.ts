@@ -36,10 +36,10 @@ interface ServiceDefinition {
 
 const services = new WeakMap<Service, ServiceDefinition>()
 
-export function defineService<const Name extends string, const Operations extends ServiceOperations>(
-  name: Name,
-  operations: Operations,
-): Service<Name, Operations> {
+export function defineRenderService<
+  const Name extends string,
+  const Operations extends ServiceOperations,
+>(name: Name, operations: Operations): Service<Name, Operations> {
   const admission = new Admission()
   admission.name(name, ['service'])
   const raw = admission.record(operations, ['operations'])

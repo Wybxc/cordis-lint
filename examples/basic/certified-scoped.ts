@@ -1,4 +1,4 @@
-import { configurationInput, createScopedComponentAuthoring, defineService } from 'cordis-safe'
+import { configurationInput, createScopedComponentAuthoring, defineRenderService } from 'cordis-safe'
 
 type PageResponse = { readonly status: string }
 type Page = { readonly path: string; readonly response: PageResponse }
@@ -8,10 +8,10 @@ type DeploymentConfig = {
   readonly standbyPages: readonly Page[]
 }
 
-const routes = defineService('routes', {
+const routes = defineRenderService('routes', {
   register: (path: string, value: PageResponse) => ({ slot: path, value }),
 })
-const memo = defineService('memo', {
+const memo = defineRenderService('memo', {
   set: (slot: string, value: string) => ({ slot, value }),
 })
 const site = createScopedComponentAuthoring({ routes, memo })

@@ -3,8 +3,8 @@ import { fileURLToPath } from 'node:url'
 import { recordScenario, replay } from './runtime.mjs'
 
 function recordedProgram(api) {
-  const routes = api.defineService('routes', { register: (slot, value) => ({ slot, value }) })
-  const flags = api.defineService('flags', { mark: (value) => ({ slot: 'search', value }) })
+  const routes = api.defineRenderService('routes', { register: (slot, value) => ({ slot, value }) })
+  const flags = api.defineRenderService('flags', { mark: (value) => ({ slot: 'search', value }) })
   const { defineComponent, elaboratePlan } = api.createComponentAuthoring({ routes, flags })
   const host = defineComponent({ provides: ['routes'] }, (ctx) =>
     ctx.provide('routes', { fallback: true }),

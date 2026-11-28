@@ -5,14 +5,14 @@ import {
   createComponentAuthoring,
   createScopedComponentAuthoring,
   createScopedRuntime,
-  defineService,
+  defineRenderService,
 } from 'cordis-safe'
 
 const trust = { trust: 'execute-render-callbacks' }
-const menu = defineService('menu', {
+const menu = defineRenderService('menu', {
   register: (name, value) => ({ slot: name, value }),
 })
-const search = defineService('search', {})
+const search = defineRenderService('search', {})
 
 test('rendering is explicit and its capabilities close over detached configuration', () => {
   const { defineComponent, elaboratePlan } = createComponentAuthoring({ menu, search })
@@ -67,7 +67,7 @@ test('projection budgets are enforced before rendering and instruction refusal s
 })
 
 test('scoped authoring records provision, startup and reaction capabilities against one snapshot', () => {
-  const cache = defineService('cache', { set: (slot, value) => ({ slot, value }) })
+  const cache = defineRenderService('cache', { set: (slot, value) => ({ slot, value }) })
   const { defineComponent, elaboratePlan } = createScopedComponentAuthoring({ menu, cache })
   const declaration = { exports: { menu: 7 } }
   const provider = defineComponent(declaration, (ctx) => ctx.provide('menu'))

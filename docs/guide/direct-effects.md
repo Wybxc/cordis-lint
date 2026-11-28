@@ -1,6 +1,6 @@
 # Run TypeScript lifecycle effects
 
-Define services with `defineProtocol` and components with `defineComponent`. A protocol has
+Define services with `defineService` and components with `defineComponent`. A protocol has
 one identity and one provider generation. Its members can have different execution semantics.
 
 | Member                                | Provider              | Activation scope            | Invocation scope                               |
@@ -16,7 +16,7 @@ inferred types. A provider supplies its operational implementations through `ctx
 The runtime supplies storage for the managed members in each provider generation.
 
 ```ts
-const Workspace = defineProtocol('workspace', {
+const Workspace = defineService('workspace', {
   save: operation<(document: string) => void>(),
   changed: multicast<string>(),
   render: callback<[format: string], string, string>(),
@@ -82,7 +82,7 @@ Use a priority register for an override and a multiset for contributions that sh
 The same protocol can also declare business methods and executable members.
 
 ```ts
-const Notes = defineProtocol('notes', {
+const Notes = defineService('notes', {
   limit: priorityRegister<[tenant: string], number>(),
   tags: multiset<[tenant: string], string>(),
 })

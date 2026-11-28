@@ -13,16 +13,16 @@ import { createRouteServer } from '../../examples/http-server/http-host.mjs'
 
 const fromRoot = createRequire(import.meta.url)
 
-const authoringSource = `import { createComponentAuthoring, defineService } from 'cordis-safe'
+const authoringSource = `import { createComponentAuthoring, defineRenderService } from 'cordis-safe'
 
 type Response = { status: string }
 type Page = { path: string; response: Response }
 type SiteConfig = { pages: readonly Page[]; searchLabel: string }
 
-const routes = defineService('routes', {
+const routes = defineRenderService('routes', {
   register: (path: string, value: Response) => ({ slot: path, value }),
 })
-const search = defineService('search', {
+const search = defineRenderService('search', {
   index: (label: string) => ({ slot: 'queryable', value: label }),
 })
 const site = createComponentAuthoring({ routes, search })
@@ -50,7 +50,7 @@ export const sitePlan = site.elaboratePlan({
   components: { web, searchProvider, plugin },
 }, { trust: 'execute-render-callbacks' })
 
-const jobs = defineService('jobs', {
+const jobs = defineRenderService('jobs', {
   announce: (name: string) => ({ slot: 'owner', value: name }),
 })
 const resources = createComponentAuthoring({ jobs })

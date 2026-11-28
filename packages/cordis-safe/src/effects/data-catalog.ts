@@ -23,12 +23,12 @@ export interface PriorityContribution<Value> {
 
 export type PriorityObservation<Value> = Selection<ImmutableData<Value>>
 
-interface Counted<Value> {
+export interface MultisetEntry<Value> {
   readonly value: Value
   readonly count: number
 }
 
-export type MultisetObservation<Value> = Selection<readonly Counted<ImmutableData<Value>>[]>
+export type MultisetObservation<Value> = Selection<readonly MultisetEntry<ImmutableData<Value>>[]>
 
 interface Entry<Owner> {
   readonly owner: Owner
@@ -122,7 +122,7 @@ export class DataCatalog<Owner> {
   observeMultiset(
     key: RegistryKey,
     isActive: (owner: Owner) => boolean,
-  ): { readonly kind: 'value'; readonly value: readonly Counted<JsonValue>[] } {
+  ): { readonly kind: 'value'; readonly value: readonly MultisetEntry<JsonValue>[] } {
     const groups = new Map<string, { value: JsonValue; count: number }>()
     for (const { owner, value, code } of this.#entries.get(this.#keys.canonical(key)) ?? []) {
       if (!isActive(owner)) continue

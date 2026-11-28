@@ -6,9 +6,9 @@ plan's roots are the component names that the application may install directly. 
 components are allocated by startup or reaction.
 
 ```ts
-import { createScopedComponentAuthoring, createScopedRuntime, defineService } from 'cordis-safe'
+import { createScopedComponentAuthoring, createScopedRuntime, defineRenderService } from 'cordis-safe'
 
-const cache = defineService('cache', {
+const cache = defineRenderService('cache', {
   index: (key: string, value: string) => ({ slot: key, value }),
 })
 const { defineComponent, elaboratePlan } = createScopedComponentAuthoring({ cache })

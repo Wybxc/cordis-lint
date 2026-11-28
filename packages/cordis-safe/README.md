@@ -1,13 +1,13 @@
 # cordis-safe
 
-Run TypeScript components directly with `defineProtocol`, `defineComponent` and
+Run TypeScript components directly with `defineService`, `defineComponent` and
 `createLifecycleRuntime`. A protocol combines business methods, owned callback registrations and
 multicast listeners in one provider generation. Its interfaces are inferred for providers,
 activation and business calls. [Direct effects guide](../../docs/guide/direct-effects.md)
 
 The reference runtime below also exposes the admitted instruction model used in verification.
 
-Write effects with `defineService` and `createComponentAuthoring`. Component functions
+Write effects with `defineRenderService` and `createComponentAuthoring`. Component functions
 use typed domain capabilities and ordinary TypeScript helpers, and an explicit elaboration
 call turns their effects into an admitted plan.
 [Component functions](../../docs/guide/component-functions.md)

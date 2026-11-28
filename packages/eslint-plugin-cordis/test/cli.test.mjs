@@ -359,9 +359,9 @@ export function enabledPaths(prefix: string) {
   )
   work.file(
     'module.ts',
-    `import { createComponentAuthoring, defineService } from 'cordis-safe'
+    `import { createComponentAuthoring, defineRenderService } from 'cordis-safe'
 import { enabledPaths } from './pages.js'
-const menu = defineService('menu', {
+const menu = defineRenderService('menu', {
   register: (path: string) => ({ slot: path, value: path }),
 })
 const build = createComponentAuthoring({ menu })
@@ -514,11 +514,11 @@ test('typed JSON configuration checks union tags, readonly collections, and exce
   project(work)
   work.file(
     'module.ts',
-    `import { configurationInput, createComponentAuthoring, defineService } from 'cordis-safe'
+    `import { configurationInput, createComponentAuthoring, defineRenderService } from 'cordis-safe'
 type Config =
   | { mode: 'single'; labels: readonly [string, string?]; enabled: true; weights?: Record<string, number> }
   | { mode: 'many'; labels: readonly { name: string }[]; enabled: false }
-const menu = defineService('menu', {
+const menu = defineRenderService('menu', {
   add: (name: string) => ({ slot: name, value: name }),
 })
 const build = createComponentAuthoring({ menu })

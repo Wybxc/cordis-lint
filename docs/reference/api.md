@@ -1,7 +1,8 @@
 # Package API
 
-- `defineProtocol` and `extendProtocol` compose `operation`, `callback`, `multicast`,
+- `defineService` and `extendProtocol` compose `operation`, `callback`, `multicast`,
   `priorityRegister` and `multiset` as direct service protocols.
+  `defineProtocol` is an alias for `defineService`.
   `ProviderOf`, `ActivationOf`, `InvocationOf`, and `OperationsOf` derive phase-specific interfaces.
   `defineComponent`, `local`, and `createLifecycleRuntime` admit and execute the declared service graph.
   A bound host facade resolves the current public export for each call. A scope facade uses pinned
@@ -12,7 +13,7 @@
   `LifecycleRuntime.takeLifecycleTrace` reads ordered `LifecycleTraceEvent` batches
   when `LifecycleOptions.traceLifecycle` is enabled.
   [Direct effects API](../guide/direct-effects.md)
-- `defineService` defines typed contribution methods. `createComponentAuthoring` exposes
+- `defineRenderService` defines typed contribution methods for the elaboration API. `createComponentAuthoring` exposes
   `defineComponent` and `elaboratePlan` for declaring and compiling component functions.
   Use `createScopedComponentAuthoring` to render scoped effects. `configurationInput`
   selects a typed JSON value supplied by the compiler.

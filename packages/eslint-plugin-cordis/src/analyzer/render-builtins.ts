@@ -2,7 +2,7 @@ import {
   componentsOf,
   createComponentAuthoring,
   createScopedComponentAuthoring,
-  defineService,
+  defineRenderService,
   PlanRejected,
   scopedDeclarationOf,
   describeScopedPlan,
@@ -137,7 +137,7 @@ export class ConstructionBuiltins {
     private readonly configuration?: ConfigurationFile,
   ) {
     this.#imports = new Map([
-      ['defineService', new Callable((args, node) => this.define(args, node, evaluator()))],
+      ['defineRenderService', new Callable((args, node) => this.define(args, node, evaluator()))],
       [
         'createComponentAuthoring',
         new Callable((args, node) => this.author('core', args, node, evaluator())),
@@ -220,7 +220,7 @@ export class ConstructionBuiltins {
       operations[operation] = (...values) =>
         data(evaluator.invoke(body, values, node), node, evaluator) as unknown as RenderContribution
     }
-    const service = checked(node, () => defineService(name, operations))
+    const service = checked(node, () => defineRenderService(name, operations))
     const handle = new Opaque()
     this.#services.set(handle, service)
     return handle

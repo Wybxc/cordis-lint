@@ -99,16 +99,20 @@ function createConsumer(directory, tarballs) {
       files: ['consumer.ts', 'refused.ts', 'authored.ts', 'configured.ts', 'direct.ts'],
     }),
     'tsconfig.cordis.json': JSON.stringify({ extends: './tsconfig.json', files: ['standalone.ts'] }),
-    'tsconfig.direct.json': JSON.stringify({ extends: './tsconfig.json', files: ['direct.ts'] }),
+    'tsconfig.direct.json': JSON.stringify({
+      extends: './tsconfig.json',
+      compilerOptions: { declaration: true },
+      files: ['direct.ts'],
+    }),
     'tsconfig.authored.json': JSON.stringify({ extends: './tsconfig.json', files: ['authored.ts'] }),
     'tsconfig.configured.json': JSON.stringify({
       extends: './tsconfig.json',
       files: ['configured.ts'],
     }),
     'settings.json': JSON.stringify({ status: 'standalone' }),
-    'configured.ts': `import { configurationInput, createScopedComponentAuthoring, defineService } from 'cordis-safe'
+    'configured.ts': `import { configurationInput, createScopedComponentAuthoring, defineRenderService } from 'cordis-safe'
 interface Settings { status: string }
-const cache = defineService('cache', {})
+const cache = defineRenderService('cache', {})
 const author = createScopedComponentAuthoring({ cache })
 const provider = author.defineComponent({ exports: { cache: 7 } }, (ctx, settings: Settings) => {
   ctx.provide('cache', { status: settings.status })
@@ -167,8 +171,8 @@ export const strict = plugin.configs.strict
 export const compiledPreset = plugin.configs.compiled
 export const effectsPreset = plugin.configs.effects
 `,
-    'authored.ts': `import { createComponentAuthoring, createRuntime, defineService } from 'cordis-safe'
-const menu = defineService('menu', {
+    'authored.ts': `import { createComponentAuthoring, createRuntime, defineRenderService } from 'cordis-safe'
+const menu = defineRenderService('menu', {
   register: (name: string, href: string) => ({ slot: name, value: href }),
 })
 const { defineComponent, elaboratePlan } = createComponentAuthoring({ menu })
@@ -182,7 +186,7 @@ export const plan = elaboratePlan(
 )
 export const constructed = createRuntime(plan)
 `,
-    'direct.ts': `import { callback, callbackNamespace, createLifecycleRuntime, defineComponent, defineProtocol, extendProtocol, multicast, multiset, operation, priorityRegister, withIdentity } from 'cordis-safe'
+    'direct.ts': `import { callback, callbackNamespace, createLifecycleRuntime, defineComponent, defineService, extendProtocol, multicast, multiset, operation, priorityRegister, withIdentity } from 'cordis-safe'
 import type { ActivationOf, CallScope, EffectService, InvocationOf, LifecycleTraceEvent, OperationsOf, ProviderOf } from 'cordis-safe'
 
 interface Setting { title: string; labels: string[] }
@@ -195,9 +199,9 @@ const members = {
   tags: multiset<[section: string], string>(),
   read: operation<(path: string) => string>(),
 }
-const catalog = withIdentity(catalogId, defineProtocol('catalog', members))
-const external = withIdentity(externalId, defineProtocol('catalog', members))
-const messages = defineProtocol('messages', { sent: multicast<{ body: string }>() })
+export const catalog = withIdentity(catalogId, defineService('catalog', members))
+const external = withIdentity(externalId, defineService('catalog', members))
+const messages = defineService('messages', { sent: multicast<{ body: string }>() })
 const extended = extendProtocol(messages, 'queued messages', { deleted: multicast<{ id: number }>() })
 void (() => {
   // @ts-expect-error The extended protocol is a separate reference with a different interface.
@@ -483,6 +487,7 @@ function smoke(directory) {
   writeFileSync(consumerManifestPath, JSON.stringify(consumer))
   install(directory)
   pnpm(['exec', 'tsc', '--project', 'tsconfig.json'], directory)
+  pnpm(['exec', 'tsc', '--project', 'tsconfig.direct.json', '--emitDeclarationOnly'], directory)
   run(process.execPath, ['smoke.mjs'], directory)
 }
 

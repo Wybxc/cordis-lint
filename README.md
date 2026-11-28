@@ -38,9 +38,9 @@ Define components and service identities in ordinary TypeScript. A component cal
 its dependencies are ready. Registering a callback creates an effect owned by that activation.
 
 ```ts
-import { callback, createLifecycleRuntime, defineComponent, defineProtocol } from 'cordis-safe'
+import { callback, createLifecycleRuntime, defineComponent, defineService } from 'cordis-safe'
 
-const routes = defineProtocol('routes', {
+const routes = defineService('routes', {
   get: callback<[path: string], string, string>(),
 })
 const web = defineComponent({ name: 'web', exports: [routes] }, (ctx) => ctx.provide(routes))

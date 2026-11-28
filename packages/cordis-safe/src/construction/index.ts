@@ -23,7 +23,7 @@ export type {
   ScopedRenderDeclaration,
 } from './scoped.js'
 
-export { defineService } from './service.js'
+export { defineRenderService } from './service.js'
 export type {
   RenderContribution,
   Service,

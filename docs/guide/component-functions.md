@@ -5,12 +5,12 @@ methods take domain arguments and record contributions. Configuration and the pr
 declared optional dependencies can change the recorded effects.
 
 ```ts
-import { createComponentAuthoring, createRuntime, defineService } from 'cordis-safe'
+import { createComponentAuthoring, createRuntime, defineRenderService } from 'cordis-safe'
 
-const menu = defineService('menu', {
+const menu = defineRenderService('menu', {
   register: (label: string, href: string) => ({ slot: label, value: href }),
 })
-const search = defineService('search', {})
+const search = defineRenderService('search', {})
 const { defineComponent, elaboratePlan } = createComponentAuthoring({ menu, search })
 
 const host = defineComponent({ provides: ['menu'] }, (ctx) => ctx.provide('menu'))

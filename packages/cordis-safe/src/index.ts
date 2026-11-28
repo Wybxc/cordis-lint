@@ -92,7 +92,7 @@ export type { ExportSelection, ScopePath, ScopeSegment } from './runtime/scoped/
 export {
   createComponentAuthoring,
   createScopedComponentAuthoring,
-  defineService,
+  defineRenderService,
 } from './construction/index.js'
 export type {
   AuthoringLimits,
@@ -147,6 +147,7 @@ export type {
   RegistryHandler,
   RegistryService,
   ServiceExport,
+  WithIdentity,
 } from './effects/definitions.js'
 export { callbackNamespace, defineIdentityKey } from './effects/key-space.js'
 export type { CallbackNamespace, IdentityKey, RegistryKey, StructuralKey } from './effects/key-space.js'
@@ -155,6 +156,7 @@ export type { MethodDescriptor } from './effects/operational.js'
 export {
   callback,
   defineProtocol,
+  defineService,
   extendProtocol,
   multicast,
   multiset,
@@ -175,6 +177,7 @@ export type {
 } from './effects/service-protocol.js'
 export type {
   ImmutableData,
+  MultisetEntry,
   MultisetObservation,
   PriorityContribution,
   PriorityObservation,

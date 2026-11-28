@@ -49,7 +49,11 @@ export function authoringSettings(menu: unknown, limits: unknown): AuthoringSett
     const definition = serviceDefinition(token)
     if (definition?.name === key) registered.set(key, definition.operations)
     else
-      admission.report('shape', ['menu', key], 'Expected a service with this name from defineService.')
+      admission.report(
+        'shape',
+        ['menu', key],
+        'Expected a service with this name from defineRenderService.',
+      )
   }
   const options = admission.record(limits, ['limits'], ['maxProjections', 'maxInstructions'])
   assertAdmitted(admission)
