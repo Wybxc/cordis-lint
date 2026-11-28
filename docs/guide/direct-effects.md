@@ -209,9 +209,11 @@ subsequent batches. The example verifier consumes a complete concatenated trace 
 Use `traceStartup: true` and `runtime.takeStartupTrace()` for numeric startup ownership events,
 including reservation, acquisition, publication and cleanup. [Startup verification](../../verification/README.md)
 
-Use `traceLifecycle: true` and `runtime.takeLifecycleTrace()` for the ordered scheduler and
-invocation trace. It includes declared resource authority, captured bindings, dispatch requests,
-canonical positions, admission batches, local work, and resource transitions. A nested request
+Use `traceLifecycle: true` and `runtime.takeLifecycleTrace()` for the ordered scheduler,
+invocation and startup trace. Startup actions include the FIFO ticket index, which the checker
+links to the activation's owned undo records. The trace also includes declared resource authority,
+captured bindings, dispatch requests, canonical positions, admission batches, and local work.
+A nested request
 carries its enclosing call and work ticket. The `scope-closed` action records local drain and
 cleanup. The scheduler's subsequent `ack` records when generation holds actually end. The
 same numeric identities continue across pulled batches. Position identities are local to a

@@ -914,8 +914,13 @@ class DirectRuntime implements LifecycleRuntime {
     episode: Episode,
     ticket: number,
   ): ((kind: StartupTicketAction) => void) | undefined {
-    if (!this.#startupTrace) return undefined
-    return (kind) => this.#startupTrace?.push({ kind, generation: episode.id, ticket })
+    const lifecycle = this.#lifecycle
+    if (!this.#startupTrace && !lifecycle) return undefined
+    const generation = episode.id
+    return (action) => {
+      this.#startupTrace?.push({ kind: action, generation, ticket })
+      lifecycle?.emit({ kind: 'startup', generation, ticket, action })
+    }
   }
 
   #activate(instance: Instance, view: View): void {

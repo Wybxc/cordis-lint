@@ -194,7 +194,7 @@ export type {
 } from './effects/runtime.js'
 export type { ResourceDriver as InvocationResourceDriver } from './effects/invocation.js'
 
-export type { StartupProviderDriver } from './effects/startup.js'
+export type { StartupProviderDriver, StartupTicketAction } from './effects/startup.js'
 export type { InvocationTraceEvent, StartupTraceEvent } from './effects/trace.js'
 export type {
   LifecycleTraceBinding,

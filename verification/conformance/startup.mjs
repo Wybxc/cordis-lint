@@ -63,7 +63,11 @@ async function lateSuccess(api) {
     },
   )
 
-  const runtime = api.createLifecycleRuntime({ roots: [base, dependent], traceStartup: true })
+  const runtime = api.createLifecycleRuntime({
+    roots: [base, dependent],
+    traceStartup: true,
+    traceLifecycle: true,
+  })
   const root = runtime.install(base, undefined)
   const source = runtime.bind(Source)
   const consumer = runtime.bind(Consumer)
@@ -149,7 +153,15 @@ async function lateSuccess(api) {
     if (generation === consumerGeneration && kind === 'dispose') return [`claim ${provider} 0`]
     return []
   }
-  return { trace, extra }
+  return {
+    trace,
+    extra,
+    joined: {
+      trace: runtime.takeLifecycleTrace(),
+      note: 'late startup with a skipped ticket and a failed compensation',
+      checkStartupOutcomes: true,
+    },
+  }
 }
 
 async function retry(api) {
@@ -187,7 +199,11 @@ async function retry(api) {
       ctx.use(Service).fetch((_, scope) => scope.use(Service).read())
     },
   )
-  const runtime = api.createLifecycleRuntime({ roots: [source, worker], traceStartup: true })
+  const runtime = api.createLifecycleRuntime({
+    roots: [source, worker],
+    traceStartup: true,
+    traceLifecycle: true,
+  })
   const owner = runtime.install(worker, undefined)
   await entered.promise
   const option = runtime.install(source, undefined)
@@ -231,7 +247,15 @@ async function retry(api) {
   assert.ok(actions(replacement.generation).includes('publish'))
   const extra = ({ kind, generation }) =>
     generation === failed.generation && kind === 'acquired' ? [`publish ${generation}`] : []
-  return { trace, extra }
+  return {
+    trace,
+    extra,
+    joined: {
+      trace: runtime.takeLifecycleTrace(),
+      note: 'startup view change and projection refusal',
+      checkStartupFreshness: true,
+    },
+  }
 }
 
 export async function verifyStartupRuntime(api, replay) {
@@ -255,4 +279,5 @@ export async function verifyStartupRuntime(api, replay) {
     refused += commands.length - trace.length
   }
   console.log(`Rocq asynchronous startup: ${accepted} runtime actions, ${refused} refused probes.`)
+  return schedules.map(({ joined }) => joined)
 }

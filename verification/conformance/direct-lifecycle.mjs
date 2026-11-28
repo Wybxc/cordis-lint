@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import { runManagedBlueGreen } from './report-blue-green.mjs'
+import { runStartupIntersection } from './startup-intersection.mjs'
 import { runDispatchEvidence, runNamedCallbackEvidence } from './dispatch-evidence.mjs'
 import { runInvocationAckGap } from './joint-invocation.mjs'
 
@@ -64,6 +65,8 @@ function wire(event) {
       return kind
     case 'invocation':
       return `invocation ${event.call} ${invocationWire(event.action)}`
+    case 'startup':
+      return `startup ${generation} ${event.ticket} ${event.action}`
     case 'ack':
       return `ack ${event.call}`
     case 'claim':
@@ -84,27 +87,28 @@ function wire(event) {
   }
 }
 
-function assertReplay(replay, trace, variants, note, complete = true) {
-  const check = (commands) => {
-    const results = replay(commands.map(({ command }) => command).join('\n') + '\n')
-      .trimEnd()
-      .split('\n')
-      .map(JSON.parse)
-    assert.equal(results.length, commands.length)
-    for (const [index, { command, probe }] of commands.entries()) {
-      assert.equal(
-        results[index].accepted,
-        probe === undefined,
-        `Direct lifecycle ${note} at ${index + 1}: ${probe ?? 'recorded transition'} (${command})`,
-      )
-    }
-    return results
+function checkReplay(replay, commands, note) {
+  const results = replay(commands.map(({ command }) => command).join('\n') + '\n')
+    .trimEnd()
+    .split('\n')
+    .map(JSON.parse)
+  assert.equal(results.length, commands.length)
+  for (const [index, { command, probe }] of commands.entries()) {
+    assert.equal(
+      results[index].accepted,
+      probe === undefined,
+      `Joint lifecycle ${note} at ${index + 1}: ${probe ?? 'recorded transition'} (${command})`,
+    )
   }
+  return results
+}
+
+function assertReplay(replay, trace, variants, note, complete = true) {
   const commands = trace.map((event) => ({ command: wire(event) }))
   if (complete) commands.push({ command: 'joint-complete' })
-  const expected = check(commands)
+  const expected = checkReplay(replay, commands, note)
   const withProbes = commands.flatMap((command, index) => [...(variants.get(index) ?? []), command])
-  const observed = check(withProbes)
+  const observed = checkReplay(replay, withProbes, note)
   assert.deepEqual(
     observed.filter((_, index) => withProbes[index].probe === undefined),
     expected,
@@ -856,7 +860,126 @@ function jointInvocationProbes(trace) {
   return variants
 }
 
-export async function verifyDirectLifecycle(api, replay, invocationScenarios = []) {
+function startupOutcomeProbes(trace) {
+  const { variants, find, before, after } = probesFor(trace)
+  const startup = (action) => (event) => event.kind === 'startup' && event.action === action
+  const firstTicket = find(startup('start'), 'first FIFO startup ticket')
+  before(
+    (event) => event === firstTicket,
+    { ...firstTicket, ticket: firstTicket.ticket + 1 },
+    'start the next ticket before the first ticket is prepared',
+  )
+  before(
+    (event) => event === firstTicket,
+    { kind: 'joint-complete' },
+    'mark a trace complete with a reserved startup worker',
+  )
+  after(
+    (event) => event === firstTicket,
+    { kind: 'fault', generation: firstTicket.generation },
+    'report startup failure while acquisition is still pending',
+  )
+  const prepared = find(startup('prepared'), 'first startup preparation')
+  after(
+    (event) => event.kind === 'startup-done' && event.generation === prepared.generation,
+    { kind: 'fault', generation: prepared.generation },
+    'fault the worker after it finished successfully',
+  )
+  before(
+    (event) => event === prepared,
+    { kind: 'startup-done', generation: prepared.generation },
+    'finish a starting worker before preparation completes',
+  )
+
+  const leak = find(startup('leaked'), 'late lease with failed compensation')
+  const { generation, ticket } = leak
+  const reservations = trace.filter(
+    (event) => event.kind === 'own' && event.resource === 'startup' && event.generation === generation,
+  )
+  const { token } = reservations[ticket]
+  assert.equal(reservations.length, 2)
+  after(
+    (event) => event.kind === 'close' && event.generations.includes(generation),
+    { kind: 'startup-done', generation },
+    'finish a retired worker whose acquire is still in flight',
+  )
+  before(
+    (event) => event.kind === 'claim' && event.generation === generation && event.token === token,
+    { ...leak, action: 'claim' },
+    'claim a startup lease before the base undo slot is claimed',
+  )
+  before(
+    (event) => startup('claim')(event) && event.generation === generation,
+    { ...leak, ticket: (ticket + 1) % reservations.length, action: 'claim' },
+    'attach compensation to an unstarted ticket',
+  )
+  before(
+    (event) => event === leak,
+    { kind: 'undo', generation, token },
+    'settle the base undo before compensation reports its outcome',
+  )
+  return variants
+}
+
+function startupFaultProbes(trace) {
+  const { variants, find, after } = probesFor(trace)
+  const fault = find((event) => event.kind === 'fault', 'current projection failure')
+  const acquired = find(
+    (event) =>
+      event.kind === 'startup' && event.generation === fault.generation && event.action === 'acquired',
+    'lease that failed projection',
+  )
+  after(
+    (event) => event === fault,
+    { ...acquired, action: 'prepared' },
+    'prepare an acquired lease after its projection faulted',
+  )
+  return variants
+}
+
+function verifyReplacedStartupView(replay, trace) {
+  const start = trace.find((event) => event.kind === 'startup' && event.action === 'start')
+  assert.ok(start)
+  const published = trace.findIndex(
+    (event) => event.kind === 'publish' && event.generation !== start.generation,
+  )
+  const closing = trace.findIndex(
+    (event) => event.kind === 'close' && event.generations.includes(start.generation),
+  )
+  assert.ok(trace.indexOf(start) < published && published < closing)
+  // Branch at real publication, before the scheduler closes the stale dependent.
+  // The in-flight driver may return, but its changed capture bars preparation.
+  const commands = trace.slice(0, published + 1).map((event) => ({ command: wire(event) }))
+  commands.push({ command: wire({ ...start, action: 'acquired' }) })
+  commands.push({
+    command: wire({ ...start, action: 'prepared' }),
+    probe: 'prepare from the obsolete optional view before closing its generation',
+  })
+  checkReplay(replay, commands, 'view replaced during startup')
+  return 1
+}
+
+function startupIntersectionProbes({ trace, parent, child, faulted, skippedTicket }) {
+  const { variants, before, after } = probesFor(trace)
+  after(
+    (event) => event.kind === 'startup-done' && event.generation === child,
+    { kind: 'clean', generation: parent },
+    'release the parent while child startup compensation is still required',
+  )
+  before(
+    (event) => event.kind === 'startup' && event.action === 'released' && event.generation === child,
+    { kind: 'startup', action: 'released', ticket: skippedTicket, generation: child },
+    'report release for a reservation the scheduler skipped',
+  )
+  before(
+    (event) => event.kind === 'finish' && event.generation === faulted,
+    { kind: 'startup', action: 'start', ticket: 0, generation: faulted },
+    'start a reserved ticket after a synchronous activation fault',
+  )
+  return variants
+}
+
+export async function verifyDirectLifecycle(api, replay, additionalScenarios = []) {
   const result = await runLifecycle(api)
   const refused = assertReplay(replay, result.trace, lifecycleProbes(result), 'providers and calls')
   const startup = await runStartup(api)
@@ -878,15 +1001,32 @@ export async function verifyDirectLifecycle(api, replay, invocationScenarios = [
   const named = await runNamedCallbackEvidence(api)
   const blueGreen = await runManagedBlueGreen(api)
   const others = [
-    ...invocationScenarios,
+    ...additionalScenarios,
     { trace: named, note: 'legacy named callback' },
     { trace: blueGreen, note: 'HTTP and SQLite blue-green handover' },
   ]
-  let invocationRefusals = 0
-  for (const { trace, note, checkLocalActions } of others) {
-    const variants = checkLocalActions ? jointInvocationProbes(trace) : new Map()
-    invocationRefusals += assertReplay(replay, trace, variants, note)
+  let additionalRefusals = 0
+  for (const {
+    trace,
+    note,
+    checkLocalActions,
+    checkStartupOutcomes,
+    checkStartupFreshness,
+  } of others) {
+    let variants = new Map()
+    if (checkLocalActions) variants = jointInvocationProbes(trace)
+    if (checkStartupOutcomes) variants = startupOutcomeProbes(trace)
+    if (checkStartupFreshness) variants = startupFaultProbes(trace)
+    additionalRefusals += assertReplay(replay, trace, variants, note)
+    if (checkStartupFreshness) additionalRefusals += verifyReplacedStartupView(replay, trace)
   }
+  const intersection = await runStartupIntersection(api)
+  const intersectionRefusals = assertReplay(
+    replay,
+    intersection.trace,
+    startupIntersectionProbes(intersection),
+    'atomic close across startup compensation',
+  )
   const gap = await runInvocationAckGap(api)
   assertReplay(replay, gap.prefix, new Map(), 'scope acknowledgment prefix', false)
   const gapRefusals = assertReplay(replay, gap.trace, ackGapProbes(gap), 'scope acknowledgment gap')
@@ -896,9 +1036,10 @@ export async function verifyDirectLifecycle(api, replay, invocationScenarios = [
     nested.trace.length +
     dispatch.events.length +
     gap.trace.length +
+    intersection.trace.length +
     others.reduce((total, { trace }) => total + trace.length, 0)
   console.log(
-    `Rocq joint lifecycle and invocation replay: ${count} runtime actions across ${5 + others.length} traces, ${refused + startupRefusals + nestedRefusals + dispatchRefusals + invocationRefusals + gapRefusals} refused probes.`,
+    `Rocq joint lifecycle, invocation and startup replay: ${count} runtime actions across ${6 + others.length} traces, ${refused + startupRefusals + nestedRefusals + dispatchRefusals + additionalRefusals + gapRefusals + intersectionRefusals} refused probes.`,
   )
   return count
 }

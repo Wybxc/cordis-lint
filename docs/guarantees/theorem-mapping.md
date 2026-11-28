@@ -43,13 +43,15 @@ withdrawal, and provider replacement. The comparison supplies lifecycle actions 
 fixture and checks the resulting observations. It provides finite conformance evidence for
 the composition with lifecycle scheduling.
 
-Asynchronous startup reserves resource tickets before calling drivers, retains the captured dependencies
-until compensation finishes, and publishes only after preparation succeeds. [StartupLifetime.v](../../verification/rocq/StartupLifetime.v)
-checks the startup transition relation, including sequential acquisition, late success, and
-retirement before disposal. The executable gate replays runtime startup events and checks
-refused transitions. Driver completion and external cleanup remain host contracts. The trace
-uses the captured dependencies supplied by the runtime, and full dependency selection refinement
-remains an independent obligation.
+Asynchronous startup reserves resource tickets before calling drivers, retains its captured
+dependencies until compensation finishes, and publishes only after preparation succeeds.
+[JointLifecycle.v](../../verification/rocq/JointLifecycle.v) derives the dependency view and
+FIFO ticket order, matches compensation to its exact scheduler undo token, and checks
+disposal against [StartupLifetime.v](../../verification/rocq/StartupLifetime.v). The
+[parent and child startup regression](../../verification/conformance/startup-intersection.mjs)
+checks actual file closure and distinguishes atomic retirement from abort delivery. The gate
+uses recorded driver outcomes. External cleanup and the correspondence of all direct
+transitions to the upstream calculus remain separate obligations.
 
 [DirectLifecycle.v](../../verification/rocq/DirectLifecycle.v) replays the direct scheduler's
 recorded declarations, lifecycle actions, and dispatch admissions. It recomputes public and
@@ -67,7 +69,7 @@ direct subtree retirement and upstream `Scoped.krun` are separate proof obligati
 | Property                      | Engineering evidence                                                                                                                                                                                                      | Remaining proof boundary                                                                                               |
 | ----------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------- |
 | Authority and well-formedness | Typed declarations, exact runtime identities, generation-bound method facades, and sticky refusal of an illegal activation effect.                                                                                        | General refinement of TypeScript execution and static provenance through arbitrary aliases.                            |
-| Teardown and exact withdrawal | Calls, descendant scopes and dependent episodes hold providers. Closing hides all subtree exports before abort callbacks. The journal reverses owned contributions and cleans resources, including after partial startup. | Connect asynchronous startup tickets, scheduler undo and actual host cleanup to the joint replay.                      |
+| Teardown and exact withdrawal | Calls, descendant scopes and dependent episodes hold providers. Closing hides all subtree exports before abort callbacks. The journal reverses owned contributions and cleans resources, including after partial startup. | Prove host-driver cleanup contracts and transport the composed scheduler to the upstream model.                        |
 | Progress                      | Ranked child and global dependency graph, an effect budget, and recomputation against the current view. Pending invocations keep their resources.                                                                         | Prove activation termination and eventual drain under stated callback and driver premises.                             |
 | Configuration observation     | Unique top provider and a conservative conflict for multiple eligible top executable registrations. An ineligible registration cannot hide an eligible fallback. Withdrawal restores the surviving exact entry.           | Establish equivalence for closures with an appropriate domain observation and the complete direct transition relation. |
 | Scoped and optional services  | Independent configured instances, inherited global choices, private ancestors, and tests of changing optional dependencies.                                                                                               | Reconcile these combinations and failures with an upstream reference semantics under composition.                      |

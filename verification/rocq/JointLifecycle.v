@@ -1,13 +1,14 @@
 (** Joins the direct scheduler and invocation lifetime on one event stream.
     Owners, provider generations, and readiness come from the direct checker. *)
 From Stdlib Require Import List Bool PeanoNat Permutation.
-Require Import DirectLifecycle InvocationLifetime InvocationReplay.
+Require Import DirectLifecycle InvocationLifetime InvocationReplay StartupLifetime.
 Import ListNotations.
 
 Module JointReplay.
 Module D := DirectReplay.
 Module I := Invocation.
 Module C := Checker.
+Module P := Startup.
 
 Local Notation "'let?' x ':=' value 'in' body" :=
   (D.then_check value (fun x => body))
@@ -29,7 +30,11 @@ Record State := state {
   resource_authority : D.Map (list nat);
   linkage : Links
 }.
-Definition initial := state D.initial C.start [] (links [] [] []).
+Definition initial_lifecycle := state D.initial C.start [] (links [] [] []).
+
+Inductive TicketEvent :=
+| TicketStarted | TicketAcquired | TicketRefused | TicketPrepared
+| TicketClaimed | TicketReleased | TicketLeaked.
 
 Inductive Command :=
 | Lifecycle (command : D.Command)
@@ -37,7 +42,8 @@ Inductive Command :=
 | Route (request : nat) (caller work : option nat) (service : nat)
     (mode : D.RouteMode) (result : D.RouteResult) (generation : option nat)
 | Local (call : nat) (action : I.LocalAction)
-| JointComplete.
+| JointComplete
+| StartupEvent (generation ticket : nat) (event : TicketEvent).
 
 Definition authority s g :=
   let? e := (D.episode_at (base s) g) in
@@ -216,7 +222,7 @@ Definition complete s :=
   let? d := (D.next (base s) D.RoutingComplete) in
   D.guarded (negb (D.nonempty (D.calls d))) (with_base s d).
 
-Definition next s command :=
+Definition next_lifecycle s command :=
   match command with
   | Lifecycle action => lifecycle_next s action
   | Declare c row resources => declare s c row resources
@@ -224,10 +230,11 @@ Definition next s command :=
       start_route s request caller ticket name mode decision provider
   | Local call action => local_next s call action
   | JointComplete => complete s
+  | StartupEvent _ _ _ => None
   end.
 
-Definition replay_one s command :=
-  match next s command with Some after => (true, after) | None => (false, s) end.
+Definition replay_lifecycle_one s command :=
+  match next_lifecycle s command with Some after => (true, after) | None => (false, s) end.
 
 Lemma nonempty_false {A} (rows : list A) :
   D.nonempty rows = false <-> rows = [].
@@ -310,7 +317,7 @@ Qed.
 
 Theorem joint_admit_derives_exact_snapshot s after request id owner provider token reported :
   C.covers (invocation s) ->
-  next s (Lifecycle (D.CallEvent request id owner provider token reported)) = Some after ->
+  next_lifecycle s (Lifecycle (D.CallEvent request id owner provider token reported)) = Some after ->
   exists e allowed view,
     D.episode_at (base s) owner = Some e /\ authority s owner = Some allowed /\
     I.owner_generation view = owner /\ I.registry_generation view = provider /\
@@ -319,7 +326,7 @@ Theorem joint_admit_derives_exact_snapshot s after request id owner provider tok
     I.step (resolve request view) (fun _ => base_ready (base s))
       (C.model (invocation s)) (I.Admit id request) (C.model (invocation after)).
 Proof.
-  intros Cover. cbn [next lifecycle_next].
+  intros Cover. cbn [next_lifecycle lifecycle_next].
   destruct (D.next (base s) (D.CallEvent request id owner provider token reported)) as [d|] eqn:Base;
     [|discriminate].
   cbn [D.then_check]. unfold admit.
@@ -350,14 +357,14 @@ Qed.
 
 Theorem joint_finish_derives_readiness s after g :
   C.covers (invocation s) ->
-  next s (Lifecycle (D.Finish g)) = Some after ->
+  next_lifecycle s (Lifecycle (D.Finish g)) = Some after ->
   base_ready (base s) g /\ ~ D.direct_invocation_holder (base s) g /\
   D.episode_at (base after) g = None /\
   (I.generation_phase (C.model (invocation s)) g = I.Unpublished /\ invocation after = invocation s \/
    I.step no_dispatch (fun _ => base_ready (base s))
      (C.model (invocation s)) (I.DisposeGeneration g) (C.model (invocation after))).
 Proof.
-  intros Cover. cbn [next lifecycle_next].
+  intros Cover. cbn [next_lifecycle lifecycle_next].
   destruct (D.next (base s) (D.Finish g)) as [d|] eqn:Finished; [|discriminate].
   apply direct_finish_proves_invocation_readiness in Finished as (Ready & Unheld & Gone).
   cbn [D.then_check]. unfold finish_published.
@@ -373,12 +380,12 @@ Qed.
 
 Theorem joint_publish_uses_same_generation s after g :
   C.covers (invocation s) ->
-  next s (Lifecycle (D.Publish g)) = Some after ->
+  next_lifecycle s (Lifecycle (D.Publish g)) = Some after ->
   D.next (base s) (D.Publish g) = Some (base after) /\
   I.step no_dispatch (fun _ => base_ready (base s))
     (C.model (invocation s)) (I.PublishGeneration g) (C.model (invocation after)).
 Proof.
-  intros Cover. cbn [next lifecycle_next].
+  intros Cover. cbn [next_lifecycle lifecycle_next].
   destruct (D.next (base s) (D.Publish g)) as [d|]; [|discriminate].
   cbn [D.then_check].
   destruct (checked (base s) (invocation s) (I.PublishGeneration g)) as [i|] eqn:Published;
@@ -407,12 +414,12 @@ Qed.
 
 Theorem joint_close_projects_atomic_published_batch s after g members :
   C.covers (invocation s) ->
-  next s (Lifecycle (D.Close g members)) = Some after ->
+  next_lifecycle s (Lifecycle (D.Close g members)) = Some after ->
   Permutation members (D.closing_tree (base s) (S (length (D.instances (base s)))) g) /\
   I.execution no_dispatch (fun _ => base_ready (base s)) (C.model (invocation s))
     (map I.CloseGeneration (filter (D.active_id (base s)) members)) (C.model (invocation after)).
 Proof.
-  intros Cover. cbn [next lifecycle_next].
+  intros Cover. cbn [next_lifecycle lifecycle_next].
   destruct (D.next (base s) (D.Close g members)) as [d|] eqn:Base; [|discriminate].
   cbn [D.then_check].
   destruct (close_published (base s) members (invocation s)) as [i|] eqn:Closed; [|discriminate].
@@ -422,7 +429,7 @@ Proof.
 Qed.
 
 Theorem scoped_route_requires_exact_provider_work s after request caller ticket name mode decision provider :
-  next s (Route request (Some caller) (Some ticket) name mode decision provider) = Some after ->
+  next_lifecycle s (Route request (Some caller) (Some ticket) name mode decision provider) = Some after ->
   exists scope job,
     D.get (D.calls (base s)) caller = Some scope /\
     D.get (D.captured_view scope) name = provider /\
@@ -431,7 +438,7 @@ Theorem scoped_route_requires_exact_provider_work s after request caller ticket 
     D.get (route_parents (linkage after)) request = Some (caller, ticket) /\
     work_of (linkage after) caller ticket = Some (work name (generation job) (Some request)).
 Proof.
-  cbn [next]. unfold start_route, bind_route.
+  cbn [next_lifecycle]. unfold start_route, bind_route.
   destruct (D.next (base s) (D.Route request (Some caller) name mode decision provider)) as [d|] eqn:Base;
     [|discriminate].
   apply D.scoped_route_checks_captured_generation in Base as (scope & g & Scope & Bound & _ & -> & ->).
@@ -452,10 +459,10 @@ Qed.
 
 Theorem linked_call_records_exact_parent s after request id owner provider registration pins caller ticket :
   D.get (route_parents (linkage s)) request = Some (caller, ticket) ->
-  next s (Lifecycle (D.CallEvent request id owner provider registration pins)) = Some after ->
+  next_lifecycle s (Lifecycle (D.CallEvent request id owner provider registration pins)) = Some after ->
   D.get (child_parents (linkage after)) id = Some (caller, ticket).
 Proof.
-  intros Linked. cbn [next lifecycle_next].
+  intros Linked. cbn [next_lifecycle lifecycle_next].
   destruct (D.next (base s) (D.CallEvent request id owner provider registration pins)) as [d|]; [|discriminate].
   cbn [D.then_check]. unfold admit.
   destruct (D.get (D.calls d) id) as [entry|]; [|discriminate].
@@ -469,13 +476,13 @@ Qed.
 
 Lemma accepted_local_checks_lifetime s after id action :
   C.covers (invocation s) ->
-  next s (Local id action) = Some after ->
+  next_lifecycle s (Local id action) = Some after ->
   base after = base s /\
   I.step no_dispatch (fun _ => base_ready (base s))
     (C.model (invocation s)) (I.Perform id action) (C.model (invocation after)) /\
   C.covers (invocation after).
 Proof.
-  intros Cover. cbn [next]. unfold local_next.
+  intros Cover. cbn [next_lifecycle]. unfold local_next.
   destruct (D.active_batch (D.routing_state (base s))); [discriminate|].
   destruct (D.has (D.calls (base s)) id); [|discriminate].
   destruct (advance_work (linkage s) id action); [|discriminate].
@@ -487,7 +494,7 @@ Qed.
 
 Corollary scope_close_requires_drained_local_work s after id :
   C.covers (invocation s) ->
-  next s (Local id I.Acknowledge) = Some after ->
+  next_lifecycle s (Local id I.Acknowledge) = Some after ->
   exists view status,
     I.invocations (C.model (invocation s)) id = Some (view, status) /\
     I.drained status /\ scope_closed (invocation after) id = true.
@@ -506,14 +513,14 @@ Proof.
 Qed.
 
 Theorem outer_ack_requires_local_scope_closed s after id :
-  next s (Lifecycle (D.Ack id)) = Some after ->
+  next_lifecycle s (Lifecycle (D.Ack id)) = Some after ->
   exists view status,
     I.invocations (C.model (invocation s)) id = Some (view, status) /\
     I.phase status = I.Acknowledged /\
     D.get (D.calls (base after)) id = None /\
     D.get (child_parents (linkage after)) id = None.
 Proof.
-  cbn [next lifecycle_next].
+  cbn [next_lifecycle lifecycle_next].
   destruct (D.next (base s) (D.Ack id)) as [d|] eqn:Base; [|discriminate].
   cbn [D.then_check]. intros Accepted. apply D.guarded_accept in Accepted as [Closed ->].
   unfold scope_closed in Closed.
@@ -527,10 +534,10 @@ Proof.
 Qed.
 
 Theorem provider_work_finish_requires_no_linked_child s after caller ticket :
-  next s (Local caller (I.FinishWork ticket)) = Some after ->
+  next_lifecycle s (Local caller (I.FinishWork ticket)) = Some after ->
   forall child, D.get (child_parents (linkage s)) child <> Some (caller, ticket).
 Proof.
-  cbn [next]. unfold local_next.
+  cbn [next_lifecycle]. unfold local_next.
   destruct (D.active_batch (D.routing_state (base s))); [discriminate|].
   destruct (D.has (D.calls (base s)) caller); [|discriminate].
   cbn [advance_work]. unfold drained_work.
@@ -544,10 +551,10 @@ Qed.
 
 Theorem routed_work_finish_requires_closed_route s after caller ticket job request :
   work_of (linkage s) caller ticket = Some job -> route job = Some request ->
-  next s (Local caller (I.FinishWork ticket)) = Some after ->
+  next_lifecycle s (Local caller (I.FinishWork ticket)) = Some after ->
   D.get (route_parents (linkage s)) request = None.
 Proof.
-  cbn [next]. unfold local_next. intros Work Route.
+  cbn [next_lifecycle]. unfold local_next. intros Work Route.
   destruct (D.active_batch (D.routing_state (base s))); [discriminate|].
   destruct (D.has (D.calls (base s)) caller); [|discriminate].
   cbn [advance_work]. unfold drained_work. rewrite Work, Route.
@@ -556,11 +563,11 @@ Proof.
 Qed.
 
 Theorem joint_complete_has_no_open_route_or_outer_call s after :
-  next s JointComplete = Some after ->
+  next_lifecycle s JointComplete = Some after ->
   D.active_batch (D.routing_state (base s)) = None /\
   D.pending_routes (D.routing_state (base s)) = [] /\ D.calls (base s) = [] /\ after = s.
 Proof.
-  cbn [next]. unfold complete.
+  cbn [next_lifecycle]. unfold complete.
   destruct (D.next (base s) D.RoutingComplete) as [d|] eqn:Done; [|discriminate].
   apply D.routing_complete_has_no_open_work in Done as (Batch & Routes & ->).
   cbn [D.then_check]. intros Accepted. apply D.guarded_accept in Accepted as [Calls ->].
@@ -637,9 +644,9 @@ Proof.
 Qed.
 
 Theorem joint_next_preserves_lifetime s command after :
-  lifetime_safe (invocation s) -> next s command = Some after -> lifetime_safe (invocation after).
+  lifetime_safe (invocation s) -> next_lifecycle s command = Some after -> lifetime_safe (invocation after).
 Proof.
-  intros Safe. destruct command; cbn [next].
+  intros Safe. destruct command; cbn [next_lifecycle].
   - now apply accepted_lifecycle_is_safe.
   - unfold declare. destruct (D.next (base s) (D.Declare component row)); [|discriminate].
     cbn [D.then_check]. intros Accepted. apply D.guarded_accept in Accepted as [_ ->]. exact Safe.
@@ -652,13 +659,14 @@ Proof.
     split; [exact Covered|]. eapply I.no_early_disposal; eassumption.
   - intros Accepted. apply joint_complete_has_no_open_route_or_outer_call in Accepted as (_ & _ & _ & ->).
     exact Safe.
+  - discriminate.
 Qed.
 
 Fixpoint replay s commands : list bool * State :=
   match commands with
   | [] => ([], s)
   | command :: tail =>
-      let '(accepted, after) := replay_one s command in
+      let '(accepted, after) := replay_lifecycle_one s command in
       let '(replies, final) := replay after tail in
       (accepted :: replies, final)
   end.
@@ -670,8 +678,8 @@ Theorem joint_replay_preserves_lifetime s commands replies final :
 Proof.
   revert s replies final. induction commands as [|command tail IH]; intros s replies final Safe Accepted.
   - cbn in Accepted. now inversion Accepted; subst final.
-  - cbn [replay] in Accepted. unfold replay_one in Accepted.
-    destruct (next s command) as [after|] eqn:Step.
+  - cbn [replay] in Accepted. unfold replay_lifecycle_one in Accepted.
+    destruct (next_lifecycle s command) as [after|] eqn:Step.
     + destruct (replay after tail) as [replies' final'] eqn:Tail.
       inversion Accepted; subst final.
       eapply IH; [eapply joint_next_preserves_lifetime; eassumption|exact Tail].
@@ -680,10 +688,600 @@ Proof.
 Qed.
 
 Theorem joint_replay_from_initial_preserves_lifetime commands replies final :
-  replay initial commands = (replies, final) -> lifetime_safe (invocation final).
+  replay initial_lifecycle commands = (replies, final) -> lifetime_safe (invocation final).
 Proof.
   apply joint_replay_preserves_lifetime. split; [exact C.start_covers|].
   intros g (i & view & status & At & _). discriminate.
+Qed.
+
+(** The startup ledger is driven by the same base events. The only additional
+    observations are the driver ticket transitions between those events. *)
+Record CombinedState := combined {
+  lifecycle : State;
+  startup_ledger : P.State;
+  reservation_tokens : D.Map (list nat)
+}.
+Definition initial := combined initial_lifecycle P.initial [].
+Definition direct s := base (lifecycle s).
+
+Definition startup_dependencies d e :=
+  nodup Nat.eq_dec (map snd (D.view e) ++
+    match D.episode_parent d e with Some g => [g] | None => [] end).
+
+Definition startup_tokens e :=
+  rev (map fst (filter (fun row => D.startup_kind (snd row)) (D.journal e))).
+
+Definition reserve_commands g (tokens : list nat) :=
+  map (fun ticket => P.Perform g (P.Reserve ticket)) (seq 0 (length tokens)).
+
+Definition tracked s g :=
+  D.has (reservation_tokens s) g.
+Definition project_lifecycle s g action :=
+  if tracked s g then [P.Perform g action] else [].
+
+Definition ticket_token s g t :=
+  let? tokens := (D.get (reservation_tokens s) g) in nth_error tokens t.
+
+Fixpoint token_index token tokens :=
+  match tokens with
+  | [] => None
+  | first :: rest =>
+      if Nat.eqb token first then Some 0 else option_map S (token_index token rest)
+  end.
+
+Definition startup_ticket_index s g token :=
+  let? tokens := (D.get (reservation_tokens s) g) in token_index token tokens.
+
+Definition ticket_not_awaiting slot :=
+  negb (P.matches P.ticket_eq_dec slot (P.ResourceTicket I.Awaiting)).
+
+Definition startup_fault_evidence attempt :=
+  existsb (fun slot =>
+    match slot with P.ResourceTicket I.Owned | P.ResourceTicket I.Refused => true | _ => false end)
+    (P.tickets attempt) && forallb ticket_not_awaiting (P.tickets attempt).
+
+Definition valid_fault s g :=
+  match D.episode_at (direct s) g, P.lookup (startup_ledger s) g with
+  | Some e, Some attempt => negb (D.starting e) || startup_fault_evidence attempt
+  | _, _ => true
+  end.
+
+Definition worker_done s g :=
+  let? e := (D.episode_at (direct s) g) in
+  let? attempt := (P.lookup (startup_ledger s) g) in
+  Some (if D.starting e
+    then forallb (fun slot => P.matches P.ticket_eq_dec slot P.Prepared) (P.tickets attempt)
+    else D.draining e && forallb ticket_not_awaiting (P.tickets attempt)).
+
+Definition valid_undo s g token :=
+  match startup_ticket_index s g token with
+  | None => true
+  | Some ticket =>
+      match P.lookup (startup_ledger s) g with
+      | Some attempt => match nth_error (P.tickets attempt) ticket with
+                        | Some slot => P.terminalb slot
+                        | None => false
+                        end
+      | None => false
+      end
+  end.
+
+Definition quiet_plan s (actions : list P.Command) := (reservation_tokens s, actions).
+Definition lifecycle_plan s command : option (D.Map (list nat) * list P.Command) :=
+  match command with
+  | D.Fault g => D.guarded (valid_fault s g) (quiet_plan s [])
+  | D.StartingEvent g =>
+      let? e := (D.episode_at (direct s) g) in
+      let deps := startup_dependencies (direct s) e in
+      let tokens := startup_tokens e in
+      D.guarded (D.nonempty tokens && D.unique_ids tokens && forallb (D.active_id (direct s)) deps)
+        (D.put (reservation_tokens s) g tokens, P.Begin g deps :: reserve_commands g tokens)
+  | D.StartupDone g =>
+      let? done := (worker_done s g) in D.guarded done (quiet_plan s [])
+  | D.Close _ generations =>
+      Some (quiet_plan s (flat_map (fun g => project_lifecycle s g P.Close) generations))
+  | D.Publish g => Some (quiet_plan s (project_lifecycle s g P.Publish))
+  | D.Undo g token => D.guarded (valid_undo s g token) (quiet_plan s [])
+  | D.Finish g => Some (quiet_plan s (project_lifecycle s g P.Dispose))
+  | _ => Some (quiet_plan s [])
+  end.
+
+Definition ticket_action ticket event :=
+  match event with
+  | TicketStarted => P.Start ticket
+  | TicketAcquired => P.Acquired ticket
+  | TicketRefused => P.Refused ticket
+  | TicketPrepared => P.Prepare ticket
+  | TicketClaimed => P.Claim ticket
+  | TicketReleased => P.CompleteCleanup ticket false
+  | TicketLeaked => P.CompleteCleanup ticket true
+  end.
+
+Definition admissible_ticket d e token event :=
+  match event with
+  | TicketStarted | TicketPrepared =>
+      D.starting e && D.startup_pending e && D.current d e && D.fault_free d e
+  | TicketAcquired | TicketRefused =>
+      D.startup_pending e && (D.starting e || D.draining e)
+  | TicketClaimed | TicketReleased | TicketLeaked =>
+      D.cleaning e &&
+        match D.claimed e with Some actual => Nat.eqb token actual | None => false end
+  end.
+
+Definition ticket_plan s g ticket event :=
+  match D.active_batch (D.routing_state (direct s)) with
+  | Some _ => None
+  | None =>
+      let? e := (D.episode_at (direct s) g) in
+      let? token := (ticket_token s g ticket) in
+      D.guarded (admissible_ticket (direct s) e token event)
+        (quiet_plan s [P.Perform g (ticket_action ticket event)])
+  end.
+
+Definition startup_settled attempt :=
+  P.phase_is attempt P.Published || P.phase_is attempt P.Disposed.
+
+Definition startup_plan s command :=
+  match command with
+  | Lifecycle event => lifecycle_plan s event
+  | StartupEvent g ticket event => ticket_plan s g ticket event
+  | JointComplete =>
+      D.guarded (forallb (fun row => startup_settled (snd row)) (startup_ledger s))
+        (quiet_plan s [])
+  | _ => Some (quiet_plan s [])
+  end.
+
+Definition lifecycle_projection s command :=
+  match command with
+  | StartupEvent _ _ _ => Some (lifecycle s)
+  | _ => next_lifecycle (lifecycle s) command
+  end.
+
+Fixpoint execute_startup ledger actions :=
+  match actions with
+  | [] => Some ledger
+  | action :: rest => let? after := (P.next ledger action) in execute_startup after rest
+  end.
+
+Definition next s command :=
+  let? d := (lifecycle_projection s command) in
+  let? plan := (startup_plan s command) in
+  let '(tokens, actions) := plan in
+  let? ledger := (execute_startup (startup_ledger s) actions) in
+  Some (combined d ledger tokens).
+
+Definition replay_one s command :=
+  match next s command with Some after => (true, after) | None => (false, s) end.
+
+Inductive StartupExecution : P.State -> list P.Command -> P.State -> Prop :=
+| startup_exec_done ledger : StartupExecution ledger [] ledger
+| startup_exec_next ledger middle after action tail :
+    P.step ledger action middle ->
+    StartupExecution middle tail after ->
+    StartupExecution ledger (action :: tail) after.
+
+Lemma execute_startup_sound ledger commands after :
+  execute_startup ledger commands = Some after ->
+  StartupExecution ledger commands after.
+Proof.
+  revert ledger; induction commands as [|action rest IH]; intros ledger; cbn [execute_startup].
+  - intros Equal; inversion Equal; constructor.
+  - destruct (P.next ledger action) as [middle|] eqn:Step; [|discriminate].
+    cbn [D.then_check]. intros Rest. eapply startup_exec_next with (middle := middle).
+    + exact (P.next_sound _ _ _ Step).
+    + exact (IH middle Rest).
+Qed.
+
+Theorem accepted_startup_projection s command after :
+  next s command = Some after ->
+  lifecycle_projection s command = Some (lifecycle after) /\
+  exists actions, startup_plan s command = Some (reservation_tokens after, actions) /\
+    StartupExecution (startup_ledger s) actions (startup_ledger after).
+Proof.
+  unfold next.
+  destruct (lifecycle_projection s command) as [d|] eqn:Base; [|discriminate].
+  cbn [D.then_check].
+  destruct (startup_plan s command) as [[tokens actions]|] eqn:Planned; [|discriminate].
+  cbn [D.then_check].
+  destruct (execute_startup (startup_ledger s) actions) as [ledger|] eqn:Run; [|discriminate].
+  cbn [D.then_check]. intros Equal; inversion Equal; subst after.
+  split; [reflexivity|]. exists actions; split; [reflexivity | now apply execute_startup_sound].
+Qed.
+
+Theorem starting_projects_exact_dependencies_and_own_order s after g :
+  next s (Lifecycle (D.StartingEvent g)) = Some after ->
+  exists e, D.episode_at (direct s) g = Some e /\
+    D.get (reservation_tokens after) g = Some (startup_tokens e) /\
+    NoDup (startup_tokens e) /\
+    (forall dep, In dep (startup_dependencies (direct s) e) -> D.active_id (direct s) dep = true) /\
+    StartupExecution (startup_ledger s)
+      (P.Begin g (startup_dependencies (direct s) e) :: reserve_commands g (startup_tokens e))
+      (startup_ledger after).
+Proof.
+  intros Accepted. apply accepted_startup_projection in Accepted as (_ & actions & Plan & Steps).
+  cbn [startup_plan lifecycle_plan] in Plan.
+  destruct (D.episode_at (direct s) g) as [e|] eqn:Episode; [|discriminate].
+  cbn [D.then_check] in Plan.
+  apply D.guarded_accept in Plan as [Guard Equal]. injection Equal as Tokens Actions; subst actions.
+  rewrite !andb_true_iff, D.unique_ids_spec, forallb_forall in Guard.
+  destruct Guard as [[_ Unique] Available]. exists e.
+  repeat split; try assumption. rewrite Tokens. apply D.get_put_same.
+Qed.
+
+Lemma single_startup_projection ledger action after :
+  StartupExecution ledger [action] after -> P.step ledger action after.
+Proof.
+  inversion 1 as [|? middle ? ? ? Step Rest]; subst.
+  inversion Rest; now subst.
+Qed.
+
+Theorem accepted_ticket_checks_base_and_ledger s after g ticket event :
+  next s (StartupEvent g ticket event) = Some after ->
+  exists e token, D.episode_at (direct s) g = Some e /\ ticket_token s g ticket = Some token /\
+    admissible_ticket (direct s) e token event = true /\ lifecycle after = lifecycle s /\
+    reservation_tokens after = reservation_tokens s /\
+    P.step (startup_ledger s) (P.Perform g (ticket_action ticket event)) (startup_ledger after).
+Proof.
+  intros Accepted. apply accepted_startup_projection in Accepted as (Base & actions & Plan & Steps).
+  cbn [lifecycle_projection] in Base. injection Base as Base.
+  cbn [startup_plan] in Plan. unfold ticket_plan in Plan.
+  destruct (D.active_batch (D.routing_state (direct s))); [discriminate|].
+  destruct (D.episode_at (direct s) g) as [e|] eqn:At; [|discriminate].
+  cbn [D.then_check] in Plan.
+  destruct (ticket_token s g ticket) as [token|] eqn:Token; [|discriminate].
+  cbn [D.then_check] in Plan. apply D.guarded_accept in Plan as [Guard Equal].
+  injection Equal as Tokens Actions; subst actions. apply single_startup_projection in Steps.
+  exists e, token; repeat split; auto.
+Qed.
+
+Lemma startup_current_reflects_view d e :
+  D.starting e && D.startup_pending e && D.current d e && D.fault_free d e = true ->
+  exists x, D.instance_of d e = Some x /\ D.phase e = D.Starting /\
+    D.startup_pending e = true /\ D.compute_view d x = Some (D.view e) /\ D.failed_view x = None.
+Proof.
+  rewrite !andb_true_iff. intros [[[Starting Pending] Current] Healthy].
+  unfold D.starting in Starting. destruct (D.phase e) eqn:Phase; try discriminate.
+  unfold D.current in Current.
+  destruct (D.instance_of d e) as [x|] eqn:Instance; [|discriminate].
+  unfold D.same_target in Current.
+  rewrite !andb_true_iff in Current. destruct Current as [[_ Same] _].
+  destruct (D.compute_view d x) as [expected|] eqn:View; [|discriminate].
+  apply D.eq_view_spec in Same. subst expected.
+  unfold D.fault_free in Healthy. rewrite Instance in Healthy. unfold D.no_fault in Healthy.
+  destruct (D.failed_view x) eqn:Fault; [discriminate|].
+  exists x; repeat split; try assumption; reflexivity.
+Qed.
+
+Corollary ticket_start_or_prepare_requires_exact_current_view s after g ticket event :
+  event = TicketStarted \/ event = TicketPrepared ->
+  next s (StartupEvent g ticket event) = Some after ->
+  exists e x, D.episode_at (direct s) g = Some e /\ D.instance_of (direct s) e = Some x /\
+    D.phase e = D.Starting /\ D.startup_pending e = true /\
+    D.compute_view (direct s) x = Some (D.view e) /\ D.failed_view x = None.
+Proof.
+  intros [-> | ->] Accepted;
+    apply accepted_ticket_checks_base_and_ledger in Accepted as (e & token & At & _ & Guard & _);
+    cbn [admissible_ticket] in Guard;
+    apply startup_current_reflects_view in Guard as (x & Instance & Phase & Pending & Current & Healthy);
+    exists e, x; tauto.
+Qed.
+
+Lemma startup_cleanup_reflects_claim e token :
+  (D.cleaning e &&
+    match D.claimed e with Some actual => Nat.eqb token actual | None => false end) = true ->
+  D.phase e = D.Cleaning /\ D.claimed e = Some token.
+Proof.
+  rewrite andb_true_iff. intros [Cleaning Claimed].
+  unfold D.cleaning in Cleaning. destruct (D.phase e) eqn:Phase; try discriminate.
+  destruct (D.claimed e) as [actual|]; [|discriminate].
+  apply Nat.eqb_eq in Claimed as ->; auto.
+Qed.
+
+Corollary ticket_cleanup_uses_exact_claimed_undo_token s after g ticket event :
+  (event = TicketClaimed \/ event = TicketReleased \/ event = TicketLeaked) ->
+  next s (StartupEvent g ticket event) = Some after ->
+  exists e token, D.episode_at (direct s) g = Some e /\ D.phase e = D.Cleaning /\
+    ticket_token s g ticket = Some token /\ D.claimed e = Some token.
+Proof.
+  intros [-> | [-> | ->]] Accepted;
+    apply accepted_ticket_checks_base_and_ledger in Accepted as (e & token & At & Token & Guard & _);
+    cbn [admissible_ticket] in Guard;
+    apply startup_cleanup_reflects_claim in Guard as (Phase & Claim);
+    exists e, token; tauto.
+Qed.
+
+Lemma startup_fault_evidence_spec attempt :
+  startup_fault_evidence attempt = true <->
+  (In (P.ResourceTicket I.Owned) (P.tickets attempt) \/
+   In (P.ResourceTicket I.Refused) (P.tickets attempt)) /\
+  ~ In (P.ResourceTicket I.Awaiting) (P.tickets attempt).
+Proof.
+  unfold startup_fault_evidence. rewrite andb_true_iff, existsb_exists, forallb_forall.
+  assert (Transition : forall slot,
+    (match slot with P.ResourceTicket I.Owned | P.ResourceTicket I.Refused => true | _ => false end) = true <->
+    slot = P.ResourceTicket I.Owned \/ slot = P.ResourceTicket I.Refused).
+  { destruct slot as [|[]|]; intuition discriminate. }
+  assert (Settled : forall slot, ticket_not_awaiting slot = true <-> slot <> P.ResourceTicket I.Awaiting).
+  { intros slot; unfold ticket_not_awaiting, P.matches.
+    destruct (P.ticket_eq_dec slot (P.ResourceTicket I.Awaiting)); intuition discriminate. }
+  split.
+  - intros [(slot & InTickets & Failure) All].
+    apply Transition in Failure. split; [destruct Failure as [->| ->]; auto|].
+    intros Pending. specialize (All _ Pending). apply Settled in All. contradiction.
+  - intros [[Owned | Refused] NoPending]; split.
+    + exists (P.ResourceTicket I.Owned); split; [assumption|reflexivity].
+    + intros slot InTickets. apply Settled. intros ->; contradiction.
+    + exists (P.ResourceTicket I.Refused); split; [assumption|reflexivity].
+    + intros slot InTickets. apply Settled. intros ->; contradiction.
+Qed.
+
+Theorem tracked_startup_fault_requires_causal_ticket s after g episode attempt :
+  D.episode_at (direct s) g = Some episode -> D.phase episode = D.Starting ->
+  P.lookup (startup_ledger s) g = Some attempt ->
+  next s (Lifecycle (D.Fault g)) = Some after ->
+  (In (P.ResourceTicket I.Owned) (P.tickets attempt) \/
+   In (P.ResourceTicket I.Refused) (P.tickets attempt)) /\
+  ~ In (P.ResourceTicket I.Awaiting) (P.tickets attempt).
+Proof.
+  intros At Phase Ledger Accepted. apply accepted_startup_projection in Accepted as (_ & actions & Plan & _).
+  cbn [startup_plan lifecycle_plan] in Plan.
+  apply D.guarded_accept in Plan as [Guard _]. unfold valid_fault in Guard.
+  rewrite At, Ledger in Guard. unfold D.starting in Guard. rewrite Phase in Guard.
+  now apply startup_fault_evidence_spec in Guard.
+Qed.
+
+Theorem startup_done_before_close_requires_complete_preparation s after g e attempt :
+  D.episode_at (direct s) g = Some e -> D.phase e = D.Starting ->
+  P.lookup (startup_ledger s) g = Some attempt ->
+  next s (Lifecycle (D.StartupDone g)) = Some after ->
+  P.prepared (P.tickets attempt).
+Proof.
+  intros At Phase Ledger Accepted. apply accepted_startup_projection in Accepted as (_ & actions & Plan & _).
+  cbn [startup_plan lifecycle_plan] in Plan. unfold worker_done in Plan.
+  rewrite At in Plan. cbn [D.then_check] in Plan.
+  rewrite Ledger in Plan. cbn [D.then_check] in Plan. unfold D.starting in Plan.
+  rewrite Phase in Plan. cbn [D.then_check] in Plan.
+  apply D.guarded_accept in Plan as [Done _]. now apply P.preparedb_spec.
+Qed.
+
+Lemma token_index_sound token tokens ticket :
+  token_index token tokens = Some ticket -> nth_error tokens ticket = Some token.
+Proof.
+  revert ticket; induction tokens as [|first rest IH]; intros ticket; cbn [token_index]; [discriminate|].
+  destruct (Nat.eqb token first) eqn:Key.
+  - intros Equal; inversion Equal; subst ticket. apply Nat.eqb_eq in Key as ->; reflexivity.
+  - destruct (token_index token rest) as [previous|] eqn:At; [|discriminate].
+    cbn [option_map]. intros Equal; inversion Equal; subst ticket. cbn [nth_error].
+    now apply IH.
+Qed.
+
+Theorem startup_undo_requires_exact_terminal_ticket s after g token ticket :
+  startup_ticket_index s g token = Some ticket ->
+  next s (Lifecycle (D.Undo g token)) = Some after ->
+  ticket_token s g ticket = Some token /\
+  exists attempt slot, P.lookup (startup_ledger s) g = Some attempt /\
+    nth_error (P.tickets attempt) ticket = Some slot /\ P.terminal slot.
+Proof.
+  intros Index Accepted. apply accepted_startup_projection in Accepted as (_ & actions & Plan & _).
+  cbn [startup_plan lifecycle_plan] in Plan.
+  apply D.guarded_accept in Plan as [Undo _]. unfold valid_undo in Undo. rewrite Index in Undo.
+  split.
+  - unfold startup_ticket_index in Index. unfold ticket_token.
+    destruct (D.get (reservation_tokens s) g) as [tokens|]; [|discriminate].
+    cbn [D.then_check] in *. now apply token_index_sound.
+  - destruct (P.lookup (startup_ledger s) g) as [attempt|] eqn:Ledger; [|discriminate].
+    destruct (nth_error (P.tickets attempt) ticket) as [slot|] eqn:Slot; [|discriminate].
+    exists attempt, slot. repeat split; try assumption. now apply P.terminalb_spec.
+Qed.
+
+Theorem startup_finish_projects_terminal_disposal s after g :
+  tracked s g = true ->
+  next s (Lifecycle (D.Finish g)) = Some after ->
+  D.episode_at (direct after) g = None /\
+  exists before disposed,
+    P.lookup (startup_ledger s) g = Some before /\
+    P.lookup (startup_ledger after) g = Some disposed /\
+    P.local_step before P.Dispose disposed /\
+    P.phase disposed = P.Disposed /\ Forall P.terminal (P.tickets disposed).
+Proof.
+  intros Tracked Accepted. apply accepted_startup_projection in Accepted as (Base & actions & Plan & Steps).
+  cbn [lifecycle_projection next_lifecycle lifecycle_next] in Base.
+  destruct (D.next (base (lifecycle s)) (D.Finish g)) as [d|] eqn:Finished; [|discriminate].
+  cbn [D.then_check] in Base.
+  destruct (finish_published (base (lifecycle s)) g (invocation (lifecycle s))); [|discriminate].
+  cbn [D.then_check] in Base. injection Base as Target.
+  apply direct_finish_proves_invocation_readiness in Finished as (_ & _ & Gone).
+  split; [unfold direct; rewrite <- Target; exact Gone|].
+  cbn [startup_plan lifecycle_plan] in Plan. unfold project_lifecycle in Plan. rewrite Tracked in Plan.
+  inversion Plan; subst actions.
+  apply single_startup_projection in Steps.
+  inversion Steps as [|? ? ? before disposed Before Disposed _ _]; subst.
+  pose proof (P.disposal_requires_terminal_tickets _ _ Disposed) as (_ & Terminal & Phase).
+  exists before, disposed. repeat split; try assumption.
+  change (D.get (D.put (startup_ledger s) g disposed) g = Some disposed).
+  apply D.get_put_same.
+Qed.
+
+Theorem combined_complete_has_no_unsettled_startup s after :
+  next s JointComplete = Some after ->
+  D.active_batch (D.routing_state (direct s)) = None /\
+  D.pending_routes (D.routing_state (direct s)) = [] /\ D.calls (direct s) = [] /\
+  (forall g attempt, P.lookup (startup_ledger s) g = Some attempt ->
+    P.phase attempt = P.Published \/ P.phase attempt = P.Disposed).
+Proof.
+  intros Accepted. apply accepted_startup_projection in Accepted as (Base & actions & Plan & _).
+  cbn [lifecycle_projection] in Base.
+  apply joint_complete_has_no_open_route_or_outer_call in Base as (Batch & Routes & Calls & _).
+  cbn [startup_plan] in Plan. apply D.guarded_accept in Plan as [Settled _].
+  repeat split; try assumption.
+  intros g attempt At. change (D.get (startup_ledger s) g = Some attempt) in At.
+  apply D.get_recorded in At. rewrite forallb_forall in Settled.
+  specialize (Settled (g, attempt) At). cbn [snd] in Settled.
+  unfold startup_settled in Settled. now rewrite orb_true_iff, !P.phase_is_spec in Settled.
+Qed.
+
+Lemma get_put_other {A} (rows : D.Map A) key value query :
+  query <> key -> D.get (D.put rows key value) query = D.get rows query.
+Proof.
+  intros Different. unfold D.get, D.put. cbn [find fst].
+  rewrite (proj2 (Nat.eqb_neq _ _) Different).
+  unfold D.drop. induction rows as [|[id entry] rest IH]; [reflexivity|].
+  cbn [filter fst]. destruct (Nat.eqb key id) eqn:Key; cbn [negb find fst].
+  - apply Nat.eqb_eq in Key as <-. rewrite (proj2 (Nat.eqb_neq _ _) Different). exact IH.
+  - destruct (Nat.eqb query id); [reflexivity | exact IH].
+Qed.
+
+Lemma startup_get_same ledger g attempt : P.lookup (P.store ledger g attempt) g = Some attempt.
+Proof. exact (D.get_put_same ledger g attempt). Qed.
+
+Lemma startup_get_other ledger g attempt query :
+  query <> g -> P.lookup (P.store ledger g attempt) query = P.lookup ledger query.
+Proof. exact (get_put_other ledger g attempt query). Qed.
+
+Lemma owned_attempt_step ledger after g action :
+  P.step ledger (P.Perform g action) after ->
+  exists a b, P.lookup ledger g = Some a /\ P.lookup after g = Some b /\ P.local_step a action b.
+Proof.
+  inversion 1 as [|? ? ? a b At Transition _ _]; subst.
+  exists a, b. repeat split; try assumption. apply startup_get_same.
+Qed.
+
+Lemma startup_trace_app start middle final first second :
+  StartupExecution start first middle ->
+  StartupExecution middle second final ->
+  StartupExecution start (first ++ second) final.
+Proof. induction 1; cbn [app]; [trivial|]. intros Rest; econstructor; eauto. Qed.
+
+Definition startup_actions_at g commands :=
+  flat_map (fun command =>
+    match command with
+    | P.Begin _ _ => []
+    | P.Perform h action => if Nat.eqb g h then [action] else []
+    end) commands.
+
+Theorem startup_execution_projects_existing_attempt g ledger commands after before :
+  StartupExecution ledger commands after ->
+  P.lookup ledger g = Some before ->
+  exists final, P.lookup after g = Some final /\ P.local_execution before (startup_actions_at g commands) final.
+Proof.
+  intros Steps. revert before.
+  induction Steps as [s|s middle final command rest Step _ IH]; intros before At.
+  - exists before; split; [exact At|constructor].
+  - destruct Step as [s h deps Fresh NotSelf Available | s h action prior updated Prior Local Current Removal].
+    + assert (Different : g <> h) by (intros ->; congruence).
+      cbn [startup_actions_at flat_map app]. apply IH.
+      now rewrite startup_get_other.
+    + cbn [startup_actions_at flat_map].
+      destruct (Nat.eq_dec g h) as [->|Different].
+      * rewrite Nat.eqb_refl. cbn [app].
+        assert (Equal : before = prior) by congruence; subst prior.
+        destruct (IH _ (startup_get_same _ _ _)) as (at_end & Found & Rest).
+        exists at_end; split; [exact Found|]. econstructor; eassumption.
+      * rewrite (proj2 (Nat.eqb_neq _ _) Different). cbn [app]. apply IH.
+        now rewrite startup_get_other.
+Qed.
+
+Lemma startup_plan_recording s command tokens actions :
+  startup_plan s command = Some (tokens, actions) ->
+  tokens = reservation_tokens s \/
+  (exists g e rest, tokens = D.put (reservation_tokens s) g (startup_tokens e) /\
+    actions = P.Begin g (startup_dependencies (direct s) e) :: rest).
+Proof.
+  destruct command as [event | | | | | g ticket action]; cbn [startup_plan].
+  - destruct event; cbn [lifecycle_plan]; try solve [intros Eq; inversion Eq; now left].
+    all: try solve [intros Accepted; apply D.guarded_accept in Accepted as [_ Eq]; inversion Eq; now left].
+    + destruct (D.episode_at (direct s) generation0) as [e|]; [|discriminate].
+      cbn [D.then_check]. intros Accepted. apply D.guarded_accept in Accepted as [_ Eq].
+      inversion Eq; subst tokens actions. right. exists generation0, e, (reserve_commands generation0 (startup_tokens e)).
+      auto.
+    + destruct (worker_done s generation0); [|discriminate].
+      cbn [D.then_check]. intros Accepted; apply D.guarded_accept in Accepted as [_ Eq].
+      inversion Eq; now left.
+  - intros Eq; inversion Eq; now left.
+  - intros Eq; inversion Eq; now left.
+  - intros Eq; inversion Eq; now left.
+  - intros Accepted; apply D.guarded_accept in Accepted as [_ Eq]. inversion Eq; now left.
+  - unfold ticket_plan.
+    destruct (D.active_batch (D.routing_state (direct s))); [discriminate|].
+    destruct (D.episode_at (direct s) g); [|discriminate].
+    cbn [D.then_check]. destruct (ticket_token s g ticket); [|discriminate].
+    cbn [D.then_check]. intros Accepted; apply D.guarded_accept in Accepted as [_ Eq].
+    inversion Eq; now left.
+Qed.
+
+Lemma checked_attempt_cannot_change_tokens s command after g prior :
+  P.lookup (startup_ledger s) g = Some prior ->
+  next s command = Some after ->
+  D.get (reservation_tokens after) g = D.get (reservation_tokens s) g.
+Proof.
+  intros At Accepted. apply accepted_startup_projection in Accepted as (_ & actions & Plan & Steps).
+  apply startup_plan_recording in Plan as [-> | (changed & e & rest & -> & ->)]; [reflexivity|].
+  apply get_put_other. intros ->.
+  inversion Steps as [|? middle ? ? ? Begin _]; subst.
+  inversion Begin; subst; congruence.
+Qed.
+
+Inductive AcceptedTrace : CombinedState -> list Command -> CombinedState -> Prop :=
+| trace_empty s : AcceptedTrace s [] s
+| trace_step s command rest middle after :
+    next s command = Some middle ->
+    AcceptedTrace middle rest after ->
+    AcceptedTrace s (command :: rest) after.
+
+Lemma accepted_trace_projects_startup_ledger s commands after :
+  AcceptedTrace s commands after ->
+  exists actions, StartupExecution (startup_ledger s) actions (startup_ledger after).
+Proof.
+  induction 1 as [|before event rest middle after Accepted Trace [tail Projects]].
+  - exists []; constructor.
+  - apply accepted_startup_projection in Accepted as (_ & head & _ & Steps).
+    exists (head ++ tail). eapply startup_trace_app; eassumption.
+Qed.
+
+Lemma accepted_trace_keeps_attempt_tokens s commands after g before :
+  AcceptedTrace s commands after ->
+  P.lookup (startup_ledger s) g = Some before ->
+  D.get (reservation_tokens after) g = D.get (reservation_tokens s) g.
+Proof.
+  intros Trace. revert before.
+  induction Trace as [|s command rest middle after Step Trace IH]; intros before At; [reflexivity|].
+  pose proof (checked_attempt_cannot_change_tokens _ _ _ _ _ At Step) as Same.
+  apply accepted_startup_projection in Step as (_ & actions & _ & Steps).
+  destruct (startup_execution_projects_existing_attempt _ _ _ _ _ Steps At) as (known & Known & _).
+  rewrite (IH _ Known). exact Same.
+Qed.
+
+Theorem acquired_startup_ticket_has_exact_token_outcome
+    s acquired commands before_finish after g ticket token :
+  next s (StartupEvent g ticket TicketAcquired) = Some acquired ->
+  AcceptedTrace acquired commands before_finish ->
+  next before_finish (Lifecycle (D.Finish g)) = Some after ->
+  ticket_token s g ticket = Some token ->
+  ticket_token after g ticket = Some token /\
+  exists disposed, P.lookup (startup_ledger after) g = Some disposed /\
+    (nth_error (P.tickets disposed) ticket = Some (P.ResourceTicket I.Released) \/
+     nth_error (P.tickets disposed) ticket = Some (P.ResourceTicket I.Leaked)).
+Proof.
+  intros Acquire Trace Finish Token.
+  apply accepted_ticket_checks_base_and_ledger in Acquire as (_ & _ & _ & _ & _ & _ & Same & Step).
+  cbn [ticket_action] in Step. apply owned_attempt_step in Step as (prior & owned & At & Owned & Acquired).
+  pose proof (accepted_trace_keeps_attempt_tokens _ _ _ _ _ Trace Owned) as Kept.
+  assert (Indexed : ticket_token before_finish g ticket = Some token).
+  { unfold ticket_token in *. now rewrite Kept, Same. }
+  assert (Tracked : tracked before_finish g = true).
+  { unfold ticket_token in Indexed. unfold tracked, D.has.
+    destruct (D.get (reservation_tokens before_finish) g); [reflexivity | discriminate]. }
+  pose proof (startup_finish_projects_terminal_disposal _ _ _ Tracked Finish)
+    as (_ & ready & disposed & Ready & Disposed & Dispose & _).
+  apply accepted_trace_projects_startup_ledger in Trace as [deltas Projects].
+  destruct (startup_execution_projects_existing_attempt _ _ _ _ _ Projects Owned)
+    as (finished & Complete & Sequence).
+  assert (Exact : finished = ready) by congruence. subst finished.
+  split.
+  - unfold ticket_token.
+    now rewrite (checked_attempt_cannot_change_tokens _ _ _ _ _ Ready Finish).
+  - exists disposed; split; [exact Disposed|].
+    eapply P.acquired_ticket_has_disposal_outcome; eassumption.
 Qed.
 
 End JointReplay.

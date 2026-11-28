@@ -1,4 +1,5 @@
 import { componentMetadata, type ComponentMetadata, type ComponentRef } from './definitions.js'
+import type { StartupTicketAction } from './startup.js'
 import type { InvocationAction } from './trace.js'
 
 type Component = ComponentRef<never>
@@ -119,6 +120,12 @@ export type LifecycleTraceEvent =
       readonly kind: 'invocation'
       readonly call: number
       readonly action: LifecycleTraceInvocationAction
+    }
+  | {
+      readonly kind: 'startup'
+      readonly generation: number
+      readonly ticket: number
+      readonly action: StartupTicketAction
     }
   | { readonly kind: 'ack'; readonly call: number }
   | { readonly kind: 'claim' | 'undo'; readonly generation: number; readonly token: number }

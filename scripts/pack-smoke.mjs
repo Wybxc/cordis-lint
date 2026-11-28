@@ -300,7 +300,10 @@ export async function directSmoke() {
   const scopeClosed = trace.findIndex((item) => item.kind === 'invocation'
     && item.call === admission?.call && item.action.kind === 'scope-closed')
   const schedulerAck = trace.findIndex((item) => item.kind === 'ack' && item.call === admission?.call)
-  const replayFacts = trace.some(({kind}) => kind === 'startup-done')
+  const startupPrepared = trace.findIndex((item) => item.kind === 'startup' && item.action === 'prepared')
+  const startupDone = trace.findIndex((item) => item.kind === 'startup-done')
+  const replayFacts = startupPrepared >= 0 && startupDone > startupPrepared
+    && trace.some((item) => item.kind === 'startup' && item.action === 'released')
     && admission !== undefined
     && scopeClosed >= 0 && schedulerAck > scopeClosed
     && trace.some((item) => item.kind === 'select' && item.request === admission.request

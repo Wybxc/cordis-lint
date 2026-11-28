@@ -485,7 +485,7 @@ Definition own_entry s g e token item :=
 
 Definition note_fault s e :=
   let? x := (instance_of s e) in
-  guard ((activating e || (starting e && current s e)) && no_fault x && frames_empty e)
+  guard ((activating e || (starting e && startup_pending e && current s e)) && no_fault x && frames_empty e)
     return set_instance s (owner_instance e)
       (instance_update x (is_wanted x) (current_generation x) (Some (view e))).
 
@@ -1310,6 +1310,20 @@ Proof.
   destruct Guard as [[_ [_ [Empty Healthy]]] _].
   exists before. split; [reflexivity|]. split; [|assumption].
   unfold frames_empty in Empty. now destruct (effect_frames before).
+Qed.
+
+Theorem startup_fault_requires_pending_current_worker s after g e :
+  episode_at s g = Some e -> phase e = Starting ->
+  next s (Fault g) = Some after ->
+  startup_pending e = true /\ current s e = true.
+Proof.
+  intros Before Phase. cbn [next].
+  destruct (active_batch (routing_state s)); [discriminate|].
+  cbn [ordinary_next]. rewrite Before. cbn [then_check].
+  unfold note_fault. destruct (instance_of s e); [|discriminate].
+  cbn [then_check]. intros Accepted. apply guarded_accept in Accepted as [Guard _].
+  unfold activating, starting in Guard. rewrite Phase in Guard. cbn [orb andb] in Guard.
+  rewrite !andb_true_iff in Guard. tauto.
 Qed.
 
 End DirectReplay.

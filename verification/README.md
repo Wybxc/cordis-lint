@@ -126,11 +126,11 @@ pin invariant from the initial state, including replay with refused commands.
 The local `scope-closed` action requires the body, work and invocation leases to finish.
 The later scheduler `ack` releases generation holds. The gate accepts the genuine microtask
 prefix in which the scope has closed and the owner has started retiring, and refuses cleanup in
-that gap. The full-trace check requires all routes and scheduler call holds to end. The
+that gap. The full-trace check requires all routes and scheduler call holds to end and all
+tracked startup attempts to be published or disposed. The
 [HTTP and SQLite blue-green replay](conformance/report-blue-green.mjs)
 consumes the trace from the same fixture that asserts old and new HTTP responses and the two
-physical connection closes. Driver outcomes enter the model as observations. Startup lease
-phases have their separate replay below.
+physical connection closes. Driver outcomes enter the model as observations.
 
 [StartupLifetime.v](rocq/StartupLifetime.v) checks the direct runtime's asynchronous activation
 traces. The startup ledger shares invocation resource phases and distinguishes a reserved
@@ -142,11 +142,25 @@ disposal of its captured startup generation. The Rocq checker proves acceptance 
 against these rules. `represented_cleanup_records_upstream_outcome` projects the host outcome
 to `Resource.rstep` when the corresponding acquire is the exact enabled managed undo.
 
-The [startup scenarios](conformance/startup.mjs) replay staged publication, retirement while a
-dependent acquire is pending, a late leak, stale refusal, projection failure and retry.
-They verify exact-view changes and dependency holds through the public runtime. The startup
-trace carries captured dependency IDs for observed attempts. Ordinary generations and the
-actual resolver, host timing and cleanup behavior require separate runtime evidence.
+The joint checker derives startup dependencies from the scheduler's captured view and immediate
+parent, and reserves tickets in the chronological order of the owned undo journal. Start and
+preparation require the current view, including optional dependency changes. Driver acquisition
+may finish after the scheduler closes the attempt. A tracked startup fault requires a refused
+acquire or an acquired, unprepared lease, with no acquire still pending. For an acquired
+lease, the checker matches
+claim and outcome to the same base undo token and waits for the outcome before accepting that
+undo. Finishing a tracked generation projects startup disposal after its tickets are terminal.
+`acquired_startup_ticket_has_exact_token_outcome` proves that the original token still identifies
+the acquired ticket at disposal, with its recorded released or leaked outcome.
+
+The [startup scenarios](conformance/startup.mjs) replay staged publication, retirement with an
+in-flight acquire, a late leak, stale refusal, projection failure and retry. The
+[startup intersection scenario](conformance/startup-intersection.mjs) holds a real file lease
+across a parent and child close, tests the distinction between scheduler closure and delivery of
+the child abort signal, and releases the parent only after the late child lease closes. It also
+replays rollback of a startup reservation made by an activation that threw synchronously. The
+standalone startup checker remains available and consumes the observed dependency IDs from
+`takeStartupTrace()`.
 
 [InvocationLifetime.v](rocq/InvocationLifetime.v) models invocation lifetimes in the direct
 scheduler. Admission checks and pins the handler owner, dispatch registry, captured provider

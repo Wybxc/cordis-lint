@@ -118,6 +118,16 @@ let local_action = function
   | ["scope-closed"] -> Invocation.Acknowledge
   | words -> invalid_arg ("unknown local invocation action " ^ String.concat " " words)
 
+let ticket_action = function
+  | "start" -> JointReplay.TicketStarted
+  | "acquired" -> JointReplay.TicketAcquired
+  | "refused" -> JointReplay.TicketRefused
+  | "prepared" -> JointReplay.TicketPrepared
+  | "claim" -> JointReplay.TicketClaimed
+  | "released" -> JointReplay.TicketReleased
+  | "leaked" -> JointReplay.TicketLeaked
+  | word -> invalid_arg ("unknown startup ticket action " ^ word)
+
 let command = function
   | ["joint-complete"] -> JointReplay.JointComplete
   | ["declare"; component; budget; deps; provisions; children; resources] ->
@@ -131,6 +141,8 @@ let command = function
       JointReplay.Route (nat request, optional nat caller, optional nat work,
         nat service, mode dispatch, result observed, optional nat generation)
   | "invocation" :: id :: action -> JointReplay.Local (nat id, local_action action)
+  | ["startup"; generation; ticket; action] ->
+      JointReplay.StartupEvent (nat generation, nat ticket, ticket_action action)
   | words -> JointReplay.Lifecycle (lifecycle_command words)
 
 let () =
