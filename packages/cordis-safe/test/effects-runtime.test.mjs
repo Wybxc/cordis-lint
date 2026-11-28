@@ -844,3 +844,111 @@ test('a refused data contribution rolls back earlier members of the same activat
   assert.deepEqual(await settings.tags('tenant'), { kind: 'value', value: [] })
   assert.throws(() => leaked.tags('tenant', 'late'), /activation scope is closed/)
 })
+
+test('business callbacks can request their own retirement without waiting on their current call', async () => {
+  const Routes = defineService('self-retiring route', { run: callback() })
+  const entered = Promise.withResolvers()
+  const leave = Promise.withResolvers()
+  let handle
+  const Owner = defineComponent({ name: 'self-retiring owner', exports: [Routes] }, (ctx) => {
+    ctx.provide(Routes)
+    ctx.use(Routes).run(async () => {
+      await Promise.resolve()
+      assert.throws(() => runtime.settle(), /Lifecycle waiting is unavailable in business callbacks/)
+      assert.throws(
+        () => runtime.restart(handle),
+        /Lifecycle waiting is unavailable in business callbacks/,
+      )
+      assert.throws(() => runtime.dispose(handle), /requestDispose/)
+      assert.throws(
+        () => runtime.drainRetired(),
+        /Lifecycle waiting is unavailable in business callbacks/,
+      )
+      assert.equal(runtime.inspect().instances[0].phase, 'active')
+      assert.equal(runtime.requestDispose(handle), undefined)
+      entered.resolve()
+      await leave.promise
+      return 'acknowledged'
+    })
+  })
+  const runtime = createLifecycleRuntime({ roots: [Owner], traceLifecycle: true })
+  handle = runtime.install(Owner, undefined)
+  const call = runtime.bind(Routes).run(null)
+  await entered.promise
+  const finished = runtime.dispose(handle)
+  assert.equal(runtime.inspect().instances[0].phase, 'draining')
+  assert.equal(runtime.inspect().instances[0].callsAndDependents, 1)
+  leave.resolve()
+  assert.deepEqual(await call, { kind: 'value', value: 'acknowledged' })
+  await finished
+  assert.deepEqual(runtime.inspect().instances, [])
+  assert.deepEqual(
+    runtime
+      .takeLifecycleTrace()
+      .filter(({ kind }) => kind === 'request')
+      .map(({ action }) => action),
+    ['dispose'],
+  )
+})
+
+test('a managed release cannot wait for itself while abort notifications can still orchestrate and route', async () => {
+  const Routes = defineService('notification route', { read: callback() })
+  const Listener = defineComponent({ name: 'listener', exports: [Routes] }, (ctx) => {
+    ctx.provide(Routes)
+    ctx.use(Routes).read(() => 'host result')
+  })
+  const Peer = defineComponent({ name: 'retirement peer' }, () => {})
+  let owner
+  let peer
+  let notified
+  let disposedPeer
+  let awaitNotification
+  let checkedRelease = false
+  const arbitraryContext = new AsyncResource('host-owned context')
+  const Owner = defineComponent({ name: 'managed release' }, (ctx) => {
+    ctx.signal.addEventListener('abort', () => {
+      assert.throws(() => runtime.drainRetired(), /outside managed retirement/)
+      notified = host.read(null)
+      disposedPeer = runtime.dispose(peer)
+      awaitNotification = runtime.settle()
+    })
+    ctx.acquire({
+      acquire() {
+        return 1
+      },
+      async release() {
+        await Promise.resolve()
+        assert.throws(() => runtime.settle(), /during managed resource release/)
+        assert.throws(() => runtime.restart(owner), /during managed resource release/)
+        assert.throws(() => runtime.dispose(owner), /during managed resource release/)
+        assert.throws(() => runtime.drainRetired(), /during managed resource release/)
+        checkedRelease = true
+      },
+    })
+    ctx.acquire({
+      acquire() {},
+      release() {
+        arbitraryContext.runInAsyncScope(() => {
+          assert.throws(() => runtime.settle(), /during managed resource release/)
+        })
+      },
+    })
+  })
+  const runtime = createLifecycleRuntime({ roots: [Listener, Peer, Owner] })
+  const reader = runtime.install(Listener, undefined)
+  const host = runtime.bind(Routes)
+  peer = runtime.install(Peer, undefined)
+  owner = runtime.install(Owner, undefined)
+  await runtime.dispose(owner)
+  assert.ok(notified && disposedPeer && awaitNotification)
+  assert.deepEqual(await notified, { kind: 'value', value: 'host result' })
+  await Promise.all([disposedPeer, awaitNotification])
+  assert.equal(checkedRelease, true)
+  assert.deepEqual(runtime.inspect().cleanupFailures, [])
+  assert.deepEqual(
+    runtime.inspect().instances.map(({ component }) => component),
+    ['listener'],
+  )
+  arbitraryContext.emitDestroy()
+  await runtime.dispose(reader)
+})

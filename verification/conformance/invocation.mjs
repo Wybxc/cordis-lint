@@ -258,7 +258,6 @@ async function verifyMulticastRuntime(api, replay) {
   let sharedCalls = 0
   let beforeFirstBody
   let retiring
-  let retirement
   let disposed = false
 
   const sharedHandler = () => {
@@ -283,9 +282,7 @@ async function verifyMulticastRuntime(api, replay) {
         if (entered.size === 0) {
           beforeFirstBody = runtime.takeInvocationTrace()
           retiring = listenerNames.find((other) => other !== name)
-          retirement = runtime.dispose(instances.get(retiring)).then(() => {
-            disposed = true
-          })
+          runtime.requestDispose(instances.get(retiring))
         }
         entered.add(name)
         const captured = scope.use(Data).read()
@@ -327,6 +324,9 @@ async function verifyMulticastRuntime(api, replay) {
   const overlap = runtime.emit(Events, 'work', 'overlap')
   await turn()
   assert.deepEqual(entered, new Set(listenerNames))
+  const retirement = runtime.dispose(instances.get(retiring)).then(() => {
+    disposed = true
+  })
   assert.equal(beforeFirstBody.length, 2)
   assert.ok(beforeFirstBody.every(({ kind }) => kind === 'admit'))
   assert.deepEqual(

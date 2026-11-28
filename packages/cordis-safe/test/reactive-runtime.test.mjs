@@ -685,3 +685,54 @@ test('standalone trace drains retain group provenance independently and invalid 
   )
   await Promise.all(handles.map((handle) => runtime.dispose(handle)))
 })
+
+test('drainRetired waits old draft acknowledgement and release while settle serves new traffic', async () => {
+  const releaseStarted = Promise.withResolvers()
+  const allowRelease = Promise.withResolvers()
+  const { runtime, base, derived, overlay, read } = loaded(async ({ revision }, attempt) => {
+    const version = await attempt.acquire({
+      acquire: () => revision,
+      async release(value) {
+        if (value === 0) {
+          releaseStarted.resolve()
+          await allowRelease.promise
+        }
+      },
+    })
+    return {
+      async read(gate) {
+        gate.entered.resolve()
+        await gate.leave.promise
+        return version
+      },
+    }
+  })
+  const newGate = () => ({ entered: Promise.withResolvers(), leave: Promise.withResolvers() })
+  await runtime.settle()
+  const oldGate = newGate()
+  const old = read(oldGate)
+  await oldGate.entered.promise
+  await runtime.drainRetired()
+
+  const next = overlay('newest')
+  await runtime.settle()
+  let drained = false
+  const retiring = runtime.drainRetired().then(() => {
+    drained = true
+  })
+  const currentGate = newGate()
+  const current = read(currentGate)
+  await currentGate.entered.promise
+  assert.equal(drained, false)
+
+  oldGate.leave.resolve()
+  assert.deepEqual(await old, { kind: 'value', value: 0 })
+  await releaseStarted.promise
+  assert.equal(drained, false)
+  allowRelease.resolve()
+  await retiring
+  assert.equal(drained, true)
+  currentGate.leave.resolve()
+  assert.deepEqual(await current, { kind: 'value', value: 1 })
+  await Promise.all([derived, next, base].map((handle) => runtime.dispose(handle)))
+})

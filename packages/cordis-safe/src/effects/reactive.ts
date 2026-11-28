@@ -217,6 +217,9 @@ export class ReactiveWatch {
   get drained(): boolean {
     return this.#unfinished.size === 0
   }
+  get retirementPending(): boolean {
+    return this.#unfinished.size > (this.#published ? 1 : 0)
+  }
 
   #emit(event: ReactiveAction, observations?: Observations): void {
     if (this.options.trace)

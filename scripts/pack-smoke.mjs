@@ -419,6 +419,8 @@ export async function reactiveSmoke() {
   const contributor = runtime.install(reactiveOverride, undefined)
   await runtime.settle()
   const updated = await endpoint.get(undefined)
+  runtime.requestDispose(contributor)
+  await runtime.drainRetired()
   await runtime.dispose(contributor)
   await runtime.dispose(owner)
   await runtime.dispose(provider)

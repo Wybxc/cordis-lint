@@ -1261,6 +1261,41 @@ const runtime = createLifecycleRuntime({ roots: [{ realm, component: Registry },
   assert.match(refusals[2].message, /runtime.takeChronologicalTrace belongs at the host boundary/)
 })
 
+test('lifecycle waits in requests and release drivers belong at the host boundary', (context) => {
+  const item = fixture(
+    context,
+    `
+import { callback, createLifecycleRuntime, defineComponent, defineService, type ComponentHandle } from 'cordis-safe'
+const Routes = defineService('routes', { get: callback<[], null, null>() })
+const Registry = defineComponent({ name: 'registry', exports: [Routes] }, ctx => ctx.provide(Routes))
+declare const handle: ComponentHandle
+const Handler = defineComponent({ name: 'handler', requires: [Routes] }, ctx => {
+  ctx.acquire({
+    acquire: () => 1,
+    async release() { await runtime.settle() },
+  })
+  ctx.use(Routes).get(async () => {
+    runtime.requestDispose(handle)
+    await runtime.dispose(handle)
+    await runtime.restart(handle)
+    await runtime.settle()
+    await runtime.drainRetired()
+    return null
+  })
+})
+const runtime = createLifecycleRuntime({ roots: [Registry, Handler] })
+`,
+  )
+  assert.deepEqual(ts.getPreEmitDiagnostics(item.program), [])
+  const result = analyzeEffectsSource(item.program, item.source)
+  const refusals = result.diagnostics.filter(({ stableCode }) => stableCode === 'CL6003')
+  assert.deepEqual(
+    refusals.map(({ message }) => message.match(/^runtime\.(\w+)/)?.[1]),
+    ['settle', 'dispose', 'restart', 'settle', 'drainRetired'],
+  )
+  assert.match(refusals[0].message, /managed release cannot wait/)
+})
+
 test('known member projections retain distinct activation and invoked host authority', (context) => {
   const item = fixture(
     context,

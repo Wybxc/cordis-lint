@@ -98,8 +98,13 @@ order. [SchedulerSweep.v](../../verification/rocq/SchedulerSweep.v)
 proves that the insertion-ordered scan terminates with no stale candidate.
 [The joint checker](../../verification/rocq/JointLifecycle.v) recomputes that complete
 root sequence when a sweep starts and checks each reported tree before allowing a cut.
-Trace emission, host driver behavior and general reactive liveness require further
-refinement evidence.
+[ReactiveFinalQuiet.v](../../verification/rocq/ReactiveFinalQuiet.v) and the grouped completion
+check reject endpoints with pending starts, stale views, live invocations or unfinished obsolete
+drafts. Missing dependencies and an unchanged saved failure can be terminal. The
+[retired cleanup rank](../../verification/rocq/ReactiveRetiredRank.v) decreases under the
+accepted reverse-order cleanup transitions. Overall progress still depends on host settlement,
+call acknowledgment and scheduling, and trace emission still requires further refinement
+evidence.
 [Managed prompt publication fixture](../../tests/integration/prompt-publication.test.mjs) ·
 [Grouped HTTP and SQLite fixture](../../tests/integration/grouped-observation.test.mjs)
 

@@ -110,6 +110,13 @@ Rocq 证明受检扫描会终止于固定点。调度器的进入记录仍依赖
 并拒绝缺少输入、投影不符、槽位互换和跨切点拼接。
 [HTTP 对照](../tests/integration/grouped-observation.test.mjs) · [联合回放](../verification/conformance/chronological-managed.mjs)
 
+真实 SQLite 对照区分了当前发布已就绪、旧草稿已排空和所有者已卸载三个边界。过期索引仍在获取时，宿主可以通过
+`settle()` 看到新发布，再用 `drainRetired()` 等待旧请求和补偿。这个等待允许当前版本继续服务。
+所有者卸载必须排空当前调用和剩余获取。终态检查拒绝尚需启动、重建、撤回或清理的真实轨迹前缀。
+有缺失必需依赖或同一视图下已记录失败的实例仍可合法停驻。Rocq 核验逆序清理的递减度量，
+任意宿主驱动和业务回调的终止性仍是独立前提。
+[SQLite 排空回归](../tests/integration/grouped-settlement.test.mjs) · [终态判据](../verification/rocq/ReactiveFinalQuiet.v) · [清理秩](../verification/rocq/ReactiveRetiredRank.v)
+
 调用确认记录仍先于清理。只有退役代际失去最后一个调用持有时，确认路径才再次推进退役调度。
 Realm Agent Harness 基准分别测量无 I/O 调用、实际文件与 SQLite 工作，以及撤回后排空。
 [工程基准](../benchmarks/README.md)

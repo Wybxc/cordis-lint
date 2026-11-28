@@ -195,6 +195,18 @@ Definition watch_settled w :=
     (negb (closed w) && points_to w id && phase_is a Shown && idle a)) (drafts w).
 Definition settled (s : State) := forallb (fun '(_, w) => watch_settled w) s.
 
+(** An open watch still owes its current revision an attempt even when
+    all earlier drafts have drained. A failed attempt may leave the last
+    good output selected. *)
+Definition current_watch_terminal (w : Watch) :=
+  closed w || existsb (fun '(id, candidate) =>
+    Nat.eqb (captured_revision candidate) (revision w) &&
+    same_buckets (captured_tokens candidate) (tokens w) &&
+    (phase_is candidate Finished ||
+      (points_to w id && phase_is candidate Shown))) (drafts w).
+Definition complete (s : State) :=
+  settled s && forallb (fun '(_, w) => current_watch_terminal w) s.
+
 Definition next (s : State) command :=
   match command with
   | Register id owner providers tokens =>
@@ -211,11 +223,51 @@ Definition next (s : State) command :=
   | DraftEventAt id slot event => modify s id (fun w =>
       let? a := (D.get (drafts w) slot) in draft_step w slot a event)
   | Close id => modify s id (fun w => D.guarded (negb (closed w)) (close_watch w))
-  | Complete => D.guarded (settled s) s
+  | Complete => D.guarded (complete s) s
   end.
 
 Definition replay_one s command :=
   match next s command with Some after => (true, after) | None => (false, s) end.
+
+Theorem final_managed_open_watch_has_actual_current_revision_result s id w :
+  complete s = true -> D.get s id = Some w -> closed w = false ->
+  exists draft_id candidate, In (draft_id, candidate) (drafts w) /\
+    captured_revision candidate = revision w /\ captured_tokens candidate = tokens w /\
+    (phase candidate = Finished \/ (points_to w draft_id = true /\ phase candidate = Shown)).
+Proof.
+  intros Quiet At Open. unfold complete in Quiet. apply andb_true_iff in Quiet as [_ Watched].
+  apply D.get_recorded in At. rewrite forallb_forall in Watched. specialize (Watched _ At).
+  unfold current_watch_terminal in Watched. rewrite Open in Watched. cbn in Watched.
+  apply existsb_exists in Watched as ([draft_id candidate] & Present & Exact).
+  rewrite !andb_true_iff in Exact. destruct Exact as [[Revision Buckets] Done].
+  apply Nat.eqb_eq in Revision. apply same_buckets_exact in Buckets.
+  exists draft_id, candidate. do 3 (split; [assumption|]).
+  apply orb_true_iff in Done as [Failed|Shown].
+  - left. now apply phase_is_exact.
+  - right. apply andb_true_iff in Shown as [Pointer Shown]. split; [exact Pointer|now apply phase_is_exact].
+Qed.
+
+Example unlaunched_open_watch_passes_old_settlement_but_not_final :
+  let w := watch 0 [1; 2] 0 [[]; []] false None [] [] in
+  settled [(0, w)] = true /\ complete [(0, w)] = false.
+Proof. vm_compute. auto. Qed.
+
+Example failed_latest_can_preserve_last_good_output_at_final :
+  let older := draft 0 [[]; []] Shown None [] in
+  let failure := draft 1 [[8]; []] Finished None [] in
+  let w := watch 0 [1; 2] 1 [[8]; []] false (Some 0) [(0, older); (1, failure)] [] in
+  complete [(0, w)] = true.
+Proof. vm_compute. reflexivity. Qed.
+
+Theorem accepted_completion_checks_exact_current_watch s after id w :
+  next s Complete = Some after -> D.get s id = Some w -> closed w = false ->
+  after = s /\ exists draft_id a, In (draft_id, a) (drafts w) /\
+    captured_revision a = revision w /\ captured_tokens a = tokens w /\
+    (phase a = Finished \/ (points_to w draft_id = true /\ phase a = Shown)).
+Proof.
+  cbn [next]. intros Accepted At Open. apply D.guarded_accept in Accepted as [Checked ->].
+  split; [reflexivity|]. eapply final_managed_open_watch_has_actual_current_revision_result; eassumption.
+Qed.
 
 Lemma phase_test a p : phase_is a p = true -> phase a = p.
 Proof. apply phase_is_exact. Qed.
@@ -845,6 +897,7 @@ Extraction Language OCaml.
 Set Extraction Output Directory ".".
 Extraction "managed_update_reference.ml" ManagedUpdate.initial ManagedUpdate.replay_one.
 
+Print Assumptions ManagedUpdate.accepted_completion_checks_exact_current_watch.
 Print Assumptions ManagedUpdate.current_is_exact_membership_and_revision.
 Print Assumptions ManagedUpdate.revision_is_fresh_and_frames_provider.
 Print Assumptions ManagedUpdate.publish_uses_current_fixed_capture_and_switches_pointer.

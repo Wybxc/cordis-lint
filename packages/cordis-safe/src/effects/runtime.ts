@@ -24,7 +24,9 @@ import {
 import { DataCatalog } from './data-catalog.js'
 import {
   ChronologicalTrace,
+  isManagedRelease,
   isManagedRetirement,
+  runManagedRelease,
   runRetirement,
   type ChronologicalTraceEvent,
   type TraceDataOwnership,
@@ -266,9 +268,13 @@ export interface LifecycleRuntime {
     config: NoInfer<Config>,
     options?: InstallOptions,
   ): ComponentHandle
+  /** Requests retirement synchronously. Call dispose from the host to wait for completion. */
+  requestDispose(handle: ComponentHandle): void
   dispose(handle: ComponentHandle): Promise<void>
   restart(handle: ComponentHandle): Promise<void>
   settle(): Promise<void>
+  /** Waits for current lifecycle work and all obsolete draft cleanup. */
+  drainRetired(): Promise<void>
   dispatch<Request, Response, Key extends RegistryKey>(
     service: RegistryService<Request, Response, Key>,
     key: NoInfer<Key>,
@@ -340,6 +346,7 @@ class DirectRuntime implements LifecycleRuntime {
   readonly #rootIds = new Set<number>()
   readonly #exports = new Map<Lane, Set<Binding>>()
   readonly #waiters = new Set<() => void>()
+  #retirementWaiters?: Set<() => void>
   readonly #cleanupFailures: LifecycleInspection['cleanupFailures'][number][] = []
   #nextInstance = 0
   #nextRoot = 0
@@ -483,19 +490,28 @@ class DirectRuntime implements LifecycleRuntime {
     return handle
   }
 
-  dispose(handle: ComponentHandle): Promise<void> {
+  requestDispose(handle: ComponentHandle): void {
     this.#assertOrchestration()
+    this.#requestDispose(handle)
+  }
+
+  dispose(handle: ComponentHandle): Promise<void> {
+    this.#assertLifecycleWait()
+    return this.#requestDispose(handle).retired
+  }
+
+  #requestDispose(handle: ComponentHandle): Instance {
     const instance = this.#instance(handle)
     if (instance.wanted)
       this.#lifecycle?.emit({ kind: 'request', instance: instance.id, action: 'dispose' })
     instance.wanted = false
     if (instance.episode) this.#close(instance.episode)
     this.#pump()
-    return instance.retired
+    return instance
   }
 
   restart(handle: ComponentHandle): Promise<void> {
-    this.#assertOrchestration()
+    this.#assertLifecycleWait()
     const instance = this.#instance(handle)
     if (!instance.wanted) throw new TypeError('Cannot restart a disposed instance.')
     this.#lifecycle?.emit({ kind: 'request', instance: instance.id, action: 'restart' })
@@ -505,10 +521,20 @@ class DirectRuntime implements LifecycleRuntime {
   }
 
   settle(): Promise<void> {
-    this.#assertOrchestration()
+    this.#assertLifecycleWait()
     this.#pump()
     if (!this.#unsettled()) return Promise.resolve()
     return new Promise((resolve) => this.#waiters.add(resolve))
+  }
+
+  drainRetired(): Promise<void> {
+    this.#assertLifecycleWait()
+    if (isManagedRetirement()) {
+      throw new TypeError('Retirement drain is a host operation outside managed retirement.')
+    }
+    this.#pump()
+    if (!this.#pumping && !this.#unsettled(true)) return Promise.resolve()
+    return new Promise((resolve) => (this.#retirementWaiters ??= new Set()).add(resolve))
   }
 
   async dispatch<Request, Response, Key extends RegistryKey>(
@@ -1342,6 +1368,17 @@ class DirectRuntime implements LifecycleRuntime {
       throw new TypeError('Use the invocation scope for calls from a business callback.')
   }
 
+  #assertLifecycleWait(): void {
+    this.#assertOrchestration()
+    if (isBusinessInvocation()) {
+      throw new TypeError(
+        'Lifecycle waiting is unavailable in business callbacks. Use requestDispose to request retirement without waiting.',
+      )
+    }
+    if (isManagedRelease())
+      throw new TypeError('Lifecycle waiting is unavailable during managed resource release.')
+  }
+
   #assertOrchestration(): void {
     if (activationDepth !== 0 || activationWork.getStore()) {
       throw new TypeError('Use the activation scope during component activation.')
@@ -1463,10 +1500,15 @@ class DirectRuntime implements LifecycleRuntime {
     }
   }
 
-  #unsettled(): boolean {
+  #unsettled(includeRetirements = false): boolean {
     for (const { episode } of this.#instances) {
       if (episode?.phase === 'starting' || episode?.phase === 'draining') return true
-      if (episode?.derivations?.some(({ watch }) => watch.pending)) return true
+      if (
+        episode?.derivations?.some(
+          ({ watch }) => watch.pending || (includeRetirements && watch.retirementPending),
+        )
+      )
+        return true
     }
     return false
   }
@@ -1482,7 +1524,8 @@ class DirectRuntime implements LifecycleRuntime {
     data?: TraceDataOwnership,
   ): void {
     const trace = this.#lifecycle
-    const undo = resource === 'sync-resource' ? () => runRetirement(() => Promise.resolve(run())) : run
+    const undo =
+      resource === 'sync-resource' ? () => runManagedRelease(() => Promise.resolve(run())) : run
     if (!trace || token === undefined) {
       episode.undo.push(undo)
       return
@@ -2369,6 +2412,11 @@ class DirectRuntime implements LifecycleRuntime {
     if (!this.#unsettled()) {
       for (const resolve of this.#waiters) resolve()
       this.#waiters.clear()
+    }
+    const retirementWaiters = this.#retirementWaiters
+    if (retirementWaiters?.size && !this.#unsettled(true)) {
+      for (const resolve of retirementWaiters) resolve()
+      retirementWaiters.clear()
     }
   }
 }

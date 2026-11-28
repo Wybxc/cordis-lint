@@ -217,8 +217,17 @@ appears as `derivationFailures` on the owning instance in `runtime.inspect()`. B
 successful publication the output method rejects. An admitted operation holds the table it
 selected until it settles. Retiring the owner stops new admission and waits for calls and
 outstanding drafts before completing teardown. `runtime.settle()` waits for the current build
-when the owner is active. Every driver and admitted call must eventually settle for retirement
-to finish.
+when the owner is active. `runtime.drainRetired()` gives the host a barrier for current lifecycle
+work and outstanding obsolete drafts. Calls on the publication that is still serving can
+continue. If that publication retires while the barrier is pending, it becomes part of the
+work the barrier waits for. Eventual drain depends on the admitted calls and resource drivers
+settling. Check `cleanupFailures` for failed external releases.
+
+Use `runtime.requestDispose(handle)` from a business callback to start retirement synchronously.
+An admitted callback can finish with its captured services after requesting teardown. The host
+can wait for that handle with `runtime.dispose(handle)`. Lifecycle waits are rejected in managed
+business bodies and awaited release drivers, where waiting for work held by the callback could
+deadlock. Ordinary abort notifications can reenter the existing routing and disposal operations.
 
 An output protocol contains asynchronous business operations. Returned operations can retain the
 leases from their build. The acquisition scope closes when preparation returns and drains any
@@ -231,7 +240,8 @@ Hosts can enable `traceChronological` to audit a revision against the owned data
 visibility cut. Read the ordered batches through `runtime.takeChronologicalTrace()` at the host
 boundary. The trace includes canonical data values.
 [Prompt publication integration](../../tests/integration/prompt-publication.test.mjs) ·
-[Grouped HTTP and SQLite integration](../../tests/integration/grouped-observation.test.mjs)
+[Grouped HTTP and SQLite integration](../../tests/integration/grouped-observation.test.mjs) ·
+[Readiness and retirement integration](../../tests/integration/grouped-settlement.test.mjs)
 
 ## Visibility and multicast
 

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { once } from 'node:events'
-import { mkdtemp, readdir, rm, unlink } from 'node:fs/promises'
+import { mkdtemp, open, readdir, rm, unlink } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
@@ -58,7 +58,7 @@ function selected<Value>(observation: PriorityObservation<Value>) {
   return observation.value
 }
 
-function pause() {
+export function holdCompilation() {
   const entered = Promise.withResolvers<void>()
   return {
     entered,
@@ -69,12 +69,13 @@ function pause() {
     },
   }
 }
-type Pause = ReturnType<typeof pause>
+type Pause = ReturnType<typeof holdCompilation>
 type IndexAction = readonly [action: 'open' | 'close', index: string]
 type Workspace = {
   directory: string
   actions: IndexAction[]
   signals: Map<string, AbortSignal>
+  dependentManifest: boolean
   splitPolicy?: Pause
   groupedPolicy?: Pause
   obsolete?: Pause
@@ -102,6 +103,34 @@ async function openIndex(directory: string, actions: IndexAction[], key: string,
   } catch (error) {
     db.close()
     await unlink(path)
+    throw error
+  }
+}
+
+async function openManifest(workspace: Workspace, index: string, sections: PromptSections) {
+  const label = index + '-manifest'
+  const path = join(workspace.directory, label + '.json')
+  const handle = await open(path, 'wx+')
+  workspace.actions.push(['open', label])
+  const source = Buffer.from(JSON.stringify(sections))
+  async function close() {
+    await handle.close()
+    await unlink(path)
+    workspace.actions.push(['close', label])
+  }
+  try {
+    await handle.writeFile(source)
+    return {
+      async read(): Promise<PromptSections> {
+        const bytes = Buffer.alloc(source.length)
+        const result = await handle.read(bytes, 0, bytes.length, 0)
+        assert.equal(result.bytesRead, bytes.length)
+        return JSON.parse(bytes.toString())
+      },
+      close,
+    }
+  } catch (error) {
+    await close()
     throw error
   }
 }
@@ -223,13 +252,19 @@ const Grouped = defineComponent(
         const rule = selected(policy)
         const rendered = render(selected(section), rule)
         const key = 'prompt-' + revision
+        const manifest = workspace.dependentManifest
+          ? await attempt.acquire({
+              acquire: () => openManifest(workspace, key, rendered.sections),
+              release: (owned) => owned.close(),
+            })
+          : undefined
         const index = await attempt.acquire({
           async acquire(signal) {
             const owned = await openIndex(
               workspace.directory,
               workspace.actions,
               key,
-              rendered.sections,
+              manifest ? await manifest.read() : rendered.sections,
             )
             workspace.signals.set(key, signal)
             const gate =
@@ -244,12 +279,20 @@ const Grouped = defineComponent(
             }
             return owned
           },
-          release: (owned) => owned.close(),
+          async release(owned) {
+            try {
+              if (manifest) assert.deepEqual(await manifest.read(), rendered.sections)
+            } finally {
+              await owned.close()
+            }
+          },
         })
         const draft: PromptDraft = {
           label: rendered.build,
           async read() {
-            return { build: rendered.build, sections: index.read() }
+            const sections = index.read()
+            if (manifest) assert.deepEqual(await manifest.read(), sections)
+            return { build: rendered.build, sections }
           },
           close: index.close,
         }
@@ -264,14 +307,15 @@ const Grouped = defineComponent(
   },
 )
 
-async function withPrompt<Output>(
+export async function withGroupedPrompt<Output>(
   dynamic: boolean,
   run: (app: Awaited<ReturnType<typeof assemble>>) => Promise<Output>,
+  { dependentManifest = false } = {},
 ) {
   const directory = await mkdtemp(join(tmpdir(), 'cordis-grouped-prompt-'))
   let app
   try {
-    app = await assemble(directory, dynamic)
+    app = await assemble(directory, dynamic, dependentManifest)
     const result = await run(app)
     await app.close()
     assert.deepEqual(await readdir(directory), [])
@@ -303,7 +347,7 @@ async function withPrompt<Output>(
   }
 }
 
-async function assemble(directory: string, dynamic: boolean) {
+async function assemble(directory: string, dynamic: boolean, dependentManifest: boolean) {
   const runtime = createLifecycleRuntime({
     roots: [SectionProvider, PolicyProvider, ReviewGroup, PolicyOverride, Router, Split, Grouped],
     traceChronological: true,
@@ -312,7 +356,12 @@ async function assemble(directory: string, dynamic: boolean) {
     directory,
     actions: [],
     signals: new Map(),
-    ...(dynamic && { splitPolicy: pause(), groupedPolicy: pause(), obsolete: pause() }),
+    dependentManifest,
+    ...(dynamic && {
+      splitPolicy: holdCompilation(),
+      groupedPolicy: holdCompilation(),
+      obsolete: holdCompilation(),
+    }),
   }
   const live = new Set<ComponentHandle>()
   function mount<Config>(
@@ -361,21 +410,28 @@ async function assemble(directory: string, dynamic: boolean) {
     return closing
   }
   try {
-    grouped = await listenPrompt(async (gate) => selected(await route.grouped(gate)))
+    grouped = await listenPrompt(async (gate) => {
+      const result = await route.grouped(gate)
+      assert.notEqual(result.kind, 'conflict')
+      return result.kind === 'value' ? result.value : undefined
+    })
     mount(SectionProvider, undefined, 10)
     mount(PolicyProvider, undefined, 11)
     const review = dynamic ? mount(ReviewGroup, undefined, 12) : undefined
     mount(Router, undefined, 13)
     mount(Split, workspace, 14)
-    mount(Grouped, workspace, 15)
+    const publisher = mount(Grouped, workspace, 15)
+    const queuedLatest = capture()
     await runtime.settle()
     return {
       runtime,
       workspace,
       review,
+      publisher,
+      queuedLatest,
       split,
       grouped,
-      mount,
+      restrict: () => mount(PolicyOverride, restricted, 16),
       dispose,
       capture,
       trace,
@@ -461,7 +517,7 @@ async function runDynamic(app: Awaited<ReturnType<typeof assemble>>) {
     await runtime.settle()
     assert.deepEqual(await split.get(), published)
 
-    const extra = app.mount(PolicyOverride, restricted, 16)
+    const extra = app.restrict()
     await obsolete.wait()
     assert.deepEqual(await current(), [worktree, restricted])
     assert.deepEqual(await grouped.get(), published)
@@ -504,8 +560,8 @@ async function runDynamic(app: Awaited<ReturnType<typeof assemble>>) {
 
 /** Separate valid compilers and one coherent prompt publication over the same live sources. */
 export async function runGroupedObservationEvidence() {
-  const dynamic = await withPrompt(true, runDynamic)
-  const staticAssembly = await withPrompt(false, async ({ split, grouped }) => {
+  const dynamic = await withGroupedPrompt(true, runDynamic)
+  const staticAssembly = await withGroupedPrompt(false, async ({ split, grouped }) => {
     const published = await grouped.get()
     assert.deepEqual(await split.get(), published)
     return { published }

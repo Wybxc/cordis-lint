@@ -290,6 +290,26 @@ the complete vector of resolved values. Separate tuple slots can name the same c
 The conformance gate rejects empty enrollment, projection substitution, reordered bindings or
 values, missing slots and a vector assembled across different cuts.
 
+`joint-complete` checks a full replay endpoint. [ReactiveFinalQuiet.v](rocq/ReactiveFinalQuiet.v)
+checks current active captures and rejects pending starts, sweeps and removals. A dormant root
+with no viable required view or a saved failure in the same view can stay dormant. The grouped
+checker requires a terminal attempt for each open watch's latest revision, even when an earlier
+publication can still serve. It also requires retired drafts, pending startup work, route windows
+and invocation calls to have drained. A current failure can keep the last successful publication.
+
+[The settlement fixture](../examples/agent-harness/grouped-settlement-evidence.ts) finds three
+distinct boundaries in real HTTP and SQLite execution. `settle()` lets the host read the current
+publication while an obsolete acquisition is outstanding. `drainRetired()` waits for the old
+request and obsolete leases and can return while a current request still holds its own index.
+Disposal of the owner waits for all remaining calls and leases. The replayer checks that valid
+in-flight prefixes are refused as complete, then accepts the quiet endpoint.
+
+[ReactiveRetiredRank.v](rocq/ReactiveRetiredRank.v) connects the release sequence to the existing
+Startup transition system. Once body work and acquisitions have settled and calls acknowledge,
+a ready retiring ledger can claim the newest pending lease. Each accepted claim or completion
+spends one unit of the cleanup rank. Eventual physical drain assumes that the host operations
+settle and that the scheduler continues to select enabled work.
+
 A nonempty scheduler sweep has a separate origin receipt. [SchedulerSweep.v](rocq/SchedulerSweep.v)
 uses the instance allocation order and recomputes the remaining scan after each accepted close
 tree. It proves that the sweep reaches a state with no stale candidates. The

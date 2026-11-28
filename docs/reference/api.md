@@ -29,6 +29,12 @@
   the tuple under one revision. `DerivationScope.acquire` attaches leases to the draft in sequence.
   Each draft receives a fresh `maxEffects` acquisition budget. Its leases withdraw in reverse order
   after its calls drain, and its trace records a `ticket` ordinal on each lease event.
+  `LifecycleRuntime.requestDispose(handle)` initiates retirement synchronously. Host code can use
+  `dispose(handle)` to wait for the same component and its held work.
+  `settle()` waits for current lifecycle work. Host-only `drainRetired()` also waits for obsolete
+  drafts across the runtime. It leaves the current publication available and only waits for its
+  calls if that publication retires. Managed business callbacks and awaited resource releases
+  cannot wait on lifecycle work.
   `LifecycleRuntime.takeReactiveTrace` reads the sequence of watch, attempt, publication, call
   and release events when `LifecycleOptions.traceReactive` is enabled.
   `LifecycleOptions.traceChronological` enables `LifecycleRuntime.takeChronologicalTrace` for host

@@ -2,7 +2,9 @@
     Owners, provider generations, and readiness come from the direct checker. *)
 From Stdlib Require Import List Bool PeanoNat Permutation.
 Require Import DirectLifecycle InvocationLifetime InvocationReplay StartupLifetime.
-Require CapabilityProjection PublishedObservation RealmReplay.
+Require CapabilityProjection PublishedObservation RealmReplay ReactiveFinalQuiet.
+
+Module Quiet := ReactiveFinalQuiet.FinalQuiet.
 Import ListNotations.
 
 Module JointReplay.
@@ -339,7 +341,7 @@ Definition lifecycle_next s command :=
 
 Definition complete s :=
   let? d := (D.next (base s) D.RoutingComplete) in
-  D.guarded (negb (D.nonempty (D.calls d))) (with_base s d).
+  D.guarded (negb (D.nonempty (D.calls d)) && Quiet.complete_base d) (with_base s d).
 
 Definition next_lifecycle s command :=
   match command with
@@ -879,9 +881,20 @@ Proof.
   cbn [next_lifecycle]. unfold complete.
   destruct (D.next (base s) D.RoutingComplete) as [d|] eqn:Done; [|discriminate].
   apply D.routing_complete_has_no_open_work in Done as (Batch & Routes & ->).
-  cbn [D.then_check]. intros Accepted. apply D.guarded_accept in Accepted as [Calls ->].
+  cbn [D.then_check]. intros Accepted. apply D.guarded_accept in Accepted as [Terminal ->].
+  apply andb_true_iff in Terminal as [Calls _].
   apply negb_true_iff, nonempty_false in Calls.
   repeat split; try assumption. now destruct s.
+Qed.
+
+Theorem lifecycle_complete_checks_exact_direct_quiet s after :
+  next_lifecycle s JointComplete = Some after -> Quiet.complete_base (base s) = true.
+Proof.
+  cbn [next_lifecycle]. unfold complete.
+  destruct (D.next (base s) D.RoutingComplete) as [d|] eqn:Done; [|discriminate].
+  apply D.routing_complete_has_no_open_work in Done as (_ & _ & ->).
+  cbn [D.then_check]. intros Accepted. apply D.guarded_accept in Accepted as [Checked _].
+  now apply andb_true_iff in Checked as [_ Quiet].
 Qed.
 
 Definition lifetime_safe i := C.covers i /\ I.pins_present (C.model i).
@@ -2494,6 +2507,14 @@ Proof.
   unfold startup_settled in Settled. now rewrite orb_true_iff, !P.phase_is_spec in Settled.
 Qed.
 
+Theorem combined_complete_checks_exact_direct_quiet s after :
+  next s JointComplete = Some after -> Quiet.complete_base (direct s) = true.
+Proof.
+  intros Accepted. apply accepted_startup_projection in Accepted as (Base & _).
+  cbn [lifecycle_projection plain_command] in Base.
+  now apply lifecycle_complete_checks_exact_direct_quiet in Base.
+Qed.
+
 Lemma startup_get_same ledger g attempt : P.lookup (P.store ledger g attempt) g = Some attempt.
 Proof. exact (D.get_put_same ledger g attempt). Qed.
 
@@ -2732,6 +2753,17 @@ Definition can_watch state generation service authority :=
 Definition adapter : @X.Adapter J.CombinedState J.Command :=
   X.adapter J.initial J.direct J.next physical_label physical_complete physical_own physical_provide can_watch.
 
+Theorem chronological_complete_checks_both_quiet_layers s after :
+  X.next adapter s (X.Lifecycle J.JointComplete) = Some after ->
+  X.frame s = X.Idle /\ Quiet.complete_base (J.direct (X.base s)) = true /\
+  X.M.complete (X.managed s) = true.
+Proof.
+  intros Accepted. apply X.accepted_full_physical_completion in Accepted as (Idle & Managed & Physical);
+    [|reflexivity|reflexivity].
+  split; [exact Idle|]. split; [|exact Managed].
+  apply J.combined_complete_checks_exact_direct_quiet in Physical. exact Physical.
+Qed.
+
 Lemma physical_close_keeps_direct_step s command root children after :
   physical_label command = Some (D.Close root children) ->
   J.next s command = Some after ->
@@ -2800,6 +2832,8 @@ Qed.
 Definition initial := X.initial adapter.
 Definition replay_one := X.replay_one adapter.
 End ChronologicalReplay.
+Print Assumptions JointReplay.combined_complete_checks_exact_direct_quiet.
+Print Assumptions ChronologicalReplay.chronological_complete_checks_both_quiet_layers.
 Print Assumptions ChronologicalReplay.completed_joined_sweep_reaches_model_fixed_point.
 Require Import DirectScopedBegin.
 Require DirectScopedPremises DirectScopedEndpoint DirectScopedAgreement CatalogRunTransport CatalogOptionalEndpoint.

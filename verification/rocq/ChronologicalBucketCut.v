@@ -298,7 +298,7 @@ Definition active_watch_drained (s : State) generation :=
 
 Definition physical_guard model s command label :=
   negb (is_data_label label) &&
-  (negb (physical_complete model command) || M.settled (managed s)) &&
+  (negb (physical_complete model command) || M.complete (managed s)) &&
   match label with Some (D.Clean g) => active_watch_drained s g | _ => true end.
 
 Definition due_retire s event :=
@@ -415,6 +415,23 @@ Definition next (model : Adapter) (s : State) command :=
 
 Definition replay_one model s command :=
   match next model s command with Some after => (true, after) | None => (false, s) end.
+
+Theorem accepted_full_physical_completion model s command after :
+  next model s (Lifecycle command) = Some after ->
+  physical_complete model command = true -> physical_label model command = None ->
+  frame s = Idle /\ M.complete (managed s) = true /\
+  physical_step model (base s) command = Some (base after).
+Proof.
+  unfold next. intros Accepted Complete NoEvent.
+  destruct (frame s) as [|root rest seen|cut|events retiring] eqn:Frame;
+    rewrite ?NoEvent in Accepted; try discriminate.
+  unfold physical_guard, is_data_label in Accepted. rewrite Complete in Accepted.
+  cbn in Accepted. destruct (M.complete (managed s)) eqn:Managed; [|discriminate].
+  destruct (physical_step model (base s) command) as [d|] eqn:Step; [|discriminate].
+  cbn [D.then_check] in Accepted. injection Accepted as <-.
+  - repeat split; reflexivity.
+  - destruct events, retiring as [[id draft]|]; discriminate.
+Qed.
 
 Theorem accepted_reactive_lease_start_uses_physical_bound model s watch draft ticket after :
   next model s (Reactive (M.DraftEventAt watch draft (M.Lease ticket M.Start))) = Some after ->

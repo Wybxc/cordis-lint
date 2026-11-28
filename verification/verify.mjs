@@ -6,6 +6,7 @@ import {
 } from '../examples/agent-harness/catalog-assembly-evidence.mjs'
 import { runLexicalRankEvidence } from '../examples/agent-harness/lexical-assembly-evidence.mjs'
 import { runGroupedObservationEvidence } from '../examples/agent-harness/grouped-observation-evidence.ts'
+import { runGroupedSettlementEvidence } from '../examples/agent-harness/grouped-settlement-evidence.ts'
 import { runPromptOwnershipEvidence } from '../examples/agent-harness/prompt-ownership-evidence.mjs'
 import {
   runPromptBatchPublicationEvidence,
@@ -62,6 +63,10 @@ import {
 } from './conformance/scoped-optional-failure-evidence.mjs'
 import { verifyDirectEffects } from './conformance/direct-effects.mjs'
 import { verifyInvocationRuntime } from './conformance/invocation.mjs'
+import {
+  verifyGroupedSettlementCompletion,
+  verifyLifecycleCompletion,
+} from './conformance/lifecycle-completion.mjs'
 import { verifyGroupedManagedUpdates, verifyManagedUpdates } from './conformance/managed-update.mjs'
 import { runLocalScopeEvidence, verifyLocalScopeProbes } from './conformance/local-scope-evidence.mjs'
 import { runOrderedContinuationEvidence } from './conformance/ordered-continuation-evidence.mjs'
@@ -207,9 +212,11 @@ await withRocqReference(
       priorityEvidence,
       await runSchedulerOriginEvidence(api),
     )
+    await verifyLifecycleCompletion(api, directReplay, chronologicalReplay)
     const grouped = await runGroupedObservationEvidence()
     verifyChronologicalGroupedObservations(chronologicalReplay, grouped)
     verifyGroupedManagedUpdates(managedUpdateReplay, grouped.dynamic, grouped.staticAssembly)
+    verifyGroupedSettlementCompletion(chronologicalReplay, await runGroupedSettlementEvidence())
     const publicationCuts = await Promise.all(
       [false, true].map(async (throughRelay) => ({
         trace: await runPublicationCutEvidence(api, { throughRelay }),

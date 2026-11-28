@@ -3,21 +3,39 @@ import type { LifecycleProjectionAuthority, LifecycleTraceEvent } from './lifecy
 import type { ReactiveTraceEvent } from './reactive.js'
 
 const cloneReceipt = structuredClone
-const retirementWork = new AsyncLocalStorage<true>()
+type RetirementPhase = 'notification' | 'release'
+const retirementWork = new AsyncLocalStorage<RetirementPhase>()
 let retirementDepth = 0
+let releaseDepth = 0
 
 export function isManagedRetirement(): boolean {
-  return retirementDepth !== 0 || retirementWork.getStore() === true
+  return retirementDepth !== 0 || retirementWork.getStore() !== undefined
 }
 
-/** Restricts audit authority without changing host routing during retirement. */
-export function runRetirement<Result>(body: () => Result): Result {
+export function isManagedRelease(): boolean {
+  return releaseDepth !== 0 || retirementWork.getStore() === 'release'
+}
+
+function inRetirement<Result>(phase: RetirementPhase, body: () => Result): Result {
   retirementDepth++
+  if (phase === 'release') releaseDepth++
   try {
-    return retirementWork.getStore() ? body() : retirementWork.run(true, body)
+    const current = retirementWork.getStore()
+    return current === 'release' || current === phase ? body() : retirementWork.run(phase, body)
   } finally {
+    if (phase === 'release') releaseDepth--
     retirementDepth--
   }
+}
+
+/** Managed abort notification does not await its listeners. */
+export function runRetirement<Result>(body: () => Result): Result {
+  return inRetirement('notification', body)
+}
+
+/** An awaited release cannot wait for lifecycle work retained by that release. */
+export function runManagedRelease<Result>(body: () => Result): Result {
+  return inRetirement('release', body)
 }
 
 export interface TraceDataOwnership {

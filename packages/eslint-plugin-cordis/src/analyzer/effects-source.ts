@@ -833,7 +833,7 @@ function knownCall(input: ts.Expression, provenance: NativeProvenance): ts.CallE
 
 function knownRuntimeCall(
   call: ts.CallExpression,
-  method: 'bind' | 'admit' | 'lifecycleTraceIdentity' | 'takeChronologicalTrace',
+  method: string,
   provenance: NativeProvenance,
 ): boolean {
   if (ts.isOptionalChain(call)) return false
@@ -858,25 +858,34 @@ function knownRuntimeCall(
   )
 }
 
+const lifecycleWaits = new Set(['dispose', 'restart', 'settle', 'drainRetired'])
+const hostRuntimeMembers = new Set([
+  'bind',
+  'admit',
+  'lifecycleTraceIdentity',
+  'takeChronologicalTrace',
+  ...lifecycleWaits,
+])
+
 function hostProtocolCall(call: ts.CallExpression, provenance: NativeProvenance): string | undefined {
-  if (knownRuntimeCall(call, 'bind', provenance)) return 'runtime.bind'
-  if (knownRuntimeCall(call, 'admit', provenance)) return 'runtime.admit'
-  if (knownRuntimeCall(call, 'lifecycleTraceIdentity', provenance)) {
-    return 'runtime.lifecycleTraceIdentity'
-  }
-  if (knownRuntimeCall(call, 'takeChronologicalTrace', provenance)) {
-    return 'runtime.takeChronologicalTrace'
+  const runtimeMember = member(call.expression)?.name
+  if (
+    runtimeMember &&
+    hostRuntimeMembers.has(runtimeMember) &&
+    knownRuntimeCall(call, runtimeMember, provenance)
+  ) {
+    return 'runtime.' + runtimeMember
   }
   if (ts.isOptionalChain(call)) return
-  const member = registrationMethod(call.expression, provenance)
-  const host = member && knownCall(member.base, provenance)
+  const registration = registrationMethod(call.expression, provenance)
+  const host = registration && knownCall(registration.base, provenance)
   if (!host || !knownRuntimeCall(host, 'bind', provenance)) return
   const protocol = constructionReference(host.arguments[0], provenance)
   if (
     typeof protocol === 'object' &&
-    (protocol.projection?.hostMembers ?? protocol.registrations).has(member.name)
+    (protocol.projection?.hostMembers ?? protocol.registrations).has(registration.name)
   ) {
-    return 'bound host protocol member ' + JSON.stringify(member.name)
+    return 'bound host protocol member ' + JSON.stringify(registration.name)
   }
 }
 
@@ -1535,6 +1544,21 @@ function inspectComponent(
       const body = callbackOf(call.arguments[0], provenance, undefined, false)
       if (body) inspect(body, 'operation', 0, sources, true)
     }
+    function inspectReleaseWaits(driver: Callback): void {
+      if (ts.isFunctionDeclaration(driver)) return
+      directNodes(driver, (node) => {
+        if (!ts.isCallExpression(node)) return
+        const name = member(node.expression)?.name
+        if (name && lifecycleWaits.has(name) && knownRuntimeCall(node, name, provenance)) {
+          reject(
+            'managed-effects',
+            node,
+            'EFFECTS_AMBIENT',
+            `runtime.${name} belongs at the host boundary. A managed release cannot wait for lifecycle work.`,
+          )
+        }
+      })
+    }
     function startupCapture(driver: Callback, sources: Owner, projection: boolean): void {
       if (projection) {
         directNodes(driver, (node) => {
@@ -1628,7 +1652,9 @@ function inspectComponent(
           'managed-effects',
           node,
           'EFFECTS_AMBIENT',
-          `${host} belongs at the host boundary. Use the ${scope} in this callback.`,
+          host.startsWith('runtime.') && lifecycleWaits.has(host.slice('runtime.'.length))
+            ? `${host} belongs at the host boundary. Wait from the caller outside the managed callback.`
+            : `${host} belongs at the host boundary. Use the ${scope} in this callback.`,
         )
       }
       const ambient = ambientCall(node, phase, program, provenance)
@@ -1689,6 +1715,7 @@ function inspectComponent(
             // supplies the release declaration only after checking its lexical uses.
             if (method.name !== 'release' || !ts.isFunctionDeclaration(method.callback)) {
               startupCapture(method.callback, owner, method.name === 'operations')
+              if (method.name === 'release') inspectReleaseWaits(method.callback)
             }
           }
         }
@@ -1698,6 +1725,7 @@ function inspectComponent(
           phase === 'activation' || phase === 'startup-scope' || phase === 'derivation-scope' ? 0 : 1
         for (const method of methodsOf(node.arguments[index], provenance)) {
           if (method.name !== 'release') continue
+          inspectReleaseWaits(method.callback)
           const captured = captures(method.callback, owner, provenance)
           if (captured) {
             issues.add('scope-lifetime')
