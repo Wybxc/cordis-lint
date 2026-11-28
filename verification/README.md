@@ -232,8 +232,11 @@ and Scoped checkers validate the resulting traces. Source words cover
 catalog rows with no observed begin. The native extension checker refuses an
 altered old dormant word, and the loader refuses altered JavaScript before
 evaluating the module. This verification profile uses a trusted verifier
-process and toolchain. It supports one explicit Realm and straight-line
-synchronous structural words with no projection, resource or optional input.
+process and toolchain. It supports one explicit Realm and inline
+synchronous activations containing only direct provisions and declared
+spawns with undefined configuration. An unbegun body needs evidence for
+normal return as well as its word. A capability access or startup job
+before a provision now makes the profile refuse that source.
 Applications continue to run directly through the public TypeScript API.
 [Sealed-source fixtures](conformance/sealed-source-evidence.mjs)
 

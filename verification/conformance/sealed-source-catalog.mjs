@@ -259,6 +259,81 @@ function checkSourceImports(source) {
   }
 }
 
+function structuralActivation(row, sourceFactories, program, provenance) {
+  const factory = sourceFactories.get(exportSite(row.component))
+  const activate = factory?.arguments[1]
+  const scope = activate?.parameters?.[0]
+  requireEvidence(
+    activate &&
+      (ts.isArrowFunction(activate) || ts.isFunctionExpression(activate)) &&
+      !activate.asteriskToken &&
+      !activate.modifiers?.some(({ kind }) => kind === ts.SyntaxKind.AsyncKeyword) &&
+      activate.parameters.length === 1 &&
+      scope &&
+      ts.isIdentifier(scope.name) &&
+      !scope.dotDotDotToken &&
+      !scope.initializer,
+    'Expected an inline synchronous activation with one scope parameter.',
+  )
+  const expressions = ts.isBlock(activate.body)
+    ? activate.body.statements.map((node) =>
+        ts.isExpressionStatement(node) ? node.expression : undefined,
+      )
+    : [activate.body]
+  requireEvidence(
+    expressions.length === row.word.length && expressions.length <= row.budget,
+    'The activation must contain exactly its sealed structural operations.',
+  )
+  const checker = program.getTypeChecker()
+  const scopeSymbol = checker.getSymbolAtLocation(scope.name)
+  const declared = new Set(row.provisions.map(({ service }) => service.id))
+  const children = new Set(row.declaredChildren.map(({ id }) => id))
+  for (const [index, step] of row.word.entries()) {
+    const expression = expressions[index]
+    requireEvidence(
+      expression &&
+        ts.isCallExpression(expression) &&
+        ts.isPropertyAccessExpression(expression.expression) &&
+        !ts.isOptionalChain(expression) &&
+        ts.isIdentifier(expression.expression.expression) &&
+        scopeSymbol &&
+        checker.getSymbolAtLocation(expression.expression.expression) === scopeSymbol &&
+        expression.expression.name.text === step.op &&
+        expression.arguments[0] &&
+        ts.isIdentifier(expression.arguments[0]),
+      'Expected a direct, unconditional scope provision or spawn.',
+    )
+    const target = sourceFactories.get(exportSite(step.service ?? step.component))
+    requireEvidence(
+      target && provenance.singleton(expression.arguments[0]) === target,
+      'The operation uses the exact sealed singleton reference.',
+    )
+    if (step.op === 'provide') {
+      requireEvidence(
+        expression.arguments.length === 1 && declared.delete(step.service.id),
+        'Expected a single provision of a declared service without an implementation.',
+      )
+    } else {
+      const argument = expression.arguments[1]
+      const global = argument && ts.isIdentifier(argument) && checker.getSymbolAtLocation(argument)
+      requireEvidence(
+        step.op === 'spawn' &&
+          children.has(step.component.id) &&
+          expression.arguments.length === 2 &&
+          argument &&
+          ts.isIdentifier(argument) &&
+          argument.text === 'undefined' &&
+          global &&
+          (global.declarations ?? []).every((node) =>
+            program.isSourceFileDefaultLibrary(node.getSourceFile()),
+          ),
+        'Expected a declared spawn with the intrinsic undefined configuration.',
+      )
+    }
+  }
+  requireEvidence(!declared.size, 'Every sealed provision must occur once.')
+}
+
 function buildGraph(bytes, entry) {
   const graph = new Map()
   const pending = [entry, runtimeModule]
@@ -352,6 +427,7 @@ export async function prepareSealedSourceCatalog(input) {
     )
     const provenance = effectDeclarations(program)
     const exported = new Map()
+    const sourceFactories = new Map()
     for (const name of source.keys()) {
       const file = `app/${name}`
       const module = program.getSourceFile(join(project, file))
@@ -385,10 +461,9 @@ export async function prepareSealedSourceCatalog(input) {
         for (const { name } of statement.declarationList.declarations) {
           const factory = provenance.realm(name) ?? provenance.singleton(name)
           if (!factory || factory.getSourceFile() !== module) continue
-          exported.set(exportSite({ file, offset: factory.getStart(module) }), {
-            module: file.replace(/\.ts$/, '.js'),
-            name: name.text,
-          })
+          const site = exportSite({ file, offset: factory.getStart(module) })
+          exported.set(site, { module: file.replace(/\.ts$/, '.js'), name: name.text })
+          sourceFactories.set(site, factory)
         }
       }
     }
@@ -416,6 +491,7 @@ export async function prepareSealedSourceCatalog(input) {
       ),
       'The source row falls outside the normal structural profile.',
     )
+    for (const row of assembly.rows) structuralActivation(row, sourceFactories, program, provenance)
     const bytes = new Map(
       [...library]
         .filter(([name]) => name.endsWith('.js'))

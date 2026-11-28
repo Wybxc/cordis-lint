@@ -57,3 +57,21 @@ test('sealed source preparation refuses unsupported module initialization and im
     /Missing pinned source import/,
   )
 })
+
+test('dormant source rows cannot hide a capability failure or startup before their structural word', async () => {
+  for (const effect of [
+    'ctx.use(OldOutput)',
+    'ctx.has(First)',
+    'ctx.start({ acquire: () => { throw new Error("start failed") }, release() {} })',
+  ]) {
+    const defs = sources['defs.ts'].replace(
+      'ctx => ctx.provide(OldOutput)',
+      `ctx => { ${effect}; ctx.provide(OldOutput) }`,
+    )
+    assert.notEqual(defs, sources['defs.ts'])
+    await assert.rejects(
+      () => prepareSealedSourceCatalog({ entry: 'entry.ts', files: { ...sources, 'defs.ts': defs } }),
+      /exactly its sealed structural operations|outside the normal structural profile|Unsupported source assembly/,
+    )
+  }
+})
