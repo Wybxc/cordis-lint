@@ -151,21 +151,16 @@ Proof.
   reflexivity.
 Qed.
 
-Theorem ranked_root_view_depends_on_lower_candidates left right x row slot rank :
-  D.declarations left = D.declarations right ->
-  rank_edge (D.declarations left) rank ->
-  D.definition_of left x = Some row -> D.placement x = D.AtRoot slot ->
+Theorem ranked_root_view_depends_on_lower_candidates_in_catalogs left right x row slot rank :
+  rank_edge (D.declarations left) rank -> rank_edge (D.declarations right) rank ->
+  D.definition_of left x = Some row -> D.definition_of right x = Some row -> D.placement x = D.AtRoot slot ->
   NoDup (map fst (D.episodes left)) -> NoDup (map fst (D.episodes right)) ->
   (forall dep, In dep (D.requirements row) -> D.local dep = false ->
     Permutation (lower_candidates left rank (rank (D.component x)) (D.service dep))
       (lower_candidates right rank (rank (D.component x)) (D.service dep))) ->
   D.compute_view left x = D.compute_view right x.
 Proof.
-  intros Table Ranked Declared Root UniqueLeft UniqueRight Equal.
-  assert (Right : D.definition_of right x = Some row).
-  { unfold D.definition_of in *. now rewrite <- Table. }
-  assert (RankedRight : rank_edge (D.declarations right) rank).
-  { unfold rank_edge. now rewrite <- Table. }
+  intros Ranked RankedRight Declared Right Root UniqueLeft UniqueRight Equal.
   unfold D.compute_view, D.parent_generation. rewrite Declared, Right, Root.
   cbn [D.then_check].
   apply requirements_preserved_by_resolution. intros dep Required.
@@ -176,6 +171,63 @@ Proof.
   rewrite (ranked_dependency_candidate_projection left rank x row dep Ranked Declared Required Global),
     (ranked_dependency_candidate_projection right rank x row dep RankedRight Right Required Global) in Equal.
   exact (proj1 (ScopedSelection.select_tie_permutation _ _ Equal)).
+Qed.
+
+Theorem ranked_root_view_depends_on_lower_candidates left right x row slot rank :
+  D.declarations left = D.declarations right ->
+  rank_edge (D.declarations left) rank ->
+  D.definition_of left x = Some row -> D.placement x = D.AtRoot slot ->
+  NoDup (map fst (D.episodes left)) -> NoDup (map fst (D.episodes right)) ->
+  (forall dep, In dep (D.requirements row) -> D.local dep = false ->
+    Permutation (lower_candidates left rank (rank (D.component x)) (D.service dep))
+      (lower_candidates right rank (rank (D.component x)) (D.service dep))) ->
+  D.compute_view left x = D.compute_view right x.
+Proof.
+  intros Table Ranked Declared.
+  eapply ranked_root_view_depends_on_lower_candidates_in_catalogs; try eassumption.
+  - now rewrite <- Table.
+  - unfold D.definition_of in *. now rewrite <- Table.
+Qed.
+
+Lemma changed_requirements_have_a_differing_resolution left right p deps :
+  D.resolve_requirements left p deps <> D.resolve_requirements right p deps ->
+  exists dep, In dep deps /\ D.find_requirement left p dep <> D.find_requirement right p dep.
+Proof.
+  induction deps as [|dep rest IH]; intro Different; [contradiction|].
+  assert (Decide : forall a b : option nat, {a = b} + {a <> b}) by
+    (decide equality; apply Nat.eq_dec).
+  destruct (Decide (D.find_requirement left p dep) (D.find_requirement right p dep)) as [Same|Head].
+  - assert (Rest : D.resolve_requirements left p rest <> D.resolve_requirements right p rest).
+    { intro Equal. apply Different. cbn [D.resolve_requirements]. now rewrite Same, Equal. }
+    destruct (IH Rest) as (found & InRest & Mismatch).
+    exists found. split; [now right|exact Mismatch].
+  - exists dep. split; [now left|exact Head].
+Qed.
+
+Theorem changed_ranked_root_view_identifies_lower_candidate_change left right x row slot rank :
+  rank_edge (D.declarations left) rank -> rank_edge (D.declarations right) rank ->
+  D.definition_of left x = Some row -> D.definition_of right x = Some row ->
+  D.placement x = D.AtRoot slot ->
+  NoDup (map fst (D.episodes left)) -> NoDup (map fst (D.episodes right)) ->
+  D.compute_view left x <> D.compute_view right x ->
+  exists dep, In dep (D.requirements row) /\ D.local dep = false /\
+    D.select_export left (D.service dep) <> D.select_export right (D.service dep) /\
+    ~ Permutation (lower_candidates left rank (rank (D.component x)) (D.service dep))
+        (lower_candidates right rank (rank (D.component x)) (D.service dep)).
+Proof.
+  intros RankLeft RankRight Left Right Root UniqueLeft UniqueRight Changed.
+  unfold D.compute_view, D.parent_generation in Changed. rewrite Left, Right, Root in Changed.
+  cbn [D.then_check] in Changed.
+  destruct (changed_requirements_have_a_differing_resolution _ _ _ _ Changed)
+    as (dep & Required & Different).
+  rewrite (parentless_requirement_is_export left dep UniqueLeft),
+    (parentless_requirement_is_export right dep UniqueRight) in Different.
+  destruct (D.local dep) eqn:Global; [contradiction|].
+  exists dep. repeat split; try assumption.
+  intro Equal.
+  rewrite (ranked_dependency_candidate_projection left rank x row dep RankLeft Left Required Global),
+    (ranked_dependency_candidate_projection right rank x row dep RankRight Right Required Global) in Equal.
+  exact (Different (proj1 (ScopedSelection.select_tie_permutation _ _ Equal))).
 Qed.
 
 Theorem fixed_catalog_supplies_root_view_rank table order :
@@ -189,5 +241,6 @@ Qed.
 End RootViewRank.
 
 Print Assumptions RootViewRank.ranked_dependency_candidate_projection.
-Print Assumptions RootViewRank.ranked_root_view_depends_on_lower_candidates.
+Print Assumptions RootViewRank.ranked_root_view_depends_on_lower_candidates_in_catalogs.
 Print Assumptions RootViewRank.fixed_catalog_supplies_root_view_rank.
+Print Assumptions RootViewRank.changed_ranked_root_view_identifies_lower_candidate_change.

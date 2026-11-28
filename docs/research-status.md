@@ -124,9 +124,14 @@ SQLite 对照显示，一次外部重启可由取消回调触发 3 次或 9 次�
 每个监视器的构建次数因此至多为实际轨迹中 `Begin` 次数的两倍。终态门禁对已声明的物理目录要求严格秩，
 即使组件因缺少另一项依赖而始终停驻，也会拒绝含可选边的依赖环。固定目录中的根依赖视图仅受较低秩的
 候选提供者影响。该投影保留并列与落选候选，以表达扫描过程中短暂出现的唯一赢家。
-从有限管理请求进一步推出物理代际有界，还需要为重建和派生子实例建立因果计数。
-[代际计数](../verification/rocq/JointGenerationBudget.v) · [根依赖视图](../verification/rocq/RankedRootViews.v) ·
-[SQLite 重启回归](../tests/integration/reactive-progress.test.mjs)
+联合回放现在保持直接状态的全部转换，最终目录的同一个秩适用于此前各阶段的可达目录。
+每次接纳的子组件创建都沿严格增秩的声明边，并消耗父代际在启动时获得的效果额度。
+同一实例再次启动必须先完成旧代际的关闭和清理。已记录失败后的重试必须使用新视图或经过显式重启。
+旧根因视图过时而关闭时，可以定位实际改变选择结果的低秩候选集，即使两次启动捕获相同。
+SQLite 回归覆盖未发布的父代际及尚未启动即被撤回的子实例。仍需把重建逐次归因到管理请求或候选变化，
+并将每个实例的归因汇总为物理代际上界。
+[目录秩](../verification/rocq/DirectCatalogRank.v) · [子组件预算](../verification/rocq/JointSpawnBudget.v) ·
+[因果回归](../tests/integration/causal-generation-evidence.test.mjs)
 
 调用确认记录仍先于清理。只有退役代际失去最后一个调用持有时，确认路径才再次推进退役调度。
 Realm Agent Harness 基准分别测量无 I/O 调用、实际文件与 SQLite 工作，以及撤回后排空。

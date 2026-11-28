@@ -107,9 +107,14 @@ uses accepted physical publish and close actions as an upper bound for attempts 
 [JointGenerationBudget.v](../../verification/rocq/JointGenerationBudget.v) bounds these
 actions by twice the number of recorded `Begin` commands. Completion requires a strict rank
 for the declared public provider and spawn edges. [RankedRootViews.v](../../verification/rocq/RankedRootViews.v)
-identifies each root's lower-ranked candidate dependencies in a fixed catalog. Bounding
-generation creation from accepted management input, host settlement, call acknowledgment and
-scheduling remains open, as does refinement of arbitrary TypeScript trace emission.
+identifies the root dependency whose lower-ranked candidate set changes when the capture
+becomes stale. [DirectCatalogRank.v](../../verification/rocq/DirectCatalogRank.v) provides one
+final rank for all reachable prefixes. [JointSpawnBudget.v](../../verification/rocq/JointSpawnBudget.v)
+bounds accepted child allocations using actual activation budgets and places each spawn edge
+in that rank. [DirectOwnership.v](../../verification/rocq/DirectOwnership.v) requires the
+previous generation's close and finish between successive starts. Bounding total generation
+creation under finite management input and host settlement, and refining arbitrary TypeScript
+trace emission, are open.
 [Managed prompt publication fixture](../../tests/integration/prompt-publication.test.mjs) ·
 [Grouped HTTP and SQLite fixture](../../tests/integration/grouped-observation.test.mjs)
 

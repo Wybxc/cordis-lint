@@ -342,8 +342,27 @@ admission, and the complete checker refuses it even when a missing external depe
 keeps both participants dormant. With a fixed catalog, [RankedRootViews.v](rocq/RankedRootViews.v)
 proves that a root view depends only on lower-ranked candidates for its declared dependencies.
 The projection includes losing and tied candidates so it can detect intermediate winner
-changes. The bound on physical generations after finite accepted management input still
-requires a causal argument covering each restart, startup fault and spawned instance.
+changes. [JointDirectProjection.v](rocq/JointDirectProjection.v) preserves every accepted direct
+state change, including declarations and route changes, while projecting from the actual
+chronological checker. [DirectCatalogRank.v](rocq/DirectCatalogRank.v) transports one final
+rank to all reachable prefixes. [JointSpawnBudget.v](rocq/JointSpawnBudget.v) then uses that
+same rank for every accepted child edge. Each spawn spends a credit from its parent's checked
+effect budget, including children subsequently removed before startup.
+
+[DirectOwnership.v](rocq/DirectOwnership.v) shows that successive starts of the same instance
+require the exact previous generation to finish after a close. The close of a root must be
+headed by its own generation. [RootGenerationClose.v](rocq/RootGenerationClose.v) identifies
+the allowed reasons, and for a stale close identifies the lower-ranked candidate set that
+changed from an earlier view. [DirectStickyFailure.v](rocq/DirectStickyFailure.v) proves that
+an accepted retry after a recorded failure requires a different capture or a restart of the
+same instance.
+
+[The causal replay fixtures](conformance/causal-generation-evidence.mjs) exercise a temporary
+winner in an optional tie and a SQLite startup failure followed by restart. The failed
+startup allocates children that never begin. Both complete tapes pass, and replay refuses
+the retry with its restart removed and a spawn with its frame budget reduced. Bounding the
+total number of physical generations still requires charging successive begins to accepted
+management actions or relevant provider changes, including the scopes of children.
 
 A nonempty scheduler sweep has a separate origin receipt. [SchedulerSweep.v](rocq/SchedulerSweep.v)
 uses the instance allocation order and recomputes the remaining scan after each accepted close
