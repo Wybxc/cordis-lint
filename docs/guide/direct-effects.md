@@ -4,16 +4,18 @@ Build components with `defineComponent` and give the runtime the allowed root re
 Calling `install` allocates an instance. Its synchronous activation runs when its dependencies
 are ready. Configuration, named services, and component references are ordinary TypeScript values.
 
-| API                                                     | Responsibility                                                                                                                                        |
-| ------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `defineRegistryService<Request, Response>`              | Defines an identity for a keyed collection of executable callbacks. Activation uses `ctx.use(registry).register(key, handler, priority)`.             |
-| `defineOperationalService<Operations>`                  | Defines a service identity with declared method names. An activation provides its implementation and invocation scopes expose checked method facades. |
-| `defineComponent(declaration, activate)`                | Declares required and optional services, private provisions, public exports, possible children, invocation resources, and an effect bound.            |
-| `createLifecycleRuntime({ roots })`                     | Admits the dependency and child graph, controls generations, and runs activated components.                                                           |
-| `runtime.install(component, config, options)`           | Creates an independent configured instance. An optional `instance` sets the orchestrator's root identity.                                             |
-| `runtime.dispatch(registry, key, request, options)`     | Dispatches a selected callback, returning `value`, `absent`, or `conflict`. Optional `signal` cancels the call cooperatively.                         |
-| `runtime.restart(handle)` and `runtime.dispose(handle)` | Close an activation and drain its children and accepted calls. Restart keeps the configured instance and resolves its dependencies again.             |
-| `runtime.inspect()`                                     | Shows instance scope, phase, generation, committed dependencies, activation failures and cleanup failures.                                            |
+| API                                                                 | Responsibility                                                                                                                                        |
+| ------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `defineCallbackService<Request, Response>()`                        | Defines typed domain registration methods whose arguments project to owned callback keys.                                                             |
+| `defineRegistryService<Request, Response>`                          | Defines an identity for a keyed collection of executable callbacks. Activation uses `ctx.use(registry).register(key, handler, priority)`.             |
+| `defineOperationalService<Operations>`                              | Defines a service identity with declared method names. An activation provides its implementation and invocation scopes expose checked method facades. |
+| `defineComponent(declaration, activate)`                            | Declares required and optional services, private provisions, public exports, possible children, invocation resources, and an effect bound.            |
+| `createLifecycleRuntime({ roots })`                                 | Admits the dependency and child graph, controls generations, and runs activated components.                                                           |
+| `runtime.install(component, config, options)`                       | Creates an independent configured instance. An optional `instance` sets the orchestrator's root identity.                                             |
+| `runtime.dispatchCallback(service, method, args, request, options)` | Selects a callback using the same domain projector as activation.                                                                                     |
+| `runtime.dispatch(registry, key, request, options)`                 | Dispatches a selected callback, returning `value`, `absent`, or `conflict`. Optional `signal` cancels the call cooperatively.                         |
+| `runtime.restart(handle)` and `runtime.dispose(handle)`             | Close an activation and drain its children and accepted calls. Restart keeps the configured instance and resolves its dependencies again.             |
+| `runtime.inspect()`                                                 | Shows instance scope, phase, generation, committed dependencies, activation failures and cleanup failures.                                            |
 
 A service lives privately when listed in `provides`. Its descendants can declare `local(Service)`
 and resolve it from the nearest private ancestor. `exports` publishes a service, optionally with
@@ -26,6 +28,29 @@ identity or optional presence changes, the runtime closes the old activation and
 TypeScript function after cleanup. A malformed activation, thrown exception, omitted provision,
 or effect bound violation withdraws its registrations and releases its acquired resources.
 A change of dependency view can make a failed activation eligible again.
+
+## Domain callback services
+
+Use `defineCallbackService` when a service should expose domain operations such as `get` and
+`post`. In the HTTP example, the service defines a projector from each method's arguments to
+one registration key. A projector can return a string or `{ key, priority }`. The last argument
+to the resulting registration method is the business callback.
+
+```ts
+const routes = defineCallbackService<Request, Response>()('routes', {
+  get: (path: string) => `GET ${path}`,
+})
+
+const dashboard = defineComponent({ name: 'dashboard', requires: [routes] }, (ctx) => {
+  ctx.use(routes).get('/status', async () => new Response('ready'))
+})
+```
+
+The host can use `runtime.dispatchCallback(routes, 'get', [path], request)` to share that projector.
+The runtime performs priority selection and ties through the callback registry, and withdraws the
+entry through its exact inverse. Projectors are synchronous key computations and have their own
+static-analysis boundary. The [HTTP example](../../examples/lifecycle-effects) uses both named
+HTTP registrations and a plain event registry.
 
 ## Calls and resource ownership
 

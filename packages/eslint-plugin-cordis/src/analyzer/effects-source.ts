@@ -427,6 +427,82 @@ function officialMethod(call: ts.CallExpression, provenance: NativeProvenance): 
   }
 }
 
+function domainMethodReceiver(
+  input: ts.Expression,
+  provenance: NativeProvenance,
+  seen = new Set<ts.Symbol>(),
+): ts.Expression | undefined {
+  const value = unwrap(input)
+  const accessed = member(value)
+  if (accessed) return accessed.base
+  if (!ts.isIdentifier(value)) return
+  const symbol = provenance.symbol(value)
+  if (!symbol || seen.has(symbol)) return
+  seen.add(symbol)
+  const initializer = constInitializer(symbol)
+  if (initializer) return domainMethodReceiver(initializer, provenance, seen)
+  const declaration = symbol.valueDeclaration
+  if (
+    !declaration ||
+    !ts.isBindingElement(declaration) ||
+    declaration.initializer ||
+    declaration.dotDotDotToken ||
+    !ts.isObjectBindingPattern(declaration.parent)
+  ) {
+    return
+  }
+  const binding = declaration.parent.parent
+  if (
+    ts.isVariableDeclaration(binding) &&
+    ts.isVariableDeclarationList(binding.parent) &&
+    (binding.parent.flags & ts.NodeFlags.Const) !== 0
+  ) {
+    return binding.initializer
+  }
+}
+
+function isDomainRegistration(
+  call: ts.CallExpression,
+  owner: Owner,
+  provenance: NativeProvenance,
+): boolean {
+  const { checker } = provenance
+  const declaration = checker.getResolvedSignature(call)?.declaration
+  if (!declaration || !ts.isFunctionTypeNode(declaration) || !ts.isMappedTypeNode(declaration.parent))
+    return false
+  const alias = declaration.parent.parent
+  if (!ts.isTypeAliasDeclaration(alias) || alias.name.text !== 'CallbackCapabilities' || !origin(alias))
+    return false
+  let receiver = domainMethodReceiver(call.expression, provenance)
+  const seen = new Set<ts.Symbol>()
+  while (receiver) {
+    const value = unwrap(receiver)
+    if (ts.isCallExpression(value)) {
+      const method = officialMethod(value, provenance)
+      if (method !== 'use' && method !== 'optional') return false
+      const access = member(value.expression)
+      if (!owned(access?.base ?? value.expression, owner, provenance)) return false
+      const signature = checker.getResolvedSignature(value)
+      if (
+        !signature?.declaration ||
+        !ts.isInterfaceDeclaration(signature.declaration.parent) ||
+        signature.declaration.parent.name.text !== 'ActivationScope'
+      ) {
+        return false
+      }
+      const result = checker.getReturnTypeOfSignature(signature)
+      const candidates = result.isUnion() ? result.types : [result]
+      return candidates.some((type) => type.aliasSymbol?.declarations?.includes(alias))
+    }
+    if (!ts.isIdentifier(value)) return false
+    const symbol = provenance.symbol(value)
+    if (!symbol || seen.has(symbol)) return false
+    seen.add(symbol)
+    receiver = constInitializer(symbol)
+  }
+  return false
+}
+
 function promiseLike(expression: ts.Expression, checker: ts.TypeChecker): boolean {
   const type = checker.getTypeAtLocation(expression)
   if (type.isUnion())
@@ -598,6 +674,11 @@ function inspectComponent(
           'EFFECTS_AMBIENT',
           `Calling ${ambient} directly is an ambient host effect.`,
         )
+      if (phase === 'activation' && isDomainRegistration(node, owner, provenance)) {
+        const handler = callbackOf(node.arguments.at(-1), provenance)
+        if (handler) inspect(handler, 'handler', 1, owner)
+        return
+      }
       const name = officialMethod(node, provenance)
       const accessed = member(node.expression)
       if (!name || !owned(accessed?.base ?? node.expression, owner, provenance)) return

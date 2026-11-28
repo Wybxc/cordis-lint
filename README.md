@@ -38,15 +38,17 @@ Define components and service identities in ordinary TypeScript. A component cal
 its dependencies are ready. Registering a callback creates an effect owned by that activation.
 
 ```ts
-import { createLifecycleRuntime, defineComponent, defineRegistryService } from 'cordis-safe'
+import { createLifecycleRuntime, defineCallbackService, defineComponent } from 'cordis-safe'
 
-const routes = defineRegistryService<string, string>('routes')
+const routes = defineCallbackService<string, string>()('routes', {
+  get: (path: string) => `GET ${path}`,
+})
 const web = defineComponent({ name: 'web', exports: [routes] }, (ctx) => ctx.provide(routes))
 const help = defineComponent(
   { name: 'help', requires: [routes] },
   (ctx, config: { paths: readonly string[] }) => {
     for (const path of config.paths) {
-      ctx.use(routes).register(path, async (request) => `Help for ${request}`)
+      ctx.use(routes).get(path, async (request) => `Help for ${request}`)
     }
   },
 )
@@ -54,7 +56,7 @@ const help = defineComponent(
 const runtime = createLifecycleRuntime({ roots: [web, help] })
 runtime.install(web, undefined)
 const plugin = runtime.install(help, { paths: ['/help'] })
-console.log(await runtime.dispatch(routes, '/help', 'the API'))
+console.log(await runtime.dispatchCallback(routes, 'get', ['/help'], 'the API'))
 await runtime.dispose(plugin)
 ```
 

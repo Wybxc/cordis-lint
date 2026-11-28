@@ -1,5 +1,6 @@
 import type { ScopePath, ScopeSegment } from '../runtime/scoped/keys.js'
 import { admitRoots } from './admission.js'
+import { projectRegistration, registryCapability } from './capability.js'
 import {
   componentMetadata,
   operationTable,
@@ -7,6 +8,8 @@ import {
   serviceMetadata,
   type ActivationResourceDriver,
   type ActivationScope,
+  type CallbackProjectors,
+  type CallbackService,
   type CallScope,
   type ComponentMetadata,
   type ComponentRef,
@@ -15,6 +18,7 @@ import {
   type RegistryService,
 } from './definitions.js'
 import { InvocationScope, type OperationTable } from './invocation.js'
+import { CallbackRegistry, selectByPriority, type Selection } from './registry.js'
 import {
   InvocationTrace,
   type InvocationTraceEvent,
@@ -32,8 +36,6 @@ type Undo = () => void | PromiseLike<void>
 type View = ReadonlyMap<EffectService, Binding>
 type Phase = 'activating' | 'active' | 'draining'
 
-type Selection<Value> =
-  { readonly kind: 'absent' | 'conflict' } | { readonly kind: 'value'; readonly value: Value }
 export type DispatchResult<Response> = Selection<Response>
 
 export interface LifecycleOptions {
@@ -49,17 +51,14 @@ export interface DispatchOptions {
   readonly signal?: AbortSignal
 }
 
-interface Registration {
-  readonly owner: Episode
-  readonly handler: RegistryHandler<unknown, unknown>
-  readonly priority: number
-}
-
 type Binding = {
   readonly episode: Episode
   readonly priority: number | undefined
 } & (
-  | { readonly kind: 'registry'; readonly slots: Map<string, Set<Registration>> }
+  | {
+      readonly kind: 'registry'
+      readonly registry: CallbackRegistry<Episode, RegistryHandler<unknown, unknown>>
+    }
   | { readonly kind: 'operational'; readonly operations: OperationTable }
 )
 
@@ -126,24 +125,20 @@ export interface LifecycleRuntime {
     input: NoInfer<Request>,
     options?: DispatchOptions,
   ): Promise<DispatchResult<Response>>
+  dispatchCallback<
+    Request,
+    Response,
+    Methods extends CallbackProjectors,
+    Method extends keyof Methods & string,
+  >(
+    service: CallbackService<Request, Response, Methods>,
+    method: Method,
+    args: Readonly<Parameters<Methods[NoInfer<Method>]>>,
+    input: NoInfer<Request>,
+    options?: DispatchOptions,
+  ): Promise<DispatchResult<Response>>
   inspect(): LifecycleInspection
   takeInvocationTrace(): readonly InvocationTraceEvent[]
-}
-
-function select<Value>(items: Iterable<Value>, priorityOf: (item: Value) => number): Selection<Value> {
-  let priority = -1
-  let result: Selection<Value> = { kind: 'absent' }
-  for (const item of items) {
-    const current = priorityOf(item)
-    if (current < 0) continue
-    if (current > priority) {
-      priority = current
-      result = { kind: 'value', value: item }
-    } else if (current === priority) {
-      result = { kind: 'conflict' }
-    }
-  }
-  return result
 }
 
 function sameView(left: View, right: View): boolean {
@@ -247,6 +242,24 @@ class DirectRuntime implements LifecycleRuntime {
     return this.#invoke(selected.value, key, input, signal) as Promise<DispatchResult<Response>>
   }
 
+  async dispatchCallback<
+    Request,
+    Response,
+    Methods extends CallbackProjectors,
+    Method extends keyof Methods & string,
+  >(
+    service: CallbackService<Request, Response, Methods>,
+    method: Method,
+    args: Readonly<Parameters<Methods[NoInfer<Method>]>>,
+    input: NoInfer<Request>,
+    options?: DispatchOptions,
+  ): Promise<DispatchResult<Response>> {
+    this.#assertOrchestration()
+    const project = serviceMetadata(service).projectors?.get(method)
+    if (!project) throw new TypeError(`Unknown callback method ${method}.`)
+    return this.dispatch(service, projectRegistration(project, args).key, input, options)
+  }
+
   inspect(): LifecycleInspection {
     const instances: LifecycleInspection['instances'] = [...this.#instances].map((instance) => {
       const { episode, parent, definition, failure } = instance
@@ -275,9 +288,7 @@ class DirectRuntime implements LifecycleRuntime {
     signal?: AbortSignal,
   ): Promise<DispatchResult<unknown>> {
     if (binding.kind !== 'registry') throw new TypeError('Expected a registry binding.')
-    const entry = select(binding.slots.get(key) ?? [], ({ owner, priority }) =>
-      owner.phase === 'active' ? priority : -1,
-    )
+    const entry = binding.registry.select(key, (owner) => owner.phase === 'active')
     if (entry.kind !== 'value') return entry
     const { owner, handler } = entry.value
     const view = new Map([...owner.view, ...owner.provided])
@@ -394,7 +405,7 @@ class DirectRuntime implements LifecycleRuntime {
   }
 
   #selectExport(service: EffectService): Selection<Binding> {
-    return select(this.#exports.get(service) ?? [], (binding) =>
+    return selectByPriority(this.#exports.get(service) ?? [], (binding) =>
       binding.episode.phase === 'active' ? (binding.priority ?? -1) : -1,
     )
   }
@@ -474,33 +485,27 @@ class DirectRuntime implements LifecycleRuntime {
       }
       return episode.provided.get(service) ?? view.get(service)
     }
-    const registry = (binding: Binding | undefined) => {
+    const registry = (service: EffectService, binding: Binding | undefined) => {
       if (!binding || binding.kind !== 'registry')
         throw new TypeError('The registry capability is unavailable.')
-      return Object.freeze({
-        register: (key: string, handler: RegistryHandler<unknown, unknown>, priority?: number) =>
-          effect(() => {
-            if (typeof key !== 'string' || key === '' || typeof handler !== 'function') {
-              throw new TypeError('Expected a registration key and a callback.')
-            }
-            const entry: Registration = { owner: episode, handler, priority: priorityOf(priority) }
-            let slot = binding.slots.get(key)
-            if (!slot) binding.slots.set(key, (slot = new Set()))
-            slot.add(entry)
-            episode.undo.push(() => {
-              slot.delete(entry)
-              if (slot.size === 0) binding.slots.delete(key)
-            })
-          }),
-      })
+      return registryCapability(
+        (key, handler, priority) => {
+          if (typeof key !== 'string' || key === '' || typeof handler !== 'function') {
+            throw new TypeError('Expected a registration key and a callback.')
+          }
+          episode.undo.push(binding.registry.register(key, episode, handler, priorityOf(priority)))
+        },
+        effect,
+        serviceMetadata(service).projectors,
+      )
     }
     const scope = Object.freeze({
       signal: episode.stop.signal,
-      use: (service: EffectService) => guarded(() => registry(bindingOf(service))),
+      use: (service: EffectService) => guarded(() => registry(service, bindingOf(service))),
       optional: (service: EffectService) =>
         guarded(() => {
           const binding = bindingOf(service)
-          return binding && registry(binding)
+          return binding && registry(service, binding)
         }),
       has: (service: EffectService) => guarded(() => bindingOf(service) !== undefined),
       provide: (service: EffectService, implementation?: unknown) =>
@@ -512,7 +517,7 @@ class DirectRuntime implements LifecycleRuntime {
           const common = { episode, priority: definition.provisions.get(service) }
           const binding: Binding =
             kind === 'registry'
-              ? { ...common, kind, slots: new Map() }
+              ? { ...common, kind, registry: new CallbackRegistry() }
               : { ...common, kind, operations: operationTable(service, implementation) }
           episode.provided.set(service, binding)
         }),

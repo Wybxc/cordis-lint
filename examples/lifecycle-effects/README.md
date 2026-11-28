@@ -13,9 +13,14 @@ curl -s http://127.0.0.1:4174/alpha/notes
 curl -s http://127.0.0.1:4174/beta/notes
 ```
 
+The HTTP adapter dispatches through the same typed projectors with `dispatchCallback`.
+
 The two notebooks instantiate one TypeScript component with different tenant and route
-configurations. The route handlers are ordinary asynchronous callbacks. They call the
-SQLite service through the invocation scope. Try `/alpha/notes/tenant` or
+configurations. The HTTP service declares typed callback methods with
+`defineCallbackService<HttpRequest, HttpResponse>()`. The `get` and `post` methods
+map a path to the registry key for that HTTP method. Notebooks register ordinary
+async callbacks with `routes.get(path, handler)` and `routes.post(path, handler)`.
+The handlers call the SQLite service through the invocation scope. Try `/alpha/notes/tenant` or
 `/beta/notes/tenant` to see a child route use the private service of its own notebook.
 The runtime owns each database connection, route, process listener and background
 worker. When requests create notes, the worker batches the corresponding events and

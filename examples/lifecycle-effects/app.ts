@@ -3,6 +3,7 @@ import { DatabaseSync } from 'node:sqlite'
 import { setInterval } from 'node:timers/promises'
 import {
   createLifecycleRuntime,
+  defineCallbackService,
   defineComponent,
   defineOperationalService,
   defineRegistryService,
@@ -34,7 +35,10 @@ interface HttpResponse {
   readonly body: unknown
 }
 
-export const HttpRoutes = defineRegistryService<HttpRequest, HttpResponse>('http routes')
+export const HttpRoutes = defineCallbackService<HttpRequest, HttpResponse>()('http routes', {
+  get: (path: string) => 'GET ' + path,
+  post: (path: string) => 'POST ' + path,
+})
 export const NoteEvents = defineRegistryService<Note, number>('note events')
 const Notes = defineOperationalService<NotesOperations>('notes database', [
   'generation',
@@ -117,7 +121,7 @@ export interface NotebookOptions {
 const TenantBadge = defineComponent(
   { name: 'tenant badge', requires: [HttpRoutes, local(Tenant)] },
   (ctx, config: { readonly path: string }) => {
-    ctx.use(HttpRoutes).register('GET ' + config.path + '/tenant', (_request, scope) => ({
+    ctx.use(HttpRoutes).get(config.path + '/tenant', (_request, scope) => ({
       status: 200,
       body: { tenant: scope.use(Tenant).name() },
     }))
@@ -138,7 +142,7 @@ const Notebook = defineComponent(
     ctx.provide(Tenant, { name: () => config.tenant })
     ctx.spawn(TenantBadge, { path: config.path })
 
-    routes.register('GET ' + config.path, async ({ url }, scope) => {
+    routes.get(config.path, async ({ url }, scope) => {
       const database = scope.use(Notes)
       const before = database.generation()
       await config.beforeRead?.(database, url, scope.signal)
@@ -152,7 +156,7 @@ const Notebook = defineComponent(
       return { status: 200, body: { before, generation, notes: results, searchable } }
     })
 
-    routes.register('POST ' + config.path, async ({ payload }, scope) => {
+    routes.post(config.path, async ({ payload }, scope) => {
       const value =
         typeof payload === 'object' && payload !== null && 'text' in payload ? payload.text : undefined
       if (typeof value !== 'string' || value.trim() === '') {
@@ -237,7 +241,7 @@ const Observer = defineComponent(
 export const Preview = defineComponent(
   { name: 'preview plugin', requires: [HttpRoutes] },
   (ctx, config: { readonly path: string; readonly message: string; readonly fail?: boolean }) => {
-    ctx.use(HttpRoutes).register('GET ' + config.path, () => ({
+    ctx.use(HttpRoutes).get(config.path, () => ({
       status: 200,
       body: { message: config.message },
     }))
@@ -304,9 +308,14 @@ export function createNotesApplication(options: ApplicationOptions) {
     }
     try {
       const signal = controller.signal
-      const result = await runtime.dispatch(
+      if (method !== 'GET' && method !== 'POST') {
+        send(response, 404, { error: 'route unavailable' })
+        return
+      }
+      const result = await runtime.dispatchCallback(
         HttpRoutes,
-        method + ' ' + url.pathname,
+        method === 'GET' ? 'get' : 'post',
+        [url.pathname],
         { payload, url },
         { signal },
       )

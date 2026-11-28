@@ -84,6 +84,66 @@ alias({ name: 'ok', requires: [Registry, Host] }, ({ use, acquire }) => {
   assert.strictEqual(analyzeEffectsSource(item.program, item.source), result)
 })
 
+test('domain callback capabilities audit the trailing handler and leave projector effects unknown', (context) => {
+  const item = fixture(
+    context,
+    preamble +
+      `
+import { defineCallbackService } from 'cordis-safe'
+const Http = defineCallbackService<string, string>()('domain routes', {
+  post(path: string, priority: number) {
+    return { key: path + Math.random(), priority }
+  },
+})
+component({ name: 'business', requires: [Http, Host, Registry] }, (activation) => {
+  const routes = activation.use(Http)
+  const { post: bind } = routes
+  const bindPost = bind
+  bindPost('/ok', 1, async (request, scope) => {
+    await pause(1)
+    const response = await fetch(request)
+    return scope.use(Host).send(request + response.status)
+  })
+
+  const lookalike = { post() {} } as unknown as typeof routes
+  lookalike.post('/fake', 1, (request) => {
+    process.on('exit', () => {})
+    return request
+  })
+  const wrongService = activation.use(Registry) as unknown as typeof routes
+  wrongService.post('/wrong-service', 1, (request) => {
+    process.on('exit', () => {})
+    return request
+  })
+})
+component({ name: 'broken', optional: [Http] }, (activation) => {
+  activation.optional(Http)?.post('/broken', 1, async (request) => {
+    process.on('exit', () => {})
+    return activation.has(Http) ? request : ''
+  })
+})
+`,
+  )
+  assert.deepEqual(item.program.getSemanticDiagnostics(item.source), [])
+  const result = analyzeEffectsSource(item.program, item.source)
+  assert.equal(result.components, 2)
+  assert.deepEqual(
+    refused(result)
+      .map(({ stableCode }) => stableCode)
+      .sort(),
+    ['CL6002', 'CL6003'],
+  )
+  const handlers = result.obligations.filter(({ phase }) => phase === 'handler')
+  assert.equal(handlers.length, 6)
+  assert.equal(handlers.filter(({ verdict }) => verdict === 'refuted').length, 2)
+  assert.ok(handlers.every(({ verdict }) => verdict !== 'verified'))
+  assert.ok(
+    result.obligations
+      .filter(({ phase, check }) => phase === 'activation' && check === 'managed-effects')
+      .every(({ verdict }) => verdict === 'unknown'),
+  )
+})
+
 test('direct analysis distinguishes deferred activation capture, export of authority and ambient effects', (context) => {
   const item = fixture(
     context,

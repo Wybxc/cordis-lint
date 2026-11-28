@@ -1,6 +1,6 @@
 # Package API
 
-- `defineComponent`, `defineRegistryService`, `defineOperationalService`, `local` and
+- `defineComponent`, `defineCallbackService`, `defineRegistryService`, `defineOperationalService`, `local` and
   `createLifecycleRuntime` define and run direct TypeScript effects. The declared graph
   constrains typed capabilities and ordinary callback registration. Business calls pin
   the selected generations until tracked work and resources finish.

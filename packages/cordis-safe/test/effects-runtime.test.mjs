@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import {
   createLifecycleRuntime,
+  defineCallbackService,
   defineComponent,
   defineOperationalService,
   defineRegistryService,
@@ -191,4 +192,52 @@ test('provider restart retires a failed direct activation view and admits the re
   await runtime.restart(provider)
   assert.equal(runtime.inspect().instances.at(-1).phase, 'active')
   assert.deepEqual(await dispatch(runtime, '/reload'), { kind: 'value', value: 'fresh route' })
+})
+
+test('named callback methods share priorities and exact ownership with registry dispatch', async () => {
+  const Http = defineCallbackService()('http', {
+    get: (path) => 'GET ' + path,
+    prefer: (path, priority) => ({ key: 'GET ' + path, priority }),
+  })
+  const host = defineComponent({ name: 'http', exports: [Http] }, (ctx) => ctx.provide(Http))
+  const route = defineComponent({ name: 'route', requires: [Http] }, (ctx, priority) => {
+    const router = ctx.use(Http)
+    if (priority === 0) router.get('/help', async (request) => 'default:' + request)
+    else router.prefer('/help', priority, () => 'preferred')
+  })
+  const runtime = createLifecycleRuntime({ roots: [host, route] })
+  runtime.install(host, undefined)
+  runtime.install(route, 0)
+  const selected = runtime.install(route, 5)
+  const dispatch = () => runtime.dispatchCallback(Http, 'get', ['/help'], 'manual')
+  assert.deepEqual(await dispatch(), { kind: 'value', value: 'preferred' })
+  await runtime.dispose(selected)
+  assert.deepEqual(await dispatch(), { kind: 'value', value: 'default:manual' })
+  await assert.rejects(
+    runtime.dispatchCallback(Http, 'unknown', [], undefined),
+    /Unknown callback method/,
+  )
+})
+
+test('a refused named registration rolls back its earlier entries before publication', async () => {
+  let projected = 0
+  const Http = defineCallbackService()('http', {
+    get(path) {
+      projected++
+      return 'GET ' + path
+    },
+  })
+  const host = defineComponent({ name: 'http', exports: [Http] }, (ctx) => ctx.provide(Http))
+  const route = defineComponent({ name: 'limited', requires: [Http], maxEffects: 1 }, (ctx) => {
+    const { get } = ctx.use(Http)
+    get('/one', () => 1)
+    assert.throws(() => get('/two', () => 2), /exceeded/)
+  })
+  const runtime = createLifecycleRuntime({ roots: [host, route] })
+  runtime.install(host, undefined)
+  runtime.install(route, undefined)
+  await runtime.settle()
+  assert.equal(projected, 1)
+  assert.equal(runtime.inspect().instances.at(-1).phase, 'failed')
+  assert.deepEqual(await runtime.dispatch(Http, 'GET /one', undefined), { kind: 'absent' })
 })

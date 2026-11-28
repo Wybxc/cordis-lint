@@ -115,6 +115,7 @@ export { configurationInput } from './construction/configuration.js'
 
 export {
   DEFAULT_ACTIVATION_EFFECT_LIMIT,
+  defineCallbackService,
   defineComponent,
   defineOperationalService,
   defineRegistryService,
@@ -123,6 +124,11 @@ export {
 export type {
   ActivationResourceDriver,
   ActivationScope,
+  CallbackCapabilities,
+  CallbackProjector,
+  CallbackProjectors,
+  CallbackRegistration,
+  CallbackService,
   CallScope,
   ComponentRef,
   EffectComponentDeclaration,

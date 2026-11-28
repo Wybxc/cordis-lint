@@ -182,8 +182,8 @@ export const plan = elaboratePlan(
 )
 export const constructed = createRuntime(plan)
 `,
-    'direct.ts': `import { createLifecycleRuntime, defineComponent, defineOperationalService, defineRegistryService } from 'cordis-safe'
-const routes = defineRegistryService<string, string>('routes')
+    'direct.ts': `import { createLifecycleRuntime, defineCallbackService, defineComponent, defineOperationalService } from 'cordis-safe'
+const routes = defineCallbackService<string, string>()('routes', { get: (path: string) => 'GET ' + path })
 const catalog = defineOperationalService<{ read(path: string): string }>('catalog', ['read'])
 const denied = defineOperationalService<{ denied(): never }>('denied', ['denied'])
 const provider = defineComponent({ name: 'provider', exports: [routes, catalog] }, (ctx) => {
@@ -191,7 +191,7 @@ const provider = defineComponent({ name: 'provider', exports: [routes, catalog] 
   ctx.provide(catalog, { read: path => 'route:' + path })
 })
 const listener = defineComponent({ name: 'listener', requires: [routes, catalog] }, (ctx, config: { slug: string }) => {
-  ctx.use(routes).register(config.slug, async (path, scope) => {
+  ctx.use(routes).get(config.slug, async (path, scope) => {
     void (() => {
       // @ts-expect-error The invocation has no declaration for this interface.
       scope.use(denied)
@@ -203,9 +203,9 @@ export async function directSmoke() {
   const runtime = createLifecycleRuntime({ roots: [provider, listener] })
   runtime.install(provider, undefined)
   const owned = runtime.install(listener, { slug: 'help' })
-  const answer = await runtime.dispatch(routes, 'help', '/help')
+  const answer = await runtime.dispatchCallback(routes, 'get', ['help'], '/help')
   await runtime.dispose(owned)
-  return [answer, await runtime.dispatch(routes, 'help', '/help')]
+  return [answer, await runtime.dispatchCallback(routes, 'get', ['help'], '/help')]
 }
 `,
     'refused.ts': `import { definePlan } from 'cordis-safe'

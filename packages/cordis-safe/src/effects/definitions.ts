@@ -7,6 +7,7 @@ export const DEFAULT_ACTIVATION_EFFECT_LIMIT = 4096
 declare const serviceIdentity: unique symbol
 declare const operationTypes: unique symbol
 declare const registryTypes: unique symbol
+declare const callbackMethods: unique symbol
 declare const componentType: unique symbol
 declare const localType: unique symbol
 
@@ -20,6 +21,37 @@ export interface OperationalService<Operations extends object> extends EffectSer
 
 export interface RegistryService<Request, Response> extends EffectService {
   readonly [registryTypes]: (request: Request, response: Response) => readonly [Request, Response]
+}
+
+export interface CallbackRegistration {
+  readonly key: string
+  readonly priority?: number
+}
+
+export type CallbackProjector = (...args: never[]) => string | CallbackRegistration
+export type CallbackProjectors = Readonly<Record<string, CallbackProjector>>
+
+export interface CallbackService<
+  Request,
+  Response,
+  Methods extends CallbackProjectors,
+> extends RegistryService<Request, Response> {
+  readonly [callbackMethods]: Methods
+}
+
+export type CallbackCapabilities<
+  Methods extends CallbackProjectors,
+  Request,
+  Response,
+  Available extends EffectService = EffectService,
+  Resources extends EffectService = EffectService,
+> = {
+  readonly [Method in keyof Methods & string]: (
+    ...args: [
+      ...Parameters<Methods[Method]>,
+      handler: RegistryHandler<Request, Response, Available, Resources>,
+    ]
+  ) => void
 }
 
 type AnyRegistry = EffectService & { readonly [registryTypes]: unknown }
@@ -100,9 +132,15 @@ export interface ActivationScope<
   Resources extends EffectService = EffectService,
 > {
   readonly signal: AbortSignal
+  use<Request, Response, Methods extends CallbackProjectors>(
+    service: CallbackService<Request, Response, Methods> & Available,
+  ): CallbackCapabilities<Methods, Request, Response, Available, Resources>
   use<Request, Response>(
     service: RegistryService<Request, Response> & Available,
   ): RegistryCapability<Request, Response, Available, Resources>
+  optional<Request, Response, Methods extends CallbackProjectors>(
+    service: CallbackService<Request, Response, Methods> & Available,
+  ): CallbackCapabilities<Methods, Request, Response, Available, Resources> | undefined
   optional<Request, Response>(
     service: RegistryService<Request, Response> & Available,
   ): RegistryCapability<Request, Response, Available, Resources> | undefined
@@ -142,6 +180,7 @@ interface ServiceMetadata {
   readonly name: string
   readonly kind: 'registry' | 'operational'
   readonly methods: readonly string[]
+  readonly projectors?: ReadonlyMap<string, CallbackProjector>
 }
 
 export interface DependencyMetadata {
@@ -215,6 +254,41 @@ export function defineRegistryService<Request, Response>(
   const service = identity<RegistryService<Request, Response>>()
   services.set(service, { name, kind: 'registry', methods: [] })
   return service
+}
+
+/** Defines domain-shaped registration methods over the same owned callback registry. */
+export function defineCallbackService<Request, Response>() {
+  return <const Methods extends CallbackProjectors>(
+    name: string,
+    methods: Methods,
+  ): CallbackService<Request, Response, Methods> => {
+    named(name, 'service')
+    if (!methods || typeof methods !== 'object' || types.isProxy(methods)) {
+      throw new TypeError('Expected a table of callback projectors.')
+    }
+    const prototype = Object.getPrototypeOf(methods)
+    if (prototype !== Object.prototype && prototype !== null) {
+      throw new TypeError('Callback projectors must be declared as own methods on a plain object.')
+    }
+    const projectors = new Map<string, CallbackProjector>()
+    for (const [method, descriptor] of Object.entries(Object.getOwnPropertyDescriptors(methods))) {
+      named(method, 'method')
+      if (method === 'then') throw new TypeError('A callback service cannot expose a then method.')
+      const projector: unknown = descriptor.value
+      if (
+        typeof projector !== 'function' ||
+        types.isProxy(projector) ||
+        types.isAsyncFunction(projector) ||
+        types.isGeneratorFunction(projector)
+      ) {
+        throw new TypeError(`Expected a synchronous callback projector for ${name}.${method}.`)
+      }
+      projectors.set(method, projector as CallbackProjector)
+    }
+    const service = identity<CallbackService<Request, Response, Methods>>()
+    services.set(service, { name, kind: 'registry', methods: [], projectors })
+    return service
+  }
 }
 
 export function local<Service extends EffectService>(
