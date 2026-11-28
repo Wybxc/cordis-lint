@@ -88,6 +88,24 @@ leaked token ledgers as well as the managed contribution state. Resource acquisi
 has its own runtime tests. The extracted resource scenario covers successful acquisition
 followed by normal or failed cleanup.
 
+[InvocationLifetime.v](rocq/InvocationLifetime.v) models invocation lifetimes in the direct
+scheduler. Admission checks and pins the handler owner, dispatch registry, captured provider
+generations and their ancestors together. `reachable_pins_present` shows that every held
+generation remains accepting or closing across finite executions from the initial state.
+Disposal requires the base teardown guard and the absence of invocation holders. Closing
+rejects future admissions that require that generation. Cancellation revokes new scoped work
+and retains existing pins and pending work. Acknowledgment requires the body to finish, all
+tracked operations to settle and resource cleanup to complete.
+
+Acquisition reserves a resource ticket before the host returns. If an acquisition succeeds
+after cancellation, the invocation can claim its compensator. Each ticket permits one cleanup
+claim, and successful acquisitions have a released or leaked outcome before acknowledgment.
+`represented_pin_blocks_intersect_unload` uses upstream `Ext.Intersect.unload_blocked_i`
+when the pinned provision appears in a distinct installed fiber's retained view under the
+upstream owner premises. The overlay takes dispatch resolution and the base teardown guard
+as inputs. TypeScript callback scheduling, host driver behavior and progress require separate
+refinement evidence.
+
 The [scoped-key scenarios](conformance/scoped-reference.mjs) give the same declarations to
 `defineScopedPlan` and the extracted upstream `Scoped.kstep`. They compare accepted and refused
 actions, allocator state, enabled rules, fiber scopes, committed views, inverse stacks, scoped

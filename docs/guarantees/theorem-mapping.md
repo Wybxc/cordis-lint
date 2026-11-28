@@ -17,6 +17,9 @@ that behavior depends only on the managed observation, as the HTTP example's rou
 
 `createLifecycleRuntime` runs the actual TypeScript callback under an admitted declaration graph.
 Its engineering evidence includes HTTP traffic with SQLite and concurrent lifecycle actions.
+[InvocationLifetime.v](../../verification/rocq/InvocationLifetime.v) separately proves that an admitted
+call's generations remain retained in the invocation overlay until acknowledgment. The overlay
+checks drain and cleanup, and its Intersect adapter has an explicit representation premise.
 [Direct effects tests](../../tests/integration/lifecycle-effects.test.mjs) ·
 [Settled Rocq observations for direct effects](../../verification/conformance/direct-effects.mjs)
 
