@@ -422,12 +422,16 @@ function officialMethod(call: ts.CallExpression, provenance: NativeProvenance): 
     !origin(declaration)
   )
     return
-  if (['ActivationScope', 'CallScope', 'RegistryCapability'].includes(declaration.parent.name.text)) {
+  if (
+    ['ActivationScope', 'CallScope', 'RegistryCapability', 'EventCapability'].includes(
+      declaration.parent.name.text,
+    )
+  ) {
     return declaration.name.text
   }
 }
 
-function domainMethodReceiver(
+function registrationMethodReceiver(
   input: ts.Expression,
   provenance: NativeProvenance,
   seen = new Set<ts.Symbol>(),
@@ -440,7 +444,7 @@ function domainMethodReceiver(
   if (!symbol || seen.has(symbol)) return
   seen.add(symbol)
   const initializer = constInitializer(symbol)
-  if (initializer) return domainMethodReceiver(initializer, provenance, seen)
+  if (initializer) return registrationMethodReceiver(initializer, provenance, seen)
   const declaration = symbol.valueDeclaration
   if (
     !declaration ||
@@ -461,19 +465,14 @@ function domainMethodReceiver(
   }
 }
 
-function isDomainRegistration(
-  call: ts.CallExpression,
+function fromActivationCapability(
+  input: ts.Expression,
   owner: Owner,
   provenance: NativeProvenance,
+  capability: ts.InterfaceDeclaration | ts.TypeAliasDeclaration,
 ): boolean {
   const { checker } = provenance
-  const declaration = checker.getResolvedSignature(call)?.declaration
-  if (!declaration || !ts.isFunctionTypeNode(declaration) || !ts.isMappedTypeNode(declaration.parent))
-    return false
-  const alias = declaration.parent.parent
-  if (!ts.isTypeAliasDeclaration(alias) || alias.name.text !== 'CallbackCapabilities' || !origin(alias))
-    return false
-  let receiver = domainMethodReceiver(call.expression, provenance)
+  let receiver = registrationMethodReceiver(input, provenance)
   const seen = new Set<ts.Symbol>()
   while (receiver) {
     const value = unwrap(receiver)
@@ -492,7 +491,9 @@ function isDomainRegistration(
       }
       const result = checker.getReturnTypeOfSignature(signature)
       const candidates = result.isUnion() ? result.types : [result]
-      return candidates.some((type) => type.aliasSymbol?.declarations?.includes(alias))
+      return candidates.some((type) =>
+        (type.aliasSymbol ?? type.getSymbol())?.declarations?.includes(capability),
+      )
     }
     if (!ts.isIdentifier(value)) return false
     const symbol = provenance.symbol(value)
@@ -501,6 +502,37 @@ function isDomainRegistration(
     receiver = constInitializer(symbol)
   }
   return false
+}
+
+function isDomainRegistration(
+  call: ts.CallExpression,
+  owner: Owner,
+  provenance: NativeProvenance,
+): boolean {
+  const declaration = provenance.checker.getResolvedSignature(call)?.declaration
+  if (!declaration || !ts.isFunctionTypeNode(declaration) || !ts.isMappedTypeNode(declaration.parent))
+    return false
+  const alias = declaration.parent.parent
+  return (
+    ts.isTypeAliasDeclaration(alias) &&
+    alias.name.text === 'CallbackCapabilities' &&
+    origin(alias) &&
+    fromActivationCapability(call.expression, owner, provenance, alias)
+  )
+}
+
+function isEventSubscription(
+  call: ts.CallExpression,
+  owner: Owner,
+  provenance: NativeProvenance,
+): boolean {
+  const capability = provenance.checker.getResolvedSignature(call)?.declaration?.parent
+  return (
+    !!capability &&
+    ts.isInterfaceDeclaration(capability) &&
+    capability.name.text === 'EventCapability' &&
+    fromActivationCapability(call.expression, owner, provenance, capability)
+  )
 }
 
 function promiseLike(expression: ts.Expression, checker: ts.TypeChecker): boolean {
@@ -530,6 +562,7 @@ function inspectComponent(
       if (!identity?.declarations?.some((node) => ts.isFunctionDeclaration(node) && origin(node)))
         return
       if (identity.name === 'defineRegistryService') return 'registry'
+      if (identity.name === 'defineEventService') return 'event'
       if (identity.name === 'defineComponent') return 'component'
     },
     method: (operation) => officialMethod(operation, provenance),
@@ -682,7 +715,10 @@ function inspectComponent(
       const name = officialMethod(node, provenance)
       const accessed = member(node.expression)
       if (!name || !owned(accessed?.base ?? node.expression, owner, provenance)) return
-      if (phase === 'activation' && name === 'register') {
+      if (
+        phase === 'activation' &&
+        (name === 'register' || (name === 'on' && isEventSubscription(node, owner, provenance)))
+      ) {
         const handler = callbackOf(node.arguments[1], provenance)
         if (handler) inspect(handler, 'handler', 1, owner)
       }

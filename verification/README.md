@@ -121,6 +121,20 @@ failure and cleanup failure. It also attempts early acknowledgment, wrong-provid
 unauthorized resource reservation, repeat cleanup, admission after close, and premature
 disposal. Refused commands leave the original execution available for the rest of the replay.
 
+[EventSubscriptions.v](rocq/EventSubscriptions.v) specializes upstream `EventBus` per topic.
+Distinct subscription tokens have independent inverses. Removing one token preserves other active
+recipients, including subscriptions with the same callback. Successful subscription orders give
+the same active listener multiset up to permutation. Upstream `on_not_commute` and
+`on_emit_not_indep` distinguish ordered delivery and live emission from this bag observation.
+
+The multicast case in the [invocation scenario](conformance/invocation.mjs) observes both listener
+admissions before the first body begins. That body retires its peer, whose captured invocation
+continues through asynchronous cleanup. A later emission selects the surviving listener, and
+withdrawing the retired owner's subscription preserves a shared callback registered by its peer.
+The extracted checker validates each listener's ownership actions, including refusal of disposal
+before acknowledgment. Batch selection, body execution and callback outcomes are exercised by the
+TypeScript scenario.
+
 The [scoped-key scenarios](conformance/scoped-reference.mjs) give the same declarations to
 `defineScopedPlan` and the extracted upstream `Scoped.kstep`. They compare accepted and refused
 actions, allocator state, enabled rules, fiber scopes, committed views, inverse stacks, scoped

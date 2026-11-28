@@ -23,7 +23,12 @@ checks drain and cleanup, and its Intersect adapter has an explicit representati
 [InvocationReplay.v](../../verification/rocq/InvocationReplay.v) proves the extracted checker
 implements the invocation transition relation for the supplied dispatch and base teardown facts.
 The verifier replays emitted TypeScript ownership events and tests refusals at their actual
-trace positions.
+trace positions. The multicast fixture checks that all admissions precede listener execution,
+that retiring listeners are excluded from later emissions, and that accepted calls defer teardown
+until cleanup finishes. [EventSubscriptions.v](../../verification/rocq/EventSubscriptions.v) proves
+independent withdrawal of owned registration tokens and permutation equivalence of the active
+audience after successful additions. The audience observation excludes the order and business results
+of arbitrary listener code.
 [Direct effects tests](../../tests/integration/lifecycle-effects.test.mjs) ·
 [Settled Rocq observations for direct effects](../../verification/conformance/direct-effects.mjs)
 

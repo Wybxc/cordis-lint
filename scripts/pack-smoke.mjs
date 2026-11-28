@@ -182,15 +182,19 @@ export const plan = elaboratePlan(
 )
 export const constructed = createRuntime(plan)
 `,
-    'direct.ts': `import { createLifecycleRuntime, defineCallbackService, defineComponent, defineOperationalService } from 'cordis-safe'
+    'direct.ts': `import { createLifecycleRuntime, defineCallbackService, defineComponent, defineEventService, defineOperationalService } from 'cordis-safe'
 const routes = defineCallbackService<string, string>()('routes', { get: (path: string) => 'GET ' + path })
+const notes = defineEventService<{ created: { path: string } }>('notes')
 const catalog = defineOperationalService<{ read(path: string): string }>('catalog', ['read'])
 const denied = defineOperationalService<{ denied(): never }>('denied', ['denied'])
-const provider = defineComponent({ name: 'provider', exports: [routes, catalog] }, (ctx) => {
+const provider = defineComponent({ name: 'provider', exports: [routes, catalog, notes] }, (ctx) => {
   ctx.provide(routes)
+  ctx.provide(notes)
   ctx.provide(catalog, { read: path => 'route:' + path })
 })
-const listener = defineComponent({ name: 'listener', requires: [routes, catalog] }, (ctx, config: { slug: string }) => {
+const observed: string[] = []
+const listener = defineComponent({ name: 'listener', requires: [routes, catalog, notes] }, (ctx, config: { slug: string }) => {
+  ctx.use(notes).on('created', ({ path }) => { observed.push(path) })
   ctx.use(routes).get(config.slug, async (path, scope) => {
     void (() => {
       // @ts-expect-error The invocation has no declaration for this interface.
@@ -204,8 +208,17 @@ export async function directSmoke() {
   runtime.install(provider, undefined)
   const owned = runtime.install(listener, { slug: 'help' })
   const answer = await runtime.dispatchCallback(routes, 'get', ['help'], '/help')
+  void (() => {
+    // @ts-expect-error An event payload must match the topic declaration.
+    void runtime.emit(notes, 'created', { path: 123 })
+    // @ts-expect-error Only declared event topics are accepted.
+    void runtime.emit(notes, 'deleted', { path: '/help' })
+  })
+  const event = await runtime.emit(notes, 'created', { path: '/help' })
   await runtime.dispose(owned)
-  return [answer, await runtime.dispatchCallback(routes, 'get', ['help'], '/help')]
+  return [answer, await runtime.dispatchCallback(routes, 'get', ['help'], '/help'), event,
+    await runtime.emit(notes, 'created', { path: '/missing' }), observed]
+
 }
 `,
     'refused.ts': `import { definePlan } from 'cordis-safe'
@@ -218,7 +231,10 @@ import { analysis, compiledPreset, description, effectsPreset, releases, resourc
 import { constructed } from './out/authored.js'
 import { directSmoke } from './out/direct.js'
 
-assert.deepEqual(await directSmoke(), [{ kind: 'value', value: 'route:/help' }, { kind: 'absent' }])
+assert.deepEqual(await directSmoke(), [
+  { kind: 'value', value: 'route:/help' }, { kind: 'absent' },
+  { kind: 'delivered', fulfilled: 1, rejected: [] }, { kind: 'absent' }, ['/help'],
+])
 
 constructed.install('host')
 const help = constructed.install('help')

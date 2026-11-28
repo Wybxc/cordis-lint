@@ -8,12 +8,14 @@ are ready. Configuration, named services, and component references are ordinary 
 | ------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `defineCallbackService<Request, Response>()`                        | Defines typed domain registration methods whose arguments project to owned callback keys.                                                             |
 | `defineRegistryService<Request, Response>`                          | Defines an identity for a keyed collection of executable callbacks. Activation uses `ctx.use(registry).register(key, handler, priority)`.             |
+| `defineEventService<Events>`                                        | Defines a typed subscription service with one payload type per topic.                                                                                 |
 | `defineOperationalService<Operations>`                              | Defines a service identity with declared method names. An activation provides its implementation and invocation scopes expose checked method facades. |
 | `defineComponent(declaration, activate)`                            | Declares required and optional services, private provisions, public exports, possible children, invocation resources, and an effect bound.            |
 | `createLifecycleRuntime({ roots })`                                 | Admits the dependency and child graph, controls generations, and runs activated components.                                                           |
 | `runtime.install(component, config, options)`                       | Creates an independent configured instance. An optional `instance` sets the orchestrator's root identity.                                             |
 | `runtime.dispatchCallback(service, method, args, request, options)` | Selects a callback using the same domain projector as activation.                                                                                     |
 | `runtime.dispatch(registry, key, request, options)`                 | Dispatches a selected callback, returning `value`, `absent`, or `conflict`. Optional `signal` cancels the call cooperatively.                         |
+| `runtime.emit(events, topic, payload, options)`                     | Delivers to all admitted subscriptions in the selected generation and reports outcomes.                                                               |
 | `runtime.restart(handle)` and `runtime.dispose(handle)`             | Close an activation and drain its children and accepted calls. Restart keeps the configured instance and resolves its dependencies again.             |
 | `runtime.inspect()`                                                 | Shows instance scope, phase, generation, committed dependencies, activation failures and cleanup failures.                                            |
 
@@ -50,7 +52,39 @@ The host can use `runtime.dispatchCallback(routes, 'get', [path], request)` to s
 The runtime performs priority selection and ties through the callback registry, and withdraws the
 entry through its exact inverse. Projectors are synchronous key computations and have their own
 static-analysis boundary. The [HTTP example](../../examples/lifecycle-effects) uses both named
-HTTP registrations and a plain event registry.
+HTTP registrations and a separate multicast service.
+
+## Multicast events
+
+Declare a payload type per topic. Each `on` call owns a subscription for the current activation.
+
+```ts
+const Notes = defineEventService<{ 'note.created': { id: number; body: string } }>('note events')
+
+const events = defineComponent({ name: 'events', exports: [Notes] }, (ctx) => {
+  ctx.provide(Notes)
+})
+
+const audit = defineComponent({ name: 'audit', requires: [Notes] }, (ctx) => {
+  ctx.use(Notes).on('note.created', async (note, scope) => {
+    await writeAuditEntry(note.id, scope.signal)
+  })
+})
+```
+
+Use `runtime.emit(Notes, 'note.created', note)` from a host or `scope.emit(Notes, 'note.created', note)`
+from a business callback with the event service in its declared view. An emission reserves each
+eligible listener's invocation before running listener bodies. Closing an activation prevents its
+subscriptions from taking part in later emissions. Pending listeners retain their service generations
+until their calls and cleanup finish, including when the enclosing handler starts an emission without
+awaiting it. Registration of the same function twice produces two independently owned subscriptions.
+
+A delivered emission reports a `fulfilled` count and a `rejected` array. Each rejection belongs to
+one invocation, so an error in a listener leaves the other listeners' deliveries intact. `absent`
+means there was no eligible subscription or no active export. `conflict` means public provider
+selection found multiple highest-priority exports. Treat payloads as shared business data and
+avoid depending on callback order. Order-independent subscription membership places no constraints
+on the external results of arbitrary listener code.
 
 ## Calls and resource ownership
 

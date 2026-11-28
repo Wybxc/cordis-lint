@@ -4,6 +4,7 @@ import {
   createLifecycleRuntime,
   defineCallbackService,
   defineComponent,
+  defineEventService,
   defineOperationalService,
   defineRegistryService,
 } from '../lib/index.js'
@@ -240,4 +241,81 @@ test('a refused named registration rolls back its earlier entries before publica
   assert.equal(projected, 1)
   assert.equal(runtime.inspect().instances.at(-1).phase, 'failed')
   assert.deepEqual(await runtime.dispatch(Http, 'GET /one', undefined), { kind: 'absent' })
+})
+
+test('event subscriptions preserve duplicate callbacks and withdraw by activation owner', async () => {
+  const Events = defineEventService('events')
+  const source = defineComponent({ name: 'source', exports: [Events] }, (ctx) => ctx.provide(Events))
+  const seen = []
+  const listener = (value) => {
+    seen.push(value)
+  }
+  const subscriber = defineComponent({ name: 'subscriber', requires: [Events] }, (ctx, count) => {
+    const events = ctx.use(Events)
+    for (let index = 0; index < count; index++) events.on('update', listener)
+  })
+  const refused = defineComponent(
+    { name: 'refused subscriber', requires: [Events], maxEffects: 1 },
+    (ctx) => {
+      const events = ctx.use(Events)
+      events.on('update', listener)
+      events.on('update', listener)
+    },
+  )
+  const runtime = createLifecycleRuntime({ roots: [source, subscriber, refused] })
+  runtime.install(source, undefined)
+  const first = runtime.install(subscriber, 2)
+  const second = runtime.install(subscriber, 1)
+  runtime.install(refused, undefined)
+  await runtime.settle()
+  assert.equal(
+    runtime.inspect().instances.find(({ component }) => component === 'refused subscriber').phase,
+    'failed',
+  )
+  const emit = (value) => runtime.emit(Events, 'update', value)
+  assert.deepEqual(await emit(1), { kind: 'delivered', fulfilled: 3, rejected: [] })
+  await runtime.dispose(first)
+  assert.deepEqual(await emit(2), { kind: 'delivered', fulfilled: 1, rejected: [] })
+  await runtime.dispose(second)
+  assert.deepEqual(await emit(3), { kind: 'absent' })
+  assert.deepEqual(seen, [1, 1, 1, 2])
+})
+
+test('detached emission drains inside its caller and cannot be restarted through a closed scope', async () => {
+  const Events = defineEventService('events')
+  const source = defineComponent({ name: 'source', exports: [Events] }, (ctx) => ctx.provide(Events))
+  const entered = Promise.withResolvers()
+  const complete = Promise.withResolvers()
+  const subscriber = defineComponent({ name: 'subscriber', requires: [Events] }, (ctx) => {
+    ctx.use(Events).on('update', () => {
+      entered.resolve()
+      return complete.promise
+    })
+  })
+  let emitAgain
+  const publisher = defineComponent({ name: 'publisher', requires: [Router, Events] }, (ctx) => {
+    ctx.use(Router).register('/emit', (_, scope) => {
+      emitAgain = () => scope.emit(Events, 'update', undefined)
+      void emitAgain()
+      return 'queued'
+    })
+  })
+  const runtime = createLifecycleRuntime({ roots: [source, router, subscriber, publisher] })
+  runtime.install(router, undefined)
+  const provider = runtime.install(source, undefined)
+  runtime.install(subscriber, undefined)
+  runtime.install(publisher, undefined)
+  const response = dispatch(runtime, '/emit')
+  await entered.promise
+  const retirement = runtime.dispose(provider)
+  assert.deepEqual(await runtime.emit(Events, 'update', undefined), { kind: 'absent' })
+  assert.deepEqual(await dispatch(runtime, '/emit'), { kind: 'absent' })
+  assert.equal(
+    runtime.inspect().instances.find(({ component }) => component === 'source').phase,
+    'draining',
+  )
+  complete.resolve()
+  assert.deepEqual(await response, { kind: 'value', value: 'queued' })
+  await retirement
+  assert.throws(emitAgain, /scope is closed/)
 })

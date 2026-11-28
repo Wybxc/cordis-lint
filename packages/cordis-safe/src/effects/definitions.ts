@@ -7,6 +7,7 @@ export const DEFAULT_ACTIVATION_EFFECT_LIMIT = 4096
 declare const serviceIdentity: unique symbol
 declare const operationTypes: unique symbol
 declare const registryTypes: unique symbol
+declare const eventTypes: unique symbol
 declare const callbackMethods: unique symbol
 declare const componentType: unique symbol
 declare const localType: unique symbol
@@ -22,6 +23,14 @@ export interface OperationalService<Operations extends object> extends EffectSer
 export interface RegistryService<Request, Response> extends EffectService {
   readonly [registryTypes]: (request: Request, response: Response) => readonly [Request, Response]
 }
+
+export interface EventService<Events extends object> extends EffectService {
+  readonly [eventTypes]: (events: Events) => Events
+}
+
+export type EmissionResult =
+  | { readonly kind: 'absent' | 'conflict' }
+  | { readonly kind: 'delivered'; readonly fulfilled: number; readonly rejected: readonly unknown[] }
 
 export interface CallbackRegistration {
   readonly key: string
@@ -55,6 +64,7 @@ export type CallbackCapabilities<
 }
 
 type AnyRegistry = EffectService & { readonly [registryTypes]: unknown }
+type AnyEvent = EffectService & { readonly [eventTypes]: unknown }
 type AnyOperationalService = EffectService & { readonly [operationTypes]: unknown }
 
 export interface LocalServiceDependency<Service extends EffectService = EffectService> {
@@ -94,6 +104,11 @@ export interface CallScope<
     key: string,
     input: NoInfer<Request>,
   ): Promise<DispatchResult<Response>>
+  emit<Events extends object, Topic extends keyof Events & string>(
+    service: EventService<Events> & Available,
+    topic: Topic,
+    input: NoInfer<Events[Topic]>,
+  ): Promise<EmissionResult>
   acquire<Operations extends object>(
     service: OperationalService<Operations> & Resources,
     driver: ResourceDriver<Operations>,
@@ -120,6 +135,23 @@ export interface RegistryCapability<
   ): void
 }
 
+export type EventHandler<
+  Payload,
+  Available extends EffectService = EffectService,
+  Resources extends EffectService = EffectService,
+> = RegistryHandler<Payload, void, Available, Resources>
+
+export interface EventCapability<
+  Events extends object,
+  Available extends EffectService = EffectService,
+  Resources extends EffectService = EffectService,
+> {
+  on<Topic extends keyof Events & string>(
+    topic: Topic,
+    handler: EventHandler<NoInfer<Events[Topic]>, Available, Resources>,
+  ): void
+}
+
 export interface ActivationResourceDriver<Value> {
   acquire(signal: AbortSignal): Value
   release(value: Value): void | PromiseLike<void>
@@ -138,14 +170,20 @@ export interface ActivationScope<
   use<Request, Response>(
     service: RegistryService<Request, Response> & Available,
   ): RegistryCapability<Request, Response, Available, Resources>
+  use<Events extends object>(
+    service: EventService<Events> & Available,
+  ): EventCapability<Events, Available, Resources>
   optional<Request, Response, Methods extends CallbackProjectors>(
     service: CallbackService<Request, Response, Methods> & Available,
   ): CallbackCapabilities<Methods, Request, Response, Available, Resources> | undefined
   optional<Request, Response>(
     service: RegistryService<Request, Response> & Available,
   ): RegistryCapability<Request, Response, Available, Resources> | undefined
+  optional<Events extends object>(
+    service: EventService<Events> & Available,
+  ): EventCapability<Events, Available, Resources> | undefined
   has(service: Available): boolean
-  provide(service: AnyRegistry & Provisions): void
+  provide(service: (AnyRegistry | AnyEvent) & Provisions): void
   provide<Operations extends object>(
     service: OperationalService<Operations> & Provisions,
     implementation: NoInfer<Operations>,
@@ -178,7 +216,7 @@ type ScopedActivation<Declaration> = ActivationScope<
 
 interface ServiceMetadata {
   readonly name: string
-  readonly kind: 'registry' | 'operational'
+  readonly kind: 'registry' | 'event' | 'operational'
   readonly methods: readonly string[]
   readonly projectors?: ReadonlyMap<string, CallbackProjector>
 }
@@ -253,6 +291,13 @@ export function defineRegistryService<Request, Response>(
   named(name, 'service')
   const service = identity<RegistryService<Request, Response>>()
   services.set(service, { name, kind: 'registry', methods: [] })
+  return service
+}
+
+export function defineEventService<Events extends object>(name: string): EventService<Events> {
+  named(name, 'service')
+  const service = identity<EventService<Events>>()
+  services.set(service, { name, kind: 'event', methods: [] })
   return service
 }
 

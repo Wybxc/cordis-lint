@@ -5,10 +5,12 @@ import { constInitializer, type NativeProvenance } from './native-provenance.js'
 export type Callback =
   ts.ArrowFunction | ts.FunctionExpression | ts.FunctionDeclaration | ts.MethodDeclaration
 
+type RegistrationShape = 'registry' | 'event'
+
 interface Syntax {
   readonly provenance: NativeProvenance
   unwrap(expression: ts.Expression): ts.Expression
-  factory(expression: ts.Expression): 'registry' | 'component' | undefined
+  factory(expression: ts.Expression): RegistrationShape | 'component' | undefined
   method(call: ts.CallExpression): string | undefined
 }
 
@@ -29,13 +31,18 @@ type Environment = ReadonlyMap<ts.Symbol, Value>
 type Value =
   | { readonly kind: 'data'; readonly shape: Data; readonly allocationOwner?: object }
   | { readonly kind: 'opaque' }
-  | { readonly kind: 'reference'; readonly shape: 'registry' | 'component' }
+  | { readonly kind: 'reference'; readonly shape: RegistrationShape | 'component' }
   | { readonly kind: 'scope'; readonly owner: object }
-  | { readonly kind: 'registry'; readonly owner: object; readonly optional: boolean }
+  | {
+      readonly kind: 'registration'
+      readonly shape: RegistrationShape
+      readonly owner: object
+      readonly optional: boolean
+    }
   | {
       readonly kind: 'method'
       readonly name: string
-      readonly target: Extract<Value, { kind: 'scope' | 'registry' }>
+      readonly target: Extract<Value, { kind: 'scope' | 'registration' }>
     }
   | { readonly kind: 'callback'; readonly node: Callback; readonly environment: Environment }
 
@@ -47,7 +54,7 @@ const data = (shape: Data, allocationOwner?: object): Value => ({
   allocationOwner,
 })
 const activationFields = new Set(['use', 'optional', 'has', 'provide', 'spawn', 'acquire'])
-const handlerFields = new Set(['use', 'dispatch', 'acquire'])
+const handlerFields = new Set(['use', 'dispatch', 'emit', 'acquire'])
 const opaque: Value = { kind: 'opaque' }
 
 class Unsupported extends Error {
@@ -218,12 +225,12 @@ class Fragment {
   }
 
   #member(value: Value, name: string, node: ts.Node): Value {
-    if (value.kind === 'scope' || value.kind === 'registry') {
+    if (value.kind === 'scope' || value.kind === 'registration') {
       if (value.owner !== this.#owner)
         outside(node, 'This callback would use authority from a different scope.')
       const known =
-        value.kind === 'registry'
-          ? name === 'register'
+        value.kind === 'registration'
+          ? name === (value.shape === 'event' ? 'on' : 'register')
           : (this.#activation ? activationFields : handlerFields).has(name)
       if (known) return { kind: 'method', name, target: value }
     }
@@ -245,7 +252,7 @@ class Fragment {
         !property ||
         entry.initializer ||
         entry.dotDotDotToken ||
-        (value.kind === 'registry' && value.optional)
+        (value.kind === 'registration' && value.optional)
       ) {
         outside(entry, 'Only direct scope method aliases are supported in destructuring.')
       }
@@ -307,7 +314,7 @@ class Fragment {
     if (local) {
       const authority = local.kind === 'method' ? local.target : local
       if (
-        (authority.kind === 'scope' || authority.kind === 'registry') &&
+        (authority.kind === 'scope' || authority.kind === 'registration') &&
         authority.owner !== this.#owner
       ) {
         outside(node, 'This callback would capture authority from a different scope.')
@@ -444,29 +451,31 @@ class Fragment {
       )
     }
     const [first, second, third] = args
-    if (method.target.kind === 'registry') {
+    if (method.target.kind === 'registration') {
+      const allowedPriority =
+        method.target.shape === 'registry' &&
+        third?.kind === 'data' &&
+        (third.shape === 'number' || third.shape === 'undefined')
       if (
-        method.name !== 'register' ||
         first?.kind !== 'data' ||
         first.shape !== 'string' ||
         second?.kind !== 'callback' ||
-        args.length > 3 ||
-        (third && (third.kind !== 'data' || (third.shape !== 'number' && third.shape !== 'undefined')))
+        (args.length !== 2 && !(args.length === 3 && allowedPriority))
       ) {
-        return outside(node, 'Registry registration needs a plain key and inspectable callback.')
+        return outside(node, 'Registration needs a plain key or topic and an inspectable callback.')
       }
       this.handlers.push(second)
       this.count++
       return data('undefined')
     }
-    if (first?.kind === 'reference' && first.shape === 'registry' && args.length === 1) {
+    if (first?.kind === 'reference' && first.shape !== 'component' && args.length === 1) {
       switch (method.name) {
         case 'has':
           return data('scalar')
         case 'use':
-          return { kind: 'registry', owner: this.#owner, optional: false }
+          return { kind: 'registration', shape: first.shape, owner: this.#owner, optional: false }
         case 'optional':
-          return { kind: 'registry', owner: this.#owner, optional: true }
+          return { kind: 'registration', shape: first.shape, owner: this.#owner, optional: true }
         case 'provide':
           this.count++
           return data('undefined')

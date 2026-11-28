@@ -3,6 +3,7 @@ import {
   priorityOf,
   type CallbackProjector,
   type CallbackRegistration,
+  type EventHandler,
   type RegistryHandler,
 } from './definitions.js'
 
@@ -56,4 +57,9 @@ export function registryCapability(
       })
   }
   return Object.freeze(operations)
+}
+
+export function eventCapability(commit: Register, effect: (operation: () => void) => void): object {
+  const on = (topic: string, handler: EventHandler<unknown>) => effect(() => commit(topic, handler, 0))
+  return Object.freeze({ on })
 }

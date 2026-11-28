@@ -1,6 +1,13 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { createRuntime, definePlan } from 'cordis-safe'
+import {
+  createLifecycleRuntime,
+  createRuntime,
+  defineComponent,
+  defineEventService,
+  definePlan,
+  defineRegistryService,
+} from 'cordis-safe'
 
 const index = 'desktop.index'
 const web = 'webServer'
@@ -95,4 +102,85 @@ test('the index dispatch contributes one owned entry with or without webServer',
   assert.deepEqual(runtime.read(index, entry), absent)
   assert.deepEqual(runtime.read(index, 'builtIn'), { kind: 'value', value: 'desktop' })
   assert.equal(runtime.snapshot().fibers.find((fiber) => fiber.id === replacement)?.status, 'active')
+})
+
+/** @typedef {{ name: 'desktop' | 'widget', target: string }} IndexRow */
+/** @typedef {{ append(row: IndexRow): void }} IndexAssembly */
+
+test('P4 direct index assemblies receive one widget row per emission without webServer', async () => {
+  /** @type {import('cordis-safe').EventService<{ 'index-inject': IndexAssembly }>} */
+  const IndexEvents = defineEventService(index)
+  const HttpRoutes = defineRegistryService(web)
+  /** @type {IndexRow} */
+  const desktop = { name: 'desktop', target: '/home' }
+  const Index = defineComponent({ name: index, exports: [IndexEvents] }, (ctx) => {
+    ctx.provide(IndexEvents)
+  })
+  const BuiltIn = defineComponent({ name: 'builtin entry', requires: [IndexEvents] }, (ctx) => {
+    ctx.use(IndexEvents).on(event, ({ append }) => append(desktop))
+  })
+  const WebServer = defineComponent({ name: web, exports: [HttpRoutes] }, (ctx) => {
+    ctx.provide(HttpRoutes)
+    ctx.use(HttpRoutes).register('GET /status', () => 'running')
+  })
+  const Widget = defineComponent(
+    { name: 'desktop widget', requires: [IndexEvents] },
+    (ctx, /** @type {string} */ target) => {
+      ctx.use(IndexEvents).on(event, ({ append }) => append({ name: 'widget', target }))
+    },
+  )
+
+  const runtime = createLifecycleRuntime({ roots: [Index, BuiltIn, WebServer, Widget] })
+  const indexProvider = runtime.install(Index, undefined)
+  const builtin = runtime.install(BuiltIn, undefined)
+  const webServer = runtime.install(WebServer, undefined)
+  const first = runtime.install(Widget, '/first-widget')
+  await runtime.settle()
+
+  const indexGeneration = () =>
+    runtime.inspect().instances.find(({ component }) => component === index)?.generation
+  const generation = indexGeneration()
+  assert.ok(generation !== undefined)
+  const httpStatus = () => runtime.dispatch(HttpRoutes, 'GET /status', undefined)
+  async function assemble() {
+    /** @type {IndexRow[]} */
+    const rows = []
+    const delivery = await runtime.emit(IndexEvents, event, {
+      append: (row) => {
+        rows.push(row)
+      },
+    })
+    assert.deepEqual(delivery, { kind: 'delivered', fulfilled: rows.length, rejected: [] })
+    assert.equal(indexGeneration(), generation)
+    return rows.sort((left, right) => left.name.localeCompare(right.name))
+  }
+
+  assert.deepEqual(await httpStatus(), { kind: 'value', value: 'running' })
+  const mounted = await assemble()
+  assert.deepEqual(mounted, [desktop, { name: 'widget', target: '/first-widget' }])
+  assert.deepEqual(await assemble(), mounted)
+
+  await runtime.dispose(first)
+  const unloaded = await assemble()
+  assert.deepEqual(unloaded, [desktop])
+  await runtime.dispose(webServer)
+  assert.deepEqual(await httpStatus(), absent)
+  assert.deepEqual(await assemble(), unloaded)
+
+  const replacement = runtime.install(Widget, '/replacement-widget')
+  await runtime.settle()
+  const withoutWeb = await assemble()
+  assert.deepEqual(withoutWeb, [desktop, { name: 'widget', target: '/replacement-widget' }])
+  assert.deepEqual(await assemble(), withoutWeb)
+  assert.deepEqual(
+    [mounted, unloaded, withoutWeb].map((rows) => rows.filter(({ name }) => name === 'widget').length),
+    [1, 0, 1],
+  )
+
+  await runtime.dispose(replacement)
+  assert.deepEqual(await assemble(), [desktop])
+  await runtime.dispose(builtin)
+  assert.deepEqual(await runtime.emit(IndexEvents, event, { append() {} }), absent)
+  assert.equal(indexGeneration(), generation)
+  await runtime.dispose(indexProvider)
 })

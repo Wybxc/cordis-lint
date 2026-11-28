@@ -5,8 +5,8 @@ import {
   createLifecycleRuntime,
   defineCallbackService,
   defineComponent,
+  defineEventService,
   defineOperationalService,
-  defineRegistryService,
   local,
 } from 'cordis-safe'
 
@@ -39,7 +39,7 @@ export const HttpRoutes = defineCallbackService<HttpRequest, HttpResponse>()('ht
   get: (path: string) => 'GET ' + path,
   post: (path: string) => 'POST ' + path,
 })
-export const NoteEvents = defineRegistryService<Note, number>('note events')
+export const NoteEvents = defineEventService<{ 'note.created': Note }>('note events')
 const Notes = defineOperationalService<NotesOperations>('notes database', [
   'generation',
   'list',
@@ -163,7 +163,7 @@ const Notebook = defineComponent(
         return { status: 400, body: { error: 'nonempty text required' } }
       }
       const note = scope.use(Notes).insert(config.tenant, value)
-      await scope.dispatch(NoteEvents, 'note.created', note)
+      await scope.emit(NoteEvents, 'note.created', note)
       return { status: 201, body: note }
     })
   },
@@ -230,11 +230,17 @@ const Observer = defineComponent(
         }
       },
     })
-    ctx.use(NoteEvents).register('note.created', (note) => {
+    ctx.use(NoteEvents).on('note.created', (note) => {
       config.onEvent(note)
       if (config.onFlush) pending.push(note)
-      return note.id
     })
+  },
+)
+
+export const NoteAudit = defineComponent(
+  { name: 'note audit', requires: [NoteEvents] },
+  (ctx, record: (note: Note) => void | Promise<void>) => {
+    ctx.use(NoteEvents).on('note.created', (note) => record(note))
   },
 )
 
@@ -277,7 +283,7 @@ export interface ApplicationOptions {
 
 export function createNotesApplication(options: ApplicationOptions) {
   const runtime = createLifecycleRuntime({
-    roots: [Http, Events, Database, Notebook, Observer, SearchIndex, Preview],
+    roots: [Http, Events, Database, Notebook, Observer, NoteAudit, SearchIndex, Preview],
   })
   let generation = 0
   const http = runtime.install(Http, undefined)

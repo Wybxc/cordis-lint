@@ -42,6 +42,13 @@ export class CallbackRegistry<Owner, Handler> {
     }
   }
 
+  activeEntries(
+    key: string,
+    isActive: (owner: Owner) => boolean,
+  ): readonly RegistryEntry<Owner, Handler>[] {
+    return [...(this.#slots.get(key) ?? [])].filter(({ owner }) => isActive(owner))
+  }
+
   select(key: string, isActive: (owner: Owner) => boolean): Selection<RegistryEntry<Owner, Handler>> {
     return selectByPriority(this.#slots.get(key) ?? [], ({ owner, priority }) =>
       isActive(owner) ? priority : -1,

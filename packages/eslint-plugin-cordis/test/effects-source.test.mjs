@@ -144,6 +144,88 @@ component({ name: 'broken', optional: [Http] }, (activation) => {
   )
 })
 
+test('closed event subscriptions count each listener and nested emissions remain unknown', (context) => {
+  const item = fixture(
+    context,
+    preamble +
+      `
+import { defineEventService } from 'cordis-safe'
+interface EventMap { saved: { id: number }; removed: number }
+const Events = defineEventService<EventMap>('events')
+const Notes = Events
+component({ name: 'event provider', exports: [Notes], maxEffects: 1 }, (ctx) => ctx.provide(Notes))
+component({ name: 'closed subscriber', requires: [Notes], maxEffects: 2 }, (ctx) => {
+  const { on: subscribe } = ctx.use(Notes)
+  subscribe('saved', async () => {})
+  subscribe('removed', () => {})
+})
+component({ name: 're-emitter', requires: [Notes], maxEffects: 1 }, (ctx) => {
+  ctx.use(Notes).on('removed', async (id, scope) => {
+    await scope.emit(Notes, 'saved', { id })
+  })
+})
+`,
+  )
+  assert.deepEqual(item.program.getSemanticDiagnostics(item.source), [])
+  const result = analyzeEffectsSource(item.program, item.source)
+  assert.equal(result.components, 3)
+  assert.equal(result.verdict, 'unknown')
+  assert.deepEqual(refused(result), [])
+  assert.deepEqual(
+    result.obligations
+      .filter(({ phase, check }) => phase === 'activation' && check === 'bounded-effects')
+      .map(({ verdict, evidence }) => [verdict, evidence.effectUpperBound]),
+    [
+      ['verified', 1],
+      ['verified', 2],
+      ['verified', 1],
+    ],
+  )
+  assert.equal(
+    result.obligations.filter(({ phase, verdict }) => phase === 'handler' && verdict === 'verified')
+      .length,
+    6,
+  )
+  assert.equal(
+    result.obligations.filter(({ phase, verdict }) => phase === 'handler' && verdict === 'unknown')
+      .length,
+    3,
+  )
+})
+
+test('authentic event handlers retain scope and ambient-effect diagnostics', (context) => {
+  const item = fixture(
+    context,
+    preamble +
+      `
+import { defineEventService, type EventCapability } from 'cordis-safe'
+type EventMap = { saved: string }
+const Events = defineEventService<EventMap>('events')
+component({ name: 'event handlers', optional: [Events], requires: [Registry] }, (ctx) => {
+  const routes = ctx.use(Registry)
+  const forged = routes as unknown as EventCapability<EventMap>
+  forged.on('saved', () => { process.on('exit', () => {}) })
+  ctx.optional(Events)?.on('saved', async () => {
+    process.on('exit', () => {})
+    ctx.has(Events)
+  })
+})
+`,
+  )
+  assert.deepEqual(item.program.getSemanticDiagnostics(item.source), [])
+  const result = analyzeEffectsSource(item.program, item.source)
+  assert.equal(result.verdict, 'refused')
+  assert.deepEqual(
+    refused(result)
+      .map(({ stableCode }) => stableCode)
+      .sort(),
+    ['CL6002', 'CL6003'],
+  )
+  const handlers = result.obligations.filter(({ phase }) => phase === 'handler')
+  assert.equal(handlers.length, 3)
+  assert.equal(handlers.filter(({ verdict }) => verdict === 'refuted').length, 2)
+})
+
 test('direct analysis distinguishes deferred activation capture, export of authority and ambient effects', (context) => {
   const item = fixture(
     context,

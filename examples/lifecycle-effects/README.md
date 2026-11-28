@@ -27,6 +27,27 @@ worker. When requests create notes, the worker batches the corresponding events 
 prints the indexed note IDs. The observer can receive events when the HTTP registry
 is absent.
 
+## Typed note events
+
+`defineEventService<{ 'note.created': Note }>()` declares the event name and payload.
+The POST handler writes the note to SQLite, then awaits
+`scope.emit(NoteEvents, 'note.created', note)`. Each active `on('note.created', handler)`
+listener gets the note. A delivery failure is reported alongside successful deliveries.
+It does not undo the SQLite write.
+
+An application created by `createNotesApplication` can install `NoteAudit` alongside its
+background observer. They own separate listeners, so disposing the audit leaves the
+observer subscribed.
+
+```ts
+const audit = app.runtime.install(NoteAudit, (note) => {
+  console.log('Audit note', note.id, note.tenant)
+})
+await app.runtime.settle()
+// Later, remove only the audit subscription.
+await app.runtime.dispose(audit)
+```
+
 SQLite data is stored in a temporary file by default. Set `NOTES_DB` to keep rows across
 process restarts. Successful database writes are durable. Disposing a component closes
 its owned handles and withdraws its registrations.

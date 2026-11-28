@@ -27,6 +27,21 @@ function wire(event) {
   }
 }
 
+function assertReplay(replay, commands) {
+  const results = replay(commands.map(([command]) => command).join('\n') + '\n')
+    .trimEnd()
+    .split('\n')
+    .map(JSON.parse)
+  assert.equal(results.length, commands.length)
+  for (const [index, [command, accepted]] of commands.entries()) {
+    assert.equal(
+      results[index].accepted,
+      accepted,
+      `Invocation replay command ${index + 1}: ${command}`,
+    )
+  }
+}
+
 /** Replay actual emitted ownership actions together with refused variants of the
  * same trace. The replay consumes observed dispatch and teardown facts. */
 export async function verifyInvocationRuntime(api, replay) {
@@ -216,19 +231,161 @@ export async function verifyInvocationRuntime(api, replay) {
     if (event.kind === 'claim') add(event, false)
   }
   assert.ok(badProvider && badDriver)
-  const results = replay(commands.map(([command]) => command).join('\n') + '\n')
-    .trimEnd()
-    .split('\n')
-    .map(JSON.parse)
-  assert.equal(results.length, commands.length)
-  for (const [index, [command, accepted]] of commands.entries()) {
-    assert.equal(
-      results[index].accepted,
-      accepted,
-      `Invocation replay command ${index + 1}: ${command}`,
-    )
-  }
+  assertReplay(replay, commands)
   console.log(
     `Rocq invocation replay: ${recorded.length} runtime actions, ${commands.length - recorded.length} refused probes.`,
   )
+  await verifyMulticastRuntime(api, replay)
+}
+
+async function verifyMulticastRuntime(api, replay) {
+  const Events = api.defineEventService('multicast')
+  const Data = api.defineOperationalService('multicast data', ['read'])
+  const Resource = api.defineOperationalService('listener resource', ['read'])
+  const finishBodies = Promise.withResolvers()
+  const finishCleanup = Promise.withResolvers()
+  const turn = () => new Promise((resolve) => setImmediate(resolve))
+  const entered = new Set()
+  const later = []
+  const resourcesRead = []
+  const startedCleanup = []
+  const instances = new Map()
+  let sharedCalls = 0
+  let beforeFirstBody
+  let retiring
+  let retirement
+  let disposed = false
+
+  const sharedHandler = () => {
+    sharedCalls++
+  }
+  const provider = api.defineComponent(
+    { name: 'multicast provider', exports: [Events, Data] },
+    (ctx) => {
+      ctx.provide(Events)
+      ctx.provide(Data, { read: () => 'captured' })
+    },
+  )
+  const listenerNames = ['listener A', 'listener B']
+  const listeners = listenerNames.map((name) =>
+    api.defineComponent({ name, requires: [Events, Data], resources: [Resource] }, (ctx) => {
+      ctx.use(Events).on('shared', sharedHandler)
+      ctx.use(Events).on('work', async (wave, scope) => {
+        if (wave === 'later') {
+          later.push(name)
+          return
+        }
+        if (entered.size === 0) {
+          beforeFirstBody = runtime.takeInvocationTrace()
+          retiring = listenerNames.find((other) => other !== name)
+          retirement = runtime.dispose(instances.get(retiring)).then(() => {
+            disposed = true
+          })
+        }
+        entered.add(name)
+        const captured = scope.use(Data).read()
+        const resource = await scope.acquire(Resource, {
+          acquire: () => ({ read: () => captured }),
+          release: () => {
+            startedCleanup.push(name)
+            if (name === retiring) return finishCleanup.promise
+          },
+        })
+        resourcesRead.push([name, resource.read()])
+        await finishBodies.promise
+      })
+    }),
+  )
+  const runtime = api.createLifecycleRuntime({
+    roots: [provider, ...listeners],
+    traceInvocations: true,
+  })
+  const host = runtime.install(provider, undefined)
+  for (const [index, component] of listeners.entries()) {
+    instances.set(listenerNames[index], runtime.install(component, undefined))
+  }
+  await runtime.settle()
+
+  const generations = new Map(
+    runtime.inspect().instances.map(({ component, generation }) => [component, generation]),
+  )
+  const providerGeneration = generations.get('multicast provider')
+  assert.deepEqual(await runtime.emit(Events, 'shared', undefined), {
+    kind: 'delivered',
+    fulfilled: 2,
+    rejected: [],
+  })
+  assert.equal(sharedCalls, 2)
+  const recorded = [...runtime.takeInvocationTrace()]
+
+  const overlap = runtime.emit(Events, 'work', 'overlap')
+  await turn()
+  assert.deepEqual(entered, new Set(listenerNames))
+  assert.equal(beforeFirstBody.length, 2)
+  assert.ok(beforeFirstBody.every(({ kind }) => kind === 'admit'))
+  assert.deepEqual(
+    new Set(beforeFirstBody.map(({ owner }) => owner)),
+    new Set(listenerNames.map((name) => generations.get(name))),
+  )
+  for (const { registry, providers } of beforeFirstBody) {
+    assert.equal(registry, providerGeneration)
+    assert.ok(providers.some(([, generation]) => generation === providerGeneration))
+  }
+  recorded.push(...beforeFirstBody)
+  assert.equal(disposed, false)
+  assert.deepEqual(new Map(resourcesRead), new Map(listenerNames.map((name) => [name, 'captured'])))
+  assert.deepEqual(await runtime.emit(Events, 'work', 'later'), {
+    kind: 'delivered',
+    fulfilled: 1,
+    rejected: [],
+  })
+  assert.deepEqual(
+    later,
+    listenerNames.filter((name) => name !== retiring),
+  )
+
+  finishBodies.resolve()
+  await turn()
+  assert.ok(startedCleanup.includes(retiring))
+  assert.equal(disposed, false)
+  finishCleanup.resolve()
+  assert.deepEqual(await overlap, { kind: 'delivered', fulfilled: 2, rejected: [] })
+  await retirement
+  assert.equal(disposed, true)
+  assert.deepEqual(await runtime.emit(Events, 'shared', undefined), {
+    kind: 'delivered',
+    fulfilled: 1,
+    rejected: [],
+  })
+  assert.equal(sharedCalls, 3)
+  await runtime.dispose(host)
+  recorded.push(...runtime.takeInvocationTrace())
+
+  const retiredGeneration = generations.get(retiring)
+  const retiredAdmission = beforeFirstBody.find(({ owner }) => owner === retiredGeneration)
+  const retiredInvocation = retiredAdmission.invocation
+  const closeIndex = recorded.findIndex(
+    ({ kind, generation }) => kind === 'close' && generation === retiredGeneration,
+  )
+  const retiredCallIndex = recorded.findIndex(
+    ({ kind, invocation }) => kind === 'call-start' && invocation === retiredInvocation,
+  )
+  assert.ok(closeIndex >= 0 && retiredCallIndex > closeIndex)
+
+  const commands = []
+  const prematureDispose = wire({ kind: 'dispose', generation: retiredGeneration, baseReady: true })
+  for (const event of recorded) {
+    commands.push([wire(event), true])
+    if (event.kind === 'close' && event.generation === retiredGeneration) {
+      commands.push([prematureDispose, false])
+      commands.push([wire({ ...retiredAdmission, invocation: 9999 }), false])
+    }
+    if (event.kind === 'claim' && event.invocation === retiredInvocation) {
+      commands.push([prematureDispose, false])
+      commands.push([wire({ kind: 'ack', invocation: retiredInvocation }), false])
+    }
+  }
+  assert.equal(commands.length - recorded.length, 4)
+  assertReplay(replay, commands)
+  console.log(`Rocq multicast invocation replay: ${recorded.length} runtime actions, 4 refused probes.`)
 }
