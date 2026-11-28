@@ -6,6 +6,6 @@
     "start": "node main.mjs"
   },
   "dependencies": {
-    "@cordis-lint/runtime": "workspace:^"
+    "cordis-safe": "workspace:^"
   }
 }

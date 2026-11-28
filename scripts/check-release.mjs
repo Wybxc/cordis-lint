@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs'
 
-const packages = ['model', 'runtime', 'analyzer', 'eslint-plugin', 'cli']
+const packages = ['cordis-safe', 'eslint-plugin-cordis']
 const manifests = packages.map((name) =>
   JSON.parse(readFileSync(new URL(`../packages/${name}/package.json`, import.meta.url), 'utf8')),
 )
@@ -8,7 +8,7 @@ const manifests = packages.map((name) =>
 const input = process.argv[2]
 const tag = input === '--publish' ? process.env.GITHUB_REF_NAME : input
 if (!tag?.startsWith('v') || manifests.some((manifest) => `v${manifest.version}` !== tag)) {
-  throw new Error('The release tag must match all five package versions.')
+  throw new Error('The release tag must match both package versions.')
 }
 
 if (input === '--publish') {

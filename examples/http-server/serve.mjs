@@ -1,5 +1,5 @@
 import { readFileSync } from 'node:fs'
-import { createRuntime, definePlan } from '@cordis-lint/runtime'
+import { createRuntime, definePlan } from 'cordis-safe'
 import { createRouteServer } from './http-host.mjs'
 
 const port = Number(process.argv[2] ?? '4173')

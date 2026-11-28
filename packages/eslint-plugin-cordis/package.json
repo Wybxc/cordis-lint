@@ -1,0 +1,55 @@
+{
+  "name": "eslint-plugin-cordis",
+  "version": "0.1.0",
+  "description": "Cordis plan analysis, typed ESLint integration, and the cordis-lint executable",
+  "type": "module",
+  "main": "./lib/eslint/index.js",
+  "types": "./lib/eslint/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./lib/eslint/index.d.ts",
+      "default": "./lib/eslint/index.js"
+    },
+    "./analyzer": {
+      "types": "./lib/analyzer/index.d.ts",
+      "default": "./lib/analyzer/index.js"
+    }
+  },
+  "bin": {
+    "cordis-lint": "./bin/cordis-lint.mjs"
+  },
+  "files": [
+    "bin",
+    "lib"
+  ],
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "test": "node --test test/*.test.mjs",
+    "typecheck": "tsc -p tsconfig.json --noEmit"
+  },
+  "dependencies": {
+    "cordis-safe": "workspace:^",
+    "typescript": "^5.9.2"
+  },
+  "peerDependencies": {
+    "eslint": ">=9"
+  },
+  "peerDependenciesMeta": {
+    "eslint": {
+      "optional": true
+    }
+  },
+  "devDependencies": {
+    "@typescript-eslint/parser": "^8.73.0",
+    "eslint": "^9.39.0"
+  },
+  "engines": {
+    "node": ">=22"
+  },
+  "license": "UNLICENSED",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/Wybxc/cordis-lint.git",
+    "directory": "packages/eslint-plugin-cordis"
+  }
+}

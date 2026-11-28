@@ -1,5 +1,5 @@
 import { performance } from 'node:perf_hooks'
-import { createRuntime, definePlan } from '@cordis-lint/runtime'
+import { createRuntime, definePlan } from 'cordis-safe'
 
 const count = Number(process.argv[2] ?? '1000')
 if (!Number.isSafeInteger(count) || count < 1) throw new RangeError('Pass a positive iteration count.')

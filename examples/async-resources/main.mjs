@@ -1,5 +1,5 @@
 import { setTimeout } from 'node:timers/promises'
-import { createRuntime, definePlan } from '@cordis-lint/runtime'
+import { createRuntime, definePlan } from 'cordis-safe'
 
 const runtime = createRuntime(
   definePlan({

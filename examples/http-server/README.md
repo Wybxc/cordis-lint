@@ -16,7 +16,7 @@ Run these commands from the repository root after installing the workspace depen
 
 ```sh
 pnpm build
-node packages/cli/bin/cordis-lint.mjs check examples/http-server/routes.json --strict
+node packages/eslint-plugin-cordis/bin/cordis-lint.mjs check examples/http-server/routes.json --strict
 pnpm test:integration
 pnpm --filter @cordis-lint/example-http-server start
 ```

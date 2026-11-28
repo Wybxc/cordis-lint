@@ -66,10 +66,6 @@ jobs:
           name: cordis-packages
           path: release
       - run: |
-          for name in model runtime analyzer eslint-plugin cli; do
-            case "$name" in
-              eslint-plugin) archive=release/eslint-plugin-cordis-lint-*.tgz ;;
-              *) archive=release/cordis-lint-"$name"-*.tgz ;;
-            esac
-            npm publish $archive --access public
+          for archive in release/cordis-safe-*.tgz release/eslint-plugin-cordis-*.tgz; do
+            npm publish "$archive" --access public
           done

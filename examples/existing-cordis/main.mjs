@@ -1,6 +1,6 @@
 import { realpathSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
-import { createRuntime, definePlan } from '@cordis-lint/runtime'
+import { createRuntime, definePlan } from 'cordis-safe'
 import { Context } from 'cordis'
 
 export const managedRoutesService = 'cordisLintRoutes'

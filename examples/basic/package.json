@@ -6,7 +6,6 @@
     "start": "tsc -p tsconfig.json && node lib/main.js"
   },
   "dependencies": {
-    "@cordis-lint/runtime": "workspace:^",
-    "@cordis-lint/model": "workspace:^"
+    "cordis-safe": "workspace:^"
   }
 }

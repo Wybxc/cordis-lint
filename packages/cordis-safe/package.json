@@ -1,0 +1,29 @@
+{
+  "name": "cordis-safe",
+  "version": "0.1.0",
+  "description": "Correctness-by-construction component admission and lifecycle runtime for Cordis",
+  "type": "module",
+  "exports": {
+    ".": {
+      "types": "./lib/index.d.ts",
+      "default": "./lib/index.js"
+    }
+  },
+  "files": [
+    "lib"
+  ],
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "test": "node --test test/*.test.mjs"
+  },
+  "engines": {
+    "node": ">=22"
+  },
+  "license": "UNLICENSED",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/Wybxc/cordis-lint.git",
+    "directory": "packages/cordis-safe"
+  }
+}

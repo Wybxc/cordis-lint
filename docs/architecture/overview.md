@@ -1,16 +1,14 @@
 # Architecture
 
-| Package                     | Responsibility                                                                  |
-| --------------------------- | ------------------------------------------------------------------------------- |
-| `@cordis-lint/model`        | Closed program types, plan validation, diagnostic codes and computed bounds.    |
-| `@cordis-lint/runtime`      | Lifecycle transitions, provision generations, contribution bags and extensions. |
-| `@cordis-lint/analyzer`     | TypeScript frontend, provenance, diagnostics, obligations and coverage.         |
-| `eslint-plugin-cordis-lint` | Parser services, per-program analyzer reuse and ESLint problems.                |
-| `@cordis-lint/cli`          | Plan and project checks, inspection, diagnostics explanation and reports.       |
+| Package                | Responsibility                                                                                                                      |
+| ---------------------- | ----------------------------------------------------------------------------------------------------------------------------------- |
+| `cordis-safe`          | Closed program types, shared plan admission, diagnostic codes, lifecycle transitions, contribution services and runtime extensions. |
+| `eslint-plugin-cordis` | TypeScript analyzer, ESLint adapter, and the `cordis-lint` CLI.                                                                     |
 
-Model has no dependency on a TypeScript parser or an execution engine. Runtime and analyzer
-depend on model. ESLint and the CLI depend on analyzer. The library packages export built ESM entry points and type declarations. The CLI ships an
-ESM executable.
+The model and runtime are separate modules within `cordis-safe`. Model checks have no
+dependency on TypeScript's parser or the execution engine. Runtime and tooling call the
+same admission implementation. The standalone `eslint-plugin-cordis/analyzer` entry can
+run independently of ESLint. The plugin and CLI adapt its reports for their consumers.
 
 The Rocq submodule defines the reference transition relations and theorem premises.
 [Verification](verification.md) instantiates those relations for the project's service

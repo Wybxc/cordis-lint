@@ -175,18 +175,15 @@ importers:
 
   .:
     devDependencies:
-      '@cordis-lint/model':
-        specifier: workspace:^
-        version: link:packages/model
-      '@cordis-lint/runtime':
-        specifier: workspace:^
-        version: link:packages/runtime
       '@types/node':
         specifier: ^24.0.0
         version: 24.19.2
       '@typescript-eslint/parser':
         specifier: ^8.73.0
         version: 8.73.0(eslint@9.39.5(supports-color@7.2.0))(supports-color@7.2.0)(typescript@5.9.3)
+      cordis-safe:
+        specifier: workspace:^
+        version: link:packages/cordis-safe
       eslint:
         specifier: ^9.39.0
         version: 9.39.5(supports-color@7.2.0)
@@ -199,90 +196,60 @@ importers:
 
   examples/async-resources:
     dependencies:
-      '@cordis-lint/runtime':
+      cordis-safe:
         specifier: workspace:^
-        version: link:../../packages/runtime
+        version: link:../../packages/cordis-safe
 
   examples/basic:
     dependencies:
-      '@cordis-lint/model':
+      cordis-safe:
         specifier: workspace:^
-        version: link:../../packages/model
-      '@cordis-lint/runtime':
-        specifier: workspace:^
-        version: link:../../packages/runtime
+        version: link:../../packages/cordis-safe
 
   examples/existing-cordis:
     dependencies:
-      '@cordis-lint/runtime':
-        specifier: workspace:^
-        version: link:../../packages/runtime
       cordis:
         specifier: 4.0.0-rc.13
         version: 4.0.0-rc.13
+      cordis-safe:
+        specifier: workspace:^
+        version: link:../../packages/cordis-safe
 
   examples/hot-reload:
     dependencies:
-      '@cordis-lint/runtime':
+      cordis-safe:
         specifier: workspace:^
-        version: link:../../packages/runtime
+        version: link:../../packages/cordis-safe
 
   examples/http-server:
     dependencies:
-      '@cordis-lint/runtime':
+      cordis-safe:
         specifier: workspace:^
-        version: link:../../packages/runtime
+        version: link:../../packages/cordis-safe
 
   examples/plugin-system:
     dependencies:
-      '@cordis-lint/runtime':
+      cordis-safe:
         specifier: workspace:^
-        version: link:../../packages/runtime
+        version: link:../../packages/cordis-safe
 
-  packages/analyzer:
+  packages/cordis-safe: {}
+
+  packages/eslint-plugin-cordis:
     dependencies:
-      '@cordis-lint/model':
-        specifier: workspace:*
-        version: link:../model
+      cordis-safe:
+        specifier: workspace:^
+        version: link:../cordis-safe
       typescript:
         specifier: ^5.9.2
         version: 5.9.3
-
-  packages/cli:
-    dependencies:
-      '@cordis-lint/analyzer':
-        specifier: workspace:*
-        version: link:../analyzer
-      '@cordis-lint/model':
-        specifier: workspace:*
-        version: link:../model
-
-  packages/eslint-plugin:
-    dependencies:
-      '@cordis-lint/analyzer':
-        specifier: workspace:*
-        version: link:../analyzer
     devDependencies:
-      '@cordis-lint/model':
-        specifier: workspace:*
-        version: link:../model
       '@typescript-eslint/parser':
         specifier: ^8.73.0
         version: 8.73.0(eslint@9.39.5(supports-color@7.2.0))(supports-color@7.2.0)(typescript@5.9.3)
       eslint:
         specifier: ^9.39.0
         version: 9.39.5(supports-color@7.2.0)
-      typescript:
-        specifier: ^5.9.2
-        version: 5.9.3
-
-  packages/model: {}
-
-  packages/runtime:
-    dependencies:
-      '@cordis-lint/model':
-        specifier: workspace:^
-        version: link:../model
 
 packages:
 

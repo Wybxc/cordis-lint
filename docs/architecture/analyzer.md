@@ -1,7 +1,6 @@
 # Analyzer
 
-The TypeScript frontend authenticates the imported `definePlan` against the built model
-package. It lowers supported literal declarations to immutable data and invokes the same
+The TypeScript frontend authenticates the imported `definePlan` against the built `cordis-safe` package. It lowers supported literal declarations to immutable data and invokes the same
 checker used by the runtime. Source ranges are retained for diagnostics.
 
 The public report includes typed obligations, evidence, and coverage. A verified admission

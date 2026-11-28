@@ -6,12 +6,7 @@ import { join } from 'node:path'
 import { test } from 'node:test'
 import { spawnSync } from 'node:child_process'
 import { fileURLToPath } from 'node:url'
-import {
-  createQueuedRuntime,
-  createRuntime,
-  definePlan,
-  TransitionRejected,
-} from '@cordis-lint/runtime'
+import { createQueuedRuntime, createRuntime, definePlan, TransitionRejected } from 'cordis-safe'
 import { createRouteServer } from '../../examples/http-server/http-host.mjs'
 
 const routePlanFile = new URL('../../examples/http-server/routes.json', import.meta.url)
@@ -190,7 +185,9 @@ test('teardown finishes the child before undoing the parent contribution that pr
 })
 
 test('the CLI and runtime agree on admission of the route plan and refusal of an undeclared access', () => {
-  const cli = fileURLToPath(new URL('../../packages/cli/bin/cordis-lint.mjs', import.meta.url))
+  const cli = fileURLToPath(
+    new URL('../../packages/eslint-plugin-cordis/bin/cordis-lint.mjs', import.meta.url),
+  )
   const runCli = (path) =>
     spawnSync(process.execPath, [cli, 'check', path, '--strict', '--format', 'json'], {
       encoding: 'utf8',

@@ -1,4 +1,4 @@
-import { createRuntime, definePlan } from '@cordis-lint/runtime'
+import { createRuntime, definePlan } from 'cordis-safe'
 
 const pluginPlan = definePlan({
   components: {

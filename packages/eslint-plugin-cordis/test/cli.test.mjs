@@ -1,0 +1,196 @@
+import assert from 'node:assert/strict'
+import { spawnSync } from 'node:child_process'
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import { createRequire } from 'node:module'
+import { tmpdir } from 'node:os'
+import { dirname, join } from 'node:path'
+import { test } from 'node:test'
+import { fileURLToPath } from 'node:url'
+
+const executable = fileURLToPath(new URL('../bin/cordis-lint.mjs', import.meta.url))
+const dependencies = createRequire(executable)
+const simple = { components: { host: { requires: [], provides: [], program: [] } } }
+const unresolved = {
+  components: {
+    plugin: {
+      requires: [],
+      provides: [],
+      program: [{ op: 'put', key: 'web', slot: 'route', value: true }],
+    },
+  },
+}
+
+function fixture(testContext) {
+  const cwd = mkdtempSync(join(tmpdir(), 'cordis-lint-cli-'))
+  testContext.after(() => rmSync(cwd, { recursive: true, force: true }))
+  const file = (path, data) =>
+    writeFileSync(join(cwd, path), typeof data === 'string' ? data : JSON.stringify(data), 'utf8')
+  const run = (...args) => {
+    const result = spawnSync(process.execPath, [executable, ...args], { cwd, encoding: 'utf8' })
+    if (result.error) throw result.error
+    return result
+  }
+  return { cwd, file, run }
+}
+
+function project({ cwd, file }) {
+  file('package.json', { type: 'module' })
+  file('tsconfig.json', {
+    compilerOptions: { module: 'NodeNext', moduleResolution: 'NodeNext', strict: true, types: [] },
+    include: ['*.ts'],
+  })
+  const modules = join(cwd, 'node_modules')
+  mkdirSync(modules, { recursive: true })
+  const installed = dirname(dirname(dependencies.resolve('cordis-safe')))
+  symlinkSync(installed, join(modules, 'cordis-safe'), 'junction')
+}
+
+function success(result) {
+  assert.equal(result.status, 0, result.stderr || result.stdout)
+  assert.equal(result.stderr, '')
+  return result.stdout
+}
+
+test('init creates a valid starter plan and does not overwrite it', (context) => {
+  const { cwd, run } = fixture(context)
+  assert.match(success(run('init')), /Created cordis\.plan\.json/)
+  const target = join(cwd, 'cordis.plan.json')
+  const before = readFileSync(target, 'utf8')
+  const refused = run('init')
+  assert.equal(refused.status, 2)
+  assert.match(refused.stderr, /already exists/)
+  assert.equal(readFileSync(target, 'utf8'), before)
+  assert.match(success(run('check')), /admitted for 1 plan/)
+  assert.match(success(run('--version')), /^\d+\.\d+\.\d+/)
+})
+
+test('multi-file JSON checks retain stable diagnostics, coverage and evidence', (context) => {
+  const { file, run } = fixture(context)
+  file('a.json', simple)
+  file('z.json', unresolved)
+  const report = run('check', 'z.json', 'a.json', '--strict', '--format', 'json')
+  assert.equal(report.status, 1)
+  assert.equal(report.stderr, '')
+  const value = JSON.parse(report.stdout)
+  assert.equal(value.formatVersion, 1)
+  assert.equal(value.verdict, 'refused')
+  assert.equal(value.strict, true)
+  assert.equal(value.plans, 2)
+  assert.equal(value.coverage.checkedDeclarations, 2)
+  assert.equal(value.coverage.verified, 1)
+  assert.equal(value.coverage.refuted, 1)
+  assert.deepEqual(
+    value.obligations.map(({ file, verdict }) => [file, verdict]),
+    [
+      ['a.json', 'verified'],
+      ['z.json', 'refuted'],
+    ],
+  )
+  assert.deepEqual(
+    value.diagnostics.map(({ file, code, category, path }) => ({ file, code, category, path })),
+    [
+      {
+        file: 'z.json',
+        code: 'CL1012',
+        category: 'refusal',
+        path: ['components', 'plugin', 'program', 0, 'key'],
+      },
+    ],
+  )
+  const terminal = run('check', 'z.json')
+  assert.equal(terminal.status, 1)
+  assert.match(terminal.stderr, /z\.json CL1012 .*web/)
+})
+
+test('malformed JSON is a diagnosable refusal, while missing input and conflicting flags exit 2', (context) => {
+  const { file, run } = fixture(context)
+  file('broken.json', '{ broken')
+  const malformed = run('check', 'broken.json', '--format=json')
+  assert.equal(malformed.status, 1)
+  assert.equal(JSON.parse(malformed.stdout).diagnostics[0].code, 'CL3001')
+  const missing = run('check')
+  assert.equal(missing.status, 2)
+  assert.match(missing.stderr, /Pass a JSON plan path or --project/)
+  assert.equal(run('check', 'nonexistent.json').status, 2)
+  assert.equal(run('check', 'broken.json', '--project', 'tsconfig.json').status, 2)
+  assert.equal(run('inspect', '--format', 'sarif').status, 2)
+})
+
+test('SARIF carries relative escaped URIs and consistent diagnostic rule metadata', (context) => {
+  const { cwd, file, run } = fixture(context)
+  mkdirSync(join(cwd, '配置 logs'))
+  file('配置 logs/route #1.json', unresolved)
+  const result = run('check', '配置 logs/route #1.json', '--format=sarif')
+  assert.equal(result.status, 1)
+  assert.equal(result.stderr, '')
+  const sarif = JSON.parse(result.stdout)
+  assert.equal(sarif.version, '2.1.0')
+  const [execution] = sarif.runs
+  assert.equal(execution.tool.driver.name, 'cordis-lint')
+  const [diagnostic] = execution.results
+  assert.equal(diagnostic.level, 'error')
+  assert.equal(execution.tool.driver.rules[diagnostic.ruleIndex].id, 'CL1012')
+  const { artifactLocation, region } = diagnostic.locations[0].physicalLocation
+  assert.equal(artifactLocation.uri, '%E9%85%8D%E7%BD%AE%20logs/route%20%231.json')
+  assert.deepEqual(region, { startLine: 1 })
+})
+
+test('explain and inspect use public model information', (context) => {
+  const { run } = fixture(context)
+  success(run('init', 'my-plan.json'))
+  assert.match(success(run('explain', 'CL1012')), /Declare the service in requires/)
+  assert.match(success(run('explain', 'CL2004')), /No recognized plan/)
+  assert.match(success(run('explain', 'CL3001')), /Invalid JSON plan text/)
+  assert.equal(run('explain', 'CL0000').status, 2)
+  const description = JSON.parse(success(run('inspect', 'my-plan.json', '--format', 'json')))
+  assert.deepEqual(description.bounds, { program: 1, rank: 1 })
+  assert.deepEqual(description.ranks.map(({ component, rank }) => [component, rank]).sort(), [
+    ['extension', 1],
+    ['host', 0],
+  ])
+  assert.equal(description.noOptionalChildren, true)
+  assert.equal(description.noProvidingChildren, true)
+})
+
+test('default project checks the direct TypeScript plan without executing module code', (context) => {
+  const work = fixture(context)
+  project(work)
+  work.file(
+    'module.ts',
+    `import { definePlan } from 'cordis-safe'\n` +
+      `export const example = definePlan(${JSON.stringify(simple)})\n` +
+      `throw new Error('The CLI must never execute TypeScript source.')\n`,
+  )
+  work.file('cordis.plan.json', unresolved)
+  const report = JSON.parse(success(work.run('check', '--strict', '--format', 'json')))
+  assert.equal(report.verdict, 'admitted')
+  assert.equal(report.coverage.sources, 1)
+  assert.equal(report.obligations[0].file, 'module.ts')
+})
+
+test('a typed refusal reports source positions and unknown is only fatal in strict mode', (context) => {
+  const work = fixture(context)
+  project(work)
+  work.file('module.ts', `export const ordinary = 1\n`)
+  const report = JSON.parse(
+    success(work.run('check', '--project', 'tsconfig.json', '--format', 'json')),
+  )
+  assert.equal(report.verdict, 'unknown')
+  assert.equal(report.diagnostics[0].code, 'CL2004')
+  assert.equal(report.diagnostics[0].category, 'unknown')
+  const strict = work.run('check', '--strict', '--format=json')
+  assert.equal(strict.status, 1)
+  assert.equal(JSON.parse(strict.stdout).verdict, 'unknown')
+
+  work.file(
+    'module.ts',
+    `import { definePlan } from 'cordis-safe'\n` +
+      `export const example = definePlan(${JSON.stringify(unresolved)})\n`,
+  )
+  const invalid = work.run('check', '--format', 'sarif')
+  assert.equal(invalid.status, 1)
+  const [result] = JSON.parse(invalid.stdout).runs[0].results
+  assert.equal(result.ruleId, 'CL1012')
+  assert.equal(result.locations[0].physicalLocation.region.startLine, 2)
+  assert.ok(result.locations[0].physicalLocation.region.startColumn > 1)
+})

@@ -1,4 +1,4 @@
-import { createQueuedRuntime, definePlan } from '@cordis-lint/runtime'
+import { createQueuedRuntime, definePlan } from 'cordis-safe'
 
 const provider = (revision) => ({
   requires: [],

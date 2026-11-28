@@ -1,4 +1,4 @@
-import { createRuntime } from '@cordis-lint/runtime'
+import { createRuntime } from 'cordis-safe'
 import { plan } from './plan.js'
 
 const runtime = createRuntime(plan)

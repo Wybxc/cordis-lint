@@ -20,13 +20,7 @@ import { parseArgs } from 'node:util'
 const root = fileURLToPath(new URL('..', import.meta.url))
 const manifest = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8'))
 const require = createRequire(import.meta.url)
-const packages = [
-  '@cordis-lint/model',
-  '@cordis-lint/runtime',
-  '@cordis-lint/analyzer',
-  'eslint-plugin-cordis-lint',
-  '@cordis-lint/cli',
-]
+const packages = ['cordis-safe', 'eslint-plugin-cordis']
 const typescript = process.env.CORDIS_SMOKE_TYPESCRIPT ?? '5.9.3'
 const pnpmEntrypoint = process.env.npm_execpath
 const pnpm = (args, cwd = root) =>
@@ -91,12 +85,7 @@ function createConsumer(directory, tarballs) {
       private: true,
       type: 'module',
       packageManager: manifest.packageManager,
-      dependencies: {
-        ...packageFiles,
-        typescript,
-        eslint: require('eslint/package.json').version,
-        '@typescript-eslint/parser': require('@typescript-eslint/parser/package.json').version,
-      },
+      dependencies: { ...packageFiles, typescript },
     }),
     // pnpm accepts JSON as YAML. File overrides route transitive version ranges to the
     // same release candidates without requiring the package names to exist in a registry.
@@ -105,11 +94,16 @@ function createConsumer(directory, tarballs) {
       compilerOptions: { module: 'NodeNext', strict: true, target: 'ES2022', outDir: 'out', types: [] },
       files: ['consumer.ts', 'refused.ts'],
     }),
-    'tsconfig.cordis.json': JSON.stringify({ extends: './tsconfig.json', files: ['consumer.ts'] }),
-    'consumer.ts': `import { definePlan, describePlan, type Plan } from '@cordis-lint/model'
-import { analyzePlan, type AnalysisReport } from '@cordis-lint/analyzer'
-import { createRuntime, type Runtime } from '@cordis-lint/runtime'
-import plugin from 'eslint-plugin-cordis-lint'
+    'tsconfig.cordis.json': JSON.stringify({ extends: './tsconfig.json', files: ['standalone.ts'] }),
+    'standalone.ts': `import { definePlan } from 'cordis-safe'
+import { analyzePlan } from 'eslint-plugin-cordis/analyzer'
+
+export const plan = definePlan(${JSON.stringify(declaration)})
+export const analysis = analyzePlan({ components: {} })
+`,
+    'consumer.ts': `import { createRuntime, definePlan, describePlan, type Plan, type Runtime } from 'cordis-safe'
+import { analyzePlan, type AnalysisReport } from 'eslint-plugin-cordis/analyzer'
+import plugin from 'eslint-plugin-cordis'
 
 export const plan: Plan = definePlan(${JSON.stringify(declaration)})
 export const description = describePlan(plan)
@@ -117,7 +111,7 @@ export const analysis: AnalysisReport = analyzePlan({ components: {} })
 export const runtime: Runtime = createRuntime(plan)
 export const strict = plugin.configs.strict
 `,
-    'refused.ts': `import { definePlan } from '@cordis-lint/model'
+    'refused.ts': `import { definePlan } from 'cordis-safe'
 export const plan = definePlan(${JSON.stringify(rejected)})
 `,
     'smoke.mjs': `import assert from 'node:assert/strict'
@@ -154,8 +148,20 @@ assert.match(refused.messages[0].message, /^CL1013 /)
   for (const [path, source] of Object.entries(files)) writeFileSync(join(directory, path), source)
 }
 
+function install(directory) {
+  pnpm(
+    [
+      'install',
+      '--ignore-scripts',
+      '--config.strict-dep-builds=false',
+      '--config.auto-install-peers=false',
+    ],
+    directory,
+  )
+}
+
 function smoke(directory) {
-  pnpm(['install', '--ignore-scripts', '--config.strict-dep-builds=false'], directory)
+  install(directory)
   for (const name of packages) {
     const installed = installedManifest(directory, name)
     assert.equal(installed.name, name)
@@ -167,15 +173,20 @@ function smoke(directory) {
     }
   }
   assert.equal(installedManifest(directory, 'typescript').version, typescript)
-  pnpm(['exec', 'tsc', '--project', 'tsconfig.json'], directory)
-  run(process.execPath, ['smoke.mjs'], directory)
+  assert.equal(
+    lstatSync(join(directory, 'node_modules', 'eslint'), { throwIfNoEntry: false }),
+    undefined,
+  )
 
   // Exercise the installed executable shim on POSIX. Windows uses the installed
   // bin declaration directly for the same entry point without shell quoting.
-  const cli = installedManifest(directory, '@cordis-lint/cli')
+  const cli = installedManifest(directory, 'eslint-plugin-cordis')
   const bin =
     process.platform === 'win32'
-      ? [process.execPath, join(directory, 'node_modules', '@cordis-lint/cli', cli.bin['cordis-lint'])]
+      ? [
+          process.execPath,
+          join(directory, 'node_modules', 'eslint-plugin-cordis', cli.bin['cordis-lint']),
+        ]
       : [join(directory, 'node_modules', '.bin', 'cordis-lint')]
   const invoke = (...args) => run(bin[0], [...bin.slice(1), ...args], directory)
   invoke('init')
@@ -188,6 +199,16 @@ function smoke(directory) {
   assert.equal(typeCheck.version, '2.1.0')
   assert.equal(typeCheck.runs[0].properties.verdict, 'admitted')
   assert.deepEqual(typeCheck.runs[0].results, [])
+
+  const consumerManifestPath = join(directory, 'package.json')
+  const consumer = JSON.parse(readFileSync(consumerManifestPath, 'utf8'))
+  consumer.dependencies.eslint = require('eslint/package.json').version
+  consumer.dependencies['@typescript-eslint/parser'] =
+    require('@typescript-eslint/parser/package.json').version
+  writeFileSync(consumerManifestPath, JSON.stringify(consumer))
+  install(directory)
+  pnpm(['exec', 'tsc', '--project', 'tsconfig.json'], directory)
+  run(process.execPath, ['smoke.mjs'], directory)
 }
 
 function main() {
@@ -222,7 +243,7 @@ function main() {
       process.stdout.write(`Verified tarballs copied to ${output}.\n`)
     }
     process.stdout.write(
-      `Packed ${packages.length} Cordis packages and verified an external install with TypeScript ${typescript}.\n`,
+      `Packed ${packages.length} Cordis packages and verified standalone and ESLint integration with TypeScript ${typescript}.\n`,
     )
   } finally {
     rmSync(scratch, { recursive: true, force: true })

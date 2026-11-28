@@ -1,6 +1,6 @@
 # cordis-lint
 
-`cordis-lint` checks whether a closed lifecycle plan meets the Cordis model's admission conditions.
+`eslint-plugin-cordis` installs the `cordis-lint` executable. It checks whether a closed lifecycle plan meets the Cordis model's admission conditions.
 Its TypeScript mode reads compiler bindings and inline declarations without executing the project's modules.
 
 ```sh
@@ -14,7 +14,7 @@ cordis-lint inspect cordis.plan.json --format json
 
 `check` takes one or more explicit JSON plan files or a single TypeScript configuration. With no
 explicit input it checks `tsconfig.json` if present, then `cordis.plan.json`. In a TypeScript plan
-declaration, import `definePlan` directly from `@cordis-lint/model` and call it with inline data in
+declaration, import `definePlan` directly from `cordis-safe` and call it with inline data in
 a top-level `const`. A project scope that includes sources without a recognized plan can produce
 unknown coverage. Pass a TypeScript configuration scoped to plan declarations for a strict plan check.
 

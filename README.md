@@ -3,6 +3,11 @@
 Cordis Lint is a correctness-by-construction framework and static analysis toolchain for Cordis,
 grounded in its [mechanized lifecycle semantics](formal/cordis-rocq).
 
+| Package                                                 | Use                                                                                   |
+| ------------------------------------------------------- | ------------------------------------------------------------------------------------- |
+| [`cordis-safe`](packages/cordis-safe)                   | Construct admitted component plans and run their reversible lifecycles.               |
+| [`eslint-plugin-cordis`](packages/eslint-plugin-cordis) | Check declarations in ESLint, through the standalone analyzer, or with `cordis-lint`. |
+
 Cordis plugins can start, stop and reload while other plugins still use their services. Cordis
 Lint checks declared dependencies before startup. Its runtime commits a provider generation to
 each consumer, records an inverse for every contribution and waits for dependents and children
@@ -15,7 +20,7 @@ Use Node 22 or later and the pnpm version declared in `package.json`.
 ```sh
 pnpm install --frozen-lockfile
 pnpm build
-node packages/cli/bin/cordis-lint.mjs check examples/http-server/routes.json --strict
+node packages/eslint-plugin-cordis/bin/cordis-lint.mjs check examples/http-server/routes.json --strict
 pnpm --filter @cordis-lint/example-http-server start
 ```
 
@@ -26,8 +31,7 @@ produce HTTP 409. Removing a contributor makes the surviving route available. Se
 ## Construction API
 
 ```ts
-import { definePlan } from '@cordis-lint/model'
-import { createRuntime } from '@cordis-lint/runtime'
+import { createRuntime, definePlan } from 'cordis-safe'
 
 const plan = definePlan({
   components: {
@@ -64,11 +68,11 @@ Each checks the same admission rules as the runtime. Checks on a declaration ide
 field and explain a failure or unknown result. The CLI can emit JSON and SARIF.
 
 ```sh
-node packages/cli/bin/cordis-lint.mjs check --project examples/basic/tsconfig.plan.json --strict --format json
-node packages/cli/bin/cordis-lint.mjs explain CL1012
+node packages/eslint-plugin-cordis/bin/cordis-lint.mjs check --project examples/basic/tsconfig.plan.json --strict --format json
+node packages/eslint-plugin-cordis/bin/cordis-lint.mjs explain CL1012
 ```
 
-See the [CLI reference](docs/reference/cli.md) and the [ESLint package](packages/eslint-plugin).
+See the [CLI reference](docs/reference/cli.md) and the [ESLint package](packages/eslint-plugin-cordis).
 
 ## Guarantees
 

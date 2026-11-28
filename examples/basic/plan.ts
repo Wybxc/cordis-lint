@@ -1,4 +1,4 @@
-import { definePlan } from '@cordis-lint/model'
+import { definePlan } from 'cordis-safe'
 
 export const plan = definePlan({
   components: {

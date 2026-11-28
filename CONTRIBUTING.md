@@ -17,7 +17,7 @@ Lifecycle, service and admission changes also need `pnpm verify` after initializ
 submodule. Add a regression when a change addresses a missed behavior. Document changes to a
 public guarantee with its theorem, premises and verification evidence.
 
-Package versions follow SemVer. Keep the five release package manifests at the intended
+Package versions follow SemVer. Keep both release package manifests at the intended
 release versions and add an entry under Unreleased in [the changelog](CHANGELOG.md).
 The release workflow builds and smoke-tests the packing artifacts. Registry publishing
 requires the repository's configured release environment.
