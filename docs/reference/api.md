@@ -22,6 +22,11 @@
   `StartupScope.read(ref)` exposes sealed JSON members from a declared and captured provider.
   `ActivationScope.start(driver)` and `ActivationScope.provideAsync` support single-driver jobs.
   `StartupProviderDriver` projects named operations from a private lease.
+  `ActivationScope.derive(source, Output, build)` publishes a versioned async operation table from
+  a declared priority-register observation. `ReactiveSource` and `ObservationOf` type the member
+  and its revisioned value. `DerivationScope.acquire` attaches one lease to the draft.
+  `LifecycleRuntime.takeReactiveTrace` reads the sequence of watch, attempt, publication, call
+  and release events when `LifecycleOptions.traceReactive` is enabled.
   `LifecycleRuntime.takeStartupTrace` exposes the standalone driver trace.
   `LifecycleRuntime.takeLifecycleTrace` reads ordered `LifecycleTraceEvent` batches
   when `LifecycleOptions.traceLifecycle` is enabled.

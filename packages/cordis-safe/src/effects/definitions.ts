@@ -31,11 +31,13 @@ import {
   type ProjectionStartup,
   type ServiceAccess,
 } from './projection.js'
+import type { DerivationScope, ObservationOf, ReactiveSource, WatchMember } from './reactive.js'
 import type { DispatchResult } from './runtime.js'
 import {
   protocolMetadata,
   type ActivationOf,
   type AnyServiceProtocol,
+  type AsyncOperationProtocol,
   type InvocationOf,
   type ProviderOf,
   type ProtocolOperationsOf,
@@ -305,6 +307,18 @@ export interface ActivationScope<
       ...args: Args
     ) => Promise<Result>,
   ): ScopedImplementation<(...args: Args) => Promise<Result>>
+  derive<
+    Source extends StartupAvailable & (AnyServiceProtocol | AnyCapabilityProjection),
+    Member extends WatchMember<NoInfer<Source>>,
+    Output extends Provisions & AnyServiceProtocol,
+  >(
+    input: ReactiveSource<Source, Member>,
+    output: Output & AsyncOperationProtocol<NoInfer<Output>>,
+    build: (
+      observation: ObservationOf<Source, Member>,
+      scope: DerivationScope,
+    ) => NoInfer<ProviderOf<Output>> | PromiseLike<NoInfer<ProviderOf<Output>>>,
+  ): void
   provide<Protocol extends AnyServiceProtocol & Provisions>(
     service: Protocol,
     ...implementation: keyof ProviderOf<Protocol> extends never

@@ -56,7 +56,7 @@ export interface MemberAlgebra {
 
 type ManagedMember = Exclude<ProtocolMember, { kind: 'operation' | 'published' }>
 
-function dataPosition(namespace: IdentityKey, args: readonly unknown[]): RegistryKey {
+export function dataPosition(namespace: IdentityKey, args: readonly unknown[]): RegistryKey {
   // RegistryKeySpace validates and snapshots the tuple before it reaches the store.
   return [namespace, args as readonly RegistryKey[]]
 }

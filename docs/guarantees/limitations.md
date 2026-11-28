@@ -65,6 +65,12 @@ in the original control, preserving its sequence counter and its change callback
 native control attaches the inverse before registering the section and uses stable mode names.
 The direct component owns its multicast subscription and the section's driver receipt.
 Both corrected runs recover the same prompt and preserve the built-in entry across restarts.
+The [responsive prompt comparison](../../tests/integration/prompt-publication.test.mjs)
+adds same-provider input revision changes and real asynchronous file work to the
+controlled workload. It tests the case where the visible data returns to its earlier
+value while an old draft is still running. The managed and explicitly repaired
+native adapters serve the same fresh and held HTTP requests, compensate late
+acquisitions, and recover from a failing revision.
 
 These fixtures isolate host contracts and observable behavior from the report. The report's
 application reproductions and its rejected stubs are separate evidence. Run the product

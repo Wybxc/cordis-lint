@@ -53,6 +53,12 @@ declarations remain Unknown. A verified read site establishes its declared grant
 optional availability and termination of the whole job have separate obligations.
 The analysis distinguishes the expiring startup facade from a copied immutable value.
 
+The `derivation-authority` obligation checks the exact declared input reference, the named
+priority member and its invocation grant, and the exact declared output protocol.
+`CL6005` reports known violations. The prepare callback gets separate effect and lifetime
+obligations, including checks for returning or retaining its acquisition authority.
+Opaque declarations, driver correctness and termination remain Unknown.
+
 For genuine ordered protocol members, the checker resolves the middleware's
 continuation and invocation scope separately. It reports definite authority
 escape or host facade calls from managed code. Opaque ordering and handler

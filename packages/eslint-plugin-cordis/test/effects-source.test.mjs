@@ -1403,6 +1403,80 @@ void retained
   assert.match(escapes[0].message, /assigned to storage outside/)
 })
 
+test('derivation analysis checks exact member grants and scope escape independently of opaque work', (context) => {
+  const { program, source } = fixture(
+    context,
+    `
+import { defineComponent, defineService, operation, priorityRegister, select } from 'cordis-safe'
+const Source = defineService('data', { rules: priorityRegister<[string], number>() })
+const Reader = select(Source, { invoke: ['rules'] })
+const SameMask = select(Source, { invoke: ['rules'] })
+const Writer = select(Source, { activate: ['rules'] })
+const Result = defineService('output', { read: operation<() => Promise<number>>() })
+const reader = Reader
+const key: 'rules' = 'rules'
+defineComponent({ name: 'checked', requires: [Reader], exports: [Result] }, ctx => {
+  const derive = ctx.derive
+  derive({ service: reader, member: 'rules', keys: ['main'] }, Result, async (input, scope) => {
+    const lease = await scope.acquire({ acquire: () => input.revision, release() {} })
+    return { async read() { return Number(lease) } }
+  })
+})
+defineComponent({ name: 'bad source identity', requires: [Reader], exports: [Result] }, ctx => {
+  ctx.derive({ service: SameMask, member: 'rules', keys: ['main'] }, Result, async () =>
+    ({ async read() { return 0 } }),
+  )
+})
+defineComponent({ name: 'bad source mode', requires: [Writer, Reader], exports: [Result] }, ctx => {
+  ctx.derive({ service: Writer as unknown as typeof Reader, member: 'rules', keys: ['main'] }, Result, async () =>
+    ({ async read() { return 0 } }),
+  )
+})
+defineComponent({ name: 'bad output', requires: [Reader] }, ctx => {
+  ctx.derive({ service: Reader, member: 'rules', keys: ['main'] }, Result as never, async () =>
+    ({ async read() { return 0 } }),
+  )
+})
+defineComponent({ name: 'unknown member', requires: [Reader], exports: [Result] }, ctx => {
+  ctx.derive({ service: Reader, member: key, keys: ['main'] }, Result, async () =>
+    ({ async read() { return 0 } }),
+  )
+})
+defineComponent({ name: 'retains scope', requires: [Reader], exports: [Result] }, ctx => {
+  ctx.derive({ service: Reader, member: 'rules', keys: ['main'] }, Result, async (_input, scope) =>
+    ({ async read() { return scope.acquire({ acquire: () => 1, release() {} }) } })
+  )
+})
+`,
+  )
+  assert.deepEqual(
+    ts
+      .getPreEmitDiagnostics(program)
+      .map((diagnostic) => ts.flattenDiagnosticMessageText(diagnostic.messageText, '\n')),
+    [],
+  )
+  const result = analyzeEffectsSource(program, source)
+  const authority = result.obligations.filter(({ check }) => check === 'derivation-authority')
+  assert.deepEqual(
+    authority.map(({ verdict }) => verdict),
+    ['verified', 'refuted', 'refuted', 'refuted', 'unknown', 'verified'],
+  )
+  assert.deepEqual(authority[0].evidence, {
+    kind: 'static-effect-proof',
+    fragment: 'declared-derivation-observation',
+  })
+  assert.equal(result.diagnostics.filter(({ stableCode }) => stableCode === 'CL6005').length, 3)
+  const escaped = result.diagnostics.filter(({ stableCode }) => stableCode === 'CL6002')
+  assert.equal(escaped.length, 1)
+  assert.match(escaped[0].message, /return value carries effect authority/)
+  assert.ok(
+    result.obligations.some(
+      ({ phase, check, verdict }) =>
+        phase === 'derivation-scope' && check === 'bounded-effects' && verdict === 'unknown',
+    ),
+  )
+})
+
 test('source assembly retains a startup grant and admits an inspectable published provider', (context) => {
   const item = fixture(
     context,

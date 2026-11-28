@@ -150,9 +150,64 @@ with a selected provider and no entries returns an empty array. A missing or tie
 returns `absent` or `conflict` before any member lookup.
 
 Each contribution consumes one activation effect. Disposing its owner removes exactly that
-contribution. A failed activation withdraws its prior writes. The activation capability owns
-writes and has no read interface, so startup cannot inspect the live contribution state.
+contribution. A failed activation withdraws its prior writes. An activation contributes through its
+write facade. Live observations can drive an owned derivation.
 [HTTP and SQLite example](../../examples/lifecycle-effects)
+
+## Deriving an owned service from live data
+
+Use `ctx.derive(source, Output, build)` to build an operation service from one priority-register
+coordinate. Declare the source as a dependency and the output in `provides` or `exports`.
+A projected source needs invocation rights to the named member. The source provider must be
+present at enrollment. An empty or tied register in that provider gives the builder an
+`absent` or `conflict` observation.
+
+```ts
+const Policy = defineService('policy', { version: priorityRegister<[string], string>() })
+const Index = defineService('derived index', { get: operation<(id: string) => Promise<string>>() })
+const PolicyReader = select(Policy, { invoke: ['version'] })
+
+const BuildIndex = defineComponent(
+  { name: 'index builder', requires: [PolicyReader], exports: [Index] },
+  (ctx) => {
+    ctx.derive(
+      { service: PolicyReader, member: 'version', keys: ['global'] },
+      Index,
+      async ({ observation }, attempt) => {
+        if (observation.kind !== 'value') throw new Error('An index needs a selected policy')
+        const index = await attempt.acquire({
+          acquire: (signal) => openIndex(observation.value, signal),
+          release: (owned) => owned.close(),
+        })
+        return {
+          async get(id) {
+            return index.get(id)
+          },
+        }
+      },
+    )
+  },
+)
+```
+
+Each change to the eligible contribution identities advances the watched coordinate's revision.
+This includes replacement by an equal value and withdrawal back to an earlier value. The builder
+gets immutable input and can acquire one lease for that attempt. A new revision can prepare while
+an obsolete driver is still returning. Only the current revision can publish its whole operation
+table. The runtime requests cancellation for an obsolete attempt and compensates a late acquisition.
+
+A fresh call uses the latest successful table. A current failure leaves that table available and
+appears as `derivationFailures` on the owning instance in `runtime.inspect()`. Before the first
+successful publication the output method rejects. An admitted operation holds the table it
+selected until it settles. Retiring the owner stops new admission and waits for calls and
+outstanding drafts before completing teardown. `runtime.settle()` waits for the current build
+when the owner is active. Every driver and admitted call must eventually settle for retirement
+to finish.
+
+An output protocol contains asynchronous business operations. Returned operations can retain the
+lease from their build. The acquisition scope closes when preparation returns. Code needing one
+table for a sequence of actions can put those actions in one output operation.
+[Prompt publication integration](../../tests/integration/prompt-publication.test.mjs)
 
 ## Visibility and multicast
 

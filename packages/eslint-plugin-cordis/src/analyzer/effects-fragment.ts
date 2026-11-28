@@ -26,6 +26,7 @@ export interface ProtocolShape {
   readonly published: ReadonlySet<string>
   readonly projection?: {
     readonly invocationMembers: ReadonlySet<string>
+    readonly invocationRegistrations: ReadonlyMap<string, ProtocolRegistration>
     readonly hostMembers: ReadonlySet<string>
   }
 }

@@ -82,6 +82,16 @@ compiler and emitted import graph inside a trusted verifier, binds exported
 objects to the runtime's actual ordinals, and checks the observed trace.
 Its profile is limited to synchronous structural effects in one explicit Realm.
 
+[ManagedUpdateRevision.v](../../verification/rocq/ManagedUpdateRevision.v) shows actual
+same-PID observation changes and exact erasure of revision accounting into upstream
+Calculus. [ManagedUpdateReplay.v](../../verification/rocq/ManagedUpdateReplay.v)
+checks current captured revision, publication eligibility and call-to-draft ownership.
+Every accepted successfully acquired lease reaches exactly one recorded terminal
+outcome at finish. The running application tests physical file release and output
+parity across late updates and fresh assembly. Bucket membership completeness, driver
+behavior and general reactive liveness require further refinement evidence.
+[Managed prompt publication fixture](../../tests/integration/prompt-publication.test.mjs)
+
 [MiddlewareOrder.v](../../verification/rocq/MiddlewareOrder.v) connects the
 priority and UTF-16 coordinate order to upstream `ContribOrder.chain`. It
 establishes permutation-invariant conflicts and exact ordered admissions for

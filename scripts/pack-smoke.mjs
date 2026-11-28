@@ -372,6 +372,43 @@ const listener = defineComponent({ name: 'listener', requires: [Contribute, Read
     return business.read(path)
   })
 })
+const ReactiveInput = defineService('reactive input', { value: priorityRegister<[string], number>() })
+const ReactiveReader = select(ReactiveInput, { invoke: ['value'] })
+const ReactiveResult = defineService('reactive result', { read: operation<() => Promise<number>>() })
+const ReactiveEndpoint = defineService('reactive endpoint', { get: callback<[], void, number>() })
+const reactiveHost = defineComponent({ name: 'reactive host', exports: [ReactiveInput, ReactiveEndpoint] }, ctx => {
+  ctx.provide(ReactiveInput)
+  ctx.provide(ReactiveEndpoint)
+  ctx.use(ReactiveInput).value('key', { value: 1 })
+})
+const reactivePublisher = defineComponent({
+  name: 'snapshot owner', requires: [ReactiveReader, ReactiveEndpoint], provides: [ReactiveResult],
+}, ctx => {
+  ctx.derive({ service: ReactiveReader, member: 'value', keys: ['key'] }, ReactiveResult, async ({ observation }) => ({
+    async read() { return observation.kind === 'value' ? observation.value : -1 },
+  }))
+  ctx.use(ReactiveEndpoint).get((_request, scope) => scope.use(ReactiveResult).read())
+})
+const reactiveOverride = defineComponent({ name: 'reactive override', requires: [ReactiveInput] }, ctx => {
+  ctx.use(ReactiveInput).value('key', { value: 2, priority: 1 })
+})
+export async function reactiveSmoke() {
+  const runtime = createLifecycleRuntime({
+    roots: [reactiveHost, reactivePublisher, reactiveOverride], traceReactive: true,
+  })
+  const provider = runtime.install(reactiveHost, undefined)
+  const owner = runtime.install(reactivePublisher, undefined)
+  const endpoint = runtime.bind(ReactiveEndpoint)
+  await runtime.settle()
+  const initial = await endpoint.get(undefined)
+  const contributor = runtime.install(reactiveOverride, undefined)
+  await runtime.settle()
+  const updated = await endpoint.get(undefined)
+  await runtime.dispose(contributor)
+  await runtime.dispose(owner)
+  await runtime.dispose(provider)
+  return [initial, updated, runtime.takeReactiveTrace().some(({ kind }) => kind === 'close')]
+}
 export async function directSmoke() {
   const runtime = createLifecycleRuntime({ roots: [provider, listener], traceLifecycle: true })
   const providerHandle = runtime.install(provider, undefined)
@@ -476,8 +513,9 @@ import { ESLint } from 'eslint'
 import parser from '@typescript-eslint/parser'
 import { analysis, compiledPreset, description, effectsPreset, releases, resources, runtime, scoped, strict } from './out/consumer.js'
 import { constructed } from './out/authored.js'
-import { directSmoke } from './out/direct.js'
+import { directSmoke, reactiveSmoke } from './out/direct.js'
 
+assert.deepEqual(await reactiveSmoke(), [{ kind: 'value', value: 1 }, { kind: 'value', value: 2 }, true])
 assert.deepEqual(await directSmoke(), [
   { kind: 'value', value: 'route:/help' }, { kind: 'absent' },
   { kind: 'delivered', fulfilled: 1, rejected: [] }, { kind: 'absent' }, ['/help'],
@@ -605,8 +643,14 @@ function smoke(directory) {
     invoke('check', '--effects', '--project', 'tsconfig.direct.json', '--format', 'json'),
   )
   assert.equal(direct.verdict, 'unknown')
-  assert.equal(direct.components, 4)
+  assert.equal(direct.components, 7)
   assert.equal(direct.diagnostics.filter(({ category }) => category === 'refusal').length, 0)
+  assert.deepEqual(
+    direct.obligations
+      .filter(({ check }) => check === 'derivation-authority')
+      .map(({ verdict }) => verdict),
+    ['verified'],
+  )
   const typeCheck = JSON.parse(
     invoke('check', '--project', 'tsconfig.cordis.json', '--strict', '--format', 'sarif'),
   )

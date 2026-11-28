@@ -239,3 +239,11 @@ export type {
 export { defineRealm } from './effects/realm.js'
 export type { Realm, RealmImport, RealmOptions } from './effects/realm.js'
 export type { RealmPlacement } from './effects/admission.js'
+
+export type {
+  DerivationFailure,
+  DerivationScope,
+  ReactiveObservation,
+  ReactiveSource,
+  ReactiveTraceEvent,
+} from './effects/reactive.js'

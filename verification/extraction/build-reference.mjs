@@ -79,6 +79,7 @@ export async function withRocqReference(
     invocation = false,
     data = false,
     startup = false,
+    managedUpdate = false,
     direct = false,
   } = {},
 ) {
@@ -138,6 +139,7 @@ export async function withRocqReference(
       'StartupLifetime.v',
       'SealedObservation.v',
       'StartupReadBoundary.v',
+      'ManagedUpdateRevision.v',
       'StartupScopeReservation.v',
       'EventSubscriptions.v',
       'StructuralKeys.v',
@@ -202,6 +204,14 @@ export async function withRocqReference(
     const startupReplay = startup
       ? extensionReplay([], 'startup-replay.ml', 'startup_reference', 'startup_replay')
       : undefined
+    const managedUpdateReplay = managedUpdate
+      ? extensionReplay(
+          ['ManagedUpdateReplay.v'],
+          'managed-update-replay.ml',
+          'managed_update_reference',
+          'managed_update_replay',
+        )
+      : undefined
     const directReplay = direct
       ? extensionReplay(
           [
@@ -234,6 +244,7 @@ export async function withRocqReference(
       invocationReplay,
       dataReplay,
       startupReplay,
+      managedUpdateReplay,
       directReplay,
       directScopedReplay: directReplay && ((input) => directReplay(input, ['shadow'])),
     })

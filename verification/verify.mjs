@@ -6,6 +6,7 @@ import {
 } from '../examples/agent-harness/catalog-assembly-evidence.mjs'
 import { runLexicalRankEvidence } from '../examples/agent-harness/lexical-assembly-evidence.mjs'
 import { runPromptOwnershipEvidence } from '../examples/agent-harness/prompt-ownership-evidence.mjs'
+import { runPromptPublicationEvidence } from '../examples/agent-harness/prompt-publication-evidence.ts'
 import { runAgentRealmEvidence } from '../examples/agent-harness/realm-evidence.ts'
 import { runAgentStartupPolicyEvidence } from '../examples/agent-harness/policy-startup-evidence.ts'
 import { compileProject } from '../packages/eslint-plugin-cordis/lib/analyzer/index.js'
@@ -51,6 +52,7 @@ import {
 } from './conformance/scoped-optional-failure-evidence.mjs'
 import { verifyDirectEffects } from './conformance/direct-effects.mjs'
 import { verifyInvocationRuntime } from './conformance/invocation.mjs'
+import { verifyManagedUpdates } from './conformance/managed-update.mjs'
 import { runLocalScopeEvidence, verifyLocalScopeProbes } from './conformance/local-scope-evidence.mjs'
 import { runOrderedContinuationEvidence } from './conformance/ordered-continuation-evidence.mjs'
 import { runPublicationCutEvidence } from './conformance/publication-cut-evidence.mjs'
@@ -96,6 +98,7 @@ await withRocqReference(
       startupReplay,
       directReplay,
       directScopedReplay,
+      managedUpdateReplay,
     },
   ) => {
     const version = JSON.parse(run('version\n'))
@@ -177,6 +180,12 @@ await withRocqReference(
     const sealedSource = await runSealedSourceCatalogEvidence()
     verifyScopedCatalogExtension(directScopedReplay, sealedSource.dynamic, sealedSource.staticAssembly)
     const promptOwnership = await runPromptOwnershipEvidence()
+    const promptPublication = await runPromptPublicationEvidence()
+    verifyManagedUpdates(
+      managedUpdateReplay,
+      promptPublication.dynamic,
+      promptPublication.staticAssembly,
+    )
     const publicationCuts = await Promise.all(
       [false, true].map(async (throughRelay) => ({
         trace: await runPublicationCutEvidence(api, { throughRelay }),
@@ -214,6 +223,11 @@ await withRocqReference(
       { ...sealedSource.dynamic, note: 'late admission with sealed source for dormant catalog rows' },
       { ...sealedSource.staticAssembly, note: 'reversed sealed source catalog with dormant roots' },
       { ...promptOwnership, note: 'prompt collision withdraws the failed mode and its notification' },
+      {
+        ...promptPublication.dynamic,
+        note: 'same-generation prompt publication and exact lease drain',
+      },
+      { ...promptPublication.staticAssembly, note: 'fresh assembly of final prompt publication' },
       { ...agentHarness, note: 'Agent Harness projections, tools, session persistence and reload' },
       {
         ...realmEvidence,
@@ -270,5 +284,13 @@ await withRocqReference(
       `Rocq scoped token erasure: ${scopedStates + compiledStates} matching concrete and erased observations.`,
     )
   },
-  { queue: true, scoped: true, invocation: true, data: true, startup: true, direct: true },
+  {
+    queue: true,
+    scoped: true,
+    invocation: true,
+    data: true,
+    startup: true,
+    direct: true,
+    managedUpdate: true,
+  },
 )

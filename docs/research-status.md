@@ -32,7 +32,7 @@
 [运行方式](../examples/agent-harness) · [对照验收](../tests/integration/agent-harness.test.mjs)
 
 使用 `cordis-lint check --effects --project examples/agent-harness/tsconfig.json --format json`
-可复验静态分析覆盖。当前 17 个声明的 111 项义务中，36 项有证据、75 项为 Unknown，0 项被拒绝。
+可复验静态分析覆盖。当前 21 个声明的 134 项义务中，47 项有证据、87 项为 Unknown，0 项被拒绝。
 启动读取站点的声明权限已获得证据。主要缺口包括有序中间件的顺序与回调、子作用域中的异步工作和不透明宿主资源，
 严格认证仍拒绝这些 Unknown。
 
@@ -86,9 +86,15 @@ Rocq 给出了会改变捕获的反例。HTTP／SQLite 对照使用真实晚准�
 [源码验证入口](../verification/conformance/sealed-source-catalog.mjs) · [回归](../tests/integration/source-catalog-seal.test.mjs)
 
 dsh-ops 报告记录了提示段撞名后反复重启导致的编号漂移。受控原生对照复现了漂移和对旧回调的调用。
-修复后的原生对照与受管实现均保持稳定的段名及通知集合。另一个待检验的发布条件是同一输入代际内的版本更新。
-现有现场读取反例已经说明，捕获相同的代际仍可读到不同的贡献状态。
-[报告验收](guarantees/limitations.md#practical-acceptance-from-the-dsh-report) · [提示段回归](../tests/integration/report-prompt-ownership.test.mjs) · [现场读取反例](../verification/rocq/StartupReadBoundary.v)
+修复后的原生对照与受管实现均保持稳定的段名及通知集合。
+[报告验收](guarantees/limitations.md#practical-acceptance-from-the-dsh-report) · [提示段回归](../tests/integration/report-prompt-ownership.test.mjs)
+
+受管派生现在读取同一提供者代际中的修订化优先级观测。HTTP／文件对照让输入从 A 变到 B 再回到 A，
+在旧草稿返回前发布新版。旧请求持有原文件至结束，迟到的草稿各关闭一次，当前构建失败保留最后一次成功发布，
+退役后停止接纳新调用。原生对照手动维护相同的修订检查和资源排空，最终提示内容与全新装配一致。
+Rocq 在实际 Calculus 中给出同 PID 的观测变化和修订擦除，并把受检派生的租约动作投影到现有 Startup 账本。
+完整的桶成员提取、宿主驱动行为和一般响应式调度仍须独立验证。
+[派生的 HTTP 回归](../tests/integration/prompt-publication.test.mjs) · [修订定理](../verification/rocq/ManagedUpdateRevision.v) · [发布回放](../verification/rocq/ManagedUpdateReplay.v)
 
 调用确认记录仍先于清理。只有退役代际失去最后一个调用持有时，确认路径才再次推进退役调度。
 Realm Agent Harness 基准分别测量无 I/O 调用、实际文件与 SQLite 工作，以及撤回后排空。

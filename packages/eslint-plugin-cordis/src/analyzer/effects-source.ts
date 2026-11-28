@@ -29,6 +29,7 @@ interface Owner {
   readonly providerScope?: boolean
   readonly localScope?: boolean
   readonly startupScope?: boolean
+  readonly derivationScope?: boolean
 }
 
 const cache = new WeakMap<ts.Program, WeakMap<ts.SourceFile, AnalysisReport>>()
@@ -166,6 +167,11 @@ function origin(node: ts.Node): boolean {
   return /(?:^|[/\\])effects[/\\]definitions\.(?:d\.)?ts$/.test(file) && inInstalledPackage(file)
 }
 
+function derivationOrigin(node: ts.Node): boolean {
+  const file = node.getSourceFile().fileName
+  return /(?:^|[/\\])effects[/\\]reactive\.(?:d\.)?ts$/.test(file) && inInstalledPackage(file)
+}
+
 function isComponentFactory(expression: ts.Expression, provenance: NativeProvenance): boolean {
   const symbol = valueSymbol(expression, provenance)
   return (
@@ -289,7 +295,7 @@ function signalMember(
   if (accessed.name !== 'signal') return false
   const type = provenance.checker.getTypeAtLocation(accessed.base)
   const property = provenance.checker.getPropertyOfType(type, 'signal')
-  return !!property?.declarations?.some(origin)
+  return !!property?.declarations?.some((node) => origin(node) || derivationOrigin(node))
 }
 
 function owned(
@@ -503,7 +509,7 @@ function ambientCall(
   if (!name || !ambientFunctions.has(name) || !declaration) return
   const source = declaration.getSourceFile()
   if (!nodeOrigin && !program.isSourceFileDefaultLibrary(source)) return
-  if (phase === 'activation' || phase === 'startup-scope') return name
+  if (phase === 'activation' || phase === 'startup-scope' || phase === 'derivation-scope') return name
   // A directly installed repeating timer persists beyond the call. A timer
   // iterator and ordinary awaited business I/O stay within the callback contract.
   if (name === 'setInterval' && !/(^|[/\\])promises\.d\.ts$/.test(source.fileName)) {
@@ -522,14 +528,16 @@ function officialMethod(
     !ts.isMethodSignature(declaration) ||
     !ts.isIdentifier(declaration.name) ||
     !ts.isInterfaceDeclaration(declaration.parent) ||
-    (interfaceName !== undefined && declaration.parent.name.text !== interfaceName) ||
-    !origin(declaration)
+    (interfaceName !== undefined && declaration.parent.name.text !== interfaceName)
   )
     return
+  const owner = declaration.parent.name.text
+  if (owner === 'DerivationScope' ? !derivationOrigin(declaration) : !origin(declaration)) return
   if (
     [
       'ActivationScope',
       'StartupScope',
+      'DerivationScope',
       'CallScope',
       'ProviderScope',
       'RegistryCapability',
@@ -623,6 +631,13 @@ function startupScopeCall(
     methodFromParameter(call.expression, 'start', owner.scope, provenance) &&
     (provenance.checker.getTypeAtLocation(argument).getCallSignatures().length > 0 ||
       !!callbackOf(argument, provenance, undefined, false))
+  )
+}
+
+function derivationCall(call: ts.CallExpression, owner: Owner, provenance: NativeProvenance): boolean {
+  return (
+    officialMethod(call, provenance, 'ActivationScope') === 'derive' &&
+    methodFromParameter(call.expression, 'derive', owner.scope, provenance)
   )
 }
 
@@ -969,6 +984,9 @@ function projectionShape(specification: ts.Expression, base: ProtocolShape): Pro
     published: startup,
     projection: {
       invocationMembers: invoke,
+      invocationRegistrations: new Map(
+        [...base.registrations].filter(([member]) => invoke.has(member)),
+      ),
       hostMembers: new Set([...invoke].filter((member) => base.registrations.has(member))),
     },
   }
@@ -1060,6 +1078,7 @@ function singletonReference(
 function declaredServiceReferences(
   input: ts.Expression | undefined,
   provenance: NativeProvenance,
+  fields: ReadonlySet<string>,
 ): ReadonlySet<ts.CallExpression> | undefined {
   const table = input && unwrap(input)
   if (!table || !ts.isObjectLiteralExpression(table)) return
@@ -1068,7 +1087,7 @@ function declaredServiceReferences(
   for (const field of table.properties) {
     const name = field.name
     if (!name || !(ts.isIdentifier(name) || ts.isStringLiteral(name))) return
-    if (name.text !== 'requires' && name.text !== 'optional') continue
+    if (!fields.has(name.text)) continue
     if (seen.has(name.text) || !ts.isPropertyAssignment(field)) return
     seen.add(name.text)
     const values = unwrap(field.initializer)
@@ -1087,6 +1106,23 @@ function declaredServiceReferences(
     }
   }
   return references
+}
+
+function derivationSource(input: ts.Expression | undefined) {
+  const object = input && unwrap(input)
+  if (!object || !ts.isObjectLiteralExpression(object)) return
+  const fields = new Map<string, ts.Expression>()
+  for (const item of object.properties) {
+    if (!ts.isPropertyAssignment(item) && !ts.isShorthandPropertyAssignment(item)) return
+    if (!ts.isIdentifier(item.name) && !ts.isStringLiteral(item.name)) return
+    const name = item.name.text
+    if (fields.has(name)) return
+    fields.set(name, ts.isPropertyAssignment(item) ? item.initializer : item.name)
+  }
+  const service = fields.get('service')
+  const member = fields.get('member')
+  const name = member && unwrap(member)
+  if (service && name && ts.isStringLiteralLike(name)) return { service, name: name.text }
 }
 
 function occurrence(node: ts.Node): SourceOccurrence {
@@ -1192,8 +1228,80 @@ function inspectComponent(
   >()
   let localCall: ts.CallExpression | undefined
   let scopedStartup: ts.CallExpression | undefined
+  let scopedDerivation: ts.CallExpression | undefined
 
-  const declaredServices = declaredServiceReferences(call.arguments[0], provenance)
+  const declaredServices = declaredServiceReferences(
+    call.arguments[0],
+    provenance,
+    new Set(['requires', 'optional']),
+  )
+  function checkDerivation(node: ts.CallExpression): void {
+    const declaredOutputs = declaredServiceReferences(
+      call.arguments[0],
+      provenance,
+      new Set(['provides', 'exports']),
+    )
+    const source = derivationSource(node.arguments[0])
+    const output = node.arguments[1]
+    const sourceIdentity = source && singletonReference(source.service, provenance)
+    const outputIdentity = output && singletonReference(output, provenance)
+    const inputShape = source && constructionReference(source.service, provenance)
+    const outputShape = output && constructionReference(output, provenance)
+    const memberKind =
+      source && typeof inputShape === 'object'
+        ? (inputShape.projection?.invocationRegistrations ?? inputShape.registrations).get(source.name)
+        : undefined
+    const verdict =
+      !declaredServices ||
+      !declaredOutputs ||
+      !sourceIdentity ||
+      !outputIdentity ||
+      !inputShape ||
+      !outputShape
+        ? 'unknown'
+        : declaredServices.has(sourceIdentity) &&
+            declaredOutputs.has(outputIdentity) &&
+            memberKind === 'priority' &&
+            typeof outputShape === 'object' &&
+            !outputShape.projection &&
+            outputShape.operations.size > 0 &&
+            outputShape.registrations.size === 0 &&
+            outputShape.published.size === 0
+          ? 'verified'
+          : 'refuted'
+    const location = range(node)
+    obligations.push({
+      kind: 'direct-effects',
+      phase: 'derivation-scope',
+      check: 'derivation-authority',
+      verdict,
+      evidence:
+        verdict === 'verified'
+          ? { kind: 'static-effect-proof', fragment: 'declared-derivation-observation' }
+          : { kind: 'direct-effect-source', runtimeGate: 'derivation-observation' },
+      ...location,
+    })
+    if (verdict === 'verified') return
+    diagnostics.push(
+      sourceIssue(
+        verdict === 'refuted'
+          ? {
+              code: 'EFFECTS_DERIVATION_AUTHORITY',
+              path: [],
+              message:
+                'A derivation needs an exact declared dependency with a readable priority member and a declared operational output.',
+            }
+          : {
+              code: 'EFFECTS_INCOMPLETE',
+              path: [],
+              message:
+                'Could not establish the exact input, member rights and output of the derivation.',
+            },
+        verdict === 'refuted' ? 'refusal' : 'unknown',
+        location,
+      ),
+    )
+  }
   function checkStartupRead(node: ts.CallExpression, owner: Owner): void {
     const target = node.arguments[0]
     const identity = target && singletonReference(target, provenance)
@@ -1258,6 +1366,7 @@ function inspectComponent(
         ? proof.complete
         : phase !== 'local-scope' &&
           phase !== 'startup-scope' &&
+          phase !== 'derivation-scope' &&
           !providerScope &&
           !!(callback && callbacks.get(callback)?.complete)
     for (const obligation of tests) {
@@ -1353,6 +1462,7 @@ function inspectComponent(
       providerScope,
       localScope: phase === 'local-scope',
       startupScope: phase === 'startup-scope',
+      derivationScope: phase === 'derivation-scope',
     }
     const issues = new Set<Check>()
     const reject = (kind: Check, node: ts.Node, code: string, message: string) => {
@@ -1392,9 +1502,11 @@ function inspectComponent(
         const message =
           phase === 'startup-scope'
             ? 'This startup computation captures activation authority, which closes before startup runs.'
-            : phase === 'operation'
-              ? `This operation captures ${authority} authority, which closes before the operation runs.`
-              : 'This handler captures activation authority, which closes before dispatch. Use its invocation scope.'
+            : phase === 'derivation-scope'
+              ? 'This derivation captures activation authority, which closes before preparation.'
+              : phase === 'operation'
+                ? `This operation captures ${authority} authority, which closes before the operation runs.`
+                : 'This handler captures activation authority, which closes before dispatch. Use its invocation scope.'
         scopeIssue(retained, message)
       }
     }
@@ -1436,7 +1548,7 @@ function inspectComponent(
       if (ts.isReturnStatement(node) && node.expression) returns(node.expression)
       const written = writeTarget(node)
       if (
-        (phase === 'activation' || phase === 'startup-scope') &&
+        (phase === 'activation' || phase === 'startup-scope' || phase === 'derivation-scope') &&
         written &&
         globalTarget(written, provenance)
       ) {
@@ -1466,9 +1578,16 @@ function inspectComponent(
         const body = callbackOf(node.arguments[0], provenance, undefined, false)
         if (body) inspect(body, 'startup-scope', 0, owner)
         else check('startup-scope', node, new Set())
+      } else if (phase === 'activation' && derivationCall(node, owner, provenance)) {
+        scopedDerivation ??= node
+        checkDerivation(node)
+        const body = callbackOf(node.arguments[2], provenance, undefined, false)
+        if (body) inspect(body, 'derivation-scope', 1, owner)
+        else check('derivation-scope', node, new Set())
       } else if (
         phase !== 'activation' &&
         phase !== 'startup-scope' &&
+        phase !== 'derivation-scope' &&
         localScopeCall(node, owner, provenance)
       ) {
         localCall ??= node
@@ -1481,9 +1600,11 @@ function inspectComponent(
         const scope =
           phase === 'startup-scope'
             ? 'startup scope'
-            : phase === 'activation'
-              ? 'activation scope'
-              : 'invocation scope'
+            : phase === 'derivation-scope'
+              ? 'derivation scope'
+              : phase === 'activation'
+                ? 'activation scope'
+                : 'invocation scope'
         reject(
           'managed-effects',
           node,
@@ -1554,7 +1675,8 @@ function inspectComponent(
         }
       }
       if (name === 'acquire') {
-        const index = phase === 'activation' || phase === 'startup-scope' ? 0 : 1
+        const index =
+          phase === 'activation' || phase === 'startup-scope' || phase === 'derivation-scope' ? 0 : 1
         for (const method of methodsOf(node.arguments[index], provenance)) {
           if (method.name !== 'release') continue
           const captured = captures(method.callback, owner, provenance)
@@ -1599,6 +1721,8 @@ function inspectComponent(
           message:
             (localCall &&
               'Local scope body work requires separate evidence, including detached promises.') ??
+            (scopedDerivation &&
+              'Derivation termination, release contracts and detached work require independent evidence.') ??
             (scopedStartup &&
               'Startup scope termination, release contracts and detached work require independent evidence.') ??
             incomplete?.reason ??

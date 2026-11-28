@@ -32,6 +32,7 @@ export interface MultisetEntry<Value> {
 export type MultisetObservation<Value> = Selection<readonly MultisetEntry<ImmutableData<Value>>[]>
 
 interface Entry<Owner> {
+  readonly token: number
   readonly owner: Owner
   readonly priority: number
   readonly value: JsonValue
@@ -45,10 +46,18 @@ const conflict = Object.freeze({ kind: 'conflict' } as const)
 export class DataCatalog<Owner> {
   readonly #contributions = new ContributionStore<Entry<Owner>>()
 
-  add(key: RegistryKey, owner: Owner, data: unknown, priority?: number): () => void {
+  #nextToken = 0
+
+  add(key: RegistryKey, owner: Owner, data: unknown, priority?: number, token?: number): () => void {
     const rank = priorityOf(priority)
     const value = normalizeJson(data)
-    const entry: Entry<Owner> = { owner, priority: rank, value, code: canonicalJson(value) }
+    const entry: Entry<Owner> = {
+      token: token ?? this.#nextToken++,
+      owner,
+      priority: rank,
+      value,
+      code: canonicalJson(value),
+    }
     return this.#contributions.add(key, entry)
   }
 
@@ -56,9 +65,27 @@ export class DataCatalog<Owner> {
     key: RegistryKey,
     isActive: (owner: Owner) => boolean,
   ): PriorityObservation<JsonValue> {
+    return this.#priority(this.#contributions.entries(key), isActive)
+  }
+
+  watchPriority(key: RegistryKey, isActive: (owner: Owner) => boolean) {
+    const entries = this.#contributions.snapshot(key)
+    return () => {
+      const live = [...entries()].filter(({ owner }) => isActive(owner))
+      return {
+        tokens: Object.freeze(live.map(({ token }) => token)),
+        observation: this.#priority(live, () => true),
+      }
+    }
+  }
+
+  #priority(
+    entries: Iterable<Entry<Owner>>,
+    isActive: (owner: Owner) => boolean,
+  ): PriorityObservation<JsonValue> {
     let top: Entry<Owner> | undefined
     let tied = false
-    for (const entry of this.#contributions.entries(key)) {
+    for (const entry of entries) {
       if (!isActive(entry.owner)) continue
       if (!top || entry.priority > top.priority) {
         top = entry

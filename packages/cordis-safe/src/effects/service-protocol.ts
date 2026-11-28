@@ -114,6 +114,25 @@ export type AnyServiceProtocol = EffectService & { readonly [protocolType]: unkn
 
 type MembersOf<Protocol> = Protocol extends ServiceProtocol<infer Members> ? Members : never
 
+type PriorityDescriptor = DataMemberDescriptor<readonly RegistryKey[], unknown, 'priority'>
+
+export type ProtocolPriorities<Protocol extends AnyServiceProtocol> = {
+  readonly [
+    Name in keyof MembersOf<Protocol> as MembersOf<Protocol>[Name] extends PriorityDescriptor
+      ? MemberName<Name>
+      : never
+  ]: MembersOf<Protocol>[Name]
+}
+
+export type AsyncOperationProtocol<Protocol extends AnyServiceProtocol> =
+  keyof MembersOf<Protocol> extends never
+    ? never
+    : MembersOf<Protocol>[keyof MembersOf<Protocol>] extends MethodDescriptor<
+          (...args: never[]) => Promise<unknown>
+        >
+      ? Protocol
+      : never
+
 export type ProtocolOperationsOf<Protocol extends AnyServiceProtocol> = {
   readonly [
     Name in keyof MembersOf<Protocol> as MembersOf<Protocol>[Name] extends AnyOperation

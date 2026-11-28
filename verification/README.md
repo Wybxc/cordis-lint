@@ -245,6 +245,26 @@ adapts the dsh-ops host scenario to a controlled native Cordis and direct
 runtime comparison. The managed trace rolls back the failed prompt mode and
 its subscription. Replay refuses a proposed delivery to that subscription.
 
+The [managed prompt publication fixture](../examples/agent-harness/prompt-publication-evidence.ts)
+exercises a same-provider A→B→A update with held file acquisitions and an admitted HTTP call.
+The current A publishes before two obsolete drafts return. A new invalid prompt closes its
+lease, retains the last successful table and reports the error. Owner retirement closes new
+admissions and drains the already selected table. The native adapter uses explicit revision,
+ownership and draining logic for the same run, and a fresh assembly returns the same final sections.
+
+[ManagedUpdateRevision.v](rocq/ManagedUpdateRevision.v) exhibits the observation change and ABA
+under a fixed physical PID in upstream Calculus. It proves an exact erasure for the revision
+observer and shows that equivalent final observations can have different revision histories.
+The product uses the more conservative eligible contribution membership as the watched input.
+[ManagedUpdateReplay.v](rocq/ManagedUpdateReplay.v) checks revision, publication and call guards.
+It projects the accepted draft's lease subsequence to the existing Startup ledger and proves
+one-shot claim and terminal release or leak. The gate links supplied input tokens and the
+watch owner's capture to the physical binding in the independently replayed lifecycle trace.
+The runtime still supplies exact bucket membership at each reported cut and the host driver
+supplies the actual acquisition, body and release outcomes. The checked properties concern the
+accepted execution. Global progress for arbitrary builders and full TypeScript refinement
+remain open.
+
 The [paired Realm Agent Harness](../examples/agent-harness/realm-evidence.ts)
 replays explicit metadata, accepted placements and actual calls in two
 tenants. The [provider fixture](conformance/realm-dual-evidence.mjs) uses a

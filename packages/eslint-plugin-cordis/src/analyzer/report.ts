@@ -19,6 +19,7 @@ const sourceCodes = {
   EFFECTS_SCOPE_ESCAPE: 'CL6002',
   EFFECTS_AMBIENT: 'CL6003',
   EFFECTS_STARTUP_AUTHORITY: 'CL6004',
+  EFFECTS_DERIVATION_AUTHORITY: 'CL6005',
 } as const
 
 export const sourceDiagnosticCatalog: Readonly<Record<string, { title: string; description: string }>> =
@@ -105,6 +106,11 @@ export const sourceDiagnosticCatalog: Readonly<Record<string, { title: string; d
       title: 'Startup observation exceeds declared authority',
       description: 'Read a published member through an exact dependency declared for this component.',
     },
+    CL6005: {
+      title: 'Derivation exceeds declared authority',
+      description:
+        'Watch a permitted data member through an exact dependency and publish an operation service declared by the component.',
+    },
   }
 
 export function sourceDiagnosticCode(rawCode: string): string {
@@ -174,10 +180,15 @@ type DirectEffectEvidence =
         | 'revoked-capability'
         | 'activation-effect-limit'
         | 'startup-observation'
+        | 'derivation-observation'
     }
   | {
       readonly kind: 'static-effect-proof'
-      readonly fragment: 'return-convention' | 'closed-callback' | 'declared-startup-observation'
+      readonly fragment:
+        | 'return-convention'
+        | 'closed-callback'
+        | 'declared-startup-observation'
+        | 'declared-derivation-observation'
       readonly effectUpperBound?: number
       readonly effectLimit?: number
     }
@@ -205,13 +216,15 @@ interface ElaborationObligation extends AnalysisLocation {
 
 export interface DirectEffectObligation extends AnalysisLocation {
   readonly kind: 'direct-effects'
-  readonly phase: 'activation' | 'handler' | 'operation' | 'local-scope' | 'startup-scope'
+  readonly phase:
+    'activation' | 'handler' | 'operation' | 'local-scope' | 'startup-scope' | 'derivation-scope'
   readonly check:
     | 'synchronous-activation'
     | 'scope-lifetime'
     | 'managed-effects'
     | 'bounded-effects'
     | 'startup-read-authority'
+    | 'derivation-authority'
   readonly verdict: 'verified' | 'refuted' | 'unknown'
   readonly evidence: DirectEffectEvidence
 }

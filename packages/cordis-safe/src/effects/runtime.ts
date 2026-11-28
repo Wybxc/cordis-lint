@@ -58,6 +58,7 @@ import {
   type LifecycleTraceResource,
 } from './lifecycle-trace.js'
 import {
+  dataPosition,
   memberAlgebras,
   protocolActivation,
   type MemberAlgebra,
@@ -86,6 +87,7 @@ import {
   type StartupTicket,
   type StartupTicketAction,
 } from './startup.js'
+import { ReactiveWatch, type DerivationFailure, type ReactiveTraceEvent } from './reactive.js'
 import { runStartupTask, startupWork } from './startup-scope.js'
 import {
   InvocationTrace,
@@ -116,6 +118,7 @@ export interface LifecycleOptions {
   readonly traceInvocations?: boolean
   readonly traceStartup?: boolean
   readonly traceLifecycle?: boolean
+  readonly traceReactive?: boolean
 }
 
 export interface InstallOptions {
@@ -210,6 +213,8 @@ interface Episode {
   readonly children: Set<Instance>
   readonly undo: Undo[]
   readonly stop: AbortController
+  derivations?: { readonly source: Binding; readonly watch: ReactiveWatch }[]
+  dataUpdates?: Set<Binding>
   phase: Phase
   startup?: PendingStartup
   legacyStartupProjection: boolean
@@ -230,6 +235,7 @@ export interface LifecycleInspection {
     readonly callsAndDependents: number
     readonly dependencies: readonly { readonly service: string; readonly generation: number }[]
     readonly failure?: unknown
+    readonly derivationFailures?: readonly DerivationFailure[]
   }[]
   readonly cleanupFailures: readonly {
     readonly instance: number
@@ -286,6 +292,7 @@ export interface LifecycleRuntime {
   /** Reads an already-issued trace ordinal using the original references. */
   lifecycleTraceIdentity(probe: LifecycleTraceIdentityProbe): number | undefined
   takeLifecycleTrace(): readonly LifecycleTraceEvent[]
+  takeReactiveTrace(): readonly ReactiveTraceEvent[]
 }
 
 function sameView(left: View, right: View): boolean {
@@ -306,6 +313,9 @@ class DirectRuntime implements LifecycleRuntime {
   readonly #trace?: InvocationTrace
   readonly #lifecycle?: LifecycleTrace
   #startupTrace?: StartupTraceEvent[]
+  #reactiveTrace?: ReactiveTraceEvent[]
+  #reactiveWatches?: Map<Binding, Set<ReactiveWatch>>
+  #nextWatch = 0
   readonly #instances = new Set<Instance>()
   readonly #handles = new WeakMap<ComponentHandle, Instance>()
   readonly #rootIds = new Set<number>()
@@ -335,11 +345,18 @@ class DirectRuntime implements LifecycleRuntime {
     return (binding.data ??= new DataCatalog())
   }
 
-  constructor({ roots, traceInvocations, traceStartup, traceLifecycle }: LifecycleOptions) {
+  constructor({
+    roots,
+    traceInvocations,
+    traceStartup,
+    traceLifecycle,
+    traceReactive,
+  }: LifecycleOptions) {
     const placements = initialPlacements(roots)
     this.#admissions = admitRealms(placements)
     if (traceInvocations) this.#trace = new InvocationTrace()
     if (traceStartup) this.#startupTrace = []
+    if (traceReactive) this.#reactiveTrace = []
     if (traceLifecycle) {
       this.#lifecycle = new LifecycleTrace()
       this.#lifecycle.admit(placements)
@@ -374,6 +391,13 @@ class DirectRuntime implements LifecycleRuntime {
 
   takeLifecycleTrace(): readonly LifecycleTraceEvent[] {
     return this.#lifecycle?.take() ?? []
+  }
+
+  takeReactiveTrace(): readonly ReactiveTraceEvent[] {
+    const trace = this.#reactiveTrace
+    if (!trace) return []
+    this.#reactiveTrace = []
+    return trace
   }
 
   takeStartupTrace(): readonly StartupTraceEvent[] {
@@ -676,6 +700,7 @@ class DirectRuntime implements LifecycleRuntime {
   inspect(): LifecycleInspection {
     const instances: LifecycleInspection['instances'] = [...this.#instances].map((instance) => {
       const { episode, parent, definition, failure } = instance
+      const derivationFailures = episode?.derivations?.flatMap(({ watch }) => watch.failure ?? [])
       return {
         instance: instance.id,
         scope: instance.scope,
@@ -689,6 +714,7 @@ class DirectRuntime implements LifecycleRuntime {
           generation: binding.episode.id,
         })),
         ...(failure && { failure: failure.error }),
+        ...(derivationFailures?.length && { derivationFailures }),
       }
     })
     return { instances, cleanupFailures: this.#cleanupFailures.map((failure) => ({ ...failure })) }
@@ -1409,6 +1435,7 @@ class DirectRuntime implements LifecycleRuntime {
   #unsettled(): boolean {
     for (const { episode } of this.#instances) {
       if (episode?.phase === 'starting' || episode?.phase === 'draining') return true
+      if (episode?.derivations?.some(({ watch }) => watch.pending)) return true
     }
     return false
   }
@@ -1452,6 +1479,30 @@ class DirectRuntime implements LifecycleRuntime {
     if (episode.startup?.legacyTrace)
       this.#startupTrace?.push({ kind: 'publish', generation: episode.id })
     this.#trace?.emit({ kind: 'publish', generation: episode.id })
+    if (episode.derivations) {
+      const index = (this.#reactiveWatches ??= new Map())
+      for (const { source, watch } of episode.derivations) {
+        let watches = index.get(source)
+        if (!watches) index.set(source, (watches = new Set()))
+        watches.add(watch)
+        watch.open()
+      }
+    }
+    if (episode.dataUpdates) this.#refreshReactive(episode.dataUpdates)
+  }
+
+  #refreshReactive(bindings: Iterable<Binding>): void {
+    const index = this.#reactiveWatches
+    if (!index?.size) return
+    for (const binding of bindings) {
+      const watches = index.get(binding)
+      if (!watches) continue
+      for (const watch of watches) {
+        watch.refresh()
+        if (watch.closed) watches.delete(watch)
+      }
+      if (!watches.size) index.delete(binding)
+    }
   }
 
   async #runStartup(
@@ -1670,15 +1721,18 @@ class DirectRuntime implements LifecycleRuntime {
             register: (member, key, handler, priority, orderKey) =>
               commit(key, handler, priority, orderKey, member),
             contribute: (member, key, value, priority) => {
+              const token = trace ? this.#nextToken++ : undefined
               this.#own(
                 episode,
-                this.#catalog(binding).add(key, episode, value, priority),
+                this.#catalog(binding).add(key, episode, value, priority, token),
                 'data',
                 binding,
-                undefined,
+                token,
                 undefined,
                 authority?.(member),
               )
+              const dataUpdates = (episode.dataUpdates ??= new Set())
+              dataUpdates.add(binding)
             },
           },
           effect,
@@ -1812,6 +1866,78 @@ class DirectRuntime implements LifecycleRuntime {
       provide: (service: EffectService, implementation?: unknown) =>
         effect(() => {
           provision(service, implementation)
+        }),
+      derive: (input: unknown, output: EffectService, build: unknown) =>
+        effect(() => {
+          const admission = new Admission()
+          const source = admission.record(input, [], ['service', 'member', 'keys'])
+          const keys = admission.array(source?.keys, ['keys'])
+          const reference = source?.service as ServiceAccess
+          const member = source?.member
+          if (
+            !keys ||
+            admission.diagnostics.length ||
+            typeof member !== 'string' ||
+            !definition.grants.has(reference)
+          )
+            throw new TypeError('Expected a declared priority register observation.')
+          const service = physicalService(reference)
+          const binding = view.get(service)
+          const descriptor = serviceMetadata(service).protocol?.members.get(member)
+          const projection = projectionMetadata(reference)
+          if (
+            !binding ||
+            descriptor?.kind !== 'data' ||
+            descriptor.policy !== 'priority' ||
+            (projection && !projection.invoke.has(member))
+          )
+            throw new TypeError('The priority register observation is unavailable.')
+          const { name, protocol: target } = serviceMetadata(output)
+          if (
+            !target?.members.size ||
+            [...target.members.values()].some(({ kind }) => kind !== 'operation')
+          ) {
+            throw new TypeError('A derivation requires an operational-only output protocol.')
+          }
+          if (typeof build !== 'function' || types.isProxy(build) || types.isGeneratorFunction(build)) {
+            throw new TypeError('Expected a derivation builder function.')
+          }
+          const watch = new ReactiveWatch({
+            snapshot: this.#catalog(binding).watchPriority(
+              dataPosition(descriptor.namespace, keys),
+              (owner) => owner.phase === 'active',
+            ),
+            current: () =>
+              episode.phase === 'active' &&
+              binding.episode.phase === 'active' &&
+              this.#current(episode),
+            name,
+            build: (observation, scope) => Reflect.apply(build, undefined, [observation, scope]),
+            normalize: (raw) => operationTable(output, raw),
+            context: (body) => startupWork.run({ episode }, body),
+            change: () => this.#pump(),
+            failure: (error) =>
+              this.#cleanupFailures.push({
+                instance: instance.id,
+                generation: episode.id,
+                error,
+              }),
+            trace: this.#reactiveTrace && {
+              id: this.#nextWatch++,
+              owner: episode.id,
+              provider: binding.episode.id,
+              service: trace?.service(binding.lane),
+              emit: (event) => this.#reactiveTrace!.push(event),
+            },
+          })
+          const implementation: Record<string, (...args: never[]) => Promise<unknown>> =
+            Object.create(null)
+          for (const name of target.members.keys()) {
+            implementation[name] = (...args) => watch.call(name, args)
+          }
+          provision(output, implementation)
+          const derivations = (episode.derivations ??= [])
+          derivations.push({ source: binding, watch })
         }),
       provideAsync: <Lease>(service: EffectService, driver: StartupProviderDriver<Lease, object>) =>
         effect(() => {
@@ -1963,6 +2089,25 @@ class DirectRuntime implements LifecycleRuntime {
   }
 
   #notifyClosed(closed: readonly Episode[]): void {
+    const index = this.#reactiveWatches
+    if (index?.size && closed.length) {
+      const changed = new Set<Binding>()
+      for (const episode of closed) {
+        for (const { source, watch } of episode.derivations ?? []) {
+          watch.close()
+          const watches = index.get(source)
+          watches?.delete(watch)
+          if (!watches?.size) index.delete(source)
+        }
+        for (const binding of episode.provided.values()) {
+          if (index.has(binding)) changed.add(binding)
+        }
+        for (const binding of episode.dataUpdates ?? []) {
+          if (index.has(binding)) changed.add(binding)
+        }
+      }
+      this.#refreshReactive(changed)
+    }
     for (const current of closed) {
       const controller = current.startup?.controller
       if (controller) startupWork.run({ episode: current }, () => controller.abort())
@@ -2035,6 +2180,7 @@ class DirectRuntime implements LifecycleRuntime {
             episode?.phase === 'draining' &&
             !episode.cleaning &&
             !episode.startup?.pending &&
+            !episode.derivations?.some(({ watch }) => !watch.drained) &&
             episode.dependents === 0 &&
             episode.calls === 0 &&
             episode.children.size === 0
