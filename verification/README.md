@@ -348,16 +348,16 @@ complete stored and current selections.
 [Upstream `a280c00`](https://github.com/alpha-beta-eta/cordis-rocq/commit/a280c000a5ae342b568ef6c5e2af26380c11077b)
 adds scoped spawn and service-state confluence.
 [Upstream `1933d81`](https://github.com/alpha-beta-eta/cordis-rocq/commit/1933d81f4ad258426b06157467001247428281c3)
-updates the ecosystem case notes. The current pin
-[`9d9cd2e`](https://github.com/alpha-beta-eta/cordis-rocq/commit/9d9cd2e9b6154b1290d3c67a85ce84224f22cd77)
+updates the ecosystem case notes.
+[Upstream `9d9cd2e`](https://github.com/alpha-beta-eta/cordis-rocq/commit/9d9cd2e9b6154b1290d3c67a85ce84224f22cd77)
 lets children inherit their parent's selection and extends scoped confluence to that profile.
-The pinned original
-[`dac034d`](https://github.com/alpha-beta-eta/cordis-rocq/commit/dac034d4309c7d490e9d1128687cc07e2ac1f916)
-consolidates the scoped history and adds explicit root instance identity and dynamic scoped
-confluence. The pin follows the consolidated source tree.
+[Upstream `dac034d`](https://github.com/alpha-beta-eta/cordis-rocq/commit/dac034d4309c7d490e9d1128687cc07e2ac1f916)
+consolidates the scoped history and adds explicit root instance identity, dynamic scoped
+confluence, and static assembly. Runtime instance IDs and allocation IDs are tracked separately.
 
-The later upstream candidate
-[`dac034d`](https://github.com/alpha-beta-eta/cordis-rocq/commit/dac034d4309c7d490e9d1128687cc07e2ac1f916)
-supplies the root instance ID through the orchestrator and refuses duplicate live instance
-IDs. It adds `ScopedDynamic` confluence and static assembly. Migrating the pin requires
-adapting the runtime and replay to preserve instance identity independently of allocation.
+The current pin adds `ScopedCons.v`. Its backward simulation covers scoped runs with only
+exported names, only global dependencies, inherited child dependencies, and disjoint declared
+provisions at every prefix. Its forward simulation covers core runs that avoid duplicate
+instance creation, conflicts on creation, and displaced loads. The reference build compiles
+the module through the upstream keys manifest.
+[Upstream `4c4726c`](https://github.com/alpha-beta-eta/cordis-rocq/commit/4c4726c4976ad8b6399b82e594d6a8b07803112d)
