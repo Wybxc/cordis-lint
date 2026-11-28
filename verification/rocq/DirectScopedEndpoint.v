@@ -3,12 +3,13 @@ From Stdlib Require Import List Bool PeanoNat Lia.
 From Cordis Require Import Service Calculus Preservation Confluence SpawnConf.
 From CordisKeys Require Import Scoped ScopedProgress ScopedSafety ScopedSpawn.
 Require Import Extract ScopedSelection.
-Require DirectScopedBegin.
+Require DirectScopedBegin DirectScopedPremises.
 Import ListNotations.
 
 Module ScopedEndpoint.
 Module B := DirectScopedBegin.DirectScopedBegin.
 Module D := B.D.
+Module P := DirectScopedPremises.DirectScopedPremises.
 
 Section QuietCheck.
   Context {Name Component : Type}.
@@ -209,10 +210,26 @@ Definition drained_calls s :=
   match D.routing_complete s, D.calls s with Some _, [] => true | _, _ => false end.
 
 Definition endpoint_certified (s : B.State) :=
+  P.manifest_required_only (B.manifest s) &&
   drained_calls (B.direct s) && quiet_check Nat.eq_dec Sigma (B.table (B.manifest s)) (B.shadow s) &&
   failure_free_check Sigma (B.shadow s) &&
   sl_invb Sigma (B.shadow s) &&
   forallb (B.agrees_on_export s) (endpoint_names s).
+
+Lemma certified_endpoint_required_only s :
+  endpoint_certified s = true -> P.manifest_required_only (B.manifest s) = true.
+Proof.
+  unfold endpoint_certified; rewrite !andb_true_iff. now intros [[[[[Required _] _] _] _] _].
+Qed.
+
+Theorem certified_endpoint_preserves_declared_dependencies s component :
+  endpoint_certified s = true ->
+  B.required_deps (B.declaration (B.row_at (B.manifest s) component)) =
+  D.requirements (B.declaration (B.row_at (B.manifest s) component)).
+Proof.
+  intros Certified. apply P.certified_manifest_preserves_declared_dependencies.
+  now apply certified_endpoint_required_only.
+Qed.
 
 Theorem certified_endpoint_premises rows commands s :
   B.run_checked (B.initial rows) commands = Some s ->
@@ -227,7 +244,7 @@ Proof.
   change (B.manifest s = rows) in Rows.
   unfold endpoint_certified in Certificate.
   repeat rewrite andb_true_iff in Certificate.
-  destruct Certificate as [[[[Drained Quiet] FailureFree] Spawn] _].
+  destruct Certificate as [[[[[_ Drained] Quiet] FailureFree] Spawn] _].
   rewrite Rows in Quiet.
   split.
   - eapply quiet_check_reflects_reachable; eassumption.
@@ -240,7 +257,7 @@ Lemma certified_endpoint_drained s :
   endpoint_certified s = true -> D.calls (B.direct s) = [] /\
     exists finished, D.next (B.direct s) D.RoutingComplete = Some finished.
 Proof.
-  unfold endpoint_certified; rewrite !andb_true_iff. intros [[[[Drained _] _] _] _].
+  unfold endpoint_certified; rewrite !andb_true_iff. intros [[[[[_ Drained] _] _] _] _].
   unfold drained_calls in Drained.
   destruct (D.routing_complete (B.direct s)) as [finished|] eqn:Complete; [|discriminate].
   destruct (D.calls (B.direct s)) eqn:Calls; [|discriminate].

@@ -543,3 +543,146 @@ export async function runScopedSupersededFailureEvidence(api) {
     }
   }
 }
+
+export async function runScopedPendingFailureRestartEvidence(api) {
+  const { callback, createLifecycleRuntime, defineComponent, defineService } = api
+  const Draft = defineService('pending failure draft route', { read: callback() })
+  const firstCleanup = Promise.withResolvers()
+  const finishCleanup = Promise.withResolvers()
+  const listeners = new EventEmitter()
+  const baseline = () => {}
+  listeners.on('refresh', baseline)
+  const fault = new Error('fixed rejection during pending-restart fixture')
+  const acquired = []
+  const released = []
+  const releaseStarted = []
+  const Worker = defineComponent({ name: 'pending failure restart', exports: [Draft] }, (ctx) => {
+    ctx.acquire({
+      acquire() {
+        assert.deepEqual(listeners.listeners('refresh'), [baseline])
+        const listener = () => {}
+        const attempt = acquired.length
+        listeners.on('refresh', listener)
+        acquired.push(listener)
+        return { listener, attempt }
+      },
+      async release({ listener, attempt }) {
+        releaseStarted.push(attempt)
+        if (attempt === 0) {
+          firstCleanup.resolve(true)
+          await finishCleanup.promise
+        }
+        assert.deepEqual(listeners.listeners('refresh'), [baseline, listener])
+        listeners.off('refresh', listener)
+        released.push(listener)
+      },
+    })
+    ctx.provide(Draft)
+    ctx.use(Draft).read(() => 'unpublished')
+    throw fault
+  })
+
+  const runtime = createLifecycleRuntime({ roots: [Worker], traceLifecycle: true })
+  const handle = runtime.install(Worker, undefined, { instance: 129 })
+  const { read } = runtime.bind(Draft)
+  try {
+    assert.equal(await Promise.race([firstCleanup.promise, runtime.settle().then(() => false)]), true)
+    const [old] = runtime.inspect().instances
+    assert.equal(old.phase, 'draining')
+    assert.equal(old.failure, fault)
+    assert.deepEqual(await read(undefined), absent)
+    assert.deepEqual(listeners.listeners('refresh'), [baseline, acquired[0]])
+
+    let restartSettled = false
+    const restarting = runtime.restart(handle).then(() => {
+      restartSettled = true
+    })
+    const [pendingState] = runtime.inspect().instances
+    assert.equal(pendingState.generation, old.generation)
+    assert.equal(pendingState.phase, 'draining')
+    assert.equal(pendingState.failure, undefined)
+    await Promise.resolve()
+    assert.equal(restartSettled, false)
+    assert.equal(acquired.length, 1)
+    assert.deepEqual(released, [])
+    assert.deepEqual(releaseStarted, [0])
+    assert.deepEqual(listeners.listeners('refresh'), [baseline, acquired[0]])
+
+    finishCleanup.resolve()
+    await restarting
+    const [failedAgain] = runtime.inspect().instances
+    assert.equal(failedAgain.phase, 'failed')
+    assert.equal(failedAgain.instance, old.instance)
+    assert.equal(failedAgain.failure, fault)
+    assert.deepEqual(await read(undefined), absent)
+    assert.deepEqual(listeners.listeners('refresh'), [baseline])
+    assert.deepEqual(releaseStarted, [0, 1])
+    assert.equal(new Set(acquired).size, 2)
+    assert.deepEqual(released, acquired)
+    await runtime.dispose(handle)
+    assert.deepEqual(runtime.inspect(), { instances: [], cleanupFailures: [] })
+
+    const trace = runtime.takeLifecycleTrace()
+    const pending = at(
+      trace,
+      (event) =>
+        event.kind === 'request' && event.action === 'restart' && event.instance === old.instance,
+    )
+    const firstFinish = at(
+      trace,
+      (event) => event.kind === 'finish' && event.generation === old.generation,
+    )
+    const begins = trace.filter((event) => event.kind === 'begin' && event.instance === old.instance)
+    assert.equal(begins.length, 2)
+    const [first, second] = begins
+    assert.deepEqual(second.view, first.view)
+    assert.notEqual(first.generation, second.generation)
+    const secondBegin = trace.indexOf(second)
+    const resource = trace.find(
+      (event) =>
+        event.kind === 'own' &&
+        event.resource === 'sync-resource' &&
+        event.generation === old.generation,
+    )
+    assert.ok(resource)
+    const firstClaim = at(
+      trace,
+      (event) =>
+        event.kind === 'claim' && event.generation === old.generation && event.token === resource.token,
+    )
+    const firstUndo = at(
+      trace,
+      (event) =>
+        event.kind === 'undo' && event.generation === old.generation && event.token === resource.token,
+    )
+    assert.ok(
+      firstClaim < pending &&
+        pending < firstUndo &&
+        firstUndo < firstFinish &&
+        firstFinish < secondBegin,
+    )
+    const projected = ({ generation }) =>
+      trace
+        .filter((event) => event.generation === generation)
+        .flatMap((event) => {
+          if (event.kind === 'provide') return [['stage', event.service]]
+          if (event.kind === 'fault') return [['fail']]
+          return []
+        })
+    const tape = projected(first)
+    assert.deepEqual(
+      tape.map(([op]) => op),
+      ['stage', 'fail'],
+    )
+    assert.deepEqual(projected(second), tape)
+    assert.ok(!trace.some(({ kind }) => kind === 'publish'))
+    return { trace, pending, firstFinish, secondBegin, firstClaim, firstUndo, begins, tape }
+  } finally {
+    finishCleanup.resolve()
+    try {
+      await runtime.dispose(handle)
+    } finally {
+      listeners.off('refresh', baseline)
+    }
+  }
+}

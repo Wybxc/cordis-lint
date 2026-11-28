@@ -247,6 +247,19 @@ Definition endpoint_agreement_check rows ranks left right :=
   P.manifest_certified rows ranks && E.endpoint_certified left && E.endpoint_certified right &&
   E.matching_root_signatures (normalized_shadow rows left) (normalized_shadow rows right).
 
+Lemma certified_agreement_required_only rows ranks commands left right :
+  B.run_checked (B.initial rows) commands = Some left ->
+  endpoint_agreement_check rows ranks left right = true ->
+  P.manifest_required_only rows = true.
+Proof.
+  intros Run Certified.
+  pose proof (B.checked_prefix_projects_actual_scoped_run _ _ _ Run) as [Rows _].
+  change (B.manifest left = rows) in Rows.
+  unfold endpoint_agreement_check in Certified. rewrite !andb_true_iff in Certified.
+  destruct Certified as [[[_ Left] _] _].
+  now rewrite <- Rows; apply E.certified_endpoint_required_only.
+Qed.
+
 Theorem certified_scoped_endpoints_agree rows ranks left_commands right_commands left right :
   B.run_checked (B.initial rows) left_commands = Some left ->
   B.run_checked (B.initial rows) right_commands = Some right ->

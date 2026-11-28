@@ -84,10 +84,15 @@ function checkedReplies(replay, rows, commands) {
 }
 
 function shadowSchedule(trace, probes) {
+  const optionalNames = new Map()
+  const components = new Map()
   const instances = new Map()
   const generations = new Map()
   const bindings = new Map()
   const failures = new Map()
+  const cleaningFailures = new Map()
+  const queuedRestarts = new Set()
+  const fullViews = new Map()
   const commands = []
   const accepted = { accepted: true }
   let next = 0
@@ -119,13 +124,22 @@ function shadowSchedule(trace, probes) {
     }
     commands.push({ command: wireDirectLifecycle(event), expected: accepted })
     switch (event.kind) {
+      case 'declare': {
+        const optional = event.dependencies
+          .filter(([, , isOptional]) => isOptional)
+          .map(([name]) => name)
+        if (optional.length) optionalNames.set(event.component, new Set(optional))
+        break
+      }
       case 'root':
+        components.set(event.instance, event.component)
         instances.set(event.instance, { fiber: next++, scope: [['root', event.root]], view: [] })
         fiber(event.instance)
         break
       case 'spawn': {
         const parent = generations.get(event.generation)
         const scope = [['spawn', event.slot], ...instances.get(parent).scope]
+        components.set(event.instance, event.component)
         instances.set(event.instance, { fiber: next++, scope, view: [] })
         fiber(event.instance)
         break
@@ -133,12 +147,18 @@ function shadowSchedule(trace, probes) {
       case 'begin': {
         generations.set(event.generation, event.instance)
         const row = instances.get(event.instance)
-        row.view = event.view.map(([service, generation]) => {
+        const captured = event.view.map(([service, generation]) => {
           const provider = instances.get(generations.get(generation))
           const provision = bindings.get(generation)?.get(service)
           assert.ok(provider && Number.isInteger(provision), 'A selected provider has a scoped PID.')
           return [provider.scope, service, provision]
         })
+        const optional = optionalNames.get(components.get(event.instance))
+        if (optional) {
+          fullViews.set(event.instance, captured)
+          observe(`full-view ${event.instance}`, captured)
+        }
+        row.view = optional ? captured.filter(([, service]) => !optional.has(service)) : captured
         fiber(event.instance)
         observe(`failure-view ${event.instance}`, null)
         break
@@ -160,10 +180,16 @@ function shadowSchedule(trace, probes) {
         fiber(generations.get(event.generation))
         ownedBindings(event.generation, 'active')
         break
+      case 'request':
+        if (event.action === 'restart' && cleaningFailures.has(event.instance)) {
+          queuedRestarts.add(cleaningFailures.get(event.instance))
+        }
+        break
       case 'fault': {
         const instance = generations.get(event.generation)
         const { view } = instances.get(instance)
         failures.set(event.generation, view)
+        cleaningFailures.set(instance, event.generation)
         fiber(instance)
         ownedBindings(event.generation, 'draining')
         observe(`failure-view ${instance}`, view)
@@ -175,6 +201,7 @@ function shadowSchedule(trace, probes) {
           fiber(instance)
           ownedBindings(generation, 'draining')
           observe(`failure-view ${instance}`, failures.get(generation) ?? null)
+          if (fullViews.has(instance)) observe(`full-view ${instance}`, fullViews.get(instance))
         }
         break
       case 'finish': {
@@ -182,11 +209,19 @@ function shadowSchedule(trace, probes) {
         instances.get(instance).view = []
         fiber(instance)
         ownedBindings(event.generation, 'finished')
-        observe(`failure-view ${instance}`, failures.get(event.generation) ?? null)
+        const saved = queuedRestarts.delete(event.generation)
+          ? null
+          : (failures.get(event.generation) ?? null)
+        observe(`failure-view ${instance}`, saved)
+        cleaningFailures.delete(instance)
+        if (fullViews.delete(instance)) observe(`full-view ${instance}`, null)
         break
       }
       case 'remove':
         instances.delete(event.instance)
+        if (optionalNames.has(components.get(event.instance))) {
+          observe(`full-view ${event.instance}`, null)
+        }
         fiber(event.instance)
         observe(`failure-view ${event.instance}`, null)
         break
@@ -538,5 +573,58 @@ export function verifyScopedSupersededFailure(replay, { trace, attempts }) {
   checkedReplies(replay, [...structuralRows(trace).values()].map(rowWire), commands)
   console.log(
     `Rocq Scoped superseded startup: ${trace.length} direct events; obsolete rejection leaves no failure view, and the current rejection retains its exact view.`,
+  )
+}
+
+export function verifyScopedOptional(replay, root, inherited, reentrant) {
+  for (const { trace, begins, searchService } of [root, inherited]) {
+    const present = begins[1]
+    const tied = begins[3]
+    const incumbent = present.view.find(([service]) => service === searchService)
+    assert.ok(incumbent)
+    assert.ok(tied.view.every(([service]) => service !== searchService))
+    const probes = new Map([
+      [present, [{ ...present, view: present.view.filter(([service]) => service !== searchService) }]],
+      [tied, [{ ...tied, view: [...tied.view, incumbent] }]],
+    ])
+    const { commands } = shadowSchedule(trace, probes)
+    checkedReplies(replay, [...structuralRows(trace).values()].map(rowWire), [
+      ...commands,
+      { command: 'endpoint', expected: { certified: false, roots: [] } },
+    ])
+  }
+  const spawn = reentrant.find(({ kind }) => kind === 'spawn')
+  const child = reentrant.find((event) => event.kind === 'begin' && event.instance === spawn.instance)
+  const parent = reentrant.find(
+    (event) => event.kind === 'begin' && event.generation === spawn.generation,
+  )
+  const [clock] = reentrant.find(
+    (event) => event.kind === 'declare' && event.component === spawn.component,
+  ).dependencies[0]
+  const captured = parent.view.find(([name]) => name === clock)
+  const alternative = reentrant.find(
+    (event) => event.kind === 'provide' && event.service === clock && event.generation !== captured[1],
+  )
+  assert.ok(alternative)
+  const { commands } = shadowSchedule(
+    reentrant,
+    new Map([[child, [{ ...child, view: [[clock, alternative.generation]] }]]]),
+  )
+  checkedReplies(replay, [...structuralRows(reentrant).values()].map(rowWire), commands)
+  console.log(
+    `Rocq Scoped optional replay: ${root.trace.length + inherited.trace.length + reentrant.length} direct events; HTTP and inherited captures, reentrant absence despite a live alternative, 5 refused view probes.`,
+  )
+}
+
+export function verifyScopedPendingFailureRestart(replay, evidence) {
+  const { trace, firstUndo, firstFinish, secondBegin } = evidence
+  const probes = new Map([
+    [trace[firstUndo], [trace[firstFinish]]],
+    [trace[firstFinish], [trace[secondBegin]]],
+  ])
+  const { commands } = shadowSchedule(trace, probes)
+  checkedReplies(replay, [...structuralRows(trace).values()].map(rowWire), commands)
+  console.log(
+    `Rocq Scoped restart during failed cleanup: ${trace.length} direct events and 2 refused early transitions.`,
   )
 }

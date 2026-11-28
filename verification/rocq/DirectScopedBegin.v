@@ -1,19 +1,22 @@
-(** A constructive Scoped shadow for the required-view lifecycle fragment.
-    Its fixed body rows describe the observed Provide/Spawn order. Teardown
-    withdraws those exact provisions and defers spawn undo until its child
-    is absent. Terminal failures use the pinned ViewFail metadata and
-    reset guard. Direct validation is independent from reference transitions. *)
+(** A constructive Scoped shadow for the structural lifecycle fragment.
+    Fixed body rows describe the observed Provide/Spawn order. Each Begin
+    checks the required capture with Scoped and the full capture with
+    Optional at its selected physical keys. Teardown independently
+    checks departures, withdraws recorded provisions and defers spawn undo
+    until the child is absent. The required-view failure fragment uses
+    ViewFail metadata and its reset guard. *)
 From Stdlib Require Import List Bool PeanoNat Permutation.
-From Cordis Require Import Service Calculus Preservation.
+From Cordis Require Import Service Calculus Preservation Ext.Optional.
 From CordisKeys Require Import Scoped ScopedSafety.
 From CordisErr Require Import ViewFail.
-Require ScopedFailureLabels.
+Require ScopedFailureLabels ScopedOptionalLabels.
 Require Import Extract ScopedSelection DirectLifecycle.
 Import ListNotations.
 
 Module DirectScopedBegin.
 Module D := DirectReplay.
 Module F := ScopedFailureLabels.ScopedFailure.
+Module O := ScopedOptionalLabels.ScopedOptional.
 
 Local Notation "'let?' x ':=' value 'in' body" :=
   (D.then_check value (fun x => body))
@@ -42,6 +45,9 @@ Fixpoint compile (effects : list BodyEffect) (fails : bool) : @Calculus.Prog nat
 Definition default_row := row (D.declaration 0 [] [] []) [] false.
 Definition row_at rows component :=
   match D.get rows component with Some found => found | None => default_row end.
+Definition required_deps d := filter (fun dep => negb (D.optional dep)) (D.requirements d).
+Definition optional_deps d := filter D.optional (D.requirements d).
+Definition needs_optional d := D.nonempty (optional_deps d).
 Definition to_dep d := if D.local d then Scoped.Local (D.service d) else Scoped.Global (D.service d).
 Definition private_keys (d : D.Declaration) :=
   flat_map (fun '(name, priority) => match priority with Some _ => [] | None => [name] end) (D.provisions d).
@@ -52,7 +58,7 @@ Definition rank d name :=
 Definition table rows alias : @Scoped.XComponent nat Sigma Alias :=
   let r := row_at rows (source alias) in
   let d := declaration r in
-  @Scoped.mkX nat Sigma Alias (map to_dep (D.requirements d)) (private_keys d) (public_keys d)
+  @Scoped.mkX nat Sigma Alias (map to_dep (required_deps d)) (private_keys d) (public_keys d)
     (rank d) (compile (body r) (fails r)) [] (root_slot alias).
 
 Record Link := link {
@@ -65,14 +71,20 @@ Record State := state {
   shadow : Shadow;
   instances : D.Map Link;
   bindings : D.Map (D.Map nat);
-  failed_views : D.Map (@Calculus.View Key)
+  failed_views : D.Map (@Calculus.View Key);
+  full_views : D.Map (@Calculus.View Key)
 }.
 
 Definition initial rows :=
-  state rows D.initial (@Calculus.init Key Sigma Instance) [] [] [].
+  state rows D.initial (@Calculus.init Key Sigma Instance) [] [] [] [].
 Definition scoped_step s :=
   Scoped.kstep Nat.eq_dec Sigma (table (manifest s)) (shadow s).
-Definition with_failed_views s d k failures := state (manifest s) d k (instances s) (bindings s) failures.
+Definition with_failed_views s d k failures :=
+  state (manifest s) d k (instances s) (bindings s) failures (full_views s).
+Definition with_full_view s d k n view :=
+  state (manifest s) d k (instances s) (bindings s) (failed_views s) (D.put (full_views s) n view).
+Definition finished_views s d k n failures :=
+  state (manifest s) d k (instances s) (bindings s) failures (D.drop (full_views s) n).
 Definition with_shadow s d k := with_failed_views s d k (failed_views s).
 Definition saved_view s n := D.get (failed_views s) n.
 Definition without_failure s d k n := with_failed_views s d k (D.drop (failed_views s) n).
@@ -85,14 +97,17 @@ Definition binding_pid s g name :=
   let? pids := (D.get (bindings s) g) in D.get pids name.
 Definition bind_pid s d k g name pid :=
   let old := match D.get (bindings s) g with Some pids => pids | None => [] end in
-  state (manifest s) d k (instances s) (D.put (bindings s) g (D.put old name pid)) (failed_views s).
+  state (manifest s) d k (instances s) (D.put (bindings s) g (D.put old name pid)) (failed_views s) (full_views s).
 Definition bind_instance s d k i entry :=
-  state (manifest s) d k (D.put (instances s) i entry) (bindings s) (failed_views s).
+  state (manifest s) d k (D.put (instances s) i entry) (bindings s) (failed_views s) (full_views s).
 
 Definition observe s i :=
   let? entry := (instance_link s i) in
   let? f := (Calculus.fibers Sigma (shadow s) (fiber_id entry)) in
   Some ((fiber_id entry, Scoped.scope (Calculus.comp Sigma f)), Calculus.view_of Sigma (Calculus.life Sigma f)).
+
+Definition observe_optional_view s i : option (@Calculus.View Key) :=
+  let? entry := (instance_link s i) in D.get (full_views s) (fiber_id entry).
 
 Definition observe_failure s i : option (@Calculus.View Key) :=
   let? entry := (instance_link s i) in
@@ -118,7 +133,8 @@ Proof. decide equality; try apply list_eq_dec; first [apply provision_eq | apply
 Definition declarations_match s c reported :=
   match D.get (manifest s) c with
   | Some r => if declaration_eq (declaration r) reported then
-      forallb (fun d => negb (D.optional d)) (D.requirements reported)
+      if list_eq_dec dep_eq (D.requirements reported) (required_deps reported ++ optional_deps reported)
+      then true else false
     else false
   | None => false
   end.
@@ -165,6 +181,50 @@ Fixpoint same_candidates direct_rows reference_rows :=
 Definition agrees_on_export s name :=
   same_candidates (relabeled s name)
     (Scoped.candidates Nat.eq_dec Sigma (table (manifest s)) (shadow s) name).
+
+Definition physical_view_eq left right :=
+  if Calculus.view_eq_dec (Scoped.key_eq_dec Nat.eq_dec) left right then true else false.
+
+Definition optional_export_agrees s x dep :=
+  if D.local dep then true else
+  match D.parent_generation x with
+  | Some _ => true
+  | None => agrees_on_export s (D.service dep)
+  end.
+
+Definition optional_key s x (f : Fiber) dep : option Key :=
+  let name := D.service dep in
+  if D.local dep then
+    Some (Scoped.dkey Nat.eq_dec (Calculus.comp Sigma f) (Scoped.Local name))
+  else
+    match D.parent_generation x with
+    | Some g =>
+        let? parent := (generation_link s g) in
+        let? view := (D.get (full_views s) (fiber_id parent)) in
+        Some (match find (fun entry => Nat.eqb name (snd (fst entry))) view with
+              | Some entry => fst entry
+              | None => ([], name)
+              end)
+    | None =>
+        let owner := Scoped.select Nat.eq_dec Sigma (table (manifest s)) (shadow s) name in
+        Some ((match owner with Some scope => scope | None => [] end), name)
+    end.
+
+Definition optional_claim s x f dep : option (Key * option nat) :=
+  let name := D.service dep in
+  if optional_export_agrees s x dep then
+    let? key := (optional_key s x f dep) in
+    match D.find_requirement (direct s) (D.parent_generation x) dep with
+    | Some g =>
+        let? entry := (physical_entry s (name, g)) in
+        if Scoped.key_eq_dec Nat.eq_dec key (fst entry) then Some (key, Some (snd entry)) else None
+    | None => Some (key, None)
+    end
+  else None.
+
+Definition optional_claims s x f d := collect (optional_claim s x f) (optional_deps d).
+
+Definition required_capture d (captured : list (nat * nat)) := firstn (length (required_deps d)) captured.
 
 Definition selected_in_direct s name :=
   let? g := (D.select_export (direct s) name) in Some (name, as_scope s g).
@@ -224,14 +284,26 @@ Definition own_scope_matches s i entry (f : Fiber) :=
   | None => false
   end.
 
+Definition finish_begin s d i n captured required (definition : D.Declaration) (f : Fiber) :=
+  let? k := (scoped_step s (LBegin n)) in
+  let? full := (physical_view s captured) in
+  let? observed := (
+    if needs_optional definition then
+      let? x := (D.get (D.instances (direct s)) i) in
+      let? claims := (optional_claims s x f definition) in
+      O.observe_optional_begin Sigma Nat.eq_dec (shadow s) n required claims
+    else Some required) in
+  D.guarded (physical_view_eq observed full) (with_full_view s d k n full).
+
 Definition begin_step s d instance captured :=
   let? entry := (instance_link s instance) in
   let n := fiber_id entry in
   let? f := (Calculus.fibers Sigma (shadow s) n) in
+  let? x := (D.get (D.instances (direct s)) instance) in
+  let? definition := (D.definition_of (direct s) x) in
   if own_scope_matches s instance entry f then
-    let? view := (check_begin s captured f) in
-    let? k := (scoped_step s (LBegin n)) in
-    Some (with_shadow s d k)
+    let? required := (check_begin s (required_capture definition captured) f) in
+    finish_begin s d instance n captured required definition f
   else None.
 
 Definition prepare_begin s i :=
@@ -240,6 +312,9 @@ Definition prepare_begin s i :=
   let? f := (Calculus.fibers Sigma (shadow s) n) in
   match Calculus.life Sigma f with
   | Calculus.Inactive _ (Some EUser) =>
+      let? x := (D.get (D.instances (direct s)) i) in
+      let? definition := (D.definition_of (direct s) x) in
+      if needs_optional definition then None else
       let? k := (F.refresh_failure_clear Nat.eq_dec Sigma (table (manifest s)) (shadow s) (saved_view s) n f) in
       Some (without_failure s (direct s) k n)
   | _ => Some s
@@ -305,6 +380,12 @@ Definition observed_binding s instance name :=
   Some ((Calculus.owner Sigma b, Calculus.pid Sigma b),
     match Calculus.visible Sigma (shadow s) key with Some _ => true | None => false end).
 
+Definition queue_failed_restart s d i :=
+  let? direct_instance := (D.get (D.instances (direct s)) i) in
+  let? generation := (D.current_generation direct_instance) in
+  let? e := (D.episode_at (direct s) generation) in
+  D.guarded (D.draining e || D.cleaning e) (with_direct s d).
+
 Definition request_step s d instance which :=
   match which with
   | D.Restart =>
@@ -314,7 +395,7 @@ Definition request_step s d instance which :=
       match Calculus.life Sigma f with
       | Calculus.Inactive _ (Some EUser) =>
           let? k := (scoped_step s (OReset n)) in Some (without_failure s d k n)
-      | Calculus.Unloading _ _ _ (Some EUser) => None
+      | Calculus.Unloading _ _ _ (Some EUser) => queue_failed_restart s d instance
       | _ => Some (with_direct s d)
       end
   | D.Dispose =>
@@ -332,7 +413,10 @@ Definition close_label (e : D.Episode) (f : Fiber) n : option (@Calculus.Label A
        end.
 
 Definition fault_step s d g :=
-  let? entry := (generation_link s g) in
+  let? e := (D.episode_at (direct s) g) in
+  let? definition := (D.episode_definition (direct s) e) in
+  if needs_optional definition then None else
+  let? entry := (instance_link s (D.owner_instance e)) in
   let n := fiber_id entry in
   let? f := (Calculus.fibers Sigma (shadow s) n) in
   match Calculus.life Sigma f with
@@ -360,12 +444,31 @@ Definition failed_close_current s e captured :=
   | None => false
   end.
 
+Definition optional_close_current s (k : Shadow) e n (f : Fiber) :=
+  match D.instance_of (direct s) e, D.episode_definition (direct s) e with
+  | Some x, Some definition =>
+      if needs_optional definition then
+        match optional_claims s x f definition, D.get (full_views s) n with
+        | Some optionals, Some old =>
+            let required := Calculus.view_of Sigma (Calculus.life Sigma f) in
+            O.optional_allows_close Sigma Nat.eq_dec k n required optionals old
+              (map fst (skipn (length (required_deps definition)) old))
+        | _, _ => false
+        end
+      else false
+  | _, _ => false
+  end.
+
 Definition close_episode_step s (k : Shadow) e n (f : Fiber) :=
   match Calculus.life Sigma f with
   | Calculus.Unloading _ _ captured (Some EUser) =>
       D.guarded (failed_close_current s e captured) k
   | _ =>
-      let? label := (close_label e f n) in scoped_at s k label
+      let? label := (close_label e f n) in
+      match scoped_at s k label with
+      | Some closed => Some closed
+      | None => if optional_close_current s k e n f then scoped_at s k (ORestart n) else None
+      end
   end.
 
 (** ODispose is available on any fiber in Scoped.krun. Only the child
@@ -454,9 +557,23 @@ Definition finish_unloaded s d (withdrawn : Shadow) n :=
   match Calculus.life Sigma f with
   | Calculus.Inactive _ (Some EUser) =>
       let? captured := (ViewFail.fview Sigma annotated n) in
-      Some (with_failed_views s d k (D.put (failed_views s) n captured))
-  | Calculus.Inactive _ None => Some (without_failure s d k n)
+      Some (finished_views s d k n (D.put (failed_views s) n captured))
+  | Calculus.Inactive _ None => Some (finished_views s d k n (D.drop (failed_views s) n))
   | _ => None
+  end.
+
+(** An explicit restart can clear the direct failure mark while the journals
+    are still draining. The reference can reset that error only after
+    LUnloaded. Preserve the normal saved physical view until that step. *)
+Definition finish_queued_restart s i n :=
+  let? direct_instance := (D.get (D.instances (direct s)) i) in
+  match saved_view s n with
+  | Some _ =>
+      if D.no_fault direct_instance then
+        let? k := (scoped_step s (OReset n)) in
+        Some (without_failure s (direct s) k n)
+      else Some s
+  | None => Some s
   end.
 
 Definition finish_step s d g :=
@@ -465,13 +582,14 @@ Definition finish_step s d g :=
   let? f := (Calculus.fibers Sigma (shadow s) (fiber_id entry)) in
   let fuel := length (Calculus.acc_of Sigma (Calculus.life Sigma f)) in
   let? withdrawn := (undo_episode s g entry (shadow s) (D.staged e) fuel) in
-  finish_unloaded s d withdrawn (fiber_id entry).
+  let? detached := (finish_unloaded s d withdrawn (fiber_id entry)) in
+  finish_queued_restart detached (D.owner_instance e) (fiber_id entry).
 
 Definition remove_step s d instance :=
   let? entry := (instance_link s instance) in
   let? k := (scoped_step s (LRemove (fiber_id entry))) in
   Some (state (manifest s) d k (D.drop (instances s) instance) (bindings s)
-    (D.drop (failed_views s) (fiber_id entry))).
+    (D.drop (failed_views s) (fiber_id entry)) (D.drop (full_views s) (fiber_id entry))).
 
 Definition next s command :=
   let? d := (D.next (direct s) command) in
@@ -736,6 +854,9 @@ Proof.
   destruct (Calculus.life Sigma f) as [[error|]| | |] eqn:Life;
     try solve [intros Equal; inversion Equal; subst ready; repeat split; try reflexivity; now left].
   destruct error; try solve [intros Equal; inversion Equal; subst ready; repeat split; try reflexivity; now left].
+  destruct (D.get (D.instances (direct s)) i) as [owner|]; [|discriminate].
+  cbn [D.then_check]. destruct (D.definition_of (direct s) owner) as [definition|]; [|discriminate].
+  cbn [D.then_check]. destruct (needs_optional definition); [discriminate|].
   destruct (F.refresh_failure_clear Nat.eq_dec Sigma (table (manifest s)) (shadow s)
     (saved_view s) (fiber_id entry) f) as [k|] eqn:Reset; [|discriminate].
   cbn [D.then_check]. intros Equal; inversion Equal; subst ready.
@@ -750,19 +871,62 @@ Proof.
   destruct s, t; cbn; intros; subst. reflexivity.
 Qed.
 
+Lemma finish_begin_projects s d i n captured required definition f after :
+  finish_begin s d i n captured required definition f = Some after ->
+  manifest after = manifest s /\
+  direct after = d /\
+  instances after = instances s /\
+  scoped_step s (LBegin n) = Some (shadow after) /\
+  exists full, physical_view s captured = Some full /\
+    D.get (full_views after) n = Some full /\
+    (needs_optional definition = true ->
+      exists x claims, D.get (D.instances (direct s)) i = Some x /\
+        optional_claims s x f definition = Some claims /\
+        O.observe_optional_begin Sigma Nat.eq_dec (shadow s) n required claims = Some full).
+Proof.
+  unfold finish_begin.
+  destruct (scoped_step s (LBegin n)) as [k|] eqn:Step; [|discriminate].
+  cbn [D.then_check].
+  destruct (physical_view s captured) as [full|] eqn:Captured; [|discriminate].
+  cbn [D.then_check].
+  destruct (needs_optional definition) eqn:Optional.
+  - destruct (D.get (D.instances (direct s)) i) as [x|] eqn:Owner; [|discriminate].
+    cbn [D.then_check].
+    destruct (optional_claims s x f definition) as [claims|] eqn:Claims; [|discriminate].
+    cbn [D.then_check].
+    destruct (O.observe_optional_begin Sigma Nat.eq_dec (shadow s) n required claims)
+      as [observed|] eqn:Observed; [|discriminate].
+    cbn [D.then_check].
+    intros Accepted. apply D.guarded_accept in Accepted as [Equal ->].
+    unfold physical_view_eq in Equal. destruct (Calculus.view_eq_dec (Scoped.key_eq_dec Nat.eq_dec) observed full); [subst observed|discriminate].
+    repeat split; try reflexivity. exists full; repeat split; try reflexivity.
+    + apply D.get_put_same.
+    + intros _. exists x, claims. auto.
+  - intros Accepted. apply D.guarded_accept in Accepted as [_ ->].
+    repeat split; try reflexivity. exists full; repeat split; try reflexivity.
+    + apply D.get_put_same.
+    + discriminate.
+Qed.
+
 Theorem accepted_begin_commits_exact_scoped_view s after i g captured :
   next s (D.Begin i g captured) = Some after ->
-  exists x d entry placement view ready,
+  exists x d entry placement required full ready,
     D.get (D.instances (direct s)) i = Some x /\
-       D.definition_of (direct s) x = Some d /\
-       D.compute_view (direct s) x = Some captured /\
-       D.scoped_location (direct s) x = Some placement /\
-       D.get (D.episodes (direct after)) g = Some (D.new_episode i captured (D.max_effects d)) /\
-       instance_link s i = Some entry /\
-       physical_view s captured = Some view /\
-       prepare_begin s i = Some ready /\
-       scoped_step ready (LBegin (fiber_id entry)) = Some (shadow after) /\
-       observe after i = Some ((fiber_id entry, map scoped_segment placement), view).
+    D.definition_of (direct s) x = Some d /\
+    D.compute_view (direct s) x = Some captured /\
+    D.scoped_location (direct s) x = Some placement /\
+    D.get (D.episodes (direct after)) g = Some (D.new_episode i captured (D.max_effects d)) /\
+    instance_link s i = Some entry /\
+    physical_view s (required_capture d captured) = Some required /\
+    physical_view s captured = Some full /\
+    prepare_begin s i = Some ready /\
+    scoped_step ready (LBegin (fiber_id entry)) = Some (shadow after) /\
+    observe after i = Some ((fiber_id entry, map scoped_segment placement), required) /\
+    observe_optional_view after i = Some full /\
+    (needs_optional d = true ->
+      exists f claims, Calculus.fibers Sigma (shadow ready) (fiber_id entry) = Some f /\
+        optional_claims ready x f d = Some claims /\
+        O.observe_optional_begin Sigma Nat.eq_dec (shadow ready) (fiber_id entry) required claims = Some full).
 Proof.
   unfold next.
   destruct (D.next (direct s) (D.Begin i g captured)) as [base_after|] eqn:Direct; [|discriminate].
@@ -775,27 +939,37 @@ Proof.
   cbn [D.then_check].
   destruct (Calculus.fibers Sigma (shadow ready) (fiber_id entry)) as [f|] eqn:Fiber; [|discriminate].
   cbn [D.then_check].
-  destruct (own_scope_matches ready i entry f) eqn:Scope; [|discriminate].
-  destruct (check_begin ready captured f) as [view|] eqn:Checked; [|discriminate].
+  destruct (D.get (D.instances (direct ready)) i) as [owner|] eqn:Located; [|discriminate].
   cbn [D.then_check].
+  destruct (D.definition_of (direct ready) owner) as [definition|] eqn:Defined; [|discriminate].
+  cbn [D.then_check].
+  destruct (own_scope_matches ready i entry f) eqn:Scope; [|discriminate].
+  destruct (check_begin ready (required_capture definition captured) f) as [required|] eqn:Checked; [|discriminate].
+  cbn [D.then_check]. intros Finished.
+  apply finish_begin_projects in Finished as
+    (_ & ActualDirect & BeforeInstances & Stepped & full & Full & RecordedFull & Optional).
   pose proof (physical_begin_check_proves_scoped_execution _ _ _ _ _ Fiber Checked)
-    as (Projected & k & f' & Stepped & Result & Committed & SameScope).
-  rewrite Stepped. cbn [D.then_check]. intros Equal; inversion Equal; subst after.
+    as (Projected & k & f' & RawStep & Result & Committed & SameScope).
+  rewrite Stepped in RawStep. injection RawStep as <-.
   apply D.begin_uses_recomputed_view in Direct as (x & d & At & Decl & Capture & _ & Episode).
-  apply scope_check_proves_paths in Scope as (owner & path & Located & Placement & Recorded & Scope).
-  rewrite SameDirect in Located, Placement.
-  assert (Same : owner = x) by congruence. subst owner.
-  rewrite (same_capture_maps_preserve_view _ _ _ SameDirect SameInstances SameBindings) in Projected.
-  exists x, d, entry, path, view, ready. repeat split; try assumption.
+  apply scope_check_proves_paths in Scope as (placed & path & LocatedPath & Placement & Recorded & Scope).
+  rewrite SameDirect in Located, Defined, LocatedPath, Placement.
+  assert (owner = x) by congruence. subst owner.
+  assert (placed = x) by congruence. subst placed.
+  assert (definition = d) by congruence. subst definition.
+  rewrite (same_capture_maps_preserve_view _ _ (required_capture d captured) SameDirect SameInstances SameBindings) in Projected.
+  rewrite (same_capture_maps_preserve_view _ _ captured SameDirect SameInstances SameBindings) in Full.
+  assert (LinkedAfter : instance_link after i = Some entry).
+  { unfold instance_link in *. now rewrite BeforeInstances. }
+  exists x, d, entry, path, required, full, ready. repeat split; try assumption.
+  - now rewrite ActualDirect.
   - unfold instance_link in *. now rewrite <- SameInstances.
-  - unfold observe.
-    change ((let? entry' := (instance_link ready i) in
-      let? installed := (Calculus.fibers Sigma k (fiber_id entry')) in
-      Some ((fiber_id entry', Scoped.scope (Calculus.comp Sigma installed)),
-        Calculus.view_of Sigma (Calculus.life Sigma installed))) =
-      Some ((fiber_id entry, map scoped_segment path), view)).
-    rewrite Linked. cbn [D.then_check]. rewrite Result.
+  - unfold observe. rewrite LinkedAfter. cbn [D.then_check]. rewrite Result.
     cbn [D.then_check]. now rewrite Committed, SameScope, <- Scope, <- Recorded.
+  - unfold observe_optional_view. now rewrite LinkedAfter.
+  - intros Present. apply Optional in Present as (selected & claims & Selected & Claims & Observed).
+    rewrite SameDirect in Selected. assert (selected = x) by congruence. subst selected.
+    exists f, claims. auto.
 Qed.
 
 Definition non_reaction (label : @Calculus.Label Alias) := forall n i, label <> OReact n i.
@@ -939,36 +1113,49 @@ Proof.
     rewrite Undo. cbn [D.then_check fst snd]. apply IH.
 Qed.
 
-Lemma actual_close_rewrites_only_life s (k after : Shadow) e n f label :
+Definition closing_reference_label n (label : @Calculus.Label Alias) :=
+  label = ORestart n \/ label = LDivert n \/ label = LLeave n.
+
+Lemma close_label_is_closing e f n label :
+  close_label e f n = Some label -> closing_reference_label n label.
+Proof.
+  unfold close_label, closing_reference_label.
+  destruct (D.retire e && negb (Calculus.disposed Sigma f)).
+  - intros Chosen. inversion Chosen; auto.
+  - destruct (Calculus.life Sigma f); intros Chosen; inversion Chosen; auto.
+Qed.
+
+Lemma actual_close_rewrites_only_life s (k after : Shadow) n f label :
   Calculus.fibers Sigma k n = Some f ->
-  close_label e f n = Some label ->
+  closing_reference_label n label ->
   scoped_at s k label = Some after ->
   exists acc captured,
     after = Calculus.set_life Sigma k n f (Calculus.Unloading Sigma acc captured None) /\
     Calculus.view_of Sigma (Calculus.life Sigma f) = captured.
 Proof.
-  intros At Chosen Step. unfold close_label in Chosen.
-  destruct (D.retire e && negb (Calculus.disposed Sigma f)) eqn:Forced.
-  - apply andb_true_iff in Forced as [_ Wanted]. apply negb_true_iff in Wanted.
-    injection Chosen as <-. unfold scoped_at in Step.
-    cbn [Scoped.kstep Scoped.klab Calculus.step] in Step. rewrite At, Wanted in Step.
+  intros At [ -> | [ -> | -> ]] Step; unfold scoped_at in Step.
+  1: {
+    cbn [Scoped.kstep Scoped.klab Calculus.step] in Step. rewrite At in Step.
+    destruct (Calculus.disposed Sigma f); [discriminate|].
     destruct (Calculus.life Sigma f) as [|program acc captured|acc captured|] eqn:Life; try discriminate;
       inversion Step; subst after; exists acc, captured; auto.
-  - destruct (Calculus.life Sigma f) as [|program acc captured|acc captured|] eqn:Life; try discriminate;
-      injection Chosen as <-; unfold scoped_at in Step; cbn [Scoped.kstep] in Step; rewrite At in Step.
-    all: match type of Step with
-         | (if ?fresh then _ else _) = _ => destruct fresh in Step
-         end.
-    all: cbn [Calculus.step] in Step; try rewrite At in Step; try rewrite Life in Step.
-    all: try match type of Step with
-         | (if ?current then _ else _) = _ => destruct current in Step; [discriminate|]
-         end.
-    all: inversion Step; subst after; exists acc, captured; auto.
+  }
+  all: cbn [Scoped.kstep] in Step; rewrite At in Step.
+  all: destruct (Calculus.life Sigma f) as [|program acc captured|acc captured|] eqn:Life;
+    try discriminate.
+  all: try match type of Step with
+       | (if ?fresh then _ else _) = _ => destruct fresh in Step
+       end.
+  all: cbn [Calculus.step] in Step; try rewrite At in Step; try rewrite Life in Step.
+  all: try match type of Step with
+       | (if ?current then _ else _) = _ => destruct current in Step; [discriminate|]
+       end.
+  all: inversion Step; subst after; eauto.
 Qed.
 
-Theorem actual_close_keeps_physical_pids_and_hides_owner s (k after : Shadow) e n f label :
+Theorem actual_close_keeps_physical_pids_and_hides_owner s (k after : Shadow) n f label :
   Calculus.fibers Sigma k n = Some f ->
-  close_label e f n = Some label ->
+  closing_reference_label n label ->
   scoped_at s k label = Some after ->
   (forall key, Calculus.binds Sigma after key = Calculus.binds Sigma k key) /\
   (forall key binding, Calculus.binds Sigma k key = Some binding ->
@@ -976,7 +1163,7 @@ Theorem actual_close_keeps_physical_pids_and_hides_owner s (k after : Shadow) e 
   (forall key, Calculus.visible Sigma k key = None -> Calculus.visible Sigma after key = None).
 Proof.
   intros At Chosen Step.
-  apply (actual_close_rewrites_only_life _ _ _ _ _ _ _ At Chosen) in Step as (acc & captured & -> & _).
+  apply (actual_close_rewrites_only_life _ _ _ _ _ _ At Chosen) in Step as (acc & captured & -> & _).
   split; [reflexivity|]. split.
   - intros key binding Bind Own. unfold Calculus.visible.
     cbn [Calculus.set_life Calculus.set_fiber Calculus.with_fibers Calculus.binds].
@@ -1000,20 +1187,83 @@ Lemma close_episode_step_cases s (k after : Shadow) e n f :
     exists acc captured,
     Calculus.life Sigma f = Calculus.Unloading Sigma acc captured (Some EUser) /\
        failed_close_current s e captured = true) \/
-  (exists label, close_label e f n = Some label /\
+  (exists label, closing_reference_label n label /\
     scoped_at s k label = Some after).
 Proof.
+  assert (Normal :
+    (let? label := (close_label e f n) in
+      match scoped_at s k label with
+      | Some closed => Some closed
+      | None => if optional_close_current s k e n f then scoped_at s k (ORestart n) else None
+      end) = Some after ->
+    exists label, closing_reference_label n label /\ scoped_at s k label = Some after).
+  {
+    destruct (close_label e f n) as [label|] eqn:Label; [|discriminate].
+    cbn [D.then_check].
+    destruct (scoped_at s k label) as [closed|] eqn:Step.
+    - intros Equal; inversion Equal; subst after.
+      exists label. split; [exact (close_label_is_closing _ _ _ _ Label)|exact Step].
+    - destruct (optional_close_current s k e n f); [|discriminate].
+      intros Restart. exists (ORestart n). split; [now left|exact Restart].
+  }
   unfold close_episode_step.
-  destruct (Calculus.life Sigma f) as [| | |acc captured [err|]] eqn:Life.
-  all: try solve [
-    destruct (close_label e f n) as [label|] eqn:Label; [|discriminate];
-    cbn [D.then_check]; intros Step; right; eauto].
-  destruct err.
-  all: try solve [
-    destruct (close_label e f n) as [label|] eqn:Label; [|discriminate];
-    cbn [D.then_check]; intros Step; right; eauto].
+  destruct (Calculus.life Sigma f) as [| | |acc captured [err|]] eqn:Life; try destruct err;
+    try solve [intros Accepted; right; now apply Normal].
   intros Accepted. apply D.guarded_accept in Accepted as [Current ->].
   left. split; [reflexivity|]. exists acc, captured; auto.
+Qed.
+
+(** An optional departure checks the old and newly resolved physical views
+    with a real Optional step before accepting the raw restart projection. *)
+Theorem accepted_optional_departure_replays_actual_labels s (k after : Shadow) e n f label :
+  (match Calculus.life Sigma f with
+   | Calculus.Active _ _ _ | Calculus.Loading _ _ _ _ => true
+   | _ => false
+   end) = true ->
+  close_label e f n = Some label ->
+  scoped_at s k label = None ->
+  close_episode_step s k e n f = Some after ->
+  scoped_at s k (ORestart n) = Some after /\
+  exists definition x optionals old prepared departure optional_after actor stack,
+    D.instance_of (direct s) e = Some x /\
+    D.episode_definition (direct s) e = Some definition /\
+    optional_claims s x f definition = Some optionals /\
+    D.get (full_views s) n = Some old /\
+    let required := Calculus.view_of Sigma (Calculus.life Sigma f) in
+    old <> required ++ O.resolved_optionals optionals /\
+    O.close_actor Sigma k n old (map fst (skipn (length (required_deps definition)) old)) =
+      Some (prepared, departure) /\
+    Optional.xstep (Scoped.key_eq_dec Nat.eq_dec) Sigma (O.snapshot_table Sigma required optionals)
+      prepared departure = Some optional_after /\
+    Calculus.fibers Sigma optional_after n = Some actor /\
+    Calculus.life Sigma actor = Calculus.Unloading Sigma stack old None.
+Proof.
+  intros Open Chosen Disabled.
+  unfold close_episode_step.
+  assert (Armed : (if optional_close_current s k e n f then scoped_at s k (ORestart n) else None) =
+    (match Calculus.life Sigma f with
+      | Calculus.Unloading _ _ captured (Some EUser) => D.guarded (failed_close_current s e captured) k
+      | _ =>
+          let? label := (close_label e f n) in
+          match scoped_at s k label with
+          | Some closed => Some closed
+          | None => if optional_close_current s k e n f then scoped_at s k (ORestart n) else None
+          end
+      end)).
+  { destruct (Calculus.life Sigma f); try discriminate; rewrite Chosen; cbn [D.then_check]; now rewrite Disabled. }
+  rewrite <- Armed; clear Armed Open Chosen Disabled.
+  destruct (optional_close_current s k e n f) eqn:Optional; [|discriminate].
+  intros Restart. split; [exact Restart|].
+  unfold optional_close_current in Optional.
+  destruct (D.instance_of (direct s) e) as [x|] eqn:Owner; [|discriminate].
+  destruct (D.episode_definition (direct s) e) as [definition|] eqn:Defined; [|discriminate].
+  destruct (needs_optional definition); [|discriminate].
+  destruct (optional_claims s x f definition) as [optionals|] eqn:Claims; [|discriminate].
+  destruct (D.get (full_views s) n) as [old|] eqn:Captured; [|discriminate].
+  apply O.checked_optional_close_uses_actual_label in Optional as
+    (Changed & prepared & departure & optional_after & actor & stack & Checked & Actual & At & Unloading).
+  exists definition, x, optionals, old, prepared, departure, optional_after, actor, stack.
+  repeat split; assumption || reflexivity.
 Qed.
 
 Lemma closed_episodes_project s (k after : Shadow) generations :
@@ -1032,10 +1282,8 @@ Proof.
     apply close_episode_step_cases in Close as [[-> _]|(label & Label & Close)].
     + exists labels; auto.
     + exists (label :: labels). split.
-      * constructor; [|exact Passive]. unfold close_label in Label.
-        destruct (D.retire e && negb (Calculus.disposed Sigma f));
-          [injection Label as <-|destruct (Calculus.life Sigma f); try discriminate; injection Label as <-];
-          unfold non_reaction; discriminate.
+      * constructor; [|exact Passive].
+        destruct Label as [ -> | [ -> | -> ]]; unfold non_reaction; discriminate.
       * cbn [Scoped.krun]. unfold scoped_at in Close. now rewrite Close.
 Qed.
 
@@ -1051,7 +1299,7 @@ Proof.
   apply close_episode_step_cases in Close as [[-> (acc & captured & Life & _)]|(label & Label & Step)].
   - split; [reflexivity|]. split; [|auto].
     intros key binding Bind Own. unfold Calculus.visible. now rewrite Bind, Own, At, Life.
-  - exact (actual_close_keeps_physical_pids_and_hides_owner _ _ _ _ _ _ _ At Label Step).
+  - exact (actual_close_keeps_physical_pids_and_hides_owner _ _ _ _ _ _ At Label Step).
 Qed.
 
 Lemma synthetic_disposal_labels_are_marks s d labels :
@@ -1193,6 +1441,51 @@ Proof.
   - intros Equal; inversion Equal; subst after; auto.
 Qed.
 
+Lemma queued_failed_restart_stutters s d i after :
+  queue_failed_restart s d i = Some after -> after = with_direct s d.
+Proof.
+  unfold queue_failed_restart.
+  destruct (D.get (D.instances (direct s)) i) as [x|]; [|discriminate].
+  cbn [D.then_check]. destruct (D.current_generation x) as [g|]; [|discriminate].
+  cbn [D.then_check]. destruct (D.episode_at (direct s) g) as [e|]; [|discriminate].
+  cbn [D.then_check]. intros Accepted. now apply D.guarded_accept in Accepted as [_ ->].
+Qed.
+
+Lemma finish_queued_restart_projects_scoped s i n after :
+  finish_queued_restart s i n = Some after ->
+  manifest after = manifest s /\
+  exists labels, Forall non_reaction labels /\
+    Scoped.krun Nat.eq_dec Sigma (table (manifest s)) (shadow s) labels = Some (shadow after).
+Proof.
+  unfold finish_queued_restart.
+  destruct (D.get (D.instances (direct s)) i) as [x|]; [|discriminate].
+  cbn [D.then_check]. destruct (saved_view s n) as [captured|];
+    [|intros Equal; inversion Equal; subst; split; [reflexivity|now exists []]].
+  destruct (D.no_fault x);
+    [|intros Equal; inversion Equal; subst; split; [reflexivity|now exists []]].
+  destruct (scoped_step s (OReset n)) as [k|] eqn:Reset; [|discriminate].
+  cbn [D.then_check]. intros Equal; inversion Equal; subst.
+  split; [reflexivity|]. eapply reference_progress; [|exact Reset].
+  unfold non_reaction. discriminate.
+Qed.
+
+Theorem queued_restart_resets_after_cleanup s i n after x captured :
+  D.get (D.instances (direct s)) i = Some x ->
+  saved_view s n = Some captured ->
+  D.no_fault x = true ->
+  finish_queued_restart s i n = Some after ->
+  scoped_step s (OReset n) = Some (shadow after) /\ saved_view after n = None.
+Proof.
+  intros Owner Captured Cleared.
+  unfold finish_queued_restart. rewrite Owner. cbn [D.then_check].
+  rewrite Captured, Cleared.
+  destruct (scoped_step s (OReset n)) as [k|] eqn:Reset; [|discriminate].
+  cbn [D.then_check]. intros Accepted; inversion Accepted; subst after.
+  split; [reflexivity|].
+  unfold saved_view. cbn [without_failure with_failed_views failed_views].
+  apply D.get_drop_same.
+Qed.
+
 Lemma scoped_prefix_step s command after :
   next s command = Some after ->
   manifest after = manifest s /\
@@ -1216,9 +1509,11 @@ Proof.
       cbn [D.then_check]. destruct (Calculus.life Sigma f) as [[error|]| | |acc view [error|]].
       all: try destruct error; try discriminate.
       all: try solve [intros Equal; inversion Equal; subst after; split; [reflexivity | now exists []]].
-      destruct (scoped_step s (OReset (fiber_id entry))) as [k|] eqn:Reset; [|discriminate].
-      cbn [D.then_check]. intros Equal; inversion Equal; subst after. split; [reflexivity|].
-      eapply reference_progress; [|exact Reset]. unfold non_reaction; discriminate.
+      * destruct (scoped_step s (OReset (fiber_id entry))) as [k|] eqn:Reset; [|discriminate].
+        cbn [D.then_check]. intros Equal; inversion Equal; subst after. split; [reflexivity|].
+        eapply reference_progress; [|exact Reset]. unfold non_reaction; discriminate.
+      * intros Accepted. apply queued_failed_restart_stutters in Accepted. subst after.
+        split; [reflexivity|now exists []].
     + destruct (instance_link s instance) as [entry|]; [|discriminate].
       cbn [D.then_check]. destruct (scoped_step s (ODispose (fiber_id entry))) as [k|] eqn:Step; [|discriminate].
       cbn [D.then_check]. intros Equal; inversion Equal; subst after.
@@ -1229,11 +1524,14 @@ Proof.
     apply prepare_begin_projects_scoped_run in Prepared as (Rows & head & Safe & Reset).
     unfold begin_step. destruct (instance_link ready instance) as [entry|]; [|discriminate].
     cbn [D.then_check]. destruct (Calculus.fibers Sigma (shadow ready) (fiber_id entry)) as [f|]; [|discriminate].
+    cbn [D.then_check].
+    destruct (D.get (D.instances (direct ready)) instance) as [x|]; [|discriminate].
+    cbn [D.then_check]. destruct (D.definition_of (direct ready) x) as [definition|]; [|discriminate].
     cbn [D.then_check]. destruct (own_scope_matches ready instance entry f); [|discriminate].
-    destruct (check_begin ready captured f); [|discriminate]. cbn [D.then_check].
-    destruct (scoped_step ready (LBegin (fiber_id entry))) as [k|] eqn:Step; [|discriminate].
-    cbn [D.then_check]. intros Equal; inversion Equal; subst after.
-    split; [exact Rows|]. exists (head ++ [LBegin (fiber_id entry)]). split.
+    destruct (check_begin ready (required_capture definition captured) f) as [required|]; [|discriminate].
+    cbn [D.then_check]. intros Finished.
+    apply finish_begin_projects in Finished as (AfterRows & _ & _ & Step & _).
+    split; [congruence|]. exists (head ++ [LBegin (fiber_id entry)]). split.
     + apply Forall_app. split; [exact Safe|]. repeat constructor. unfold non_reaction; discriminate.
     + eapply scoped_run_append; [exact Reset|].
       unfold scoped_step in Step. rewrite Rows in Step. cbn [Scoped.krun]. now rewrite Step.
@@ -1258,7 +1556,10 @@ Proof.
       [|discriminate].
     intros Equal; inversion Equal; subst after.
     split; [reflexivity|]. eapply reference_progress; [|exact Step]; unfold non_reaction; discriminate.
-  - unfold fault_step. destruct (generation_link s generation) as [entry|]; [|discriminate].
+  - unfold fault_step. destruct (D.episode_at (direct s) generation) as [e|]; [|discriminate].
+    cbn [D.then_check]. destruct (D.episode_definition (direct s) e) as [definition|]; [|discriminate].
+    cbn [D.then_check]. destruct (needs_optional definition); [discriminate|].
+    destruct (instance_link s (D.owner_instance e)) as [entry|]; [|discriminate].
     cbn [D.then_check]. destruct (Calculus.fibers Sigma (shadow s) (fiber_id entry)) as [f|]; [|discriminate].
     cbn [D.then_check]. destruct (Calculus.life Sigma f) as [|program acc view| |]; try discriminate.
     destruct program; try discriminate.
@@ -1297,13 +1598,16 @@ Proof.
     destruct (undo_episode s generation entry (shadow s) (D.staged e) fuel) as [withdrawn|] eqn:Removed;
       [|discriminate].
     cbn [D.then_check].
-    intros Finished. apply finish_unloaded_projects_scoped in Finished as [Rows Unloaded].
-    split; [exact Rows|].
-    exists (repeat (LUndo (fiber_id entry)) fuel ++ [LUnloaded (fiber_id entry)]).
+    destruct (finish_unloaded s d withdrawn (fiber_id entry)) as [detached|] eqn:Finished; [|discriminate].
+    cbn [D.then_check]. intros Restarted.
+    apply finish_unloaded_projects_scoped in Finished as [Rows Unloaded].
+    apply finish_queued_restart_projects_scoped in Restarted as (RowsAfter & tail & Passive & Restart).
+    rewrite Rows in RowsAfter, Restart. split; [exact RowsAfter|].
+    exists (repeat (LUndo (fiber_id entry)) fuel ++ LUnloaded (fiber_id entry) :: tail).
     split.
     + apply Forall_app. split.
       * apply Forall_forall. intros label At. apply repeat_spec in At as ->. unfold non_reaction; discriminate.
-      * repeat constructor. unfold non_reaction; discriminate.
+      * constructor; [unfold non_reaction; discriminate|exact Passive].
     + eapply scoped_run_append; [exact (accepted_episode_undos_project _ _ _ _ _ _ _ Removed)|].
       unfold scoped_at in Unloaded. cbn [Scoped.krun]. now rewrite Unloaded.
   - unfold remove_step. destruct (instance_link s instance) as [entry|]; [|discriminate].
@@ -1371,6 +1675,8 @@ Proof.
   cbn [D.then_check]. unfold fault_step, generation_link.
   destruct (D.episode_at (direct s) g) as [e|] eqn:Episode; [|discriminate].
   cbn [D.then_check].
+  destruct (D.episode_definition (direct s) e) as [definition|]; [|discriminate].
+  cbn [D.then_check]. destruct (needs_optional definition); [discriminate|].
   destruct (instance_link s (D.owner_instance e)) as [entry|] eqn:Linked; [|discriminate].
   cbn [D.then_check].
   destruct (Calculus.fibers Sigma (shadow s) (fiber_id entry)) as [f|] eqn:At; [|discriminate].
@@ -1404,7 +1710,7 @@ Proof.
   unfold Calculus.set_life in *. rewrite fiber_lookup_after_set. cbn [D.then_check Calculus.life].
   rewrite Saved. cbn [D.then_check]. intros Equal; inversion Equal; subst after.
   split; [exact Case|].
-  unfold saved_view. cbn [with_failed_views failed_views]. apply D.get_put_same.
+  unfold saved_view. cbn [finished_views failed_views]. apply D.get_put_same.
 Qed.
 
 Theorem implicit_retry_checks_refreshed_failed_view s ready i entry f :
@@ -1422,6 +1728,9 @@ Theorem implicit_retry_checks_refreshed_failed_view s ready i entry f :
 Proof.
   intros Linked At Life. unfold prepare_begin.
   rewrite Linked. cbn [D.then_check]. rewrite At. cbn [D.then_check]. rewrite Life.
+  destruct (D.get (D.instances (direct s)) i) as [owner|]; [|discriminate].
+  cbn [D.then_check]. destruct (D.definition_of (direct s) owner) as [definition|]; [|discriminate].
+  cbn [D.then_check]. destruct (needs_optional definition); [discriminate|].
   destruct (F.refresh_failure_clear Nat.eq_dec Sigma (table (manifest s)) (shadow s)
     (saved_view s) (fiber_id entry) f) as [k|] eqn:Attempt; [|discriminate].
   cbn [D.then_check]. intros Accepted; inversion Accepted; subst ready.

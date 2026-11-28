@@ -227,14 +227,18 @@ export async function runScopedBeginEvidence(api) {
   }
 }
 
-export async function runOptionalInheritedBegin(api) {
+export async function runOptionalInheritedBegin(api, { withFallback = false } = {}) {
   const { createLifecycleRuntime, defineComponent, defineRegistryService } = api
   const Clock = defineRegistryService('optional inherited clock')
   const Trigger = defineRegistryService('optional inherited trigger')
   const Switch = defineRegistryService('optional inherited switch')
-  const ClockRoot = defineComponent({ name: 'optional clock', exports: [Clock] }, (ctx) => {
-    ctx.provide(Clock)
-  })
+  const ClockRoot = defineComponent(
+    { name: 'optional clock', exports: [{ service: Clock, priority: 1 }] },
+    (ctx) => ctx.provide(Clock),
+  )
+  const FallbackClock = defineComponent({ name: 'fallback clock', exports: [Clock] }, (ctx) =>
+    ctx.provide(Clock),
+  )
   const TriggerRoot = defineComponent({ name: 'parent trigger', exports: [Trigger] }, (ctx) => {
     ctx.provide(Trigger)
   })
@@ -267,7 +271,7 @@ export async function runOptionalInheritedBegin(api) {
     })
   })
   const runtime = createLifecycleRuntime({
-    roots: [ClockRoot, Parent, Watcher, TriggerRoot],
+    roots: [ClockRoot, FallbackClock, Parent, Watcher, TriggerRoot],
     traceLifecycle: true,
   })
   const live = []
@@ -279,6 +283,8 @@ export async function runOptionalInheritedBegin(api) {
   try {
     clock = install(ClockRoot)
     const clockGeneration = runtime.inspect().instances[0].generation
+    if (withFallback) install(FallbackClock)
+    const fallback = runtime.inspect().instances.find(({ component }) => component === 'fallback clock')
     // Parent is scanned before Watcher but waits to activate until Trigger publishes.
     install(Parent)
     install(Watcher)
@@ -302,6 +308,16 @@ export async function runOptionalInheritedBegin(api) {
       (event) => event.kind === 'close' && event.generation === spawn.generation,
     )
     assert.ok(0 <= clockClose && clockClose < trace.indexOf(child))
+    if (withFallback) {
+      assert.ok(fallback?.generation !== undefined)
+      const fallbackClose = trace.findIndex(
+        (event) => event.kind === 'close' && event.generation === fallback.generation,
+      )
+      assert.ok(
+        trace.indexOf(child) < fallbackClose,
+        'A different clock remains visible at child Begin.',
+      )
+    }
     assert.ok(trace.indexOf(child) < parentClose)
     assert.ok(trace[parentClose].generations.includes(child.generation))
     return trace

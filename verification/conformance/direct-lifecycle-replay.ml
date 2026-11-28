@@ -258,6 +258,8 @@ let run_shadow () =
         print_observation json_observation (DirectScopedBegin.observe (current ()) (nat instance))
     | ["failure-view"; instance] ->
         print_observation json_view (DirectScopedBegin.observe_failure (current ()) (nat instance))
+    | ["full-view"; instance] ->
+        print_observation json_view (DirectScopedBegin.observe_optional_view (current ()) (nat instance))
     | ["binding"; generation; service] ->
         print_observation string_of_int
           (DirectScopedBegin.binding_pid (current ()) (nat generation) (nat service))

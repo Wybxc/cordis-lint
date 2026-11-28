@@ -127,12 +127,23 @@ For each `LBegin`, the checker compares direct export candidates, translated to 
 provider scopes, with the reference candidates. It checks inherited global selection, private
 keys and exact visible PIDs before executing the upstream step.
 `accepted_begin_commits_exact_scoped_view` proves that the upstream step commits that same
-view. `checked_prefix_reaches_upstream_scoped` proves reachability from the pinned calculus's
+required view. `checked_prefix_reaches_upstream_scoped` proves required-projection reachability from the pinned calculus's
 initial state for every accepted prefix under the fixed manifest. This yields the upstream
 well-formedness and scoped invariants in `accepted_scoped_prefix_is_well_formed_and_hygienic`. The
 [shared scenario](conformance/scoped-begin-evidence.mjs) checks duplicate mounts, nearest and
 grandparent private bindings, and two inherited public services supplied by one generation,
 including their complete handover to a fallback and then a replacement.
+
+Optional capture combines scoped provider selection with `Optional.xstep` on a projection that
+preserves physical visibility. A unique winner supplies its scope and PID. A missing winner,
+including a highest-priority tie, uses an empty-scope key proved invisible. A child inherits its
+parent's committed optional selection. The checker stores the exact full capture returned by
+`Optional.xstep LBegin` and keeps it through draining. When ordinary Scoped close is disabled,
+it checks the changed optional capture with an actual Optional leave or divert before performing a
+Scoped restart of the required projection. The HTTP and nested-child fixtures check presence,
+replacement, ties, private ancestry, and invocation pins. [Optional transition proofs](rocq/ScopedOptionalLabels.v) · [Optional replay fixtures](conformance/scoped-optional-evidence.mjs)
+The reentrant child fixture verifies absence when the parent's captured provider drains,
+even with a different provider still visible. [Inherited view regression](conformance/scoped-begin-evidence.mjs)
 
 A direct `Close` is atomic at host observation boundaries. The bridge unfolds it into
 reference disposal and close steps in the order derived from the direct state. It gives an
@@ -158,7 +169,8 @@ PID view after the journal is unwound. Before an automatic retry, the checker ru
 against the view the next root activation would select, then executes the compatible `Scoped`
 reset and checked begin. The compatibility proof shows that clearing the failure preserves
 provider selection, including when the old provider is still serving at lower priority. An
-explicit restart of an idle failed root authorizes `OReset` even with an unchanged view.
+explicit restart authorizes `OReset` even with an unchanged view. If cleanup is already running,
+the direct restart waits and the reference performs `OReset` after `LUnloaded`.
 [Failure transition compatibility](rocq/ScopedFailureLabels.v)
 
 The failure scenarios cover restart in the same root slot, priority replacement while the older
@@ -193,15 +205,15 @@ before draining, one with a changed surviving root slot and the same public resp
 incorrect rank witness, and a declaration whose body omits a provision.
 [Fallback and static assembly](conformance/scoped-cut-evidence.mjs)
 
-The upstream projection uses required dependencies and one stable observed provision/spawn
-body and terminal outcome per declaration. An interrupted attempt must follow a prefix of
-that body. Explicit restart of a failed activation during in-flight cleanup remains outside the
-scoped profile. Its state and export equivalences cover structural semantics. The joint
-replay and end-to-end assertions provide separate evidence for managed callbacks and resource
-cleanup, and the proof of arbitrary TypeScript execution is still open. Optional dependencies
-and branches with different terminal outcomes remain separate upstream obligations. Direct replay accepts a reentrant optional
-child beginning with an empty view and refuses a required inherited service whose winner
-has changed.
+The projection uses one stable observed provision/spawn body and terminal outcome per declaration.
+An interrupted attempt must follow a prefix of that body. Optional begin and retirement have
+local transition witnesses. The whole-manifest endpoint certificate requires required-only declarations.
+Full Optional trace refinement, required child bindings inherited from a parent's optional
+declaration, failure composition for optional consumers, and branches with different terminal
+outcomes remain separate obligations. Joint replay and end-to-end
+assertions provide evidence for managed callbacks and resource cleanup. Direct replay accepts a
+reentrant optional child beginning with an empty view and refuses a required inherited service
+whose winner has changed.
 
 [JointLifecycle.v](rocq/JointLifecycle.v) checks the base transitions and invocation effects in
 one event stream. It derives the invocation snapshot from the admitted handler's owner, provider

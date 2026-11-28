@@ -11,6 +11,8 @@ import {
   verifyScopedEndpointAgreement,
   verifyScopedFailure,
   verifyScopedFailureRecovery,
+  verifyScopedOptional,
+  verifyScopedPendingFailureRestart,
   verifyScopedRetirement,
   verifyScopedSupersededFailure,
 } from './conformance/scoped-begin.mjs'
@@ -21,8 +23,13 @@ import {
 import { runScopedRetirementEvidence } from './conformance/scoped-retirement-evidence.mjs'
 import {
   runScopedFailureEvidence,
+  runScopedPendingFailureRestartEvidence,
   runScopedSupersededFailureEvidence,
 } from './conformance/scoped-failure-evidence.mjs'
+import {
+  runScopedOptionalChildEvidence,
+  runScopedOptionalEvidence,
+} from './conformance/scoped-optional-evidence.mjs'
 import { verifyDirectEffects } from './conformance/direct-effects.mjs'
 import { verifyInvocationRuntime } from './conformance/invocation.mjs'
 import { verifyPreparedReads } from './conformance/prepared-reads.mjs'
@@ -87,6 +94,12 @@ await withRocqReference(
     verifyScopedFailureRecovery(directScopedReplay, failures.restart)
     const obsoleteFailure = await runScopedSupersededFailureEvidence(api)
     verifyScopedSupersededFailure(directScopedReplay, obsoleteFailure)
+    const optional = await runScopedOptionalEvidence(api)
+    const inheritedOptional = await runScopedOptionalChildEvidence(api)
+    const reentrantOptional = await runOptionalInheritedBegin(api, { withFallback: true })
+    verifyScopedOptional(directScopedReplay, optional, inheritedOptional, reentrantOptional)
+    const pendingFailureRestart = await runScopedPendingFailureRestartEvidence(api)
+    verifyScopedPendingFailureRestart(directScopedReplay, pendingFailureRestart)
     await verifyDirectLifecycle(api, directReplay, [
       ...invocationScenarios,
       ...startupScenarios,
@@ -104,6 +117,19 @@ await withRocqReference(
       })),
       { trace: failures.restart.assembly.trace, note: 'assembly after removing the failed root' },
       { trace: obsoleteFailure.trace, note: 'obsolete async startup failure and current retry' },
+      {
+        trace: optional.trace,
+        note: 'optional service visibility, priority, tie and exact invocation pin',
+      },
+      {
+        trace: inheritedOptional.trace,
+        note: 'captured optional service inherited by scoped children',
+      },
+      {
+        trace: reentrantOptional,
+        note: 'reentrant inherited optional remains absent despite a live fallback',
+      },
+      { trace: pendingFailureRestart.trace, note: 'restart waits through failed cleanup' },
       {
         trace: await runOptionalInheritedBegin(api),
         note: 'optional view during reentrant retirement',

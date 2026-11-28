@@ -19,9 +19,9 @@ Definition row_stages (r : B.Row) :=
 Definition row_spawns (r : B.Row) :=
   flat_map (fun effect => match effect with B.Child component => [component] | B.Stage _ => [] end)
     (B.body r).
-Definition row_needs (r : B.Row) := map D.service (D.requirements (B.declaration r)).
+Definition row_needs (r : B.Row) := map D.service (B.required_deps (B.declaration r)).
 Definition row_globals (r : B.Row) :=
-  map D.service (filter (fun d => negb (D.local d)) (D.requirements (B.declaration r))).
+  map D.service (filter (fun d => negb (D.local d)) (B.required_deps (B.declaration r))).
 Definition row_provides (r : B.Row) := map fst (D.provisions (B.declaration r)).
 
 Definition manifest_bound (rows : Manifest) :=
@@ -53,6 +53,12 @@ Definition manifest_globals_inherited (rows : Manifest) :=
       forallb (fun name => D.member name (row_globals row))
         (row_globals (B.row_at rows child))) (row_spawns row)) rows.
 
+(** Trace replay may project optional dependencies away. Endpoint agreement
+    uses the complete declaration only when that projection deletes no edge. *)
+Definition manifest_required_only (rows : Manifest) :=
+  forallb (fun '(_, row) => forallb (fun dep => negb (D.optional dep))
+    (D.requirements (B.declaration row))) rows.
+
 Definition manifest_certified rows ranks :=
   manifest_total_provision rows && manifest_ranked rows ranks && manifest_globals_inherited rows.
 
@@ -65,6 +71,41 @@ Proof.
   intros E; injection E as <-.
   apply find_some in At as [Member Equal].
   cbn in Equal. apply Nat.eqb_eq in Equal. now subst found.
+Qed.
+
+Lemma manifest_required_only_spec rows :
+  manifest_required_only rows = true <->
+  forall component row dep, In (component, row) rows ->
+    In dep (D.requirements (B.declaration row)) -> D.optional dep = false.
+Proof.
+  unfold manifest_required_only. split.
+  - intros Checked component row dep Declared Needed.
+    apply forallb_forall with (x := (component, row)) in Checked; [|exact Declared].
+    cbn in Checked. apply forallb_forall with (x := dep) in Checked; [|exact Needed].
+    now apply negb_true_iff in Checked.
+  - intros Required. apply forallb_forall. intros [component row] Declared; cbn.
+    apply forallb_forall. intros dep Needed. apply negb_true_iff.
+    eapply Required; eassumption.
+Qed.
+
+Theorem certified_manifest_preserves_declared_dependencies rows :
+  manifest_required_only rows = true ->
+  forall component,
+    B.required_deps (B.declaration (B.row_at rows component)) =
+    D.requirements (B.declaration (B.row_at rows component)).
+Proof.
+  intros Certificate component.
+  pose proof (proj1 (manifest_required_only_spec rows) Certificate) as Required.
+  unfold B.row_at. destruct (D.get rows component) as [row|] eqn:Found; [|reflexivity].
+  pose proof (get_member _ _ _ Found) as Listed.
+  specialize (Required component row).
+  unfold B.required_deps.
+  assert (All : forall dep, In dep (D.requirements (B.declaration row)) -> negb (D.optional dep) = true).
+  { intros dep Needed. apply negb_true_iff. now apply Required. }
+  clear Required.
+  revert All; induction (D.requirements (B.declaration row)) as [|dep rest IH]; intros All; cbn.
+  - reflexivity.
+  - rewrite All by now left. f_equal. apply IH. intros other Needed. now apply All, or_intror.
 Qed.
 
 Lemma fold_max_member numbers n :
@@ -184,7 +225,7 @@ Lemma table_globals_names rows alias :
   Scoped.globals Sigma (B.table rows) alias = row_globals (B.row_at rows (B.source alias)).
 Proof.
   unfold Scoped.globals, row_globals. cbn [B.table Scoped.xdeps].
-  induction (D.requirements (B.declaration (B.row_at rows (B.source alias)))) as [|dep rest IH];
+  induction (B.required_deps (B.declaration (B.row_at rows (B.source alias)))) as [|dep rest IH];
     [reflexivity|].
   cbn [map filter Scoped.omap]. unfold B.to_dep at 1.
   destruct (D.local dep); cbn; now rewrite IH.

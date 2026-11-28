@@ -194,6 +194,7 @@ export async function withRocqReference(
       ? extensionReplay(
           [
             'ScopedFailureLabels.v',
+            'ScopedOptionalLabels.v',
             'DirectScopedBegin.v',
             'DirectScopedPremises.v',
             'DirectScopedEndpoint.v',

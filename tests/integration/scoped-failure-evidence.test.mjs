@@ -2,6 +2,7 @@ import { test } from 'node:test'
 import * as api from 'cordis-safe'
 import {
   runScopedFailureEvidence,
+  runScopedPendingFailureRestartEvidence,
   runScopedSupersededFailureEvidence,
 } from '../../verification/conformance/scoped-failure-evidence.mjs'
 
@@ -14,5 +15,13 @@ test(
   { timeout: 15_000 },
   async () => {
     await runScopedSupersededFailureEvidence(api)
+  },
+)
+
+test(
+  'restart during failed cleanup waits for the old lease before the same-view activation',
+  { timeout: 15_000 },
+  async () => {
+    await runScopedPendingFailureRestartEvidence(api)
   },
 )
