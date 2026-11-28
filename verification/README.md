@@ -115,6 +115,16 @@ encoder, which executes once per operation. Separate obligations cover projector
 JavaScript key encoder, arbitrary business results and the general simulation to upstream
 `Scoped.krun`.
 
+A `provider-call` carries the caller and its live provider-work ticket, the captured service and
+generation, the fresh child invocation, and its pins. The joint checker derives the child's
+view and resource rights from the provider episode and admits the child with the existing
+invocation model. It consumes the origin ticket once and checks that child acknowledgment
+precedes parent work completion. The HTTP and SQLite trace covers distinct private logger
+bindings, provider-owned emission, restart and cancellation. Forged provider, pin and work
+receipts are refused. Recursion path detection and execution of provider bodies are TypeScript
+runtime checks.
+[Provider scope trace](conformance/provider-scope-evidence.mjs) · [Joint proof](rocq/JointLifecycle.v)
+
 [DirectScopedBegin.v](rocq/DirectScopedBegin.v) advances a reference state with the pinned
 `Scoped.kstep` while replaying required dependencies, publication, failure, and retirement. The
 manifest records each declaration's order of provisions and spawns and its terminal outcome. Each root slot

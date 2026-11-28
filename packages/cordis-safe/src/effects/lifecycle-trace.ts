@@ -117,6 +117,15 @@ export type LifecycleTraceEvent =
       readonly pins: readonly number[]
     }
   | {
+      readonly kind: 'provider-call'
+      readonly parent: number
+      readonly work: number
+      readonly call: number
+      readonly service: number
+      readonly generation: number
+      readonly pins: readonly number[]
+    }
+  | {
       readonly kind: 'invocation'
       readonly call: number
       readonly action: LifecycleTraceInvocationAction

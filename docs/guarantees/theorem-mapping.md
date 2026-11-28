@@ -29,6 +29,14 @@ connection closure and replays the same managed execution. [EventSubscriptions.v
 independent withdrawal of owned registration tokens and permutation equivalence of the active
 audience after successful additions. The audience observation excludes the order and business results
 of arbitrary listener code.
+
+For scoped async provider operations, the joint checker proves actual invocation admission under
+the provider's own committed bindings and resources. It derives the child pins and ties the
+child to one live caller work ticket. That ticket cannot finish before the child acknowledges.
+The real HTTP and SQLite fixture tests distinct private bindings, internal emission, hot reload
+and cancellation. Its replay verifies the reported lifetimes. Runtime operation identity,
+reentry detection and arbitrary provider logic remain distinct obligations.
+[Provider scope proof](../../verification/rocq/JointLifecycle.v) · [Runtime fixture](../../verification/conformance/provider-scope-evidence.mjs)
 [StructuralKeys.v](../../verification/rocq/StructuralKeys.v) proves injective tree-key encoding over
 distinct abstract atoms, namespace disjointness, independent withdrawal at equal keys, and a pointwise
 product observation for owned registrations. The mixed protocol replay observes one provider generation

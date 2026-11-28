@@ -464,6 +464,7 @@ Inductive Command :=
     (result : RouteResult) (generation : option nat)
 | Select (request position : nat) (result : RouteResult) (registrations : list nat)
 | CallEvent (request invocation owner registry registration : nat) (captured : list nat)
+| ProviderCall (caller work child service generation : nat) (reported_pins : list nat)
 | RouteEnd (request : nat) (successful : bool)
 | RoutingComplete
 | Ack (invocation : nat)
@@ -566,6 +567,18 @@ Definition admit_call s i owner provider token reported :=
 
 (** Route lookup and registry selection are separated by the host's key
     projector. Several open routes can coexist during projector reentry. *)
+(** Scoped operational calls have no registry entry. The joined invocation
+    checker owns the caller work-ticket authority. Here the new call holds
+    the selected provider's own view and every active generation it pins. *)
+Definition admit_provider_call s caller child service generation reported :=
+  let? enclosing := (get (calls s) caller) in
+  let? selected := (get (captured_view enclosing) service) in
+  let? e := (episode_at s generation) in
+  let expected := call_pins s generation generation e in
+  guard (negb (member child (used_calls s)) && Nat.eqb selected generation &&
+    member service (staged e) && forallb (active_id s) expected && equal_set reported expected)
+    return add_call s child (call generation generation 0 (merged_view generation e) expected).
+
 Definition export_route s name : RouteResult * option nat :=
   match ScopedSelection.top (candidates s name) with
   | [] => (RouteAbsent, None)
@@ -733,6 +746,7 @@ Definition ordinary_next s command :=
   | Route request caller name mode result g => start_route s request caller name mode result g
   | Select request slot result reported => select_registrations s request slot result reported
   | RoutingComplete => routing_complete s
+  | ProviderCall caller _ child name g reported => admit_provider_call s caller child name g reported
   | CallEvent _ _ _ _ _ _ | RouteEnd _ _ => None
   | Ack i => guard (has (calls s) i) return with_calls s (drop (calls s) i)
   | Clean g => let? e := (episode_at s g) in cleanup s g e
@@ -956,6 +970,36 @@ Proof.
   rewrite forallb_forall in Active.
   exists e. repeat split; try assumption.
   - intros g Pinned. apply Active. exact (Permutation_in g Pins Pinned).
+  - cbn [add_call calls]. apply get_put_same.
+Qed.
+
+Theorem provider_call_admits_exact_provider_view s after caller work child service generation reported :
+  next s (ProviderCall caller work child service generation reported) = Some after ->
+  exists enclosing e,
+    get (calls s) caller = Some enclosing /\
+    get (captured_view enclosing) service = Some generation /\
+    episode_at s generation = Some e /\
+    In service (staged e) /\
+    ~ In child (used_calls s) /\
+    Permutation reported (call_pins s generation generation e) /\
+    (forall g, In g (call_pins s generation generation e) -> active_id s g = true) /\
+    get (calls after) child = Some (call generation generation 0 (merged_view generation e)
+      (call_pins s generation generation e)) /\
+    episodes after = episodes s /\ instances after = instances s.
+Proof.
+  cbn [next]. destruct (active_batch (routing_state s)); [discriminate|].
+  cbn [ordinary_next]. unfold admit_provider_call.
+  destruct (get (calls s) caller) as [enclosing|] eqn:Caller; [|discriminate].
+  cbn [then_check]. destruct (get (captured_view enclosing) service) as [selected|] eqn:Selected;
+    [|discriminate].
+  cbn [then_check]. destruct (episode_at s generation) as [e|] eqn:Episode; [|discriminate].
+  cbn [then_check]. intros Accepted.
+  apply guarded_accept in Accepted as [Guard ->]. rewrite !andb_true_iff in Guard.
+  destruct Guard as [[[[Fresh Exact] Provided] Pins] Reported].
+  apply negb_true_iff, member_false_spec in Fresh. apply Nat.eqb_eq in Exact; subst selected.
+  apply member_spec in Provided. apply equal_set_spec in Reported as (_ & _ & Match).
+  exists enclosing, e. repeat split; try reflexivity; try assumption.
+  - now apply forallb_forall.
   - cbn [add_call calls]. apply get_put_same.
 Qed.
 

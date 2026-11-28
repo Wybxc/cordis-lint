@@ -58,6 +58,8 @@ export function wireDirectLifecycle(event) {
       return `select ${event.request} ${event.position} ${event.result} ${list(event.registrations)}`
     case 'call':
       return `call ${event.request} ${event.call} ${event.owner} ${event.registry} ${event.registration} ${list(event.pins)}`
+    case 'provider-call':
+      return `provider-call ${event.parent} ${event.work} ${event.call} ${event.service} ${generation} ${list(event.pins)}`
     case 'route-end':
       return `route-end ${event.request} ${Number(event.successful)}`
     case 'routing-complete':

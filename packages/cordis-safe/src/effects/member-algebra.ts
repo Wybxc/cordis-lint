@@ -11,13 +11,14 @@ interface ActivationEffects {
   contribute(key: RegistryKey, value: unknown, priority?: number): void
 }
 
-export interface MemberCalls<Binding> {
+export interface MemberCalls<Binding, Context> {
   select(
     binding: Binding,
     key: RegistryKey,
     input: unknown,
     signal?: AbortSignal,
     request?: number,
+    context?: Context,
   ): Promise<Selection<unknown>>
   emit(
     binding: Binding,
@@ -25,6 +26,7 @@ export interface MemberCalls<Binding> {
     input: unknown,
     signal?: AbortSignal,
     request?: number,
+    context?: Context,
   ): Promise<EmissionResult>
   priority(binding: Binding, key: RegistryKey): Selection<unknown>
   multiset(binding: Binding, key: RegistryKey): Selection<unknown>
@@ -33,12 +35,13 @@ export interface MemberCalls<Binding> {
 export interface MemberAlgebra {
   readonly routing?: LifecycleTraceDispatchMode
   activate(effects: ActivationEffects, args: unknown[]): void
-  call<Binding>(
-    calls: MemberCalls<Binding>,
+  call<Binding, Context>(
+    calls: MemberCalls<Binding, Context>,
     binding: Binding,
     args: unknown[],
     signal?: AbortSignal,
     request?: number,
+    context?: Context,
   ): Promise<Selection<unknown> | EmissionResult>
 }
 
@@ -84,10 +87,10 @@ function callbackAlgebra(member: Extract<ManagedMember, { kind: 'callback' }>): 
       const { key, priority } = callbackPosition(member, args)
       effects.register(key, handler, priority)
     },
-    call(calls, binding, args, signal, request) {
+    call(calls, binding, args, signal, request, context) {
       if (args.length === 0) throw new TypeError('Expected a callback request.')
       const input = args.pop()
-      return calls.select(binding, callbackPosition(member, args).key, input, signal, request)
+      return calls.select(binding, callbackPosition(member, args).key, input, signal, request, context)
     },
   }
 }
@@ -100,9 +103,9 @@ function multicastAlgebra(namespace: IdentityKey): MemberAlgebra {
       if (args.length !== 0) throw new TypeError('Expected one listener.')
       effects.register(namespace, handler)
     },
-    call(calls, binding, args, signal, request) {
+    call(calls, binding, args, signal, request, context) {
       if (args.length !== 1) throw new TypeError('Expected one event payload.')
-      return calls.emit(binding, namespace, args[0], signal, request)
+      return calls.emit(binding, namespace, args[0], signal, request, context)
     },
   }
 }

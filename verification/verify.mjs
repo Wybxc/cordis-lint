@@ -39,6 +39,10 @@ import {
 import { verifyDirectEffects } from './conformance/direct-effects.mjs'
 import { verifyInvocationRuntime } from './conformance/invocation.mjs'
 import { verifyPreparedReads } from './conformance/prepared-reads.mjs'
+import {
+  runProviderScopeEvidence,
+  verifyProviderScopeProbes,
+} from './conformance/provider-scope-evidence.mjs'
 import { verifyFailureConfluence } from './conformance/failures.mjs'
 import { verifyResourceAccounting } from './conformance/resources.mjs'
 import { verifyRuntime } from './conformance/runtime.mjs'
@@ -110,9 +114,12 @@ await withRocqReference(
     verifyScopedOptionalSupersededFailure(directScopedReplay, optionalSupersededFailure)
     const pendingFailureRestart = await runScopedPendingFailureRestartEvidence(api)
     verifyScopedPendingFailureRestart(directScopedReplay, pendingFailureRestart)
+    const providerScope = await runProviderScopeEvidence(api)
+    verifyProviderScopeProbes(directReplay, providerScope)
     await verifyDirectLifecycle(api, directReplay, [
       ...invocationScenarios,
       ...startupScenarios,
+      { trace: providerScope.trace, note: 'provider scope uses its own SQLite and logger bindings' },
       { trace: scopedBegin.trace, note: 'scoped inheritance and provider handover' },
       { trace: retirement.leaf.trace, note: 'root restart and root slot reuse' },
       { trace: retirement.held.trace, note: 'scoped retirement with a pending dependent call' },

@@ -30,6 +30,11 @@ function directly as `release` when its lexical uses resolve to calls and the dr
 A reassigned or unresolved binding leaves the operation outside the verified fragment. Driver
 termination and external effects retain separate Unknown obligations.
 
+An authenticated `ctx.implement` site supplies the operation's scope parameter for
+authority and escape checking. Constructing the descriptor consumes no activation effect.
+The surrounding `provide` or `provideAsync` still contributes its structural step.
+Unresolved provider calls and external behavior retain Unknown evidence.
+
 For a direct activation, the analyzer also joins the ordered structural words of normally
 returning paths. Two branches can share one word even when they call the API at different
 locations. They must preserve the same constructor occurrences and effect order. The

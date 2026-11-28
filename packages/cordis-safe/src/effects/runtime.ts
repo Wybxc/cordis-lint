@@ -1,4 +1,5 @@
 import { AsyncLocalStorage } from 'node:async_hooks'
+import { types } from 'node:util'
 import type { ScopePath, ScopeSegment } from '../runtime/scoped/keys.js'
 import { admitRoots } from './admission.js'
 import {
@@ -30,7 +31,6 @@ import {
   isBusinessInvocation,
   type InvocationOperation,
   type InvocationOperationTable,
-  type OperationTable,
   type ResourceDriver,
 } from './invocation.js'
 import type { RegistryKey } from './key-space.js'
@@ -46,6 +46,11 @@ import {
   type MemberAlgebra,
   type MemberCalls,
 } from './member-algebra.js'
+import {
+  describeScopedImplementation,
+  type ProviderOperationTable,
+  type ScopedOperation,
+} from './provider-operation.js'
 import { protocolMetadata, type AnyServiceProtocol, type HostOf } from './service-protocol.js'
 import { CallbackRegistry, selectByPriority, type RegistryEntry, type Selection } from './registry.js'
 import {
@@ -99,13 +104,14 @@ interface Binding {
   readonly service: EffectService
   readonly episode: Episode
   readonly priority: number | undefined
-  operations: OperationTable
+  operations: ProviderOperationTable
   readonly registry: CallbackRegistry<Episode, Callback>
   data?: DataCatalog<Episode>
 }
 
 const activationWork = new AsyncLocalStorage<true>()
 const startupWork = new AsyncLocalStorage<true>()
+type ProviderPath = ReadonlySet<symbol>
 let activationDepth = 0
 
 interface Instance {
@@ -235,10 +241,11 @@ class DirectRuntime implements LifecycleRuntime {
   #nextToken = 0
   #nextCall = 0
   #pumping = false
-  readonly #memberCalls: MemberCalls<Binding> = {
-    select: (binding, key, input, signal, request) =>
-      this.#dispatch(binding, key, input, signal, request),
-    emit: (binding, key, input, signal, request) => this.#emit(binding, key, input, signal, request),
+  readonly #memberCalls: MemberCalls<Binding, ProviderPath> = {
+    select: (binding, key, input, signal, request, path) =>
+      this.#dispatch(binding, key, input, signal, request, path),
+    emit: (binding, key, input, signal, request, path) =>
+      this.#emit(binding, key, input, signal, request, path),
     priority: (binding, key) =>
       this.#catalog(binding).observePriority(key, (owner) => owner.phase === 'active'),
     multiset: (binding, key) =>
@@ -413,10 +420,22 @@ class DirectRuntime implements LifecycleRuntime {
     binding: Binding,
     signal: AbortSignal,
     caller: number | undefined,
+    path?: ProviderPath,
   ): InvocationOperationTable {
+    const methods = new Map<string, InvocationOperation>()
+    for (const [member, operation] of binding.operations) {
+      methods.set(
+        member,
+        typeof operation === 'function'
+          ? operation
+          : {
+              run: (work, args) =>
+                this.#invokeProvider(binding, operation, args, signal, caller, work, path),
+            },
+      )
+    }
     const protocol = protocolMetadata(service)
-    if (!protocol) return binding.operations
-    const methods = new Map<string, InvocationOperation>(binding.operations)
+    if (!protocol) return methods
     const lifecycle = this.#lifecycle
     for (const [name, member] of memberAlgebras(protocol)) {
       const mode = member.routing
@@ -427,11 +446,13 @@ class DirectRuntime implements LifecycleRuntime {
               caller: caller!,
               work,
             })
-            return this.#callMember(member, binding, args, signal, request)
+            return this.#callMember(member, binding, args, signal, request, path)
           },
         })
       } else {
-        methods.set(name, (...args: unknown[]) => this.#callMember(member, binding, args, signal))
+        methods.set(name, (...args: unknown[]) =>
+          this.#callMember(member, binding, args, signal, undefined, path),
+        )
       }
     }
     return methods
@@ -443,10 +464,12 @@ class DirectRuntime implements LifecycleRuntime {
     args: unknown[],
     signal?: AbortSignal,
     request?: number,
+    path?: ProviderPath,
   ): Promise<Selection<unknown> | EmissionResult> {
-    if (request === undefined) return member.call(this.#memberCalls, binding, args, signal)
+    if (request === undefined)
+      return member.call(this.#memberCalls, binding, args, signal, request, path)
     try {
-      return member.call(this.#memberCalls, binding, args, signal, request)
+      return member.call(this.#memberCalls, binding, args, signal, request, path)
     } catch (error) {
       this.#endRoute(request, false)
       throw error
@@ -512,6 +535,7 @@ class DirectRuntime implements LifecycleRuntime {
     input: unknown,
     signal?: AbortSignal,
     request?: number,
+    path?: ProviderPath,
   ): Promise<DispatchResult<unknown>> {
     const trace = this.#lifecycle
     const available = this.#activeLineage(binding.episode)
@@ -539,7 +563,8 @@ class DirectRuntime implements LifecycleRuntime {
         registrations: entry.kind === 'value' ? [entry.value.registration!] : [],
       })
     }
-    if (entry.kind === 'value') return this.#invoke(binding, entry.value, input, signal, false, request)
+    if (entry.kind === 'value')
+      return this.#invoke(binding, entry.value, input, signal, false, request, path)
     this.#endRoute(request, true)
     return entry
   }
@@ -550,6 +575,7 @@ class DirectRuntime implements LifecycleRuntime {
     input: unknown,
     signal?: AbortSignal,
     request?: number,
+    path?: ProviderPath,
   ): Promise<EmissionResult> {
     const trace = this.#lifecycle
     const available = this.#activeLineage(binding.episode)
@@ -578,7 +604,9 @@ class DirectRuntime implements LifecycleRuntime {
       })
     }
     // Every call acquires its pins before any listener body can run.
-    const batch = listeners.map((entry) => this.#invoke(binding, entry, input, signal, true, request))
+    const batch = listeners.map((entry) =>
+      this.#invoke(binding, entry, input, signal, true, request, path),
+    )
     this.#endRoute(request, true)
     const deliveries = await Promise.allSettled(batch)
     let fulfilled = 0
@@ -598,51 +626,80 @@ class DirectRuntime implements LifecycleRuntime {
     signal?: AbortSignal,
     deferBody = false,
     request?: number,
+    path?: ProviderPath,
   ): Promise<DispatchResult<unknown>> {
     const view = new Map([...owner.view, ...owner.provided])
+    const invocationPins = this.#pinInvocation(owner, binding, view)
+    if (!invocationPins) {
+      if (!deferBody) this.#endRoute(request, true)
+      return { kind: 'absent' }
+    }
+    const lifecycle = this.#lifecycle
+    const call = lifecycle ? this.#nextCall++ : undefined
+    lifecycle?.emit({
+      kind: 'call',
+      request: request!,
+      call: call!,
+      owner: owner.id,
+      registry: binding.episode.id,
+      registration: registration!,
+      pins: [...invocationPins.pins].map(({ id }) => id),
+    })
+    if (!deferBody) this.#endRoute(request, true)
+    const value = await this.#runInvocation(
+      owner,
+      binding,
+      view,
+      invocationPins,
+      call,
+      signal,
+      deferBody,
+      (scope) => handler(input, this.#callFacade(scope, view, call, path) as unknown as CallScope),
+      path,
+    )
+    return { kind: 'value', value }
+  }
+
+  #pinInvocation(owner: Episode, binding: Binding, view: View) {
     const pins = new Set([owner, binding.episode, ...[...view.values()].map(({ episode }) => episode)])
-    const trace = this.#trace
-    const ancestors: number[] | undefined = trace ? [] : undefined
+    const ancestors: number[] = []
     for (const episode of pins) {
       const parent = episode.instance.parent
       if (parent && !pins.has(parent)) {
         pins.add(parent)
-        ancestors?.push(parent.id)
+        if (this.#trace) ancestors.push(parent.id)
       }
     }
-    if ([...pins].some(({ phase }) => phase !== 'active')) {
-      if (!deferBody) this.#endRoute(request, true)
-      return { kind: 'absent' }
-    }
+    for (const episode of pins) if (episode.phase !== 'active') return
     for (const episode of pins) episode.calls++
-    const lifecycle = this.#lifecycle
-    const call = lifecycle ? this.#nextCall++ : undefined
-    if (lifecycle) {
-      lifecycle.emit({
-        kind: 'call',
-        request: request!,
-        call: call!,
-        owner: owner.id,
-        registry: binding.episode.id,
-        registration: registration!,
-        pins: [...pins].map(({ id }) => id),
-      })
-    }
-    if (!deferBody) this.#endRoute(request, true)
+    return { pins, ancestors }
+  }
+
+  async #runInvocation<T>(
+    owner: Episode,
+    binding: Binding,
+    view: Map<EffectService, Binding>,
+    { pins, ancestors }: { pins: ReadonlySet<Episode>; ancestors: readonly number[] },
+    call: number | undefined,
+    signal: AbortSignal | undefined,
+    deferBody: boolean,
+    body: (scope: InvocationScope) => T | PromiseLike<T>,
+    path?: ProviderPath,
+  ): Promise<T> {
     try {
-      const invocationTrace =
-        (trace || lifecycle) && this.#traceAdmission(owner, binding, view, ancestors, call)
+      const trace =
+        (this.#trace || this.#lifecycle) && this.#traceAdmission(owner, binding, view, ancestors, call)
       if (deferBody) await Promise.resolve()
       const invocation: InvocationScope = new InvocationScope(
         (reference) => {
           const service = reference as EffectService
           const found = view.get(service)
           if (!found || serviceMetadata(service).registration) return undefined
-          return this.#invocationOperations(service, found, invocation.signal, call)
+          return this.#invocationOperations(service, found, invocation.signal, call, path)
         },
         {
           signal,
-          trace: invocationTrace,
+          trace,
           resourceOf: (reference) => {
             const service = reference as EffectService
             if (!owner.instance.definition.resources.has(service)) return undefined
@@ -650,57 +707,121 @@ class DirectRuntime implements LifecycleRuntime {
           },
         },
       )
-      const value = await invocation.run((scope) => {
-        const facade = Object.freeze({
-          signal: scope.signal,
-          use: scope.use.bind(scope),
-          acquire: scope.acquire.bind(scope),
-          dispatch: (service: EffectService, target: RegistryKey, request: unknown) =>
-            scope.track((work) => {
-              const destination = view.get(service)
-              if (!destination || serviceMetadata(service).registration !== 'selection') {
-                throw new TypeError('Registry is outside this invocation’s pinned bindings.')
-              }
-              const route = this.#lifecycle?.route(
-                service,
-                'selection',
-                'value',
-                destination.episode.id,
-                { caller: call!, work },
-              )
-              return this.#dispatch(
-                destination,
-                rawRegistryPosition(target),
-                request,
-                scope.signal,
-                route,
-              )
-            }, service),
-          emit: (service: EffectService, topic: string, payload: unknown) =>
-            scope.track((work) => {
-              const destination = view.get(service)
-              if (!destination || serviceMetadata(service).registration !== 'broadcast') {
-                throw new TypeError('Event service is outside this invocation’s pinned bindings.')
-              }
-              const route = this.#lifecycle?.route(
-                service,
-                'broadcast',
-                'value',
-                destination.episode.id,
-                { caller: call!, work },
-              )
-              return this.#emit(destination, topic, payload, scope.signal, route)
-            }, service),
-        }) as unknown as CallScope
-        return handler(input, facade)
-      })
-      return { kind: 'value', value }
+      return await invocation.run(body)
     } finally {
       view.clear()
       for (const episode of pins) episode.calls--
       if (call !== undefined) this.#lifecycle?.emit({ kind: 'ack', call })
       this.#pump()
     }
+  }
+
+  #callFacade(
+    scope: InvocationScope,
+    view: View,
+    call: number | undefined,
+    path?: ProviderPath,
+    own?: number,
+  ): object {
+    const available = (service: EffectService) => {
+      const destination = view.get(service)
+      if (destination && destination.episode.id !== own) return destination
+      throw new TypeError('Service is outside this invocation’s pinned bindings.')
+    }
+    return Object.freeze({
+      signal: scope.signal,
+      use: (service: EffectService) => {
+        available(service)
+        return scope.use(service)
+      },
+      acquire: scope.acquire.bind(scope),
+      ...(own !== undefined && {
+        self: (service: EffectService) => {
+          if (view.get(service)?.episode.id !== own) {
+            throw new TypeError('Service is outside this provider’s own provisions.')
+          }
+          return scope.use(service)
+        },
+      }),
+      dispatch: (service: EffectService, target: RegistryKey, request: unknown) =>
+        scope.track((work) => {
+          const destination = available(service)
+          if (serviceMetadata(service).registration !== 'selection') {
+            throw new TypeError('Expected a registry service.')
+          }
+          const route = this.#lifecycle?.route(service, 'selection', 'value', destination.episode.id, {
+            caller: call!,
+            work,
+          })
+          return this.#dispatch(
+            destination,
+            rawRegistryPosition(target),
+            request,
+            scope.signal,
+            route,
+            path,
+          )
+        }, service),
+      emit: (service: EffectService, topic: string, payload: unknown) =>
+        scope.track((work) => {
+          const destination = available(service)
+          if (serviceMetadata(service).registration !== 'broadcast') {
+            throw new TypeError('Expected an event service.')
+          }
+          const route = this.#lifecycle?.route(service, 'broadcast', 'value', destination.episode.id, {
+            caller: call!,
+            work,
+          })
+          return this.#emit(destination, topic, payload, scope.signal, route, path)
+        }, service),
+    })
+  }
+
+  async #invokeProvider(
+    binding: Binding,
+    operation: ScopedOperation,
+    args: never[],
+    signal: AbortSignal,
+    parent: number | undefined,
+    work: number,
+    path?: ProviderPath,
+  ): Promise<unknown> {
+    if (path?.has(operation.identity)) {
+      throw new TypeError('A scoped provider operation cannot reenter itself.')
+    }
+    const owner = binding.episode
+    const view = new Map([...owner.view, ...owner.provided])
+    const invocationPins = this.#pinInvocation(owner, binding, view)
+    if (!invocationPins) throw new TypeError('The provider’s invocation view is closed.')
+    const lifecycle = this.#lifecycle
+    const call = lifecycle ? this.#nextCall++ : undefined
+    lifecycle?.emit({
+      kind: 'provider-call',
+      parent: parent!,
+      work,
+      call: call!,
+      service: lifecycle.service(binding.service),
+      generation: owner.id,
+      pins: [...invocationPins.pins].map(({ id }) => id),
+    })
+    const nested = new Set(path).add(operation.identity)
+    return this.#runInvocation(
+      owner,
+      binding,
+      view,
+      invocationPins,
+      call,
+      signal,
+      false,
+      (scope) => {
+        const result = operation.run(this.#callFacade(scope, view, call, nested, owner.id), args)
+        if (!types.isPromise(result)) {
+          throw new TypeError('A scoped provider operation must return a promise.')
+        }
+        return result
+      },
+      nested,
+    )
   }
 
   #traceAdmission(
@@ -1052,7 +1173,7 @@ class DirectRuntime implements LifecycleRuntime {
     }
     const provision = (
       service: EffectService,
-      operations: () => OperationTable,
+      operations: () => ProviderOperationTable,
       asynchronous = false,
     ): Binding => {
       const { name } = serviceMetadata(service)
@@ -1084,9 +1205,20 @@ class DirectRuntime implements LifecycleRuntime {
           return binding && capability(service, binding)
         }),
       has: (service: EffectService) => guarded(() => bindingOf(service) !== undefined),
+      implement: (body: unknown) => {
+        if (
+          episode.phase !== 'activating' &&
+          (episode.phase !== 'starting' || !startupWork.getStore())
+        ) {
+          throw new TypeError(
+            'The provider implementation factory is outside its preparation lifetime.',
+          )
+        }
+        return describeScopedImplementation(episode, body)
+      },
       provide: (service: EffectService, implementation?: unknown) =>
         effect(() => {
-          provision(service, () => operationTable(service, implementation))
+          provision(service, () => operationTable(service, implementation, episode))
         }),
       provideAsync: <Lease>(service: EffectService, driver: StartupProviderDriver<Lease, object>) =>
         effect(() => {
@@ -1104,7 +1236,7 @@ class DirectRuntime implements LifecycleRuntime {
                 }
                 return Promise.resolve(implementation).then(invalid, invalid)
               }
-              binding.operations = operationTable(service, implementation)
+              binding.operations = operationTable(service, implementation, episode)
             }),
           )
         }),

@@ -143,12 +143,14 @@ export type {
   LocalServiceDependency,
   OperationalService,
   OperationsOf,
+  ProviderScope,
   RegistryCapability,
   RegistryHandler,
   RegistryService,
   ServiceExport,
   WithIdentity,
 } from './effects/definitions.js'
+export type { ProviderImplementation, ScopedImplementation } from './effects/provider-operation.js'
 export { callbackNamespace, defineIdentityKey } from './effects/key-space.js'
 export type { CallbackNamespace, IdentityKey, RegistryKey, StructuralKey } from './effects/key-space.js'
 export { method } from './effects/operational.js'

@@ -47,13 +47,21 @@ export interface ActivationProof extends CallbackProof {
   readonly effectLimit?: number
   readonly structural?: StructuralWord
   readonly handlers: ReadonlyMap<Callback, CallbackProof>
-  readonly startup: readonly DeferredCallback[]
-  readonly providers: ReadonlyMap<Callback, CallbackProof & DeferredCallback>
+  readonly startup: readonly StartupCallback[]
+  readonly providers: ReadonlyMap<Callback, ProviderProof>
 }
 
 interface DeferredCallback {
   readonly node: Callback
   readonly authority: ReadonlySet<ts.Symbol>
+}
+
+interface StartupCallback extends DeferredCallback {
+  readonly projection: boolean
+}
+
+interface ProviderProof extends CallbackProof, DeferredCallback {
+  readonly scoped: boolean
 }
 
 type Data = 'undefined' | 'scalar' | 'string' | 'number' | 'plain' | 'tuple'
@@ -90,7 +98,12 @@ type Value =
       readonly name: string
       readonly target: Extract<Value, { kind: 'scope' | 'registration' }>
     }
-  | { readonly kind: 'callback'; readonly node: Callback; readonly environment: Environment }
+  | {
+      readonly kind: 'callback'
+      readonly node: Callback
+      readonly environment: Environment
+      readonly scoped?: true
+    }
 
 type Closure = Extract<Value, { kind: 'callback' }>
 
@@ -101,6 +114,7 @@ const data = (shape: Data, allocationOwner?: object): DataValue => ({
   json: shape === 'string' || shape === 'scalar',
 })
 const activationFields = new Set([
+  'implement',
   'use',
   'optional',
   'has',
@@ -235,7 +249,7 @@ function same(left: Value, right: Value): boolean {
 class Fragment {
   readonly handlers: Closure[] = []
   readonly providers: Closure[] = []
-  readonly startup: DeferredCallback[] = []
+  readonly startup: StartupCallback[] = []
   readonly #syntax: Syntax
   readonly #owner = {}
   readonly #activation: boolean
@@ -612,7 +626,7 @@ class Fragment {
           authority.add(symbol)
         }
       }
-      this.startup.push({ node: callback.node, authority })
+      this.startup.push({ node: callback.node, authority, projection: name === 'operations' })
     }
     this.count++
     return data('undefined')
@@ -701,7 +715,11 @@ class Fragment {
       }
       if (callbacks.size) {
         const kind =
-          possibleDriver && callbacks.size === names.length ? 'startup-driver' : 'operation-table'
+          possibleDriver &&
+          callbacks.size === names.length &&
+          [...callbacks.values()].every((callback) => !callback.scoped)
+            ? 'startup-driver'
+            : 'operation-table'
         return { kind, callbacks }
       }
       return {
@@ -720,7 +738,7 @@ class Fragment {
     if (ts.isCallExpression(node)) {
       const target = this.#expression(node.expression, environment)
       const args = node.arguments.map((argument) => this.#expression(argument, environment))
-      if (target.kind === 'callback') return this.#body(target, args)
+      if (target.kind === 'callback' && !target.scoped) return this.#body(target, args)
       if (target.kind === 'method') return this.#call(node, target, args)
     }
     return outside(node, 'This expression requires separate interprocedural or effect evidence.')
@@ -767,6 +785,7 @@ class Fragment {
       }
       if (
         tail?.kind !== 'callback' ||
+        tail.scoped ||
         registration === 'projected' ||
         (registration === 'multicast' && keys.length !== 0) ||
         keys.some(
@@ -792,6 +811,7 @@ class Fragment {
         first?.kind !== 'data' ||
         first.shape !== 'string' ||
         second?.kind !== 'callback' ||
+        second.scoped ||
         (args.length !== 2 && !(args.length === 3 && allowedPriority))
       ) {
         return outside(node, 'Registration needs a plain key or topic and an inspectable callback.')
@@ -799,6 +819,14 @@ class Fragment {
       this.handlers.push(second)
       this.count++
       return data('undefined')
+    }
+    if (
+      method.name === 'implement' &&
+      first?.kind === 'callback' &&
+      !first.scoped &&
+      args.length === 1
+    ) {
+      return { ...first, scoped: true }
     }
     if (method.name === 'start' && first?.kind === 'startup-driver' && args.length === 1) {
       return this.#effectStartup(node, first, false)
@@ -880,7 +908,7 @@ export function proveActivation(
 ): ActivationProof {
   const callback = immutableCallback(input, syntax)
   const handlers = new Map<Callback, CallbackProof>()
-  const providers = new Map<Callback, CallbackProof & DeferredCallback>()
+  const providers = new Map<Callback, ProviderProof>()
   if (!callback) return { complete: false, synchronous: false, handlers, startup: [], providers }
   const fragment = new Fragment(syntax, true)
   const activation = fragment.check({ kind: 'callback', node: callback, environment: new Map() }, 0)
@@ -890,7 +918,15 @@ export function proveActivation(
     if (!previous || previous.complete) handlers.set(closure.node, proof)
   }
   for (const closure of fragment.providers) {
-    const proof = new Fragment(syntax, false).check(closure, undefined)
+    const proof = closure.scoped
+      ? {
+          complete: false,
+          obstruction: {
+            node: closure.node,
+            reason: 'Scoped provider execution requires separate runtime evidence.',
+          },
+        }
+      : new Fragment(syntax, false).check(closure, undefined)
     const previous = providers.get(closure.node)
     const authority = new Set(previous?.authority)
     for (const [symbol, value] of closure.environment) {
@@ -902,6 +938,7 @@ export function proveActivation(
       ...(!previous || previous.complete ? proof : previous),
       node: closure.node,
       authority,
+      scoped: !!closure.scoped || !!previous?.scoped,
     })
   }
   return {

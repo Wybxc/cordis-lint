@@ -202,6 +202,51 @@ revokes further method calls while already-started work retains ownership. Dispo
 callback and tracked operations finish. Nested protocol calls use the committed view, propagate
 cancellation and count their work toward the enclosing call's drain.
 
+### Provider invocation scope
+
+Use `ctx.implement` for an operation whose public signature returns a Promise and whose
+implementation needs the provider's own service environment.
+
+```ts
+const Notes = defineService('notes', {
+  insert: operation<(text: string) => Promise<Note>>(),
+  count: operation<() => number>(),
+  created: multicast<Note>(),
+})
+
+const Database = defineComponent({ name: 'database', requires: [Logger], exports: [Notes] }, (ctx) => {
+  const db = ctx.acquire(databaseDriver)
+  ctx.provide(Notes, {
+    count: () => db.count(),
+    insert: ctx.implement(async (scope, text: string) => {
+      const note = db.insert(text)
+      scope.use(Logger).info('Note created')
+      await scope.self(Notes).created(note)
+      return note
+    }),
+  })
+})
+```
+
+The consumer still calls `await scope.use(Notes).insert(text)`, and `count()` still returns
+a number synchronously. The provider's `use` resolves its declared committed dependencies.
+`self` resolves its own provisions, including managed protocol members. If a provision shadows
+a dependency of the same identity, that identity is accessed through `self`.
+
+The dispatcher accepts a child scope while the provider and its dependency pins remain
+active. An accepted scope holds those generations until its body, tracked work and resources
+drain. The caller's signal propagates to the child. During retirement a held synchronous
+operation remains available to its admitted scope. New scoped operations require fresh
+admission. A new routed callback or broadcast still follows the captured generation's
+normal routing checks. Reentering the same scoped member of a generation on its own
+invocation path is refused. Independent calls may run in parallel.
+
+`ctx.implement` descriptors belong to the generation preparing the implementation. The
+same builder can be used in its `provideAsync` operations projection. Scoped bodies use the
+explicit scope argument for managed calls. `ProviderImplementation<OperationsOf<S>>` can
+annotate a table that mixes ordinary functions and scoped descriptors.
+[HTTP and SQLite provider scope fixture](../../verification/conformance/provider-scope-evidence.mjs)
+
 `ctx.acquire` owns a synchronous startup resource with a driver-supplied release. Drivers should
 return a resource or task handle and account for read, use and cleanup of that handle. An async
 business handler can declare a service identity under `resources` and call `scope.acquire` to obtain

@@ -23,7 +23,7 @@ export interface ResourceDriver<T> {
   release(value: T): void | PromiseLike<void>
 }
 
-type Operation = (...args: never[]) => unknown
+export type Operation = (...args: never[]) => unknown
 
 export type OperationTable = ReadonlyMap<string, Operation>
 

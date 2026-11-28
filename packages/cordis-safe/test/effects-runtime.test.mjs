@@ -470,6 +470,57 @@ test('a bound protocol cannot turn managed work into host dispatch on another ru
   }
 })
 
+test('provider operations admit nested work and refuse reentry along the same call path', async () => {
+  const externalContext = new AsyncResource('provider recursion')
+  const Store = defineProtocol('managed store', {
+    value: operation(),
+    run: operation(),
+    sum: operation(),
+  })
+  const Entry = defineProtocol('entry', { run: callback() })
+  const Provider = defineComponent({ name: 'provider', exports: [Store, Entry] }, (ctx) => {
+    ctx.provideAsync(Store, {
+      async acquire() {
+        return 4
+      },
+      operations(value) {
+        return {
+          value: () => value,
+          run: ctx.implement(async (scope, input) => {
+            if (input === 'reenter') {
+              return externalContext.runInAsyncScope(scope.self(Store).run, undefined, input)
+            }
+            return scope.self(Store).value() + input
+          }),
+          sum: ctx.implement(async (scope, inputs) => {
+            const results = await Promise.all(inputs.map(scope.self(Store).run))
+            return results.reduce((left, right) => left + right, 0)
+          }),
+        }
+      },
+      release() {},
+    })
+    ctx.provide(Entry)
+    ctx.use(Entry).run((input, scope) => scope.use(Store).sum(input))
+  })
+  const runtime = createLifecycleRuntime({ roots: [Provider], traceLifecycle: true })
+  const root = runtime.install(Provider, undefined)
+  await runtime.settle()
+  const entry = runtime.bind(Entry)
+  try {
+    assert.deepEqual(await entry.run([1, 2]), { kind: 'value', value: 11 })
+    await assert.rejects(entry.run(['reenter']), /cannot reenter itself/)
+    assert.deepEqual(await entry.run([3]), { kind: 'value', value: 7 })
+    const admissions = runtime.takeLifecycleTrace().filter(({ kind }) => kind === 'provider-call')
+    assert.equal(admissions.length, 7)
+    assert.equal(admissions[1].parent, admissions[0].call)
+    assert.equal(admissions[2].parent, admissions[0].call)
+  } finally {
+    externalContext.emitDestroy()
+    await runtime.dispose(root)
+  }
+})
+
 test('registry key snapshots are structural and reject exotic or cyclic values without reading getters', async () => {
   const ServiceIdentity = Symbol()
   const Registry = withIdentity(ServiceIdentity, defineRegistryService('same diagnostic name'))

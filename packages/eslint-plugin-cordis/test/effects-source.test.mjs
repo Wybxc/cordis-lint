@@ -455,6 +455,68 @@ component({ name: 'opaque extension', requires: [Unknown] }, (ctx) => {
   )
 })
 
+test('scoped provider implementation audits real owned authority and accepts the same-generation builder in projection', (context) => {
+  const item = fixture(
+    context,
+    preamble +
+      `
+import { defineService, operation } from 'cordis-safe'
+const Source = defineService('source', { label: operation<() => string>() })
+const Store = defineService('store', { read: operation<(key: string) => Promise<string>>() })
+let external: unknown
+
+component({ name: 'bad provider', requires: [Source], exports: [Store], maxEffects: 1 }, (activation) => {
+  const { implement } = activation
+  const wrap = implement
+  activation.provide(Store, {
+    read: wrap(async (scope, key: string) => {
+      const escaped = scope.self(Store)
+      external = escaped
+      return scope.use(Source).label() + key
+    }),
+  })
+})
+component({ name: 'projected provider', requires: [Source], exports: [Store], maxEffects: 1 }, (activation) => {
+  activation.provideAsync(Store, {
+    acquire() { return 'lease' },
+    release() {},
+    operations(lease) {
+      return { read: activation.implement(async (scope, key: string) =>
+        scope.use(Source).label() + lease + key) }
+    },
+  })
+})
+component({ name: 'fake builder', requires: [Registry] }, (activation) => {
+  const borrowed = activation.use(Registry) as unknown as typeof activation
+  borrowed.implement(async (scope) => {
+    external = scope
+    return 'a capability is not activation authority'
+  })
+  const fake = { implement(value: unknown) { return value } } as unknown as typeof activation
+  fake.implement(async (scope) => {
+    external = scope
+    return 'not a scoped provider'
+  })
+})
+`,
+  )
+  assert.deepEqual(ts.getPreEmitDiagnostics(item.program), [])
+  const result = analyzeEffectsSource(item.program, item.source)
+  assert.deepEqual(
+    refused(result).map(({ stableCode }) => stableCode),
+    ['CL6002'],
+  )
+  assert.match(refused(result)[0].message, /outside this callback/)
+  const operations = result.obligations.filter(({ phase }) => phase === 'operation')
+  assert.equal(operations.length, 6)
+  assert.equal(operations.filter(({ verdict }) => verdict === 'refuted').length, 1)
+  assert.equal(operations.filter(({ verdict }) => verdict === 'unknown').length, 5)
+  assert.deepEqual(
+    result.structuralWords.slice(0, 2).map(({ steps }) => steps.map(({ op }) => op)),
+    [['provide'], ['provideAsync']],
+  )
+})
+
 test('actual runtime binding and escaped host members are refused in all managed phases', (context) => {
   const item = fixture(
     context,

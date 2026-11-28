@@ -17,7 +17,8 @@ Local Notation "'let?' x ':=' value 'in' body" :=
 Record Work := work {
   service : nat;
   generation : nat;
-  route : option nat
+  route : option nat;
+  provider_started : bool
 }.
 Record Links := links {
   provider_work : D.Map (D.Map Work);
@@ -108,7 +109,7 @@ Definition drop_work l caller ticket :=
     | Some jobs => D.drop jobs ticket | None => [] end in
   links (D.put (provider_work l) caller remaining) (route_parents l) (child_parents l).
 Definition link_route l request caller ticket job :=
-  let updated := store_work l caller ticket (work (service job) (generation job) (Some request)) in
+  let updated := store_work l caller ticket (work (service job) (generation job) (Some request) false) in
   links (provider_work updated) (D.put (route_parents l) request (caller, ticket)) (child_parents l).
 Definition close_route l request :=
   links (provider_work l) (D.drop (route_parents l) request) (child_parents l).
@@ -138,7 +139,7 @@ Definition drained_work l caller ticket :=
 Definition advance_work l call action :=
   match action with
   | I.StartCall service generation ticket =>
-      Some (store_work l call ticket (work service generation None))
+      Some (store_work l call ticket (work service generation None false))
   | I.FinishWork ticket => D.guarded (drained_work l call ticket) (drop_work l call ticket)
   | _ => Some l
   end.
@@ -150,11 +151,32 @@ Definition bind_route l request caller ticket name provider :=
       let? job := (work_of l caller_id work_ticket) in
       match route job, provider with
       | None, Some g =>
-          D.guarded (Nat.eqb (service job) name && Nat.eqb (generation job) g)
+          D.guarded (negb (provider_started job) && Nat.eqb (service job) name && Nat.eqb (generation job) g)
             (link_route l request caller_id work_ticket job)
       | _, _ => None
       end
   | _, _ => None
+  end.
+
+(** An operational call consumes exactly one live provider work ticket.
+    The parent link is removed by the ordinary outer acknowledgment. *)
+Definition start_provider_work l caller ticket child job :=
+  let updated := store_work l caller ticket (work (service job) (generation job) None true) in
+  links (provider_work updated) (route_parents l)
+    (D.put (child_parents l) child (caller, ticket)).
+
+Definition authorize_provider_work s caller ticket child name provider :=
+  let? job := (work_of (linkage s) caller ticket) in
+  let? parent := (I.invocations (C.model (invocation s)) caller) in
+  let '(view, status) := parent in
+  match route job with
+  | Some _ => None
+  | None =>
+      D.guarded (negb (provider_started job) && Nat.eqb (service job) name &&
+        Nat.eqb (generation job) provider && C.enterb status &&
+        C.lookup_matches bool_dec (nth_error (I.running_work status) ticket) true &&
+        C.lookup_matches Nat.eq_dec (I.selected_provider view name) provider)
+        (start_provider_work (linkage s) caller ticket child job)
   end.
 
 Definition scope_closed i call :=
@@ -178,6 +200,13 @@ Definition admit s d request call :=
   let? view := (snapshot s admitted) in
   let? i := (C.next (resolve request view) (base_readyb (base s)) (invocation s) (I.Admit call request)) in
   Some (state d i (resource_authority s) (link_child (linkage s) request call)).
+
+Definition admit_provider s d caller ticket child name provider :=
+  let? l := (authorize_provider_work s caller ticket child name provider) in
+  let? admitted := (D.get (D.calls d) child) in
+  let? view := (snapshot s admitted) in
+  let? i := (C.next (resolve child view) (base_readyb (base s)) (invocation s) (I.Admit child child)) in
+  Some (state d i (resource_authority s) l).
 
 Definition local_next s call action :=
   match D.active_batch (D.routing_state (base s)) with
@@ -209,6 +238,7 @@ Definition lifecycle_next s command :=
           let? i := (finish_published (base s) g (invocation s)) in
           Some (with_invocation s d i)
       | D.CallEvent request call _ _ _ _ => admit s d request call
+      | D.ProviderCall caller ticket child name provider _ => admit_provider s d caller ticket child name provider
       | D.RouteEnd request _ =>
           Some (state d (invocation s) (resource_authority s) (close_route (linkage s) request))
       | D.Ack call =>
@@ -355,6 +385,107 @@ Proof.
   - now apply Permutation_sym.
 Qed.
 
+Lemma provider_work_authorization_is_exact s caller ticket child name provider linked :
+  authorize_provider_work s caller ticket child name provider = Some linked ->
+  exists job view status,
+    work_of (linkage s) caller ticket = Some job /\
+    route job = None /\ provider_started job = false /\
+    service job = name /\ generation job = provider /\
+    I.invocations (C.model (invocation s)) caller = Some (view, status) /\
+    I.may_enter status /\ nth_error (I.running_work status) ticket = Some true /\
+    I.selected_provider view name = Some provider /\
+    D.get (child_parents linked) child = Some (caller, ticket) /\
+    work_of linked caller ticket = Some (work name provider None true).
+Proof.
+  unfold authorize_provider_work.
+  destruct (work_of (linkage s) caller ticket) as [job|] eqn:Work; [|discriminate].
+  cbn [D.then_check].
+  destruct (I.invocations (C.model (invocation s)) caller) as [[view status]|] eqn:Outer;
+    [|discriminate].
+  cbn [D.then_check]. destruct (route job) eqn:Route; [discriminate|].
+  intros Accepted. apply D.guarded_accept in Accepted as [Guard ->].
+  rewrite !andb_true_iff, negb_true_iff, !Nat.eqb_eq, C.enterb_spec, !C.lookup_matches_spec in Guard.
+  destruct Guard as [[[[[Unused Service] Provider] Enter] Running] Captured].
+  destruct Enter as [Phase Unrevoked].
+  exists job, view, status. repeat split; try assumption; try reflexivity; try tauto.
+  - cbn [start_provider_work child_parents]. apply D.get_put_same.
+  - unfold work_of, start_provider_work, store_work.
+    cbn [provider_work]. rewrite D.get_put_same. cbn [D.then_check].
+    now rewrite D.get_put_same, Service, Provider.
+Qed.
+
+Theorem joint_provider_call_links_running_caller_work s after caller ticket child name provider reported :
+  next_lifecycle s (Lifecycle (D.ProviderCall caller ticket child name provider reported)) = Some after ->
+  exists view status,
+    I.invocations (C.model (invocation s)) caller = Some (view, status) /\
+    I.may_enter status /\ nth_error (I.running_work status) ticket = Some true /\
+    I.selected_provider view name = Some provider /\
+    D.get (child_parents (linkage after)) child = Some (caller, ticket) /\
+    work_of (linkage after) caller ticket = Some (work name provider None true).
+Proof.
+  cbn [next_lifecycle lifecycle_next].
+  destruct (D.next (base s) (D.ProviderCall caller ticket child name provider reported))
+    as [d|]; [|discriminate].
+  cbn [D.then_check]. unfold admit_provider.
+  destruct (authorize_provider_work s caller ticket child name provider) as [l|] eqn:Linked; [|discriminate].
+  cbn [D.then_check]. destruct (D.get (D.calls d) child) as [recorded|]; [|discriminate].
+  cbn [D.then_check]. destruct (snapshot s recorded) as [view|]; [|discriminate].
+  cbn [D.then_check].
+  destruct (C.next (resolve child view) (base_readyb (base s)) (invocation s) (I.Admit child child));
+    [|discriminate].
+  cbn [D.then_check]. intros [= <-].
+  apply provider_work_authorization_is_exact in Linked as
+    (job & captured & status & _ & _ & _ & _ & _ & Parent & Enter & Running & Selected & Link & Work).
+  destruct Enter as [Phase Unrevoked].
+  exists captured, status. repeat split; tauto.
+Qed.
+
+Theorem joint_provider_call_derives_exact_provider_scope s after caller ticket child name provider reported :
+  C.covers (invocation s) ->
+  next_lifecycle s (Lifecycle (D.ProviderCall caller ticket child name provider reported)) = Some after ->
+  exists e allowed view,
+    D.episode_at (base s) provider = Some e /\ authority s provider = Some allowed /\
+    I.owner_generation view = provider /\ I.registry_generation view = provider /\
+    I.provider_view view = D.merged_view provider e /\ I.permitted_resources view = allowed /\
+    Permutation (I.pins view) reported /\
+    I.step (resolve child view) (fun _ => base_ready (base s))
+      (C.model (invocation s)) (I.Admit child child) (C.model (invocation after)) /\
+    I.invocations (C.model (invocation after)) child = Some (view, I.running) /\
+    (forall g, In g (I.pins view) ->
+      D.active_id (base s) g = true /\
+      I.generation_phase (C.model (invocation s)) g = I.Accepting /\
+      I.held (C.model (invocation after)) g).
+Proof.
+  intros Cover. cbn [next_lifecycle lifecycle_next].
+  destruct (D.next (base s) (D.ProviderCall caller ticket child name provider reported))
+    as [d|] eqn:Base; [|discriminate].
+  pose proof (D.provider_call_admits_exact_provider_view _ _ _ _ _ _ _ _ Base)
+    as (enclosing & e & _ & _ & Episode & _ & _ & Reported & Active & Recorded & _).
+  cbn [D.then_check]. unfold admit_provider.
+  destruct (authorize_provider_work s caller ticket child name provider) as [l|]; [|discriminate].
+  cbn [D.then_check]. rewrite Recorded. cbn [D.then_check]. unfold snapshot, primary_pins.
+  cbn [D.handler_owner D.registry_generation D.captured_view D.pins].
+  destruct (authority s provider) as [allowed|] eqn:Resources; [|discriminate].
+  cbn [D.then_check].
+  set (view := I.capture provider provider (D.merged_view provider e)
+    (filter (fun g => negb (D.member g (provider :: provider :: map snd (D.merged_view provider e))))
+      (D.call_pins (base s) provider provider e)) allowed).
+  fold view.
+  destruct (C.next (resolve child view) (base_readyb (base s)) (invocation s) (I.Admit child child))
+    as [i|] eqn:Overlay; [|discriminate].
+  cbn [D.then_check]. intros [= <-].
+  apply checked_transition in Overlay as [Step _]; [|exact Cover].
+  pose proof (I.admission_pins_atomically _ _ _ _ _ _ Step) as (admitted & Resolved & Installed & Held).
+  unfold resolve in Resolved. rewrite Nat.eqb_refl in Resolved. injection Resolved as <-.
+  assert (Pins : Permutation (I.pins view) (D.call_pins (base s) provider provider e)).
+  { unfold view. apply derived_snapshot_has_exact_pins. }
+  exists e, allowed, view. repeat split; try assumption.
+  - transitivity (D.call_pins (base s) provider provider e); [exact Pins|now symmetry].
+  - apply Active. exact (Permutation_in g Pins H).
+  - now apply Held.
+  - now apply Held.
+Qed.
+
 Theorem joint_finish_derives_readiness s after g :
   C.covers (invocation s) ->
   next_lifecycle s (Lifecycle (D.Finish g)) = Some after ->
@@ -436,7 +567,7 @@ Theorem scoped_route_requires_exact_provider_work s after request caller ticket 
     work_of (linkage s) caller ticket = Some job /\
     route job = None /\ service job = name /\ provider = Some (generation job) /\
     D.get (route_parents (linkage after)) request = Some (caller, ticket) /\
-    work_of (linkage after) caller ticket = Some (work name (generation job) (Some request)).
+    work_of (linkage after) caller ticket = Some (work name (generation job) (Some request) false).
 Proof.
   cbn [next_lifecycle]. unfold start_route, bind_route.
   destruct (D.next (base s) (D.Route request (Some caller) name mode decision provider)) as [d|] eqn:Base;
@@ -445,6 +576,7 @@ Proof.
   cbn [D.then_check].
   destruct (work_of (linkage s) caller ticket) as [job|] eqn:Work; [|discriminate].
   cbn [D.then_check]. destruct (route job) eqn:Unlinked; [discriminate|].
+  destruct (provider_started job); [discriminate|]. cbn [negb andb].
   destruct (Nat.eqb (service job) name && Nat.eqb (generation job) g) eqn:Exact;
     [|discriminate].
   cbn [D.guarded D.then_check]. intros Equal; inversion Equal; subst after.
@@ -549,6 +681,18 @@ Proof.
   congruence.
 Qed.
 
+Corollary admitted_provider_blocks_parent_work_finish s after caller ticket child name provider reported :
+  next_lifecycle s (Lifecycle (D.ProviderCall caller ticket child name provider reported)) = Some after ->
+  next_lifecycle after (Local caller (I.FinishWork ticket)) = None.
+Proof.
+  intros Admitted.
+  apply joint_provider_call_links_running_caller_work in Admitted as
+    (view & status & _ & _ & _ & _ & Link & _).
+  destruct (next_lifecycle after (Local caller (I.FinishWork ticket))) as [finished|] eqn:Finish;
+    [|reflexivity].
+  exfalso. eapply (provider_work_finish_requires_no_linked_child _ _ _ _ Finish _); exact Link.
+Qed.
+
 Theorem routed_work_finish_requires_closed_route s after caller ticket job request :
   work_of (linkage s) caller ticket = Some job -> route job = Some request ->
   next_lifecycle s (Local caller (I.FinishWork ticket)) = Some after ->
@@ -619,6 +763,22 @@ Proof.
   eauto using accepted_invocation_step_is_safe.
 Qed.
 
+Lemma accepted_provider_is_safe s d caller ticket child name provider after :
+  lifetime_safe (invocation s) ->
+  admit_provider s d caller ticket child name provider = Some after ->
+  lifetime_safe (invocation after).
+Proof.
+  intros Safe. unfold admit_provider.
+  destruct (authorize_provider_work s caller ticket child name provider) as [l|]; [|discriminate].
+  cbn [D.then_check]. destruct (D.get (D.calls d) child) as [recorded|]; [|discriminate].
+  cbn [D.then_check]. destruct (snapshot s recorded) as [view|]; [|discriminate].
+  cbn [D.then_check].
+  destruct (C.next (resolve child view) (base_readyb (base s)) (invocation s) (I.Admit child child))
+    as [i|] eqn:Admitted; [|discriminate].
+  cbn [D.then_check]. intros [= <-]. cbn [invocation].
+  eauto using accepted_invocation_step_is_safe.
+Qed.
+
 Lemma accepted_lifecycle_is_safe s command after :
   lifetime_safe (invocation s) -> lifecycle_next s command = Some after ->
   lifetime_safe (invocation after).
@@ -637,6 +797,7 @@ Proof.
     cbn [D.then_check]. intros Equal; inversion Equal; subst after.
     cbn [with_invocation invocation]. eauto using accepted_close_batch_is_safe.
   - now apply accepted_admit_is_safe.
+  - now apply accepted_provider_is_safe.
   - intros Accepted. apply D.guarded_accept in Accepted as [_ ->]. exact Safe.
   - destruct (finish_published (base s) generation0 (invocation s)) as [i|] eqn:Finished; [|discriminate].
     cbn [D.then_check]. intros Equal; inversion Equal; subst after.

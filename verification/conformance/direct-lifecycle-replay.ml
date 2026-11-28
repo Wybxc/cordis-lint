@@ -93,6 +93,8 @@ let lifecycle_command = function
       Select (nat request, nat position, result observed, csv nat registrations)
   | ["call"; request; id; owner; registry; registration; pins] ->
       CallEvent (nat request, nat id, nat owner, nat registry, nat registration, csv nat pins)
+  | ["provider-call"; parent; work; id; service; generation; pins] ->
+      ProviderCall (nat parent, nat work, nat id, nat service, nat generation, csv nat pins)
   | ["route-end"; request; successful] -> RouteEnd (nat request, boolean successful)
   | ["routing-complete"] -> RoutingComplete
   | ["ack"; id] -> Ack (nat id)

@@ -201,6 +201,56 @@ const members = {
 }
 export const catalog = withIdentity(catalogId, defineService('catalog', members))
 const external = withIdentity(externalId, defineService('catalog', members))
+const Counter = defineService('counter', { current: operation<() => number>() })
+const ScopedStore = defineService('scoped store', {
+  current: operation<() => number>(),
+  add: operation<(amount: number) => Promise<number>>(),
+})
+const scopedStore = defineComponent({
+  name: 'scoped store',
+  requires: [Counter],
+  exports: [ScopedStore],
+}, (ctx) => {
+  ctx.provide(ScopedStore, {
+    current: () => 1,
+    add: ctx.implement(async (scope, amount: number) => {
+      const count: number = scope.use(Counter).current()
+      const own: number = scope.self(ScopedStore).current()
+      void (() => {
+        // @ts-expect-error Caller-owned services do not enter the provider scope.
+        scope.use(catalog)
+        // @ts-expect-error Only the provider's own services are available through self.
+        scope.self(Counter)
+        // @ts-expect-error Own provisions use explicit self capability.
+        scope.use(ScopedStore)
+      })
+      return count + own + amount
+    }),
+  })
+  void (() => {
+    // @ts-expect-error A synchronous member cannot hold an asynchronous provider scope.
+    ctx.provide(ScopedStore, {
+      current: ctx.implement(async () => 1),
+      add: async (amount: number) => amount,
+    })
+    // @ts-expect-error A scoped provider implementation must return a promise.
+    ctx.implement(() => 1)
+  })
+})
+const scopedCaller = defineService('scoped entry', { run: callback<[], number, number>() })
+defineComponent({ name: 'scoped caller', requires: [ScopedStore, scopedCaller] }, (ctx) => {
+  ctx.use(scopedCaller).run(async (amount, scope) => {
+    const store = scope.use(ScopedStore)
+    const current: number = store.current()
+    const added: Promise<number> = store.add(amount)
+    void (() => {
+      // @ts-expect-error Consumers pass only public business arguments.
+      store.add(scope, amount)
+    })
+    return current + await added
+  })
+})
+void scopedStore
 const messages = defineService('messages', { sent: multicast<{ body: string }>() })
 const extended = extendProtocol(messages, 'queued messages', { deleted: multicast<{ id: number }>() })
 void (() => {
@@ -472,7 +522,7 @@ function smoke(directory) {
     invoke('check', '--effects', '--project', 'tsconfig.direct.json', '--format', 'json'),
   )
   assert.equal(direct.verdict, 'unknown')
-  assert.equal(direct.components, 2)
+  assert.equal(direct.components, 4)
   assert.equal(direct.diagnostics.filter(({ category }) => category === 'refusal').length, 0)
   const typeCheck = JSON.parse(
     invoke('check', '--project', 'tsconfig.cordis.json', '--strict', '--format', 'sarif'),

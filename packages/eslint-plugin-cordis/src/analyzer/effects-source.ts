@@ -25,6 +25,8 @@ type Check = DirectEffectObligation['check']
 
 interface Owner {
   readonly symbols: ReadonlySet<ts.Symbol>
+  readonly scope?: ts.ParameterDeclaration
+  readonly providerScope?: boolean
 }
 
 const cache = new WeakMap<ts.Program, WeakMap<ts.SourceFile, AnalysisReport>>()
@@ -295,6 +297,9 @@ function owned(
   seen = new Set<ts.Symbol>(),
 ): boolean {
   const value = unwrap(input)
+  if (owner.providerScope && ts.isAwaitExpression(value)) {
+    return owned(value.expression, owner, provenance, seen)
+  }
   if (ts.isIdentifier(value)) {
     const symbol = provenance.symbol(value)
     if (!symbol || seen.has(symbol)) return false
@@ -326,6 +331,9 @@ function owned(
     return !signalMember(accessed, provenance) && owned(accessed.base, owner, provenance, seen)
   if (ts.isCallExpression(value)) {
     const method = officialMethod(value, provenance)
+    if (owner.providerScope && (method === 'use' || method === 'self' || method === 'acquire')) {
+      return methodFromParameter(value.expression, method, owner.scope, provenance)
+    }
     const called = member(value.expression)
     return (
       (method === 'use' || method === 'optional') &&
@@ -366,6 +374,7 @@ function captures(
   owner: Owner,
   provenance: NativeProvenance,
   localCalls?: Callback,
+  allowProviderBuilder = false,
 ): ts.Node | undefined {
   const visited = new Set<Callback>()
   let captured: ts.Node | undefined
@@ -377,6 +386,14 @@ function captures(
   }
   function visit(node: ts.Node): void {
     if (captured || ts.isTypeNode(node)) return
+    if (
+      ts.isCallExpression(node) &&
+      allowProviderBuilder &&
+      implementationCall(node, owner, provenance)
+    ) {
+      for (const argument of node.arguments) visit(argument)
+      return
+    }
     if (localCalls && ts.isCallExpression(node)) {
       const target = constCallbackIn(node.expression, localCalls, provenance)
       if (target) scan(target)
@@ -476,18 +493,23 @@ function ambientCall(
   }
 }
 
-function officialMethod(call: ts.CallExpression, provenance: NativeProvenance): string | undefined {
+function officialMethod(
+  call: ts.CallExpression,
+  provenance: NativeProvenance,
+  interfaceName?: string,
+): string | undefined {
   const declaration = provenance.checker.getResolvedSignature(call)?.declaration
   if (
     !declaration ||
     !ts.isMethodSignature(declaration) ||
     !ts.isIdentifier(declaration.name) ||
     !ts.isInterfaceDeclaration(declaration.parent) ||
+    (interfaceName !== undefined && declaration.parent.name.text !== interfaceName) ||
     !origin(declaration)
   )
     return
   if (
-    ['ActivationScope', 'CallScope', 'RegistryCapability', 'EventCapability'].includes(
+    ['ActivationScope', 'CallScope', 'ProviderScope', 'RegistryCapability', 'EventCapability'].includes(
       declaration.parent.name.text,
     )
   ) {
@@ -530,6 +552,39 @@ function registrationMethod(
       return { base: binding.initializer, name: key.text }
     }
   }
+}
+
+function methodFromParameter(
+  expression: ts.Expression,
+  name: string,
+  parameter: ts.ParameterDeclaration | undefined,
+  provenance: NativeProvenance,
+): boolean {
+  if (!parameter) return false
+  const access = registrationMethod(expression, provenance)
+  if (access) {
+    return access.name === name && valueSymbol(access.base, provenance)?.valueDeclaration === parameter
+  }
+  const declaration = valueSymbol(expression, provenance)?.valueDeclaration
+  if (
+    !declaration ||
+    !ts.isBindingElement(declaration) ||
+    declaration.parent !== parameter.name ||
+    declaration.initializer ||
+    declaration.dotDotDotToken
+  )
+    return false
+  const key = declaration.propertyName ?? declaration.name
+  return (ts.isIdentifier(key) || ts.isStringLiteral(key)) && key.text === name
+}
+
+function implementationCall(
+  node: ts.CallExpression,
+  owner: Owner,
+  provenance: NativeProvenance,
+): boolean {
+  if (officialMethod(node, provenance, 'ActivationScope') !== 'implement') return false
+  return methodFromParameter(node.expression, 'implement', owner.scope, provenance)
 }
 
 function fromActivationCapability(
@@ -924,15 +979,23 @@ function inspectComponent(
   const activation = callbackOf(call.arguments[1], provenance)
   const proof = activationProof(call, provenance)
   const firstObligation = obligations.length
-  const tested = new Map<Callback, Set<Phase>>()
-  function check(phase: Phase, target: ts.Node, issues: ReadonlySet<Check>, callback?: Callback): void {
+  const tested = new Map<Callback, Set<Phase | 'scoped-operation'>>()
+  function check(
+    phase: Phase,
+    target: ts.Node,
+    issues: ReadonlySet<Check>,
+    callback?: Callback,
+    providerScope = false,
+  ): void {
     const tests: readonly Check[] =
       phase === 'activation'
         ? ['synchronous-activation', 'scope-lifetime', 'managed-effects', 'bounded-effects']
         : ['scope-lifetime', 'managed-effects', 'bounded-effects']
     const callbacks = phase === 'operation' ? proof.providers : proof.handlers
     const complete =
-      phase === 'activation' ? proof.complete : !!(callback && callbacks.get(callback)?.complete)
+      phase === 'activation'
+        ? proof.complete
+        : !providerScope && !!(callback && callbacks.get(callback)?.complete)
     for (const obligation of tests) {
       let verified = complete
       if (phase === 'activation' && obligation === 'synchronous-activation')
@@ -994,13 +1057,20 @@ function inspectComponent(
     )
   }
 
-  function inspect(callback: Callback, phase: Phase, scopeIndex?: number, outer?: Owner): void {
+  function inspect(
+    callback: Callback,
+    phase: Phase,
+    scopeIndex?: number,
+    outer?: Owner,
+    providerScope = false,
+  ): void {
+    const audit = providerScope ? 'scoped-operation' : phase
     let phases = tested.get(callback)
     if (!phases) tested.set(callback, (phases = new Set()))
-    if (phases.has(phase)) return
-    phases.add(phase)
+    if (phases.has(audit)) return
+    phases.add(audit)
     const parameter = scopeIndex === undefined ? undefined : callback.parameters[scopeIndex]
-    const owner = { symbols: scopeSymbols(parameter, provenance) }
+    const owner = { symbols: scopeSymbols(parameter, provenance), scope: parameter, providerScope }
     const issues = new Set<Check>()
     const reject = (kind: Check, node: ts.Node, code: string, message: string) => {
       issues.add(kind)
@@ -1044,8 +1114,18 @@ function inspectComponent(
       }
     }
     const startupCaptures = new Set<ts.Node>()
-    function startupCapture(driver: Callback, sources: Owner): void {
-      const retained = captures(driver, sources, provenance, callback)
+    function inspectImplementation(call: ts.CallExpression, sources: Owner): void {
+      if (!implementationCall(call, sources, provenance)) return
+      const body = callbackOf(call.arguments[0], provenance, undefined, false)
+      if (body) inspect(body, 'operation', 0, sources, true)
+    }
+    function startupCapture(driver: Callback, sources: Owner, projection: boolean): void {
+      if (projection) {
+        directNodes(driver, (node) => {
+          if (ts.isCallExpression(node)) inspectImplementation(node, sources)
+        })
+      }
+      const retained = captures(driver, sources, provenance, callback, projection)
       if (!retained || startupCaptures.has(retained)) return
       startupCaptures.add(retained)
       issues.add('scope-lifetime')
@@ -1088,6 +1168,7 @@ function inspectComponent(
         }
       }
       if (!ts.isCallExpression(node)) return
+      if (phase === 'activation') inspectImplementation(node, owner)
       const host = hostProtocolCall(node, provenance)
       if (host) {
         const scope = phase === 'activation' ? 'activation scope' : 'invocation scope'
@@ -1153,7 +1234,7 @@ function inspectComponent(
             // Named declarations can be reassigned in JavaScript. The closed fragment
             // supplies the release declaration only after checking its lexical uses.
             if (method.name !== 'release' || !ts.isFunctionDeclaration(method.callback)) {
-              startupCapture(method.callback, owner)
+              startupCapture(method.callback, owner, method.name === 'operations')
             }
           }
         }
@@ -1171,17 +1252,23 @@ function inspectComponent(
     })
     if (phase === 'activation') {
       for (const driver of proof.startup) {
-        startupCapture(driver.node, { symbols: new Set([...owner.symbols, ...driver.authority]) })
+        startupCapture(
+          driver.node,
+          { ...owner, symbols: new Set([...owner.symbols, ...driver.authority]) },
+          driver.projection,
+        )
       }
     }
-    check(phase, callback, issues, callback)
+    check(phase, callback, issues, callback, providerScope)
   }
 
   if (activation) {
     inspect(activation, 'activation', 0)
     const owner = { symbols: scopeSymbols(activation.parameters[0], provenance) }
     for (const handler of proof.handlers.keys()) inspect(handler, 'handler', 1, owner)
-    for (const method of proof.providers.keys()) inspect(method, 'operation', undefined, owner)
+    for (const [method, provider] of proof.providers) {
+      inspect(method, 'operation', provider.scoped ? 0 : undefined, owner, provider.scoped)
+    }
   } else check('activation', call, new Set())
   if (obligations.slice(firstObligation).some(({ verdict }) => verdict === 'unknown')) {
     const incomplete =

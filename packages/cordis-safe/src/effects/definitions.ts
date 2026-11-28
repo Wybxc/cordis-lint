@@ -12,7 +12,14 @@ import {
   type MethodSignature,
   type OperationsFromMethods,
 } from './operational.js'
-import type { OperationTable, ResourceDriver } from './invocation.js'
+import type { Operation, OperationTable, ResourceDriver } from './invocation.js'
+import {
+  scopedOperation,
+  type ProviderImplementation,
+  type ProviderOperationTable,
+  type ScopedImplementation,
+  type ScopedOperation,
+} from './provider-operation.js'
 import type { DispatchResult } from './runtime.js'
 import {
   protocolMetadata,
@@ -32,6 +39,7 @@ declare const operationTypes: unique symbol
 declare const registryTypes: unique symbol
 declare const eventTypes: unique symbol
 declare const invocationAuthority: unique symbol
+declare const providerAuthority: unique symbol
 declare const callbackMethods: unique symbol
 declare const componentType: unique symbol
 declare const localType: unique symbol
@@ -158,6 +166,16 @@ export interface CallScope<
   ): Promise<Operations>
 }
 
+export interface ProviderScope<
+  Available extends EffectService = EffectService,
+  Provisions extends EffectService = EffectService,
+  Resources extends EffectService = EffectService,
+> extends CallScope<Available, Resources> {
+  readonly [providerAuthority]: (provisions: Provisions) => Provisions
+  self<Protocol extends AnyServiceProtocol & Provisions>(service: Protocol): InvocationOf<Protocol>
+  self<Operations extends object>(service: OperationalService<Operations> & Provisions): Operations
+}
+
 export type RegistryHandler<
   Request,
   Response,
@@ -233,24 +251,31 @@ export interface ActivationScope<
     service: EventService<Events> & Available,
   ): EventCapability<Events, Available, Resources> | undefined
   has(service: Available): boolean
+  implement<Args extends unknown[], Result>(
+    body: (
+      this: void,
+      scope: ProviderScope<Exclude<Available, Provisions>, Provisions, Resources>,
+      ...args: Args
+    ) => Promise<Result>,
+  ): ScopedImplementation<(...args: Args) => Promise<Result>>
   provide<Protocol extends AnyServiceProtocol & Provisions>(
     service: Protocol,
     ...implementation: keyof ProviderOf<Protocol> extends never
       ? []
-      : [implementation: NoInfer<ProviderOf<Protocol>>]
+      : [implementation: NoInfer<ProviderImplementation<ProviderOf<Protocol>>>]
   ): void
   provide(service: (AnyRegistry | AnyEvent) & Provisions): void
   provide<Operations extends object>(
     service: OperationalService<Operations> & Provisions,
-    implementation: NoInfer<Operations>,
+    implementation: NoInfer<ProviderImplementation<Operations>>,
   ): void
   provideAsync<Protocol extends AnyServiceProtocol & Provisions, Lease>(
     service: Protocol & (keyof ProviderOf<Protocol> extends never ? never : unknown),
-    driver: StartupProviderDriver<Lease, NoInfer<ProviderOf<Protocol>>>,
+    driver: StartupProviderDriver<Lease, NoInfer<ProviderImplementation<ProviderOf<Protocol>>>>,
   ): void
   provideAsync<Service extends AnyOperationalService & Provisions, Lease>(
     service: Service & (keyof OperationsOf<Service> extends never ? never : unknown),
-    driver: StartupProviderDriver<Lease, NoInfer<OperationsOf<Service>>>,
+    driver: StartupProviderDriver<Lease, NoInfer<ProviderImplementation<OperationsOf<Service>>>>,
   ): void
   start<Value>(driver: ResourceDriver<Value>): void
   spawn<Config>(component: ComponentRef<Config> & Children, config: NoInfer<Config>): void
@@ -491,20 +516,38 @@ export function local<Service extends EffectService>(
   return dependency
 }
 
-export function operationTable(service: EffectService, implementation: unknown): OperationTable {
+export function operationTable(service: EffectService, implementation: unknown): OperationTable
+export function operationTable(
+  service: EffectService,
+  implementation: unknown,
+  owner: object,
+): ProviderOperationTable
+export function operationTable(
+  service: EffectService,
+  implementation: unknown,
+  owner?: object,
+): ProviderOperationTable {
   const { methods, name } = serviceMetadata(service)
   if (implementation === undefined && methods.length === 0) return new Map()
   if (!implementation || typeof implementation !== 'object' || types.isProxy(implementation)) {
     throw new TypeError(`Expected an operational implementation of ${name}.`)
   }
-  const table = new Map<string, (...args: never[]) => unknown>()
+  const table = new Map<string, Operation | ScopedOperation>()
   for (const method of methods) {
     const descriptor = Object.getOwnPropertyDescriptor(implementation, method)
-    if (!descriptor || !('value' in descriptor) || typeof descriptor.value !== 'function') {
-      throw new TypeError(`Expected an own method ${name}.${method}.`)
+    if (descriptor && 'value' in descriptor) {
+      if (typeof descriptor.value === 'function') {
+        const call = descriptor.value as Operation
+        table.set(method, (...args) => Reflect.apply(call, implementation, args))
+        continue
+      }
+      const managed = owner && scopedOperation(owner, descriptor.value)
+      if (managed) {
+        table.set(method, managed)
+        continue
+      }
     }
-    const call = descriptor.value as (...args: never[]) => unknown
-    table.set(method, (...args) => Reflect.apply(call, implementation, args))
+    throw new TypeError(`Expected an own method or scoped implementation of ${name}.${method}.`)
   }
   return table
 }
