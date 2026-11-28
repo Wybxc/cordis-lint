@@ -107,6 +107,12 @@ export const diagnosticCatalog: Readonly<Record<string, DiagnosticCatalogEntry>>
     summary: 'Admission could not read the declaration.',
     remedy: 'Use plain finite input or load it from trusted JSON text.',
   },
+  'failure-profile': {
+    code: 'CL1020',
+    summary: 'The plan is outside the confluent startup profile.',
+    remedy:
+      'Use root orchestration over core programs with nonproviding startup children, or choose the general runtime profile.',
+  },
 })
 
 export function diagnosticCode(code: string): string {

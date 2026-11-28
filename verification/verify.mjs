@@ -1,3 +1,4 @@
+import { verifyFailureConfluence } from './conformance/failures.mjs'
 import { verifyRuntime } from './conformance/runtime.mjs'
 import { verifyQueuedRuntime } from './conformance/queue.mjs'
 import { kernelProtocol, rocqRevision, withRocqReference } from './extraction/build-reference.mjs'
@@ -20,6 +21,7 @@ withRocqReference(
       throw new Error('The extracted kernel version disagrees with verification/rocq.lock.json.')
     }
     verifyRuntime(api, run)
+    verifyFailureConfluence(api, run)
     verifyQueuedRuntime(api, run, queueReplay)
   },
   { queue: true },

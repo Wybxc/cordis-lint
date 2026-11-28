@@ -3,7 +3,12 @@ export { diagnosticCatalog, diagnosticCode } from './model/diagnostics.js'
 export type { Diagnostic, DiagnosticCatalogEntry } from './model/diagnostics.js'
 export type { Component, PlanDeclaration, ProgramVariant, Reaction } from './model/component.js'
 export type { Instruction, JsonObject, JsonValue } from './model/program.js'
-export type { Plan, PlanDescription } from './model/plan.js'
+export type {
+  Plan,
+  PlanDescription,
+  TrackedFailureBlocker,
+  TrackedFailureCapabilities,
+} from './model/plan.js'
 export { createRuntime } from './runtime/lifecycle/runtime.js'
 export { TransitionRejected } from './runtime/lifecycle/types.js'
 export type {

@@ -104,7 +104,7 @@ export class TransitionRejected extends Error {
   }
 }
 
-export type RuntimeProfile = 'core' | 'superseded' | 'view-scoped-failures'
+export type RuntimeProfile = 'core' | 'superseded' | 'view-scoped-failures' | 'confluent-failures'
 export interface RuntimeOptions {
   readonly profile?: RuntimeProfile
 }

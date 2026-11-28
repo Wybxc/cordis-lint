@@ -125,3 +125,68 @@ test('runtime admission does not invoke proxy traps', () => {
     'json-value',
   )
 })
+
+test('tracked failure reports eligibility of a bounded root plan and nonproviding startup children', () => {
+  const rootPlan = definePlan({ components: { root: component({ program: [{ op: 'fail' }] }) } })
+  assert.deepEqual(describePlan(rootPlan).trackedFailure, {
+    eligible: true,
+    rootOnly: true,
+    noOptionalPrograms: true,
+    noProvidingChildren: true,
+    noReactions: true,
+    rootOrchestrationRequired: true,
+    blockers: [],
+  })
+
+  const spawned = definePlan({
+    components: {
+      root: component({ program: [{ op: 'spawn', component: 'child' }] }),
+      child: component({ program: [{ op: 'fail' }] }),
+    },
+  })
+  const metadata = describePlan(spawned)
+  assert.equal(metadata.trackedFailure.eligible, true)
+  assert.equal(metadata.trackedFailure.rootOnly, false)
+  assert.equal(metadata.trackedFailure.rootOrchestrationRequired, true)
+  assert.equal(metadata.rankBound, 1)
+})
+
+test('tracked failure blockers leave ordinary admission available and retain exact field paths', () => {
+  const declaration = {
+    components: {
+      root: component({
+        program: [{ op: 'spawn', component: 'child' }],
+        reactions: { unrelated: 'observer' },
+      }),
+      child: component({ provides: ['child'], program: [{ op: 'provide', key: 'child' }] }),
+      observer: component({
+        optional: ['child'],
+        variants: [{ when: ['child'], program: [{ op: 'fail' }] }],
+      }),
+    },
+  }
+  assert.deepEqual(checkPlan(declaration), [])
+  const facts = describePlan(definePlan(declaration)).trackedFailure
+  assert.equal(facts.eligible, false)
+  assert.equal(facts.rootOnly, false)
+  assert.equal(facts.noProvidingChildren, false)
+  assert.equal(facts.noOptionalPrograms, false)
+  assert.equal(facts.noReactions, false)
+  assert.deepEqual(facts.blockers, [
+    { kind: 'declared-reaction', component: 'root', path: ['components', 'root', 'reactions'] },
+    { kind: 'providing-child', component: 'child', path: ['components', 'child', 'provides'] },
+    { kind: 'optional-program', component: 'observer', path: ['components', 'observer', 'optional'] },
+    { kind: 'optional-program', component: 'observer', path: ['components', 'observer', 'variants'] },
+  ])
+  assert.throws(() => facts.blockers.pop(), TypeError)
+  assert.throws(() => facts.blockers[0].path.push('forged'), TypeError)
+})
+
+test('an empty-mask variant is evidence of optional-program syntax even without optional keys', () => {
+  const plan = definePlan({
+    components: { root: component({ variants: [{ when: [], program: [] }] }) },
+  })
+  const facts = describePlan(plan).trackedFailure
+  assert.equal(facts.noOptionalPrograms, false)
+  assert.deepEqual(facts.blockers[0].path, ['components', 'root', 'variants'])
+})

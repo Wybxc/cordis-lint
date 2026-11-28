@@ -183,6 +183,12 @@ function inspect(path: string, format: Format, io: Io, cwd: string): number {
     )
     io.out(`No optional children ${description.noOptionalChildren ? 'yes' : 'no'}\n`)
     io.out(`No providing children ${description.noProvidingChildren ? 'yes' : 'no'}\n`)
+
+    const failure = description.trackedFailure
+    io.out(`Confluent startup with failures ${failure.eligible ? 'eligible' : 'outside the profile'}\n`)
+    for (const { kind, path } of failure.blockers) {
+      io.out(`  ${kind} at ${JSON.stringify(path)}\n`)
+    }
     for (const { component, rank } of description.ranks) io.out(`${component} rank ${rank}\n`)
   }
   return 0

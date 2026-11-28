@@ -39,6 +39,14 @@ payload reactions. The startup tests compare quiet states of dynamic and static 
 across different schedules. The superseded-load, view-scoped failure, and admission-queue
 profiles run against their corresponding Rocq transition functions.
 
+[FailureConfluence.v](rocq/FailureConfluence.v) specializes the upstream view-scoped failure
+theorem to the erased contribution service. It proves total managed operations and checks that a
+provision consumes its declared key for the remainder of its path. The theorem assumes bounded,
+ranked and provision-complete programs whose startup children provide no keys. Its conclusion
+covers corresponding fibers, active and failed status, and managed observations at quiet
+endpoints. The failure scenarios replay early failure with child rollback, late failure and
+static assembly through the extracted transition function.
+
 The native builder installs `verification/extraction/lib/cordis-rocq` or
 `verification/extraction/lib/cordis-rocq.exe`, depending on the build platform. Use
 `--output <path>` to place the executable elsewhere. It reports the locked revision and the
@@ -52,11 +60,10 @@ allocations, so processes with sustained fiber churn need capacity measurements.
 
 ## Follow the original upstream
 
-The submodule uses [Wybxc/cordis-rocq](https://github.com/Wybxc/cordis-rocq), a fork of
-[alpha-beta-eta/cordis-rocq](https://github.com/alpha-beta-eta/cordis-rocq). Track the original
-repository's default branch when reviewing new semantics. Compare it with both the fork's
-default branch and the commit in `rocq.lock.json` to identify upstream changes, fork-specific
-changes, and gaps in the engineering implementation.
+The submodule points to [alpha-beta-eta/cordis-rocq](https://github.com/alpha-beta-eta/cordis-rocq),
+the original repository behind [Wybxc/cordis-rocq](https://github.com/Wybxc/cordis-rocq).
+Track both default branches when reviewing new semantics. Compare them with the commit in
+`rocq.lock.json` to identify upstream changes, fork-specific work, and gaps in the implementation.
 
 For a candidate update, record the upstream SHA and its merge base with the current pin.
 Review any changed theorem statements, premises and executable rules. Compile the candidate
@@ -66,6 +73,7 @@ Advance the gitlink and lock together after the engineering, package and Rocq ga
 
 The first comparison found
 [upstream `003066a`](https://github.com/alpha-beta-eta/cordis-rocq/commit/003066a393b666154855f7b101f4223e067fc6d3)
-ten commits ahead of the locked fork. The upstream error development now includes deterministic
-external reads, resource release and stronger failure-confluence results. These changes are
-candidates for adoption under the checks above.
+ten commits ahead of the former fork pin. The queue adapter now supplies the upstream
+root-eligibility predicate and preserves the existing admission policy. The pinned proofs also
+cover deterministic external reads and accounting for release failures under their respective
+models.

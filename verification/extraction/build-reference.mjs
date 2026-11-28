@@ -108,6 +108,11 @@ export function withRocqReference(
 
     copyFileSync(join(verification, 'rocq', 'Extract.v'), join(scratch, 'Extract.v'))
     run('rocq', ['compile', ...namespaces, 'Extract.v'], { cwd: scratch })
+    copyFileSync(
+      join(verification, 'rocq', 'FailureConfluence.v'),
+      join(scratch, 'FailureConfluence.v'),
+    )
+    run('rocq', ['compile', ...namespaces, 'FailureConfluence.v'], { cwd: scratch })
     writeFileSync(
       join(scratch, 'revision.ml'),
       `let pin = ${JSON.stringify(rocqRevision)}\nlet protocol = ${kernelProtocol}\n`,

@@ -18,3 +18,8 @@ The default runtime records failure until `reset`. The `superseded` profile disc
 failures belonging to an obsolete startup view. `view-scoped-failures` clears failure
 marks when their dependency view changes. Each profile has its own Rocq model and
 supported component language.
+
+The `confluent-failures` profile uses the same view-scoped transition rules and restricts
+orchestration to roots. Admission rules out optional programs, reaction declarations and
+startup children that provide services for this profile. The formal agreement concerns
+quiet endpoints, the Active and failed bits, and managed service observations.

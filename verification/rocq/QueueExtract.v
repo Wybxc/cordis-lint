@@ -10,7 +10,7 @@ Definition RQLabel := @QLabel nat.
 
 Definition rqinit : RQState := @qinit nat reference_service nat.
 Definition rqstep (component : nat -> RComponent) (s : RQState) (l : RQLabel) :=
-  qstep Nat.eq_dec reference_service component s l.
+  qstep Nat.eq_dec reference_service component (fun _ => true) s l.
 Definition rqcore (s : RQState) : RState := core reference_service s.
 Definition rqpending (s : RQState) := queue reference_service s.
 Definition rqcore_label (s : RQState) (l : RQLabel) := qcore_label reference_service s l.

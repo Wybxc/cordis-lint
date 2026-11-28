@@ -88,6 +88,13 @@ unwinding. The queue assigns no fiber identity until the head is admitted. Confl
 live providers or other queued claims are rejected. This profile requires core declarations
 with no child that provides a key, which is the Rocq premise for an empty queue at quiescence.
 
+Use `confluent-failures` for the restricted startup profile in the upstream failure
+confluence model. It uses view-scoped failure clearing, accepts only root orchestration
+inputs, and admits core plans whose startup children provide no keys. `describePlan`
+reports profile eligibility and the declaration paths that prevent it. The
+[guarantee matrix](../../docs/guarantees/theorem-mapping.md) gives the theorem conditions
+and the scope of the TypeScript replay.
+
 To migrate a host, move lifecycle-owned configuration writes into contributions and turn
 startup or teardown callbacks into declarative service and child operations. Read the resolved
 service in the host adapter. [The managed HTTP example](../../examples/rocq) shows this at an

@@ -240,7 +240,7 @@ export function actualState(runtime, ids) {
   }
 }
 
-function recordScenario(api, { name, plan, script, model = 'core', profile }) {
+export function recordScenario(api, { name, plan, script, model = 'core', profile }) {
   const ids = encodePlan(plan, model)
   const runtime = api.createRuntime(api.definePlan(plan), profile ? { profile } : undefined)
   const states = [{ command: 'new', accepted: true, state: actualState(runtime, ids) }]
@@ -315,7 +315,7 @@ function recordScenario(api, { name, plan, script, model = 'core', profile }) {
   return { name, input, states, ids }
 }
 
-function replay(run, { name, input, states, ids }) {
+export function replay(run, { name, input, states, ids }) {
   const responses = run(input)
     .trimEnd()
     .split('\n')

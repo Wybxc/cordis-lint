@@ -150,6 +150,11 @@ test('explain and inspect use public model information', (context) => {
   ])
   assert.equal(description.noOptionalChildren, true)
   assert.equal(description.noProvidingChildren, true)
+
+  assert.equal(description.trackedFailure.eligible, true)
+  assert.equal(description.trackedFailure.rootOrchestrationRequired, true)
+  assert.match(success(run('inspect', 'my-plan.json')), /Confluent startup with failures eligible/)
+  assert.match(success(run('explain', 'CL1020')), /outside the confluent startup profile/)
 })
 
 test('default project checks the direct TypeScript plan without executing module code', (context) => {

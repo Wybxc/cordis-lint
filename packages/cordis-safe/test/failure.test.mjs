@@ -51,3 +51,49 @@ test('view-scoped profile clears only an obsolete failure and retries against th
   assert.deepEqual(runtime.read('key', 'temporary'), { kind: 'absent' })
   assert.deepEqual(runtime.enabled(), [])
 })
+
+test('confluent startup admits nonproviding children and keeps orchestration rooted', () => {
+  const nested = definePlan({
+    components: {
+      host: { requires: [], provides: [], program: [{ op: 'spawn', component: 'child' }] },
+      child: { requires: [], provides: [], program: [] },
+    },
+  })
+  const runtime = createRuntime(nested, { profile: 'confluent-failures' })
+  const root = runtime.install('host')
+  runtime.settle()
+  const child = runtime.inspect().fibers.find((fiber) => fiber.parent === root).id
+  const before = runtime.inspect()
+  for (const operation of ['dispose', 'restart', 'reset']) {
+    assert.throws(() => runtime[operation](child), /root orchestration/)
+  }
+  assert.throws(() => runtime.react(root, 'event'), /outside confluent startup/)
+  assert.deepEqual(runtime.inspect(), before)
+  runtime.dispose(root)
+  runtime.settle()
+  assert.deepEqual(runtime.inspect().fibers, [])
+
+  const unrestricted = createRuntime(nested, { profile: 'view-scoped-failures' })
+  unrestricted.install('host')
+  unrestricted.settle()
+  const unrestrictedChild = unrestricted.inspect().fibers.find((fiber) => fiber.parent !== null).id
+  unrestricted.dispose(unrestrictedChild)
+  unrestricted.settle()
+  assert.equal(
+    unrestricted.inspect().fibers.some((fiber) => fiber.id === unrestrictedChild),
+    false,
+  )
+})
+
+test('confluent startup rejects admission outside its declaration premises', () => {
+  const optional = definePlan({
+    components: { plugin: { requires: [], optional: ['service'], provides: [], program: [] } },
+  })
+  assert.throws(
+    () => createRuntime(optional, { profile: 'confluent-failures' }),
+    (error) =>
+      error.diagnostics?.[0]?.code === 'failure-profile' &&
+      error.diagnostics[0].path.join('.') === 'components.plugin.optional',
+  )
+  assert.doesNotThrow(() => createRuntime(optional))
+})

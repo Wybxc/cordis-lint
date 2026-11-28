@@ -14,3 +14,21 @@ requires the applicable orchestration and failure conditions from the
 The TypeScript implementation has bounded transition conformance evidence. A general machine
 proof requires refinement of every runtime transition. Error and extension proofs apply to
 their stated models and conditions.
+
+## Practical acceptance from the dsh report
+
+The [dsh lifecycle report](https://github.com/alpha-beta-eta/cordis-rocq/blob/003066a393b666154855f7b101f4223e067fc6d3/checker/REPORT.md)
+records which findings were reproduced on the released dsh host. It supplies concrete
+sequences and observations for engineering acceptance.
+
+| Report case                                                  | Evidence required here                                                                                                                                          | Coverage                                                                                                                                                  |
+| ------------------------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| A and A′, partial startup and normal unload leave old routes | Induce a collision after one route is registered. Check real HTTP responses before and after unloading and on reinstallation, including which handler responds. | [Paired HTTP regression](../../tests/integration/report-routes.test.mjs) compares the bare registration contract with managed handler contributions.      |
+| C2, services arrive late or restart                          | Compare final routes after a declared dependency appears, is retired, or is replaced. See whether an obsolete activation can commit.                            | [HTTP integration](../../tests/integration/http-server.test.mjs) covers required and optional dependencies and checks the replacement service generation. |
+| R3 and P1, a service name is contested                       | Refuse a conflicting live provider before it has side effects, and give an explicit path to replace a retired provider.                                         | Immediate admission rejects duplicates. Queued replacement waits for removal and reconnects consumers.                                                    |
+| P2, a failure belongs to a retired generation                | Compare a run that fails early with a run that first loads against the replacement. Inspect the current failure view and check the routes over HTTP.            | The `confluent-failures` scenario clears the obsolete mark and recomputes the outcome. An explicit failure can recur.                                     |
+| B and P3, process-wide effects persist or accumulate         | Compare hosted process listeners, global slots, DNS settings and external handle ownership across repeated reloads.                                             | Managed contributions have exact ownership. Direct process effects still require an ownership adapter and independent host tests.                         |
+
+These fixtures isolate host contracts and observable behavior from the report. The report's
+application reproductions and its rejected stubs are separate evidence. Run the product
+fixtures with `pnpm test:integration`.

@@ -1,5 +1,7 @@
 import {
   componentsOf,
+  describePlan,
+  PlanRejected,
   presenceKey,
   type Component,
   type Instruction,
@@ -74,10 +76,27 @@ class LifecycleRuntime implements Runtime {
   #next = 0
 
   constructor(plan: Plan, { profile = 'core' }: RuntimeOptions) {
-    if (profile !== 'core' && profile !== 'superseded' && profile !== 'view-scoped-failures') {
+    if (
+      profile !== 'core' &&
+      profile !== 'superseded' &&
+      profile !== 'view-scoped-failures' &&
+      profile !== 'confluent-failures'
+    ) {
       throw new TypeError(`Unknown lifecycle profile ${profile}.`)
     }
     this.#profile = profile
+    if (profile === 'confluent-failures') {
+      const { blockers } = describePlan(plan).trackedFailure
+      if (blockers.length > 0) {
+        throw new PlanRejected(
+          blockers.map(({ kind, path }) => ({
+            code: 'failure-profile',
+            path,
+            message: `Confluent startup cannot include ${kind.replaceAll('-', ' ')}.`,
+          })),
+        )
+      }
+    }
     this.#components = new Map(Object.entries(componentsOf(plan)))
     for (const component of this.#components.values()) {
       if (
@@ -106,6 +125,21 @@ class LifecycleRuntime implements Runtime {
     const fiber = this.#fibers.get(id)
     if (!fiber) throw new TransitionRejected('unknown-fiber', `Fiber ${id} is absent.`)
     return fiber
+  }
+
+  #rootInput(id: FiberId): Fiber {
+    const fiber = this.#fiber(id)
+    if (this.#profile === 'confluent-failures' && fiber.parent !== null) {
+      throw new TransitionRejected(
+        'disabled-input',
+        'Confluent startup only accepts root orchestration inputs.',
+      )
+    }
+    return fiber
+  }
+
+  #tracksFailureView(): boolean {
+    return this.#profile === 'view-scoped-failures' || this.#profile === 'confluent-failures'
   }
 
   #component(name: string): Component {
@@ -161,11 +195,11 @@ class LifecycleRuntime implements Runtime {
   }
 
   dispose(id: FiberId): void {
-    this.#fiber(id).disposed = true
+    this.#rootInput(id).disposed = true
   }
 
   reset(id: FiberId): void {
-    const fiber = this.#fiber(id)
+    const fiber = this.#rootInput(id)
     if (fiber.status !== 'inactive' || fiber.failure === undefined) {
       throw new TransitionRejected('disabled-input', `Fiber ${id} has no inactive failure to clear.`)
     }
@@ -173,7 +207,7 @@ class LifecycleRuntime implements Runtime {
   }
 
   restart(id: FiberId): void {
-    const fiber = this.#fiber(id)
+    const fiber = this.#rootInput(id)
     if (fiber.disposed || (fiber.status !== 'loading' && fiber.status !== 'active')) {
       throw new TransitionRejected('disabled-input', `Fiber ${id} cannot restart in its current state.`)
     }
@@ -181,6 +215,9 @@ class LifecycleRuntime implements Runtime {
   }
 
   react(id: FiberId, event: string, payload?: string): FiberId {
+    if (this.#profile === 'confluent-failures') {
+      throw new TransitionRejected('disabled-input', 'Runtime reactions are outside confluent startup.')
+    }
     const fiber = this.#fiber(id)
     const reaction = fiber.component.reactions?.[event]
     const child =
@@ -237,7 +274,7 @@ class LifecycleRuntime implements Runtime {
         if (fiber.failure === undefined && this.#target(fiber, this.#present(fiber))) yield 'begin'
         if (fiber.disposed && fiber.children.size === 0) yield 'remove'
         if (
-          this.#profile === 'view-scoped-failures' &&
+          this.#tracksFailureView() &&
           fiber.failure !== undefined &&
           fiber.failureView &&
           !this.#sameTarget(fiber, fiber.failureView)
@@ -404,7 +441,7 @@ class LifecycleRuntime implements Runtime {
       }
       case 'unloaded':
         this.#trackView(fiber, -1)
-        if (this.#profile === 'view-scoped-failures') fiber.failureView = fiber.view
+        if (this.#tracksFailureView()) fiber.failureView = fiber.view
         fiber.view = new Map()
         fiber.status = 'inactive'
         return statusEvent('inactive', fiber.failure)

@@ -36,3 +36,11 @@ The extension cases exercise a late optional search provider, two independently 
 reactions, and queued provider replacement. During replacement the new provider receives an
 admission ticket immediately, then waits for the old fiber to leave the table. Existing route
 extensions load against the new provider automatically.
+
+The failure-view case follows the audit's P2 scenario, where a failed plugin can retain an obsolete
+startup error after `webServer` returns. The HTTP test replaces the old route provider with a new
+generation in two schedules. The importer attempts to load against the old generation in one
+schedule and first loads against the new generation in the other. The importer rolls back its
+preview route after each failed attempt. Both schedules settle with the healthy support routes
+restored and the importer's explicit failure recorded against the new provider generation.
+[Failure confluence under interleaved orchestration](https://github.com/alpha-beta-eta/cordis-rocq/blob/003066a393b666154855f7b101f4223e067fc6d3/errors/theories/DynamicF.v)

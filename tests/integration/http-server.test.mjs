@@ -147,6 +147,99 @@ test('failed rollback and reaction disposal recover the same observed table as o
   })
 })
 
+test('provider replacement recomputes startup failure independently of the old schedule', async () => {
+  const { web, support, 'broken-import': importer } = readPlanInput().components
+  const plan = definePlan({
+    components: {
+      web,
+      support,
+      importer,
+      'web-next': {
+        requires: [],
+        provides: [routesKey],
+        program: [{ op: 'provide', key: routesKey, initial: { '/health': { status: 'upgraded' } } }],
+      },
+    },
+  })
+  const settled = []
+  for (const loadWithOldProvider of [true, false]) {
+    const runtime = createRuntime(plan, { profile: 'confluent-failures' })
+    const oldWeb = launch(runtime, ['web', 'support']).get('web')
+    const oldProvision = runtime
+      .inspect()
+      .bindings.find((binding) => binding.key === routesKey)?.provision
+    assert.notEqual(oldProvision, undefined)
+    const importing = runtime.install('importer')
+    const importerState = () => runtime.inspect().fibers.find((fiber) => fiber.id === importing)
+    const preview = '/api/import/preview'
+
+    await withHttp(runtime, async (get) => {
+      assert.deepEqual(await get(preview), missingRoute)
+      if (loadWithOldProvider) {
+        assert.ok(runtime.advance({ kind: 'begin', fiber: importing }))
+        assert.ok(runtime.advance({ kind: 'step', fiber: importing }))
+        assert.deepEqual(await get(preview), { status: 200, body: { status: 'stale' } })
+        runtime.settle()
+        assert.equal(importerState()?.failure, 'user')
+        assert.deepEqual(importerState()?.failureView, [{ key: routesKey, provision: oldProvision }])
+        assert.deepEqual(await get(preview), missingRoute)
+      } else {
+        assert.equal(importerState()?.status, 'inactive')
+        assert.equal(importerState()?.failure, undefined)
+        assert.ok(
+          runtime.enabled().some((label) => label.kind === 'begin' && label.fiber === importing),
+        )
+      }
+
+      runtime.dispose(oldWeb)
+      assert.ok(runtime.advance({ kind: 'leave', fiber: oldWeb }))
+      const retired = runtime.settle()
+      assert.equal(
+        runtime.snapshot().fibers.some((fiber) => fiber.id === oldWeb),
+        false,
+      )
+      assert.equal(importerState()?.failure, undefined)
+      assert.equal(
+        retired.some((step) => step.label.kind === 'clear-failure' && step.label.fiber === importing),
+        loadWithOldProvider,
+      )
+      assert.deepEqual(await get('/health'), missingRoute)
+
+      const replacement = runtime.install('web-next')
+      const retried = runtime.settle()
+      assert.ok(retried.some((step) => step.label.kind === 'begin' && step.label.fiber === importing))
+      const newProvision = runtime
+        .inspect()
+        .bindings.find((binding) => binding.owner === replacement)?.provision
+      assert.notEqual(newProvision, undefined)
+      assert.notEqual(newProvision, oldProvision)
+      assert.equal(importerState()?.failure, 'user')
+      assert.deepEqual(importerState()?.failureView, [{ key: routesKey, provision: newProvision }])
+      assert.deepEqual(runtime.enabled(), [])
+      settled.push({
+        fibers: runtime
+          .snapshot()
+          .fibers.map(({ component, status, failure }) => [component, status, Boolean(failure)])
+          .sort(),
+        routes: await Promise.all(['/health', '/api/help', preview].map(get)),
+      })
+    })
+  }
+  assert.deepEqual(settled[0], settled[1])
+  assert.deepEqual(settled[0], {
+    fibers: [
+      ['importer', 'inactive', true],
+      ['support', 'active', false],
+      ['web-next', 'active', false],
+    ],
+    routes: [
+      { status: 200, body: { status: 'upgraded' } },
+      { status: 200, body: { owner: 'support' } },
+      missingRoute,
+    ],
+  })
+})
+
 test('a provider conflict is refused before activation or any contribution', () => {
   const runtime = createRuntime(routePlan)
   runtime.install('web')
