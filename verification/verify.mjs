@@ -1,7 +1,11 @@
 import assert from 'node:assert/strict'
 import { runAgentHarnessEvidence } from '../examples/agent-harness/acceptance.ts'
-import { runCatalogAssemblyEvidence } from '../examples/agent-harness/catalog-assembly-evidence.mjs'
+import {
+  runCatalogAssemblyEvidence,
+  runOptionalCatalogAssemblyEvidence,
+} from '../examples/agent-harness/catalog-assembly-evidence.mjs'
 import { runLexicalRankEvidence } from '../examples/agent-harness/lexical-assembly-evidence.mjs'
+import { runPromptOwnershipEvidence } from '../examples/agent-harness/prompt-ownership-evidence.mjs'
 import { runAgentRealmEvidence } from '../examples/agent-harness/realm-evidence.ts'
 import { runAgentStartupPolicyEvidence } from '../examples/agent-harness/policy-startup-evidence.ts'
 import { compileProject } from '../packages/eslint-plugin-cordis/lib/analyzer/index.js'
@@ -67,6 +71,7 @@ import {
 } from './conformance/structured-startup-evidence.mjs'
 import { verifyScopedCompiledEffects, verifyScopedReference } from './conformance/scoped-reference.mjs'
 import { verifyQueuedRuntime } from './conformance/queue.mjs'
+import { runSealedSourceCatalogEvidence } from './conformance/sealed-source-evidence.mjs'
 import { kernelProtocol, rocqRevision, withRocqReference } from './extraction/build-reference.mjs'
 
 const packagePath = new URL('../packages/cordis-safe/lib/index.js', import.meta.url)
@@ -163,6 +168,15 @@ await withRocqReference(
       event: { ...installed, root: unusedSlot },
       reason: 'instantiate a known placement before its successful Realm admission',
     }
+    const optionalCatalog = await runOptionalCatalogAssemblyEvidence()
+    verifyScopedCatalogExtension(
+      directScopedReplay,
+      optionalCatalog.dynamic,
+      optionalCatalog.staticAssembly,
+    )
+    const sealedSource = await runSealedSourceCatalogEvidence()
+    verifyScopedCatalogExtension(directScopedReplay, sealedSource.dynamic, sealedSource.staticAssembly)
+    const promptOwnership = await runPromptOwnershipEvidence()
     const publicationCuts = await Promise.all(
       [false, true].map(async (throughRelay) => ({
         trace: await runPublicationCutEvidence(api, { throughRelay }),
@@ -181,6 +195,14 @@ await withRocqReference(
       },
       { trace: catalog.staticAssembly.trace, note: 'same final catalog with reversed static assembly' },
       {
+        ...optionalCatalog.dynamic,
+        note: 'Realm catalog extension switches inherited Optional captures',
+      },
+      {
+        ...optionalCatalog.staticAssembly,
+        note: 'Optional captures under fresh final catalog assembly',
+      },
+      {
         trace: lexical.dynamic.trace,
         probes: lexical.dynamic.probes,
         note: 'lexical SQLite branches after dynamic replacement',
@@ -189,6 +211,9 @@ await withRocqReference(
         trace: lexical.staticAssembly.trace,
         note: 'lexical SQLite branches in reversed static assembly',
       },
+      { ...sealedSource.dynamic, note: 'late admission with sealed source for dormant catalog rows' },
+      { ...sealedSource.staticAssembly, note: 'reversed sealed source catalog with dormant roots' },
+      { ...promptOwnership, note: 'prompt collision withdraws the failed mode and its notification' },
       { ...agentHarness, note: 'Agent Harness projections, tools, session persistence and reload' },
       {
         ...realmEvidence,

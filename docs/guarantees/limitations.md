@@ -59,6 +59,13 @@ releases it on plugin disposal and reproduces a closed-connection error in the o
 request. The comparison exercises the report's observable registration and
 handover failures in a controlled application.
 
+The [prompt section comparison](../../tests/integration/report-prompt-ownership.test.mjs)
+isolates the dsh-ops ownership ordering in the pinned native Context. A collision leaves a row
+in the original control, preserving its sequence counter and its change callback. The repaired
+native control attaches the inverse before registering the section and uses stable mode names.
+The direct component owns its multicast subscription and the section's driver receipt.
+Both corrected runs recover the same prompt and preserve the built-in entry across restarts.
+
 These fixtures isolate host contracts and observable behavior from the report. The report's
 application reproductions and its rejected stubs are separate evidence. Run the product
 fixtures with `pnpm test:integration`.

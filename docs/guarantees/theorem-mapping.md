@@ -68,8 +68,19 @@ catalog extension. [CatalogEndpointAgreement.v](../../verification/rocq/CatalogE
 checks the final table's rank and total provision, matched retained root signatures
 and quiet, failure-free endpoints. It applies to the required Scoped shadow.
 The [late admission fixture](../../examples/agent-harness/catalog-assembly-evidence.mjs)
-uses those premises for an actual held-request catalog change. Direct TypeScript
-refinement and the full optional-state agreement remain separate obligations.
+uses those premises for an actual held-request catalog change.
+[CatalogOptionalEndpoint.v](../../verification/rocq/CatalogOptionalEndpoint.v)
+adds exact capture checks at accepted endpoints under a common final manifest.
+It pairs each visible provider by canonical owner and lane while preserving the
+actual PID in each run. The HTTP fixture includes inherited optional bindings,
+an old request that drains against its earlier capture, and the transient stale
+state that the required projection alone would accept as quiet. The Optional
+progress theorem for the composed runtime and direct TypeScript refinement remain open.
+The [sealed source profile](../../verification/conformance/sealed-source-catalog.mjs)
+adds source-derived structural words for dormant catalog rows. It fixes the
+compiler and emitted import graph inside a trusted verifier, binds exported
+objects to the runtime's actual ordinals, and checks the observed trace.
+Its profile is limited to synchronous structural effects in one explicit Realm.
 
 [MiddlewareOrder.v](../../verification/rocq/MiddlewareOrder.v) connects the
 priority and UTF-16 coordinate order to upstream `ContribOrder.chain`. It

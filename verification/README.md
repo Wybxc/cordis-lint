@@ -197,8 +197,17 @@ check refuses a modified old row or a missing reachable child.
 [CatalogEndpointAgreement.v](rocq/CatalogEndpointAgreement.v) concatenates the
 transported old prefix with a final-catalog suffix and derives endpoint
 agreement for certified quiet, failure-free final assemblies with matching
-root signatures. The result covers the upstream required-dependency shadow.
-The optional overlay has its own capture checks.
+root signatures. The transport theorem covers the upstream required-dependency shadow.
+
+[CatalogOptionalEndpoint.v](rocq/CatalogOptionalEndpoint.v) checks complete
+active captures after replay under the final manifest. It recomputes roots'
+public choices and the optional keys inherited by children, verifies the
+physical binding and PID for each capture, and compares the canonical owner
+and lane at each position across the two normalized endpoints. A computed
+witness shows why quiescence of the required shadow alone can leave an
+optional capture stale. The certificate compares accepted endpoints under a
+common manifest and the checked rank and provision premises. Progress under
+arbitrary optional schedules and TypeScript refinement are separate proof obligations.
 
 The [late admission fixture](../examples/agent-harness/catalog-assembly-evidence.mjs)
 adds a root and its child definitions while an old HTTP request holds a
@@ -207,7 +216,31 @@ an attempted install before admission. The Scoped gate aligns their different
 trace ordinals using the actual component, Realm and owned lane references,
 checks the old prefix under both catalogs, and compares the quiet endpoint
 with the reversed static assembly of the same final catalog. The two traces
-supply observed structural words for the whole compared table.
+supply observed structural words for the whole compared table. The optional
+case installs Search after the catalog extension. The raw trace has a cut
+immediately after Search publishes where the required shadow is quiet and the
+old captures fail freshness. Parent and child close, the admitted HTTP request
+drains, and then the components rebuild. The checker accepts the repaired full captures, compares them
+with fresh assembly, and refuses proposed begins that omit the Search binding.
+
+The [sealed source profile](conformance/sealed-source-catalog.mjs) proves a
+different part of the catalog join. The compiler and analyzer read the same
+fixed application and Cordis package snapshot. The verifier pins the
+transitive module graph and expected emitted bytes, then reads runtime
+ordinals from the exact exported reference objects. Replies from the raw
+and Scoped checkers validate the resulting traces. Source words cover
+catalog rows with no observed begin. The native extension checker refuses an
+altered old dormant word, and the loader refuses altered JavaScript before
+evaluating the module. This verification profile uses a trusted verifier
+process and toolchain. It supports one explicit Realm and straight-line
+synchronous structural words with no projection, resource or optional input.
+Applications continue to run directly through the public TypeScript API.
+[Sealed-source fixtures](conformance/sealed-source-evidence.mjs)
+
+The [prompt ownership fixture](../examples/agent-harness/prompt-ownership-evidence.mjs)
+adapts the dsh-ops host scenario to a controlled native Cordis and direct
+runtime comparison. The managed trace rolls back the failed prompt mode and
+its subscription. Replay refuses a proposed delivery to that subscription.
 
 The [paired Realm Agent Harness](../examples/agent-harness/realm-evidence.ts)
 replays explicit metadata, accepted placements and actual calls in two

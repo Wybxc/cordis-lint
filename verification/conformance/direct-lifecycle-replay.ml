@@ -337,6 +337,11 @@ let run_shadow () =
           | Some entries -> json_roots entries
         in
         Printf.printf "{\"certified\":%b,\"roots\":%s}\n%!" (ScopedEndpoint.endpoint_certified here) roots
+    | ["endpoint-views"] ->
+        let required_quiet, captures_fresh = CatalogOptional.endpoint_view_status (current ()) in
+        Printf.printf "{\"requiredQuiet\":%b,\"capturesFresh\":%b}\n%!" required_quiet captures_fresh
+    | ["optional-endpoint"] ->
+        print_accepted (CatalogOptional.optional_endpoint_check (current ()))
     | ["save-endpoint"] ->
         saved := Some (current ());
         print_accepted true
@@ -348,6 +353,12 @@ let run_shadow () =
          | None -> invalid_arg "save the left endpoint before comparing"
          | Some left ->
              print_accepted (DirectAgreement.endpoint_agreement_check
+               (List.rev !rows) (csv pair ranks) left (current ())))
+    | ["agree-optional"; ranks] ->
+        (match !saved with
+         | None -> invalid_arg "save the left endpoint before comparing"
+         | Some left ->
+             print_accepted (CatalogOptional.optional_endpoint_agreement_check
                (List.rev !rows) (csv pair ranks) left (current ())))
     | ["fiber"; instance] ->
         print_observation json_observation (DirectScopedBegin.observe (current ()) (nat instance))

@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { mapStructuralWord } from './catalog-physical-names.mjs'
 
 const byFirst = ([left], [right]) => left - right
 const isPrivate = (priority) => priority == null
@@ -98,7 +99,40 @@ export function projectLexicalRealm(runs, { extend = false } = {}) {
     published: undefined,
   }))
 
-  function rewrite({ trace, settled, beforeExtension }) {
+  function contextualWords(physicalWords) {
+    if (!physicalWords) return
+    return new Map(
+      [...contexts.values()].map(({ id, declaration, owned, children }) => {
+        const word = physicalWords.get(declaration.component)
+        assert.ok(word, 'The sealed source supplies every contextual body.')
+        return [
+          id,
+          {
+            body: mapStructuralWord(
+              word.body,
+              (name) => owned.get(name) ?? name,
+              (target) => {
+                const child = children.get(target)
+                assert.ok(child, 'A sealed spawn needs its declared contextual target.')
+                return child.id
+              },
+            ),
+            fails: word.fails,
+            observed: word.observed,
+          },
+        ]
+      }),
+    )
+  }
+
+  function rewrite({
+    trace,
+    settled,
+    physicalWords,
+    beforeExtension,
+    staleOptionalCut,
+    repairedOptionalCut = settled,
+  }) {
     assert.ok(Number.isInteger(settled) && settled >= 0 && settled <= trace.length)
     if (beforeExtension !== undefined) {
       assert.ok(
@@ -108,11 +142,25 @@ export function projectLexicalRealm(runs, { extend = false } = {}) {
           beforeExtension < settled,
       )
     }
+    if (staleOptionalCut !== undefined) {
+      assert.ok(
+        extend &&
+          Number.isInteger(staleOptionalCut) &&
+          staleOptionalCut > beforeExtension &&
+          Number.isInteger(repairedOptionalCut) &&
+          staleOptionalCut < repairedOptionalCut &&
+          repairedOptionalCut <= settled &&
+          trace[staleOptionalCut - 1]?.kind === 'publish',
+        'The stale capture cut follows a recorded publication.',
+      )
+    }
     const instances = new Map()
     const episodes = new Map()
     const events = [...rows]
     let endpoint = rows.length
     let oldPrefix
+    let staleOptionalEndpoint
+    let repairedOptionalEndpoint
     const provision = (name, generation) => {
       const owner = episodes.get(generation)
       assert.ok(owner, 'An observed binding must have a begun physical owner.')
@@ -121,6 +169,8 @@ export function projectLexicalRealm(runs, { extend = false } = {}) {
     for (const [index, event] of trace.entries()) {
       if (index === settled) endpoint = events.length
       if (index === beforeExtension) oldPrefix = events.length
+      if (index === staleOptionalCut) staleOptionalEndpoint = events.length
+      if (index === repairedOptionalCut) repairedOptionalEndpoint = events.length
       switch (event.kind) {
         case 'declare':
           break
@@ -176,9 +226,13 @@ export function projectLexicalRealm(runs, { extend = false } = {}) {
           events.push(event)
       }
     }
-    if (oldPrefix === undefined) {
-      return { trace: events, settled: settled === trace.length ? events.length : endpoint }
+    const sourceWords = contextualWords(physicalWords)
+    const projected = {
+      trace: events,
+      settled: settled === trace.length ? events.length : endpoint,
+      sourceWords,
     }
+    if (oldPrefix === undefined) return projected
     const old = new Set()
     function include(clone) {
       if (old.has(clone.id)) return
@@ -204,9 +258,15 @@ export function projectLexicalRealm(runs, { extend = false } = {}) {
       'The late admission must add a new contextual row.',
     )
     return {
-      trace: events,
-      settled: settled === trace.length ? events.length : endpoint,
+      ...projected,
       oldComponents: old,
+      ...(staleOptionalCut === undefined
+        ? {}
+        : {
+            staleOptionalEndpoint,
+            repairedOptionalEndpoint:
+              repairedOptionalCut === trace.length ? events.length : repairedOptionalEndpoint,
+          }),
       oldTrace: events
         .slice(0, oldPrefix)
         .filter((event) => event.kind !== 'declare' || old.has(event.component)),

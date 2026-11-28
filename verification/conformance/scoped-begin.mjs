@@ -19,7 +19,7 @@ const jointOnly = ({ kind }) =>
   kind === 'ordered-discard' ||
   kind === 'ordered-next'
 
-function structuralRows(trace) {
+function structuralRows(trace, sourceWords) {
   const rows = new Map()
   const components = new Map()
   const attempts = new Map()
@@ -32,7 +32,7 @@ function structuralRows(trace) {
   for (const event of trace) {
     switch (event.kind) {
       case 'declare':
-        rows.set(event.component, { declaration: event })
+        rows.set(event.component, { declaration: event, ...sourceWords?.get(event.component) })
         break
       case 'root':
         components.set(event.instance, event.component)
@@ -77,7 +77,7 @@ function structuralRows(trace) {
   assert.equal(attempts.size, 0, 'The checked trace supplies a body for each begun generation.')
   for (const { component, body } of interrupted) {
     const full = rows.get(component)?.body
-    assert.ok(full, 'An interrupted generation needs an independently observed terminal body.')
+    assert.ok(full, 'An interrupted generation needs an established complete body.')
     assert.deepEqual(body, full.slice(0, body.length), 'Interrupted work follows the same body.')
   }
   return rows
@@ -313,10 +313,10 @@ function scopedEndpointCommands(run) {
   }
 }
 
-function completeLexicalManifest(traces) {
+function completeLexicalManifest(runs) {
   const rows = new Map()
-  for (const trace of traces) {
-    for (const [id, row] of structuralRows(trace)) {
+  for (const { trace, sourceWords } of runs) {
+    for (const [id, row] of structuralRows(trace, sourceWords)) {
       const previous = rows.get(id)
       if (previous) {
         assert.deepEqual(row.declaration, previous.declaration)
@@ -334,12 +334,12 @@ function completeLexicalManifest(traces) {
   }
   const ordered = [...rows].sort(([a], [b]) => a - b)
   for (const [, row] of ordered) {
-    assert.ok(row.body, 'Each contextual body needs an observed terminal word.')
+    assert.ok(row.body, 'Each contextual body needs an observed or sealed source word.')
   }
   return ordered
 }
 
-function checkLexicalEndpoints(replay, manifest, ranks, left, right) {
+function checkLexicalEndpoints(replay, manifest, ranks, left, right, checkOptionals = false) {
   const accepted = { accepted: true }
   const premises = { totalProvision: true, rank: true, inheritedGlobals: true }
   const a = scopedEndpointCommands(left)
@@ -349,17 +349,26 @@ function checkLexicalEndpoints(replay, manifest, ranks, left, right) {
     .split(',')
     .map((entry) => entry.replace(/:[0-9]+$/, ':0'))
     .join(',')
-  const endpoint = { certified: true, roots: a.roots }
+  const endpoint = { certified: !checkOptionals, roots: a.roots }
+  const fresh = checkOptionals
+    ? [
+        { command: 'endpoint-views', expected: { requiredQuiet: true, capturesFresh: true } },
+        { command: 'optional-endpoint', expected: accepted },
+      ]
+    : []
+  const agreement = checkOptionals ? 'agree-optional' : 'agree'
   checkedReplies(replay, manifest, [
     { command: `premises ${ranks}`, expected: premises },
     ...a.commands,
     { command: 'endpoint', expected: endpoint },
+    ...fresh,
     { command: 'save-endpoint', expected: accepted },
     { command: 'reset', expected: accepted },
     ...b.commands,
     { command: 'endpoint', expected: endpoint },
-    { command: `agree ${ranks}`, expected: accepted },
-    { command: `agree ${zeroRanks}`, expected: { accepted: false } },
+    ...fresh,
+    { command: `${agreement} ${ranks}`, expected: accepted },
+    { command: `${agreement} ${zeroRanks}`, expected: { accepted: false } },
   ])
   return { commands: a.commands.length + b.commands.length, roots: a.roots.length }
 }
@@ -368,7 +377,7 @@ export function verifyScopedLexicalAgreement(replay, dynamic, staticAssembly) {
   const [left, right] = projectLexicalRealm([dynamic, staticAssembly])
   const rows = (trace) =>
     [...structuralRows(trace)].sort(([a], [b]) => a - b).map(([, row]) => rowWire(row))
-  const manifest = completeLexicalManifest([left.trace, right.trace]).map(([, row]) => rowWire(row))
+  const manifest = completeLexicalManifest([left, right]).map(([, row]) => rowWire(row))
   const ranks = lexicalRank(left.trace)
   const premises = { totalProvision: true, rank: true, inheritedGlobals: true }
 
@@ -399,8 +408,8 @@ export function verifyScopedCatalogExtension(replay, dynamic, staticAssembly) {
   const [left, right] = projectLexicalRealm(alignPhysicalCatalogs([dynamic, staticAssembly]), {
     extend: true,
   })
-  const final = completeLexicalManifest([left.trace, right.trace])
-  const previous = completeLexicalManifest([left.oldTrace])
+  const final = completeLexicalManifest([left, right])
+  const previous = completeLexicalManifest([{ trace: left.oldTrace, sourceWords: left.sourceWords }])
   const finalById = new Map(final)
   assert.equal(previous.length, left.oldComponents.size)
   for (const [id, row] of previous) {
@@ -426,6 +435,15 @@ export function verifyScopedCatalogExtension(replay, dynamic, staticAssembly) {
   const changed = prior[0].split(' ')
   changed[2] = String(Number(changed[2]) + 1)
   extension([changed.join(' '), ...prior.slice(1)], false)
+  if (left.sourceWords) {
+    const dormant = previous.findIndex(
+      ([id, { body }]) => left.sourceWords.get(id)?.observed === false && body.length > 0,
+    )
+    assert.ok(dormant >= 0, 'The source fixture supplies an old body that never began.')
+    const row = previous[dormant][1]
+    const altered = rowWire({ ...row, body: row.body.slice(1) })
+    extension(prior.with(dormant, altered), false)
+  }
   const stagedChild = previous.flatMap(([, row]) => row.body).find((step) => step.startsWith('s:'))
   assert.ok(stagedChild, 'The old prefix includes a reachable declared child.')
   const removed = Number(stagedChild.slice(2))
@@ -437,9 +455,34 @@ export function verifyScopedCatalogExtension(replay, dynamic, staticAssembly) {
   checkedReplies(replay, prior, prefix)
   checkedReplies(replay, manifest, prefix)
   const ranks = lexicalRank(left.trace)
-  const { commands, roots } = checkLexicalEndpoints(replay, manifest, ranks, left, right)
+  const checkOptionals = left.staleOptionalEndpoint !== undefined
+  const { commands, roots } = checkLexicalEndpoints(
+    replay,
+    manifest,
+    ranks,
+    left,
+    right,
+    checkOptionals,
+  )
+  if (checkOptionals) {
+    const stale = scopedEndpointCommands({ ...left, settled: left.staleOptionalEndpoint })
+    const repaired = scopedEndpointCommands({ ...left, settled: left.repairedOptionalEndpoint })
+    assert.deepEqual(repaired.roots, stale.roots)
+    assert.ok(repaired.commands.length > stale.commands.length)
+    checkedReplies(replay, manifest, [
+      ...stale.commands,
+      { command: 'endpoint-views', expected: { requiredQuiet: true, capturesFresh: false } },
+      { command: 'optional-endpoint', expected: { accepted: false } },
+      { command: 'save-endpoint', expected: { accepted: true } },
+      ...repaired.commands.slice(stale.commands.length),
+      { command: 'endpoint-views', expected: { requiredQuiet: true, capturesFresh: true } },
+      { command: 'optional-endpoint', expected: { accepted: true } },
+      { command: `agree-optional ${ranks}`, expected: { accepted: false } },
+    ])
+  }
+  const kind = checkOptionals ? 'late catalog and full capture agreement' : 'late catalog agreement'
   console.log(
-    `Rocq Scoped late catalog agreement: ${previous.length} old and ${final.length} final contextual rows, ${prefix.length} commands checked against both catalogs, ${commands} endpoint commands and ${roots} retained roots.`,
+    `Rocq Scoped ${kind}: ${previous.length} old and ${final.length} final contextual rows, ${prefix.length} commands checked against both catalogs, ${commands} endpoint commands and ${roots} retained roots.`,
   )
 }
 

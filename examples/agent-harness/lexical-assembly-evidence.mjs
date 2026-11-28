@@ -24,11 +24,13 @@ const Routes = defineService('workspace endpoints', {
   health: callback(),
   get: callback(),
 })
+const Search = defineService('workspace search index', { read: operation() })
+const Fallback = defineService('private index fallback', { read: operation() })
 const role = {
   alpha: { takes: Profile, puts: Journal, shadows: 'journal' },
   beta: { takes: Journal, puts: Profile, shadows: 'profile' },
 }
-const slots = { router: 3, alpha: 21, beta: 22 }
+const slots = { router: 3, alpha: 21, beta: 22, index: 31, search: 32 }
 
 function sqlite(config, identity, content) {
   const db = new DatabaseSync(join(config.directory, identity + '.sqlite'))
@@ -65,6 +67,51 @@ async function reply(config, barrier, profile, journal) {
   }
   return { profile: profile.read(), journal: journal.read() }
 }
+
+async function indexReply(barrier, selected, index) {
+  const before = index.read()
+  if (barrier) {
+    barrier.entered.resolve('index')
+    await barrier.resume.promise
+  }
+  return { selected, before, after: index.read() }
+}
+
+function acquireIndex(ctx, config, service, label) {
+  const db = ctx.acquire({
+    acquire: () => sqlite(config, ...data(config, label)),
+    release: (lease) => lease.close(),
+  })
+  ctx.provide(service, { read: db.read })
+}
+
+const IndexReader = defineComponent(
+  { name: 'index view reader', requires: [Routes, local(Fallback)], optional: [Search] },
+  (ctx) => {
+    const selected = ctx.has(Search)
+    ctx
+      .use(Routes)
+      .get('/index', (barrier, scope) =>
+        indexReply(barrier, selected, scope.use(selected ? Search : Fallback)),
+      )
+  },
+)
+const IndexPage = defineComponent(
+  {
+    name: 'index view',
+    requires: [Routes],
+    optional: [Search],
+    provides: [Fallback],
+    children: [IndexReader],
+  },
+  (ctx, config) => {
+    acquireIndex(ctx, config, Fallback, 'fallback-index')
+    ctx.spawn(IndexReader, undefined)
+  },
+)
+const IndexSource = defineComponent({ name: 'search provider', exports: [Search] }, (ctx, config) =>
+  acquireIndex(ctx, config, Search, 'published-index'),
+)
 
 const Reader = defineComponent(
   {
@@ -150,12 +197,23 @@ const componentRefs = {
 }
 const laneRefs = { routes: Routes, profile: Profile, journal: Journal }
 
-async function managed({ changingCatalog, dynamic }) {
+const optionalComponents = {
+  'index view': IndexPage,
+  'index view reader': IndexReader,
+  'search provider': IndexSource,
+}
+const optionalLanes = { search: Search, fallback: Fallback }
+
+async function managed({ changingCatalog, dynamic, optionalIndex }) {
   const realm = changingCatalog ? catalogRealm : defineRealm('one lexical workspace')
   const admittedRoots =
     changingCatalog && !dynamic
       ? [Updated, roots.beta, roots.alpha, HostRoutes]
       : [HostRoutes, roots.alpha, roots.beta]
+  if (optionalIndex) {
+    admittedRoots.push(IndexPage)
+    if (!dynamic) admittedRoots.unshift(IndexSource)
+  }
   const runtime = createLifecycleRuntime({
     roots: admittedRoots.map((component) => ({
       realm,
@@ -178,6 +236,21 @@ async function managed({ changingCatalog, dynamic }) {
     return runtime.lifecycleTraceIdentity({ kind: 'placement', realm, component })
   }
 
+  const availableRoots = { ...roots, index: IndexPage, search: IndexSource }
+  function mount(tenant, config) {
+    const replaced = changingCatalog && tenant === 'alpha' && config.version === 2
+    const component = replaced ? Updated : availableRoots[tenant]
+    const handle = runtime.install(component, config, { realm, instance: slots[tenant] })
+    mounted.set(tenant, handle)
+    return runtime.settle()
+  }
+  async function stop(tenant) {
+    const handle = mounted.get(tenant)
+    assert.ok(handle)
+    mounted.delete(tenant)
+    await runtime.dispose(handle)
+  }
+
   return {
     admitReplacement(config) {
       const count = capture().length
@@ -188,9 +261,11 @@ async function managed({ changingCatalog, dynamic }) {
         () => runtime.install(Updated, config, { realm, instance: slots.alpha }),
         /not admitted/,
       )
-      runtime.admit({ realm, roots: [Updated] })
+      if (optionalIndex) assert.equal(placement(IndexSource), undefined)
+      runtime.admit({ realm, roots: optionalIndex ? [Updated, IndexSource] : [Updated] })
       assert.notEqual(placement(Updated), undefined)
       assert.notEqual(placement(updatedMiddle), undefined)
+      if (optionalIndex) assert.notEqual(placement(IndexSource), undefined)
     },
     anchors() {
       if (!changingCatalog) return undefined
@@ -199,7 +274,8 @@ async function managed({ changingCatalog, dynamic }) {
       const realmId = runtime.lifecycleTraceIdentity({ kind: 'realm', realm })
       assert.notEqual(realmId, undefined)
       const realms = { [realmId]: 'workspace' }
-      const services = Object.entries(laneRefs).map(([name, service]) => {
+      const lanesByName = optionalIndex ? { ...laneRefs, ...optionalLanes } : laneRefs
+      const services = Object.entries(lanesByName).map(([name, service]) => {
         const lane = runtime.lifecycleTraceIdentity({ kind: 'lane', realm, service })
         assert.notEqual(lane, undefined)
         const record = observed.find(
@@ -210,7 +286,10 @@ async function managed({ changingCatalog, dynamic }) {
       })
       const lanes = Object.fromEntries(services.map(([name, { lane }]) => [lane, name]))
       const protocols = Object.fromEntries(services.map(([name, { protocol }]) => [protocol, name]))
-      const placed = Object.entries(componentRefs).map(([name, reference]) => {
+      const componentsByName = optionalIndex
+        ? { ...componentRefs, ...optionalComponents }
+        : componentRefs
+      const placed = Object.entries(componentsByName).map(([name, reference]) => {
         const component = placement(reference)
         const record = observed.find(
           (event) => event.kind === 'realm-placement' && event.component === component,
@@ -224,27 +303,20 @@ async function managed({ changingCatalog, dynamic }) {
       assert.equal(capture().length, before, 'querying trace anchors cannot allocate a receipt')
       return { realms, lanes, protocols, components, definitions }
     },
-    async mount(tenant, config) {
-      const component =
-        changingCatalog && tenant === 'alpha' && config.version === 2 ? Updated : roots[tenant]
-      const handle = runtime.install(component, config, {
-        realm,
-        instance: slots[tenant],
-      })
-      mounted.set(tenant, handle)
-      await runtime.settle()
-    },
-    async stop(tenant) {
-      const handle = mounted.get(tenant)
-      assert.ok(handle)
-      mounted.delete(tenant)
-      await runtime.dispose(handle)
+    mount,
+    stop,
+    publishSearch(searchConfig) {
+      const rebuilt = mount('search', searchConfig)
+      const oldPage = runtime.inspect().instances.find(({ component }) => component === 'index view')
+      assert.equal(oldPage?.phase, 'draining')
+      return { withdrawn: Promise.resolve(), rebuilt }
     },
     ask(path, barrier) {
       return path === '/healthz' ? host.health(undefined) : host.get(path, barrier)
     },
     capture,
     async close() {
+      if (mounted.has('index')) await stop('index')
       for (const handle of [...mounted.values()].reverse()) await runtime.dispose(handle)
       await runtime.dispose(router)
       assert.deepEqual(runtime.inspect().cleanupFailures, [])
@@ -257,25 +329,40 @@ async function managed({ changingCatalog, dynamic }) {
 const profile = 'privateProfile'
 const journal = 'privateJournal'
 const nativeRouter = 'workspaceRouter'
+const nativeSearch = 'workspaceSearchIndex'
+const nativeFallback = 'workspaceIndexFallback'
+
+function ownNativeRoute(ctx, config, path, callback) {
+  const { entries } = ctx.get(nativeRouter)
+  ctx.effect(() => {
+    assert.equal(entries.has(path), false)
+    const owned = { callback, held: new Set() }
+    entries.set(path, owned)
+    config.registration = owned
+    return () => {
+      if (entries.get(path) === owned) entries.delete(path)
+    }
+  })
+}
+
+const NativeIndexReader = {
+  inject: [nativeFallback, nativeRouter],
+  apply(ctx, { config, index }) {
+    const fallback = ctx.get(nativeFallback)
+    ownNativeRoute(ctx, config, '/index', (barrier) =>
+      indexReply(barrier, Boolean(index), index ?? fallback),
+    )
+  },
+}
+
 const NativeReader = {
   inject: [profile, journal, nativeRouter],
   apply(ctx, config) {
     const ownedProfile = ctx.get(profile)
     const ownedJournal = ctx.get(journal)
-    const { entries } = ctx.get(nativeRouter)
-    const path = '/' + config.tenant
-    function callback(barrier) {
-      return reply(config, barrier, ownedProfile, ownedJournal)
-    }
-    ctx.effect(() => {
-      assert.equal(entries.has(path), false)
-      const owned = { callback, held: new Set() }
-      entries.set(path, owned)
-      config.registration = owned
-      return () => {
-        if (entries.get(path) === owned) entries.delete(path)
-      }
-    })
+    ownNativeRoute(ctx, config, '/' + config.tenant, (barrier) =>
+      reply(config, barrier, ownedProfile, ownedJournal),
+    )
   },
 }
 
@@ -296,12 +383,39 @@ async function native({ changingCatalog, dynamic }) {
     ctx.provide(service, { read: db.read })
   }
 
-  async function stop(tenant) {
+  async function mountSearch(config) {
+    assert.ok(replacementAdmitted)
+    const root = main.use((ctx) => mountDb(ctx, config, nativeSearch, 'published-index'))
+    await root
+    mounted.set('search', { root })
+  }
+
+  async function mountIndex(config) {
+    const index = main.get(nativeSearch)
+    let leaf
+    const isolated = main.isolate(nativeFallback, Symbol('index view fallback'))
+    const root = isolated.use({
+      inject: [nativeRouter],
+      apply(ctx) {
+        mountDb(ctx, config, nativeFallback, 'fallback-index')
+        leaf = ctx.use(NativeIndexReader, { config, index })
+      },
+    })
+    await root
+    assert.ok(leaf)
+    await leaf
+    mounted.set('index', { root, registration: config.registration })
+  }
+
+  async function stop(tenant, withdrawn) {
     const { root, registration } = mounted.get(tenant)
     mounted.delete(tenant)
-    const path = '/' + tenant
-    if (entries.get(path) === registration) entries.delete(path)
-    await Promise.allSettled(registration.held)
+    if (registration) {
+      const path = '/' + tenant
+      if (entries.get(path) === registration) entries.delete(path)
+      withdrawn?.()
+      await Promise.allSettled(registration.held)
+    }
     await root.dispose()
   }
 
@@ -311,6 +425,8 @@ async function native({ changingCatalog, dynamic }) {
       replacementAdmitted = true
     },
     async mount(tenant, config) {
+      if (tenant === 'index') return mountIndex(config)
+      if (tenant === 'search') return mountSearch(config)
       if (tenant === 'alpha' && config.version === 2) {
         assert.ok(replacementAdmitted)
       }
@@ -341,6 +457,16 @@ async function native({ changingCatalog, dynamic }) {
       mounted.set(tenant, { root, registration: config.registration })
     },
     stop,
+    publishSearch(searchConfig, indexConfig) {
+      // Cordis captures the optional binding explicitly. Withdraw the old route before joining it.
+      const { promise: withdrawn, resolve } = Promise.withResolvers()
+      const rebuilt = (async () => {
+        await mountSearch(searchConfig)
+        await stop('index', resolve)
+        await mountIndex(indexConfig)
+      })()
+      return { withdrawn, rebuilt }
+    },
     async ask(path, barrier) {
       if (path === '/healthz') return { kind: 'value', value: { health: 'ok' } }
       const row = entries.get(path)
@@ -356,6 +482,7 @@ async function native({ changingCatalog, dynamic }) {
     capture: () => [],
     inspect: () => [],
     async close() {
+      if (mounted.has('index')) await stop('index')
       for (const tenant of [...mounted.keys()].reverse()) await stop(tenant)
       await router.dispose()
     },
@@ -363,10 +490,8 @@ async function native({ changingCatalog, dynamic }) {
 }
 
 async function openHttp(engine) {
-  const barrier = {
-    entered: Promise.withResolvers(),
-    resume: Promise.withResolvers(),
-  }
+  const newBarrier = () => ({ entered: Promise.withResolvers(), resume: Promise.withResolvers() })
+  let barrier = newBarrier()
   const server = createServer(async (request, reply) => {
     const url = new URL(request.url, 'http://localhost')
     try {
@@ -384,9 +509,14 @@ async function openHttp(engine) {
   await listening
   const origin = 'http://127.0.0.1:' + server.address().port
   return {
-    barrier,
+    get barrier() {
+      return barrier
+    },
+    resetBarrier() {
+      barrier = newBarrier()
+    },
     async get(path) {
-      const result = await fetch(origin + path)
+      const result = await fetch(origin + path, { signal: AbortSignal.timeout(10_000) })
       return { status: result.status, body: await result.json() }
     },
     async close() {
@@ -406,7 +536,52 @@ const expected = (tenant, version) => ({
   },
 })
 
-async function endpoint(open, dynamic, changingCatalog) {
+const expectedIndex = (selected) => {
+  const value = 'index/1/' + (selected ? 'published-index' : 'fallback-index')
+  return { status: 200, body: { selected, before: value, after: value } }
+}
+
+async function exerciseOptionalChange(engine, http, config, actions) {
+  http.resetBarrier()
+  const initiallyAbsent = await http.get('/index')
+  assert.deepEqual(initiallyAbsent, expectedIndex(false))
+  const original = engine.inspect()
+  const pending = http.get('/index?hold=1')
+  let rebuilt
+  try {
+    assert.equal(await Promise.race([http.barrier.entered.promise, pending]), 'index')
+    const before = engine.capture().length
+    const change = engine.publishSearch(config('index', 1), config('index', 1))
+    rebuilt = change.rebuilt
+    await Promise.race([change.withdrawn, rebuilt])
+    assert.deepEqual(await http.get('/index'), { status: 404, body: { error: 'route absent' } })
+    assert.deepEqual(await http.get('/alpha'), expected('alpha', 2))
+    assert.deepEqual(await http.get('/beta'), expected('beta', 1))
+    const closedFallbacks = () =>
+      actions.filter(([phase, id]) => phase === 'close' && id === 'index-1-fallback-index').length
+    assert.equal(closedFallbacks(), 0)
+    const draining = engine.capture().length
+
+    http.barrier.resume.resolve()
+    const oldResponse = await pending
+    assert.deepEqual(oldResponse, expectedIndex(false))
+    await rebuilt
+    assert.equal(closedFallbacks(), 1)
+    assert.deepEqual(await http.get('/index'), expectedIndex(true))
+
+    const repaired = engine.capture().length
+    const active = engine.inspect()
+    const unaffected = (rows) =>
+      rows.filter(({ scope }) => [slots.router, slots.alpha, slots.beta].includes(scope.at(-1)[1]))
+    assert.deepEqual(unaffected(active), unaffected(original))
+    return { before, draining, repaired, original, active, initiallyAbsent, oldResponse }
+  } finally {
+    http.barrier.resume.resolve()
+    await Promise.allSettled([pending, rebuilt])
+  }
+}
+
+async function endpoint(open, dynamic, changingCatalog, optionalIndex) {
   const directory = await mkdtemp(join(tmpdir(), 'cordis-lexical-rank-'))
   const action = []
   const config = (tenant, version) => ({
@@ -416,12 +591,14 @@ async function endpoint(open, dynamic, changingCatalog) {
     actions: action,
   })
   let engine, http, pending, retiring, result, beforeExtension, afterExtension
+  let optionalChange
   try {
-    engine = await open({ dynamic, changingCatalog })
+    engine = await open({ dynamic, changingCatalog, optionalIndex })
     http = await openHttp(engine)
     if (dynamic) {
       await engine.mount('alpha', config('alpha', 1))
       await engine.mount('beta', config('beta', 1))
+      if (optionalIndex) await engine.mount('index', config('index', 1))
       assert.deepEqual(await http.get('/alpha'), expected('alpha', 1))
       pending = http.get('/alpha?hold=1')
       assert.equal(await Promise.race([http.barrier.entered.promise, pending]), 'alpha')
@@ -457,9 +634,14 @@ async function endpoint(open, dynamic, changingCatalog) {
         engine.inspect().filter((entry) => entry.scope.at(-1)[1] === slots.beta),
         betaBefore,
       )
+      if (optionalIndex) optionalChange = await exerciseOptionalChange(engine, http, config, action)
     } else {
       await engine.mount('beta', config('beta', 1))
       await engine.mount('alpha', config('alpha', 2))
+      if (optionalIndex) {
+        await engine.mount('search', config('index', 1))
+        await engine.mount('index', config('index', 1))
+      }
     }
     const observations = {
       alpha: await http.get('/alpha'),
@@ -468,8 +650,12 @@ async function endpoint(open, dynamic, changingCatalog) {
     }
     assert.deepEqual(observations.alpha, expected('alpha', 2))
     assert.deepEqual(observations.beta, expected('beta', 1))
+    if (optionalIndex) {
+      observations.index = await http.get('/index')
+      assert.deepEqual(observations.index, expectedIndex(true))
+    }
     const settled = engine.capture().length
-    result = { observations, settled, active: engine.inspect(), actions: action }
+    result = { observations, settled, active: engine.inspect(), actions: action, optionalChange }
     if (changingCatalog) {
       result.anchors = engine.anchors?.()
       if (dynamic) {
@@ -626,13 +812,34 @@ function lexicalProbes(endpoint, journal) {
   ]
 }
 
-export async function runLexicalAssemblyPair({ changingCatalog = false } = {}) {
-  const dynamic = await endpoint(managed, true, changingCatalog)
-  const staticAssembly = await endpoint(managed, false, changingCatalog)
-  const nativeDynamic = await endpoint(native, true, changingCatalog)
-  const nativeAssembly = await endpoint(native, false, changingCatalog)
+export async function runLexicalAssemblyPair({ changingCatalog = false, optionalIndex = false } = {}) {
+  assert.ok(changingCatalog || !optionalIndex)
+  const dynamic = await endpoint(managed, true, changingCatalog, optionalIndex)
+  const staticAssembly = await endpoint(managed, false, changingCatalog, optionalIndex)
+  const nativeDynamic = await endpoint(native, true, changingCatalog, optionalIndex)
+  const nativeAssembly = await endpoint(native, false, changingCatalog, optionalIndex)
   for (const result of [staticAssembly, nativeDynamic, nativeAssembly]) {
     assert.deepEqual(result.observations, dynamic.observations)
+  }
+  if (optionalIndex) {
+    assert.deepEqual(nativeDynamic.optionalChange.oldResponse, dynamic.optionalChange.oldResponse)
+    const indexActions = ({ actions }) => actions.filter(([, id]) => id.startsWith('index-1-'))
+    const fallback = 'index-1-fallback-index'
+    const source = 'index-1-published-index'
+    assert.deepEqual(indexActions(dynamic), [
+      ['open', fallback],
+      ['open', source],
+      ['close', fallback],
+      ['open', fallback],
+      ['close', fallback],
+      ['close', source],
+    ])
+    assert.deepEqual(indexActions(staticAssembly), [
+      ['open', source],
+      ['open', fallback],
+      ['close', fallback],
+      ['close', source],
+    ])
   }
   assert.deepEqual(nativeDynamic.actions, dynamic.actions)
   assert.deepEqual(nativeAssembly.actions, staticAssembly.actions)

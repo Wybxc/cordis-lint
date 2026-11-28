@@ -71,8 +71,24 @@ Beta 的同名私有提供者。CLI 的 `inspect --effects --lexical` 可独立�
 目录扩展现在有逐步对应定理。只要全部旧声明保持，且旧程序允许创建的子组件也在旧目录中，
 固定最终目录中的旧前缀与旧目录的执行状态相同。仅比较已运行的组件会漏掉尚未创建的子组件，
 Rocq 给出了会改变捕获的反例。HTTP／SQLite 对照使用真实晚准入，在两个目录下检查旧前缀，
-并在最终目录中与反向静态装配比较静止端点。证据覆盖必需依赖的 Scoped 投影。
+并在最终目录中与反向静态装配比较静止端点。
 [目录扩展定理](../verification/rocq/CatalogRunTransport.v) · [配对实验](../tests/integration/catalog-assembly.test.mjs)
+
+可选 Search 出现时，实际轨迹中存在必需依赖已经静止、父子组件仍保留旧捕获的切点。
+旧 HTTP 请求继续使用先前捕获的 SQLite 租约。重建后的父子组件通过完整捕获检查，
+与反向新装配中的每项当前物理绑定对应。Rocq 分别核验各次装配实际使用的 PID，
+再按规范提供者身份比较。证书以同一最终目录中的已接受回放为前提。
+[终态定理](../verification/rocq/CatalogOptionalEndpoint.v) · [配对实验](../tests/integration/catalog-assembly.test.mjs)
+
+目录里从未启动的组件也可能有实际结构行为。源码验证现在可从固定的 TypeScript 和运行时包快照取得这些组件的程序，
+再用加载后的真实引用与轨迹编号对应。两条真实装配轨迹含有始终未启动的旧根与新根，门禁核对其完整结构词。
+加载器在执行前拒绝交换了两条提供指令的产物，Rocq 目录证书也拒绝改写未启动的旧结构词。该验证路径目前覆盖单个显式 Realm 的同步结构子集。
+[源码验证入口](../verification/conformance/sealed-source-catalog.mjs) · [回归](../tests/integration/source-catalog-seal.test.mjs)
+
+dsh-ops 报告记录了提示段撞名后反复重启导致的编号漂移。受控原生对照复现了漂移和对旧回调的调用。
+修复后的原生对照与受管实现均保持稳定的段名及通知集合。另一个待检验的发布条件是同一输入代际内的版本更新。
+现有现场读取反例已经说明，捕获相同的代际仍可读到不同的贡献状态。
+[报告验收](guarantees/limitations.md#practical-acceptance-from-the-dsh-report) · [提示段回归](../tests/integration/report-prompt-ownership.test.mjs) · [现场读取反例](../verification/rocq/StartupReadBoundary.v)
 
 调用确认记录仍先于清理。只有退役代际失去最后一个调用持有时，确认路径才再次推进退役调度。
 Realm Agent Harness 基准分别测量无 I/O 调用、实际文件与 SQLite 工作，以及撤回后排空。

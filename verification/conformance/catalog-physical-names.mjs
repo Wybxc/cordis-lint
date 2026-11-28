@@ -1,5 +1,16 @@
 import assert from 'node:assert/strict'
 
+export function mapStructuralWord(body, provision, spawn) {
+  return body.map((step) => {
+    const match = /^(p|s):(\d+)$/.exec(step)
+    assert.ok(match, 'Expected a provision or spawn from the sealed source catalog.')
+    const [, op, number] = match
+    const ordinal = Number(number)
+    assert.ok(Number.isSafeInteger(ordinal))
+    return `${op}:${op === 'p' ? provision(ordinal) : spawn(ordinal)}`
+  })
+}
+
 /** Reindex structural observations using exact reference anchors provided by the host fixture. */
 export function alignPhysicalCatalogs(runs) {
   function symbols(field) {
@@ -98,7 +109,11 @@ export function alignPhysicalCatalogs(runs) {
           return event
       }
     })
-    return { ...run, trace }
+    const physicalWords = run.sourceRows?.map(({ component: ordinal, body, fails, observed }) => [
+      component(ordinal),
+      { body: mapStructuralWord(body, lane, component), fails, observed },
+    ])
+    return { ...run, trace, physicalWords: physicalWords && new Map(physicalWords) }
   })
   function catalog({ trace }) {
     const placements = new Map()
