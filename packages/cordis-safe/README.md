@@ -113,7 +113,7 @@ and appears in `inspect().leaked` and `inspect().resourceFailures`. See the
 
 To migrate a host, move lifecycle-owned configuration writes into contributions and turn
 startup or teardown callbacks into declarative service and child operations. Read the resolved
-service in the host adapter. [The managed HTTP example](../../examples/rocq) shows this at an
+service in the host adapter. [The managed HTTP example](../../examples/http-server) shows this at an
 actual request boundary. The [native Cordis example](../../examples/existing-cordis) integrates a service through public APIs. Host I/O has its own lifetime contract.
 
 The [verification guide](../../verification) links the package's behavior to theorem premises,
