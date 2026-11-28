@@ -49,3 +49,23 @@ Runtime guarantees for the extracted machine inherit the conditions of their cor
 Rocq theorems. Separately formalized extensions require a joint proof before the same guarantees
 can be claimed for an arbitrary combination. The extracted implementation scans historical
 allocations, so processes with sustained fiber churn need capacity measurements.
+
+## Follow the original upstream
+
+The submodule uses [Wybxc/cordis-rocq](https://github.com/Wybxc/cordis-rocq), a fork of
+[alpha-beta-eta/cordis-rocq](https://github.com/alpha-beta-eta/cordis-rocq). Track the original
+repository's default branch when reviewing new semantics. Compare it with both the fork's
+default branch and the commit in `rocq.lock.json` to identify upstream changes, fork-specific
+changes, and gaps in the engineering implementation.
+
+For a candidate update, record the upstream SHA and its merge base with the current pin.
+Review any changed theorem statements, premises and executable rules. Compile the candidate
+proofs, carry the applicable changes through model admission, runtime, static checks and
+conformance fixtures, and update the guarantee matrix with the evidence for each change.
+Advance the gitlink and lock together after the engineering, package and Rocq gates pass.
+
+The first comparison found
+[upstream `003066a`](https://github.com/alpha-beta-eta/cordis-rocq/commit/003066a393b666154855f7b101f4223e067fc6d3)
+ten commits ahead of the locked fork. The upstream error development now includes deterministic
+external reads, resource release and stronger failure-confluence results. These changes are
+candidates for adoption under the checks above.
