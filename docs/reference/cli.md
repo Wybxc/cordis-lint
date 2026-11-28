@@ -29,15 +29,25 @@ The checker reports CL5001 when that evidence is missing, and reports CL5002 or 
 for recognized ambient operations in the render source.
 
 With `--effects`, analyze TypeScript components written against the direct `defineComponent`
-API. Reports contain the recognized component count and obligations for synchronous activation,
-scope lifetime and managed effects, with source positions. `--strict` rejects `Unknown` coverage.
-Use the typed ESLint `cordis.configs.effects` preset to report definite refusals while editing.
+API. Reports contain separate source obligations for synchronous activation, scope lifetime,
+managed effects and effect bounds. The typed ESLint `cordis.configs.effects` preset may also
+report definite refusals as you edit.
 
-| Obligation             | Recognized evidence                                                                                                                             | Remaining coverage                                                                                            |
-| ---------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------- |
-| Synchronous activation | Direct async and generator activations, known promise returns and deferred work at recognized sites.                                            | Termination and execution bounds across dynamic or opaque code.                                               |
-| Scope lifetime         | Recognized local aliases, escaped contexts and deferred captures of activation authority.                                                       | Interprocedural propagation of unknown aliases, reflection and arbitrary callbacks.                           |
-| Managed effects        | Recognizable unmanaged activation effects and persistent unowned registrations. Model service and driver boundaries use their typed provenance. | Host behavior through unknown calls, method contracts, persistence of business writes and driver correctness. |
+The static checker follows genuine Cordis imports, immutable method and service aliases,
+plain literal data, branches and acyclic helpers whose bodies it can inspect. The closed
+callback fragment covers scope-owned registry calls, registry provisions, and spawns with
+primitive configuration and a known component reference. Registered callbacks must use
+plain data and their own scope. The checker counts a conservative upper bound across
+branches and compares activation counts with the declared runtime limit. A synchronous
+return convention can be verified independently of the other obligations.
+
+A verified obligation reports the named property under runtime declaration admission and
+ordinary JavaScript semantics. Startup success, graph admission, and arbitrary captured
+configuration remain separate from these source facts. Unknown callees, property access on
+arbitrary inputs, captured mutable objects, resource drivers, and recursive or unbounded
+code can leave obligations unknown. Registered business callbacks can use ordinary async I/O
+in the runtime. Their external effects require their own evidence. `--strict` accepts an effect
+audit when every source obligation is verified, and rejects refusals or remaining unknowns.
 
 With `--native`, run a migration audit on a TypeScript project. The audit uses its
 own scope and reports exact ranges for supported service and resource findings. Its

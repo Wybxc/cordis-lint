@@ -106,6 +106,21 @@ upstream owner premises. The overlay takes dispatch resolution and the base tear
 as inputs. TypeScript callback scheduling, host driver behavior and progress require separate
 refinement evidence.
 
+[InvocationReplay.v](rocq/InvocationReplay.v) proves the executable checker's per-command
+soundness and completeness for that overlay, including unchanged state on refusal. Its
+trace theorem preserves active pins from the initial state. Holder absence, captured provider
+membership, operation completion, resource transitions and acknowledgment are checked by
+Rocq. The TypeScript trace supplies the selected dispatch snapshot and the base teardown guard.
+With these observations justified at each accepted predecessor, `initial_replay_against_supplied_premises`
+derives one `Invocation.execution` under the shared resolver and guard after dropping refused commands.
+
+The [invocation conformance scenario](conformance/invocation.mjs) enables `traceInvocations`
+on the public runtime and replays its observed numeric ownership events. It runs nested dispatch,
+a blocked provider operation, cancellation, late acquisition and compensation, acquisition
+failure and cleanup failure. It also attempts early acknowledgment, wrong-provider calls,
+unauthorized resource reservation, repeat cleanup, admission after close, and premature
+disposal. Refused commands leave the original execution available for the rest of the replay.
+
 The [scoped-key scenarios](conformance/scoped-reference.mjs) give the same declarations to
 `defineScopedPlan` and the extracted upstream `Scoped.kstep`. They compare accepted and refused
 actions, allocator state, enabled rules, fiber scopes, committed views, inverse stacks, scoped

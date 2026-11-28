@@ -17,7 +17,8 @@
     "test:pack": "node scripts/pack-smoke.mjs",
     "verify": "pnpm build && node verification/verify.mjs",
     "benchmark": "pnpm build && node benchmarks/runtime.mjs",
-    "benchmark:effects": "pnpm build && node benchmarks/effects.mjs"
+    "benchmark:effects": "pnpm build && node benchmarks/effects.mjs",
+    "benchmark:analyzer": "pnpm build && node benchmarks/analyzer.mjs"
   },
   "devDependencies": {
     "@types/node": "^24.0.0",

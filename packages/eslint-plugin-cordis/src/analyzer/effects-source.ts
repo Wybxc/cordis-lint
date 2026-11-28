@@ -1,4 +1,5 @@
 import ts from 'typescript'
+import { proveActivation, type Callback } from './effects-fragment.js'
 import { inInstalledPackage } from './model-origin.js'
 import { constInitializer, NativeProvenance } from './native-provenance.js'
 import {
@@ -10,7 +11,6 @@ import {
   type DirectEffectObligation,
 } from './report.js'
 
-type Callback = ts.ArrowFunction | ts.FunctionExpression | ts.FunctionDeclaration | ts.MethodDeclaration
 type Phase = DirectEffectObligation['phase']
 type Check = DirectEffectObligation['check']
 
@@ -139,12 +139,42 @@ function origin(node: ts.Node): boolean {
   return /(?:^|[/\\])effects[/\\]definitions\.(?:d\.)?ts$/.test(file) && inInstalledPackage(file)
 }
 
-function isDefinition(call: ts.CallExpression, provenance: NativeProvenance): boolean {
-  const symbol = valueSymbol(call.expression, provenance)
+function isComponentFactory(expression: ts.Expression, provenance: NativeProvenance): boolean {
+  const symbol = valueSymbol(expression, provenance)
   return (
     symbol?.name === 'defineComponent' &&
     !!symbol.declarations?.some((item) => ts.isFunctionDeclaration(item) && origin(item))
   )
+}
+
+function trackedFactoryUse(node: ts.Expression): boolean {
+  let value = node
+  while (value.parent && ts.isExpression(value.parent) && unwrap(value.parent) === node) {
+    value = value.parent
+  }
+  const parent = value.parent
+  if (!parent) return false
+  if (ts.isCallExpression(parent) && parent.expression === value) return true
+  if (ts.isImportSpecifier(parent) || ts.isExportSpecifier(parent) || ts.isTypeOfExpression(parent)) {
+    return true
+  }
+  if (ts.isVariableDeclaration(parent)) {
+    if (parent.name === value) return true
+    return (
+      parent.initializer === value &&
+      ts.isIdentifier(parent.name) &&
+      ts.isVariableDeclarationList(parent.parent) &&
+      (parent.parent.flags & ts.NodeFlags.BlockScoped) === ts.NodeFlags.Const
+    )
+  }
+  for (
+    let ancestor: ts.Node | undefined = parent;
+    ancestor && !ts.isStatement(ancestor);
+    ancestor = ancestor.parent
+  ) {
+    if (ts.isTypeNode(ancestor)) return true
+  }
+  return false
 }
 
 function callbackOf(
@@ -416,40 +446,69 @@ function inspectComponent(
   obligations: DirectEffectObligation[],
 ): void {
   const activation = callbackOf(call.arguments[1], provenance)
-  const location = range(activation ?? call)
-  diagnostics.push(
-    sourceIssue(
-      {
-        code: 'EFFECTS_INCOMPLETE',
-        path: [],
-        message: activation
-          ? 'Direct effect coverage is incomplete for arbitrary TypeScript and host callbacks.'
-          : 'The activation callback could not be resolved for direct effect auditing.',
-      },
-      'unknown',
-      location,
-    ),
-  )
-
+  const proof = proveActivation(call.arguments[0], call.arguments[1], {
+    provenance,
+    unwrap,
+    factory(expression) {
+      const identity = valueSymbol(expression, provenance)
+      if (!identity?.declarations?.some((node) => ts.isFunctionDeclaration(node) && origin(node)))
+        return
+      if (identity.name === 'defineRegistryService') return 'registry'
+      if (identity.name === 'defineComponent') return 'component'
+    },
+    method: (operation) => officialMethod(operation, provenance),
+  })
+  const firstObligation = obligations.length
   const tested = new Set<Callback>()
-  function check(phase: Phase, target: ts.Node, issues: ReadonlySet<Check>): void {
+  function check(phase: Phase, target: ts.Node, issues: ReadonlySet<Check>, callback?: Callback): void {
     const tests: readonly Check[] =
       phase === 'activation'
-        ? ['synchronous-activation', 'scope-lifetime', 'managed-effects']
-        : ['scope-lifetime', 'managed-effects']
+        ? ['synchronous-activation', 'scope-lifetime', 'managed-effects', 'bounded-effects']
+        : ['scope-lifetime', 'managed-effects', 'bounded-effects']
+    const complete =
+      phase === 'activation' ? proof.complete : !!(callback && proof.handlers.get(callback)?.complete)
     for (const obligation of tests) {
+      let verified = complete
+      if (phase === 'activation' && obligation === 'synchronous-activation')
+        verified = proof.synchronous
+      if (phase === 'activation' && obligation === 'scope-lifetime') {
+        verified = complete && [...proof.handlers.values()].every((handler) => handler.complete)
+      }
+      if (phase === 'activation' && obligation === 'bounded-effects') {
+        verified =
+          complete &&
+          proof.effectLimit !== undefined &&
+          proof.effectUpperBound !== undefined &&
+          proof.effectUpperBound <= proof.effectLimit
+      }
+      const verdict = issues.has(obligation) ? 'refuted' : verified ? 'verified' : 'unknown'
       const runtimeGate =
         obligation === 'synchronous-activation'
           ? 'synchronous-activation'
           : obligation === 'scope-lifetime'
             ? 'revoked-capability'
-            : undefined
+            : obligation === 'bounded-effects' && phase === 'activation'
+              ? 'activation-effect-limit'
+              : undefined
+      const evidence: DirectEffectObligation['evidence'] =
+        verdict === 'verified'
+          ? {
+              kind: 'static-effect-proof',
+              fragment:
+                obligation === 'synchronous-activation' ? 'return-convention' : 'closed-callback',
+              ...(obligation === 'bounded-effects'
+                ? phase === 'activation'
+                  ? { effectUpperBound: proof.effectUpperBound, effectLimit: proof.effectLimit }
+                  : { effectUpperBound: 0 }
+                : {}),
+            }
+          : { kind: 'direct-effect-source', ...(runtimeGate ? { runtimeGate } : {}) }
       obligations.push({
         kind: 'direct-effects',
         phase,
         check: obligation,
-        verdict: issues.has(obligation) ? 'refuted' : 'unknown',
-        evidence: { kind: 'direct-effect-source', ...(runtimeGate ? { runtimeGate } : {}) },
+        verdict,
+        evidence,
         ...range(target),
       })
     }
@@ -562,11 +621,34 @@ function inspectComponent(
         }
       }
     })
-    check(phase, callback, issues)
+    check(phase, callback, issues, callback)
   }
 
-  if (activation) inspect(activation, 'activation', 0)
-  else check('activation', call, new Set())
+  if (activation) {
+    inspect(activation, 'activation', 0)
+    const owner = { symbols: scopeSymbols(activation.parameters[0], provenance) }
+    for (const handler of proof.handlers.keys()) inspect(handler, 'handler', 1, owner)
+  } else check('activation', call, new Set())
+  if (obligations.slice(firstObligation).some(({ verdict }) => verdict === 'unknown')) {
+    const incomplete =
+      proof.obstruction ??
+      [...proof.handlers.values()].find((handler) => !handler.complete)?.obstruction
+    diagnostics.push(
+      sourceIssue(
+        {
+          code: 'EFFECTS_INCOMPLETE',
+          path: [],
+          message:
+            incomplete?.reason ??
+            (activation
+              ? 'Some direct effect obligations need evidence beyond the closed callback fragment.'
+              : 'The activation callback could not be resolved for direct effect auditing.'),
+        },
+        'unknown',
+        range(incomplete?.node ?? activation ?? call),
+      ),
+    )
+  }
 }
 
 /** Audit direct execution callbacks without running the application or generating lifecycle IR. */
@@ -599,9 +681,39 @@ export function analyzeEffectsSource(program: ts.Program, source: ts.SourceFile)
   const obligations: DirectEffectObligation[] = []
   let components = 0
   function visit(node: ts.Node): void {
-    if (ts.isCallExpression(node) && isDefinition(node, provenance)) {
+    if (ts.isCallExpression(node) && isComponentFactory(node.expression, provenance)) {
       components++
       inspectComponent(node, program, provenance, diagnostics, obligations)
+    }
+    if (
+      (ts.isIdentifier(node) ||
+        ts.isPropertyAccessExpression(node) ||
+        ts.isElementAccessExpression(node)) &&
+      !(ts.isPropertyAccessExpression(node.parent) && node.parent.name === node) &&
+      !trackedFactoryUse(node) &&
+      isComponentFactory(node, provenance)
+    ) {
+      const location = range(node)
+      diagnostics.push(
+        sourceIssue(
+          {
+            code: 'EFFECTS_INCOMPLETE',
+            path: [],
+            message:
+              'The component constructor is used as a first-class value outside a tracked immutable alias.',
+          },
+          'unknown',
+          location,
+        ),
+      )
+      obligations.push({
+        kind: 'direct-effects',
+        phase: 'activation',
+        check: 'managed-effects',
+        verdict: 'unknown',
+        evidence: { kind: 'direct-effect-source' },
+        ...location,
+      })
     }
     ts.forEachChild(node, visit)
   }

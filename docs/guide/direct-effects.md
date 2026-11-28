@@ -49,6 +49,12 @@ handles behind their interfaces. A database write can persist after unload, whil
 callback follow their lifetime. The same highest priority for multiple executable entries produces a
 conflict regardless of function reference equality.
 
+Pass `traceInvocations: true` to `createLifecycleRuntime` to record ownership events. Pull a
+batch with `runtime.takeInvocationTrace()`. Recordings contain numeric generations, service
+identities, tickets and transitions. Pulling a batch clears its buffer and preserves IDs across
+subsequent batches. The example verifier consumes a complete concatenated trace from startup.
+[Invocation verification](../../verification/README.md)
+
 The direct runtime enforces ownership and authority at its API boundary. Arbitrary activation
 termination, external effects, capability escape away from guarded facades, driver behavior and
 semantic equivalence of functions each need their own evidence. The direct API executes the callback

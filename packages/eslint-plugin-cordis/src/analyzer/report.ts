@@ -161,10 +161,17 @@ type ElaborationEvidence =
   | { readonly kind: 'unverified-elaboration' }
   | { readonly kind: 'ambient-effect'; readonly operation: 'process' | 'global-write' }
 
-type DirectEffectEvidence = {
-  readonly kind: 'direct-effect-source'
-  readonly runtimeGate?: 'synchronous-activation' | 'revoked-capability'
-}
+type DirectEffectEvidence =
+  | {
+      readonly kind: 'direct-effect-source'
+      readonly runtimeGate?: 'synchronous-activation' | 'revoked-capability' | 'activation-effect-limit'
+    }
+  | {
+      readonly kind: 'static-effect-proof'
+      readonly fragment: 'return-convention' | 'closed-callback'
+      readonly effectUpperBound?: number
+      readonly effectLimit?: number
+    }
 
 export type AnalysisEvidence =
   PlanEvidence | NativeEvidence | ElaborationEvidence | DirectEffectEvidence
@@ -190,8 +197,8 @@ interface ElaborationObligation extends AnalysisLocation {
 export interface DirectEffectObligation extends AnalysisLocation {
   readonly kind: 'direct-effects'
   readonly phase: 'activation' | 'handler'
-  readonly check: 'synchronous-activation' | 'scope-lifetime' | 'managed-effects'
-  readonly verdict: 'refuted' | 'unknown'
+  readonly check: 'synchronous-activation' | 'scope-lifetime' | 'managed-effects' | 'bounded-effects'
+  readonly verdict: 'verified' | 'refuted' | 'unknown'
   readonly evidence: DirectEffectEvidence
 }
 
@@ -307,9 +314,9 @@ export function report(
   let verdict: AnalysisVerdict = 'admitted'
   if (diagnostics.some((item) => item.category === 'refusal')) verdict = 'refused'
   else if (
-    mode === 'effects' ||
     !declarations ||
-    diagnostics.some((item) => item.category === 'unknown')
+    diagnostics.some((item) => item.category === 'unknown') ||
+    (mode === 'effects' && obligations.some((item) => item.verdict === 'unknown'))
   ) {
     verdict = 'unknown'
   }

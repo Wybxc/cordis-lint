@@ -2,6 +2,8 @@ import { types } from 'node:util'
 import type { OperationTable, ResourceDriver } from './invocation.js'
 import type { DispatchResult } from './runtime.js'
 
+export const DEFAULT_ACTIVATION_EFFECT_LIMIT = 4096
+
 declare const serviceIdentity: unique symbol
 declare const operationTypes: unique symbol
 declare const registryTypes: unique symbol
@@ -245,7 +247,7 @@ export function defineComponent<const Declaration extends EffectComponentDeclara
   declaration: Declaration,
   activate: (scope: ScopedActivation<Declaration>, config: Config) => void,
 ): ComponentRef<Config> {
-  const { name, maxEffects = 4096 } = declaration
+  const { name, maxEffects = DEFAULT_ACTIVATION_EFFECT_LIMIT } = declaration
   named(name, 'component')
   if (
     typeof activate !== 'function' ||

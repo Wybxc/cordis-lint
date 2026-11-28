@@ -1,0 +1,512 @@
+import { DEFAULT_ACTIVATION_EFFECT_LIMIT } from 'cordis-safe'
+import ts from 'typescript'
+import { constInitializer, type NativeProvenance } from './native-provenance.js'
+
+export type Callback =
+  ts.ArrowFunction | ts.FunctionExpression | ts.FunctionDeclaration | ts.MethodDeclaration
+
+interface Syntax {
+  readonly provenance: NativeProvenance
+  unwrap(expression: ts.Expression): ts.Expression
+  factory(expression: ts.Expression): 'registry' | 'component' | undefined
+  method(call: ts.CallExpression): string | undefined
+}
+
+export interface CallbackProof {
+  readonly complete: boolean
+  readonly obstruction?: { readonly node: ts.Node; readonly reason: string }
+}
+
+export interface ActivationProof extends CallbackProof {
+  readonly synchronous: boolean
+  readonly effectUpperBound?: number
+  readonly effectLimit?: number
+  readonly handlers: ReadonlyMap<Callback, CallbackProof>
+}
+
+type Data = 'undefined' | 'scalar' | 'string' | 'number' | 'plain'
+type Environment = ReadonlyMap<ts.Symbol, Value>
+type Value =
+  | { readonly kind: 'data'; readonly shape: Data; readonly allocationOwner?: object }
+  | { readonly kind: 'opaque' }
+  | { readonly kind: 'reference'; readonly shape: 'registry' | 'component' }
+  | { readonly kind: 'scope'; readonly owner: object }
+  | { readonly kind: 'registry'; readonly owner: object; readonly optional: boolean }
+  | {
+      readonly kind: 'method'
+      readonly name: string
+      readonly target: Extract<Value, { kind: 'scope' | 'registry' }>
+    }
+  | { readonly kind: 'callback'; readonly node: Callback; readonly environment: Environment }
+
+type Closure = Extract<Value, { kind: 'callback' }>
+
+const data = (shape: Data, allocationOwner?: object): Value => ({
+  kind: 'data',
+  shape,
+  allocationOwner,
+})
+const activationFields = new Set(['use', 'optional', 'has', 'provide', 'spawn', 'acquire'])
+const handlerFields = new Set(['use', 'dispatch', 'acquire'])
+const opaque: Value = { kind: 'opaque' }
+
+class Unsupported extends Error {
+  constructor(
+    readonly node: ts.Node,
+    message: string,
+  ) {
+    super(message)
+  }
+}
+
+function outside(node: ts.Node, reason: string): never {
+  throw new Unsupported(node, reason)
+}
+
+function propertyName(node: ts.PropertyName | ts.BindingName): string | undefined {
+  if (ts.isIdentifier(node) || ts.isStringLiteral(node) || ts.isNumericLiteral(node)) return node.text
+}
+
+function explicitAsync(callback: Callback): boolean {
+  return !!ts.getModifiers(callback)?.some(({ kind }) => kind === ts.SyntaxKind.AsyncKeyword)
+}
+
+function generator(callback: Callback): boolean {
+  return 'asteriskToken' in callback && !!callback.asteriskToken
+}
+
+/** Follow immutable bindings to a particular function value. Type shape cannot prove identity. */
+function immutableCallback(
+  input: ts.Expression | undefined,
+  syntax: Syntax,
+  seen = new Set<ts.Symbol>(),
+): Callback | undefined {
+  if (!input) return
+  const expression = syntax.unwrap(input)
+  if (ts.isArrowFunction(expression) || ts.isFunctionExpression(expression)) return expression
+  if (!ts.isIdentifier(expression)) return
+  const symbol = syntax.provenance.symbol(expression)
+  if (!symbol || seen.has(symbol) || seen.size >= 128) return
+  seen.add(symbol)
+  return immutableCallback(constInitializer(symbol), syntax, seen)
+}
+
+function undefinedValue(expression: ts.Expression, syntax: Syntax): boolean {
+  const value = syntax.unwrap(expression)
+  if (ts.isVoidExpression(value)) return true
+  if (!ts.isIdentifier(value) || value.text !== 'undefined') return false
+  const symbol = syntax.provenance.symbol(value)
+  return !!symbol && !symbol.valueDeclaration
+}
+
+function synchronousReturn(callback: Callback, syntax: Syntax): boolean {
+  if (explicitAsync(callback) || generator(callback) || !callback.body) return false
+  if (!ts.isBlock(callback.body)) return undefinedValue(callback.body, syntax)
+  let known = true
+  function visit(node: ts.Node): void {
+    if (!known || ts.isFunctionLike(node) || ts.isClassLike(node)) return
+    if (
+      ts.isAwaitExpression(node) ||
+      (ts.isReturnStatement(node) && node.expression && !undefinedValue(node.expression, syntax))
+    ) {
+      known = false
+      return
+    }
+    ts.forEachChild(node, visit)
+  }
+  visit(callback.body)
+  return known
+}
+
+function declaredLimit(input: ts.Expression, syntax: Syntax): number | undefined {
+  const object = syntax.unwrap(input)
+  if (!ts.isObjectLiteralExpression(object)) return
+  let limit = DEFAULT_ACTIVATION_EFFECT_LIMIT
+  for (const item of object.properties) {
+    if (!ts.isPropertyAssignment(item) && !ts.isShorthandPropertyAssignment(item)) return
+    const name = propertyName(item.name)
+    if (!name || name === '__proto__') return
+    if (name === 'maxEffects') {
+      if (!ts.isPropertyAssignment(item)) return
+      const value = syntax.unwrap(item.initializer)
+      if (!ts.isNumericLiteral(value)) return
+      limit = Number(value.text)
+      if (!Number.isSafeInteger(limit) || limit < 0) return
+    }
+  }
+  return limit
+}
+
+function same(left: Value, right: Value): boolean {
+  if (left.kind === 'data' && right.kind === 'data') {
+    return left.shape === right.shape && left.allocationOwner === right.allocationOwner
+  }
+  if (left.kind === 'opaque' && right.kind === 'opaque') return true
+  return left === right
+}
+
+/**
+ * A syntax-directed proof over abstract values. No application functions are called, no
+ * selectors are evaluated, and both branch arms are checked. The count is an upper bound.
+ */
+class Fragment {
+  readonly handlers: Closure[] = []
+  readonly #syntax: Syntax
+  readonly #owner = {}
+  readonly #activation: boolean
+  readonly #active = new Set<Callback>()
+  readonly #resolving = new Set<ts.Symbol>()
+  #fuel = 4096
+  count = 0
+
+  constructor(syntax: Syntax, activation: boolean) {
+    this.#syntax = syntax
+    this.#activation = activation
+  }
+
+  check(closure: Closure): CallbackProof {
+    const args = closure.node.parameters.map((_, index): Value =>
+      index === (this.#activation ? 0 : 1) ? { kind: 'scope', owner: this.#owner } : opaque,
+    )
+    try {
+      const result = this.#body(closure, args, !this.#activation)
+      if (result.kind !== 'data' || (this.#activation && result.shape !== 'undefined')) {
+        outside(closure.node, 'The callback result is outside the closed data and return fragment.')
+      }
+      return { complete: true }
+    } catch (error) {
+      if (!(error instanceof Unsupported)) throw error
+      return { complete: false, obstruction: { node: error.node, reason: error.message } }
+    }
+  }
+
+  #work(node: ts.Node): void {
+    if (--this.#fuel < 0) outside(node, 'The static callback traversal limit was reached.')
+  }
+
+  #body(closure: Closure, args: readonly Value[], allowAsync = false): Value {
+    const { node } = closure
+    this.#work(node)
+    if (
+      !node.body ||
+      generator(node) ||
+      (!allowAsync && explicitAsync(node)) ||
+      this.#active.has(node) ||
+      this.#active.size >= 24
+    ) {
+      outside(node, 'The callback or helper has no supported acyclic body.')
+    }
+    const environment = new Map(closure.environment)
+    for (const [index, parameter] of node.parameters.entries()) {
+      if (parameter.dotDotDotToken || parameter.initializer) {
+        outside(parameter, 'Rest and default parameters are outside the proof fragment.')
+      }
+      this.#bind(parameter.name, args[index] ?? data('undefined'), environment)
+    }
+    this.#active.add(node)
+    try {
+      if (!ts.isBlock(node.body)) return this.#expression(node.body, environment)
+      const returns: Value[] = []
+      if (this.#statements(node.body.statements, environment, returns)) returns.push(data('undefined'))
+      const [first, ...rest] = returns
+      if (rest.every((value) => same(first, value))) return first
+      if (returns.every((value) => value.kind === 'data')) return data('plain', this.#owner)
+      return outside(node, 'Helper return paths do not have a common supported value.')
+    } finally {
+      this.#active.delete(node)
+    }
+  }
+
+  #member(value: Value, name: string, node: ts.Node): Value {
+    if (value.kind === 'scope' || value.kind === 'registry') {
+      if (value.owner !== this.#owner)
+        outside(node, 'This callback would use authority from a different scope.')
+      const known =
+        value.kind === 'registry'
+          ? name === 'register'
+          : (this.#activation ? activationFields : handlerFields).has(name)
+      if (known) return { kind: 'method', name, target: value }
+    }
+    return outside(node, 'Property reads require a genuine scope facade in this fragment.')
+  }
+
+  #bind(name: ts.BindingName, value: Value, environment: Map<ts.Symbol, Value>): void {
+    if (ts.isIdentifier(name)) {
+      const symbol = this.#syntax.provenance.symbol(name)
+      if (!symbol) outside(name, 'The analyzer could not resolve a lexical binding.')
+      environment.set(symbol, value)
+      return
+    }
+    if (!ts.isObjectBindingPattern(name))
+      outside(name, 'Array destructuring is outside the proof fragment.')
+    for (const entry of name.elements) {
+      const property = propertyName(entry.propertyName ?? entry.name)
+      if (
+        !property ||
+        entry.initializer ||
+        entry.dotDotDotToken ||
+        (value.kind === 'registry' && value.optional)
+      ) {
+        outside(entry, 'Only direct scope method aliases are supported in destructuring.')
+      }
+      this.#bind(entry.name, this.#member(value, property, entry), environment)
+    }
+  }
+
+  #statements(
+    statements: readonly ts.Statement[],
+    environment: Map<ts.Symbol, Value>,
+    returns: Value[],
+  ): boolean {
+    for (const statement of statements) {
+      if (!this.#statement(statement, environment, returns)) return false
+    }
+    return true
+  }
+
+  #statement(node: ts.Statement, environment: Map<ts.Symbol, Value>, returns: Value[]): boolean {
+    this.#work(node)
+    if (ts.isBlock(node)) return this.#statements(node.statements, new Map(environment), returns)
+    if (ts.isEmptyStatement(node) || ts.isTypeAliasDeclaration(node) || ts.isInterfaceDeclaration(node))
+      return true
+    if (ts.isExpressionStatement(node)) {
+      this.#expression(node.expression, environment)
+      return true
+    }
+    if (ts.isReturnStatement(node)) {
+      returns.push(node.expression ? this.#expression(node.expression, environment) : data('undefined'))
+      return false
+    }
+    if (ts.isIfStatement(node)) {
+      this.#expression(node.expression, environment)
+      const left = this.#statement(node.thenStatement, new Map(environment), returns)
+      const right =
+        !node.elseStatement || this.#statement(node.elseStatement, new Map(environment), returns)
+      return left || right
+    }
+    if (
+      ts.isVariableStatement(node) &&
+      (node.declarationList.flags & ts.NodeFlags.BlockScoped) === ts.NodeFlags.Const
+    ) {
+      for (const declaration of node.declarationList.declarations) {
+        if (!declaration.initializer) outside(declaration, 'A local constant must have an initializer.')
+        this.#bind(
+          declaration.name,
+          this.#expression(declaration.initializer, environment),
+          environment,
+        )
+      }
+      return true
+    }
+    return outside(node, 'This statement is outside the closed callback fragment.')
+  }
+
+  #evaluateIdentifier(node: ts.Identifier, environment: Environment): Value {
+    const symbol = this.#syntax.provenance.symbol(node)
+    const local = symbol && environment.get(symbol)
+    if (local) {
+      const authority = local.kind === 'method' ? local.target : local
+      if (
+        (authority.kind === 'scope' || authority.kind === 'registry') &&
+        authority.owner !== this.#owner
+      ) {
+        outside(node, 'This callback would capture authority from a different scope.')
+      }
+      if (local.kind === 'data' && local.allocationOwner && local.allocationOwner !== this.#owner) {
+        outside(node, 'Mutable data allocated by a different callback needs separate evidence.')
+      }
+      return local
+    }
+    if (undefinedValue(node, this.#syntax)) return data('undefined')
+    const initial = constInitializer(symbol)
+    if (!initial) return outside(node, 'External or mutable values require separate evidence.')
+    const expression = this.#syntax.unwrap(initial)
+    if (ts.isCallExpression(expression)) {
+      const shape = this.#syntax.factory(expression.expression)
+      if (shape) return { kind: 'reference', shape }
+    }
+    const callback = immutableCallback(expression, this.#syntax)
+    if (callback) return { kind: 'callback', node: callback, environment: new Map() }
+    const literal = this.#literal(expression)
+    if (literal) return literal
+    if (
+      symbol &&
+      ts.isIdentifier(expression) &&
+      !this.#resolving.has(symbol) &&
+      this.#resolving.size < 128
+    ) {
+      this.#resolving.add(symbol)
+      try {
+        return this.#expression(expression, environment)
+      } finally {
+        this.#resolving.delete(symbol)
+      }
+    }
+    return outside(node, 'The referenced constant is outside the closed data fragment.')
+  }
+
+  #literal(node: ts.Expression): Value | undefined {
+    if (ts.isStringLiteralLike(node)) return data('string')
+    if (ts.isNumericLiteral(node)) return data('number')
+    if (
+      node.kind === ts.SyntaxKind.TrueKeyword ||
+      node.kind === ts.SyntaxKind.FalseKeyword ||
+      node.kind === ts.SyntaxKind.NullKeyword
+    )
+      return data('scalar')
+  }
+
+  #plain(node: ts.Expression, environment: Environment): Value {
+    const value = this.#expression(node, environment)
+    if (value.kind !== 'data') outside(node, 'Only closed plain data may cross this boundary.')
+    return value
+  }
+
+  #expression(input: ts.Expression, environment: Environment): Value {
+    const node = this.#syntax.unwrap(input)
+    this.#work(node)
+    const literal = this.#literal(node)
+    if (literal) return literal
+    if (ts.isIdentifier(node)) return this.#evaluateIdentifier(node, environment)
+    if (ts.isArrowFunction(node) || ts.isFunctionExpression(node)) {
+      return { kind: 'callback', node, environment: new Map(environment) }
+    }
+    if (ts.isVoidExpression(node) || ts.isTypeOfExpression(node)) {
+      this.#expression(node.expression, environment)
+      return data(ts.isVoidExpression(node) ? 'undefined' : 'string')
+    }
+    if (ts.isPrefixUnaryExpression(node) && node.operator === ts.SyntaxKind.ExclamationToken) {
+      this.#expression(node.operand, environment)
+      return data('scalar')
+    }
+    if (ts.isBinaryExpression(node)) {
+      if (
+        node.operatorToken.kind === ts.SyntaxKind.EqualsEqualsEqualsToken ||
+        node.operatorToken.kind === ts.SyntaxKind.ExclamationEqualsEqualsToken
+      ) {
+        this.#expression(node.left, environment)
+        this.#expression(node.right, environment)
+        return data('scalar')
+      }
+      if (node.operatorToken.kind === ts.SyntaxKind.PlusToken) {
+        const left = this.#plain(node.left, environment)
+        const right = this.#plain(node.right, environment)
+        if (left.kind === 'data' && right.kind === 'data') {
+          if (left.shape === 'string' && right.shape === 'string') return data('string')
+          if (left.shape === 'number' && right.shape === 'number') return data('number')
+        }
+      }
+      return outside(node, 'This operator would require an unsupported value conversion.')
+    }
+    if (ts.isArrayLiteralExpression(node)) {
+      for (const element of node.elements) this.#plain(element, environment)
+      return data('plain', this.#owner)
+    }
+    if (ts.isObjectLiteralExpression(node)) {
+      for (const property of node.properties) {
+        if (
+          ts.isPropertyAssignment(property) &&
+          propertyName(property.name) !== undefined &&
+          propertyName(property.name) !== '__proto__'
+        )
+          this.#plain(property.initializer, environment)
+        else if (ts.isShorthandPropertyAssignment(property) && !property.objectAssignmentInitializer)
+          this.#plain(property.name, environment)
+        else outside(property, 'Objects in this fragment contain only plain data properties.')
+      }
+      return data('plain', this.#owner)
+    }
+    if (ts.isPropertyAccessExpression(node)) {
+      return this.#member(this.#expression(node.expression, environment), node.name.text, node)
+    }
+    if (ts.isCallExpression(node)) {
+      const target = this.#expression(node.expression, environment)
+      const args = node.arguments.map((argument) => this.#expression(argument, environment))
+      if (target.kind === 'callback') return this.#body(target, args)
+      if (target.kind === 'method') return this.#call(node, target, args)
+    }
+    return outside(node, 'This expression requires separate interprocedural or effect evidence.')
+  }
+
+  #call(
+    node: ts.CallExpression,
+    method: Extract<Value, { kind: 'method' }>,
+    args: readonly Value[],
+  ): Value {
+    if (
+      !this.#activation ||
+      method.target.owner !== this.#owner ||
+      this.#syntax.method(node) !== method.name
+    ) {
+      return outside(
+        node,
+        'A call lacks a proven managed activation target or invokes an opaque service.',
+      )
+    }
+    const [first, second, third] = args
+    if (method.target.kind === 'registry') {
+      if (
+        method.name !== 'register' ||
+        first?.kind !== 'data' ||
+        first.shape !== 'string' ||
+        second?.kind !== 'callback' ||
+        args.length > 3 ||
+        (third && (third.kind !== 'data' || (third.shape !== 'number' && third.shape !== 'undefined')))
+      ) {
+        return outside(node, 'Registry registration needs a plain key and inspectable callback.')
+      }
+      this.handlers.push(second)
+      this.count++
+      return data('undefined')
+    }
+    if (first?.kind === 'reference' && first.shape === 'registry' && args.length === 1) {
+      switch (method.name) {
+        case 'has':
+          return data('scalar')
+        case 'use':
+          return { kind: 'registry', owner: this.#owner, optional: false }
+        case 'optional':
+          return { kind: 'registry', owner: this.#owner, optional: true }
+        case 'provide':
+          this.count++
+          return data('undefined')
+      }
+    }
+    if (
+      method.name === 'spawn' &&
+      first?.kind === 'reference' &&
+      first.shape === 'component' &&
+      second?.kind === 'data' &&
+      second.shape !== 'plain' &&
+      args.length === 2
+    ) {
+      this.count++
+      return data('undefined')
+    }
+    return outside(node, 'This operation needs separate resource, service or declaration evidence.')
+  }
+}
+
+export function proveActivation(
+  declaration: ts.Expression | undefined,
+  input: ts.Expression | undefined,
+  syntax: Syntax,
+): ActivationProof {
+  const callback = immutableCallback(input, syntax)
+  const handlers = new Map<Callback, CallbackProof>()
+  if (!callback) return { complete: false, synchronous: false, handlers }
+  const fragment = new Fragment(syntax, true)
+  const activation = fragment.check({ kind: 'callback', node: callback, environment: new Map() })
+  for (const closure of fragment.handlers) {
+    const proof = new Fragment(syntax, false).check(closure)
+    const previous = handlers.get(closure.node)
+    if (!previous || previous.complete) handlers.set(closure.node, proof)
+  }
+  return {
+    ...activation,
+    synchronous: activation.complete || synchronousReturn(callback, syntax),
+    effectUpperBound: activation.complete ? fragment.count : undefined,
+    effectLimit: declaration && declaredLimit(declaration, syntax),
+    handlers,
+  }
+}

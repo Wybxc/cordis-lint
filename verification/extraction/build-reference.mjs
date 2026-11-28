@@ -72,7 +72,12 @@ function buildReplay(scratch, name, source, modules) {
 /** Build from an immutable pinned archive, leaving both worktrees untouched. */
 export async function withRocqReference(
   verify,
-  { checkout = process.env.CORDIS_ROCQ ?? defaultCheckout, queue = false, scoped = false } = {},
+  {
+    checkout = process.env.CORDIS_ROCQ ?? defaultCheckout,
+    queue = false,
+    scoped = false,
+    invocation = false,
+  } = {},
 ) {
   const checkoutRoot = resolve(checkout)
   checkPin(checkoutRoot)
@@ -167,10 +172,19 @@ export async function withRocqReference(
           'scoped_replay',
         )
       : undefined
+    const invocationReplay = invocation
+      ? extensionReplay(
+          ['InvocationReplay.v'],
+          'invocation-replay.ml',
+          'invocation_reference',
+          'invocation_replay',
+        )
+      : undefined
     return await verify((input) => run(executable, [], { input }), {
       executable,
       queueReplay,
       scopedReplay,
+      invocationReplay,
     })
   } finally {
     rmSync(scratch, { recursive: true, force: true })

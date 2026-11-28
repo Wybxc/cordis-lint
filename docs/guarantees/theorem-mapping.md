@@ -20,6 +20,10 @@ Its engineering evidence includes HTTP traffic with SQLite and concurrent lifecy
 [InvocationLifetime.v](../../verification/rocq/InvocationLifetime.v) separately proves that an admitted
 call's generations remain retained in the invocation overlay until acknowledgment. The overlay
 checks drain and cleanup, and its Intersect adapter has an explicit representation premise.
+[InvocationReplay.v](../../verification/rocq/InvocationReplay.v) proves the extracted checker
+implements the invocation transition relation for the supplied dispatch and base teardown facts.
+The verifier replays emitted TypeScript ownership events and tests refusals at their actual
+trace positions.
 [Direct effects tests](../../tests/integration/lifecycle-effects.test.mjs) ·
 [Settled Rocq observations for direct effects](../../verification/conformance/direct-effects.mjs)
 

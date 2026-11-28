@@ -1,6 +1,7 @@
 import { compileProject } from '../packages/eslint-plugin-cordis/lib/analyzer/index.js'
 import { verifyCompiledEffects, verifyConstructedEffects } from './conformance/constructed-effects.mjs'
 import { verifyDirectEffects } from './conformance/direct-effects.mjs'
+import { verifyInvocationRuntime } from './conformance/invocation.mjs'
 import { verifyPreparedReads } from './conformance/prepared-reads.mjs'
 import { verifyFailureConfluence } from './conformance/failures.mjs'
 import { verifyResourceAccounting } from './conformance/resources.mjs'
@@ -21,7 +22,7 @@ try {
 }
 
 await withRocqReference(
-  async (run, { queueReplay, scopedReplay }) => {
+  async (run, { queueReplay, scopedReplay, invocationReplay }) => {
     const version = JSON.parse(run('version\n'))
     if (version.protocol !== kernelProtocol || version.revision !== rocqRevision) {
       throw new Error('The extracted kernel version disagrees with verification/rocq.lock.json.')
@@ -36,9 +37,10 @@ await withRocqReference(
     const scopedStates = verifyScopedReference(api, scopedReplay)
     const compiledStates = verifyScopedCompiledEffects(api, compileProject, scopedReplay)
     await verifyDirectEffects(api, scopedReplay)
+    await verifyInvocationRuntime(api, invocationReplay)
     console.log(
       `Rocq scoped token erasure: ${scopedStates + compiledStates} matching concrete and erased observations.`,
     )
   },
-  { queue: true, scoped: true },
+  { queue: true, scoped: true, invocation: true },
 )

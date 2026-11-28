@@ -114,6 +114,7 @@ export type {
 export { configurationInput } from './construction/configuration.js'
 
 export {
+  DEFAULT_ACTIVATION_EFFECT_LIMIT,
   defineComponent,
   defineOperationalService,
   defineRegistryService,
@@ -144,3 +145,5 @@ export type {
   LifecycleRuntime,
 } from './effects/runtime.js'
 export type { ResourceDriver as InvocationResourceDriver } from './effects/invocation.js'
+
+export type { InvocationTraceEvent } from './effects/trace.js'

@@ -1,3 +1,5 @@
+import type { CleanupReason, InvocationTraceScope, TracedProvider } from './trace.js'
+
 export interface ResourceDriver<T> {
   acquire(signal: AbortSignal): T | PromiseLike<T>
   release(value: T): void | PromiseLike<void>
@@ -10,6 +12,7 @@ export type InvocationOperations = Readonly<Record<string, Operation>>
 
 export interface InvocationOptions {
   readonly signal?: AbortSignal
+  readonly trace?: InvocationTraceScope
   /** Authorizes the service and projects a private driver result into its operation table. */
   readonly resourceOf?: (service: object) => ((resource: unknown) => OperationTable) | undefined
 }
@@ -18,6 +21,7 @@ type Outcome<T> =
   { readonly ok: true; readonly value: T } | { readonly ok: false; readonly cause: unknown }
 
 interface OwnedResource {
+  readonly ticket: number
   release?: () => void | PromiseLike<void>
 }
 
@@ -47,11 +51,13 @@ export class InvocationScope {
   readonly #controller = new AbortController()
   #bindingOf?: (service: object) => OperationTable | undefined
   #resourceOf: InvocationOptions['resourceOf']
+  #trace?: InvocationTraceScope
   readonly #external?: AbortSignal
   readonly #forwardAbort = () => this.cancel(this.#external?.reason)
   readonly #capabilities = new WeakMap<object, InvocationOperations>()
   readonly #operations = new Map<number, Operation>()
   #nextOperation = 0
+  #nextWorkTicket = 0
   readonly #pending = new Set<Promise<void>>()
   readonly #resources: OwnedResource[] = []
   readonly #cleanupFailures: unknown[] = []
@@ -59,13 +65,12 @@ export class InvocationScope {
 
   constructor(
     bindingOf: (service: object) => OperationTable | undefined,
-    { signal, resourceOf }: InvocationOptions = {},
+    { signal, resourceOf, trace }: InvocationOptions = {},
   ) {
     this.#bindingOf = bindingOf
     this.#resourceOf = resourceOf
     this.#external = signal
-    if (signal?.aborted) this.cancel(signal.reason)
-    else signal?.addEventListener('abort', this.#forwardAbort, { once: true })
+    this.#trace = trace
   }
 
   get signal(): AbortSignal {
@@ -74,7 +79,9 @@ export class InvocationScope {
 
   /** Cancellation revokes authority. The body and tracked work still own their pins until drain. */
   cancel(reason?: unknown): void {
-    if (this.#state !== 'closed') this.#controller.abort(reason)
+    if (this.#state === 'closed' || this.signal.aborted) return
+    this.#trace?.emit({ kind: 'signal' })
+    this.#controller.abort(reason)
   }
 
   use(service: object): InvocationOperations {
@@ -83,14 +90,14 @@ export class InvocationScope {
     if (cached) return cached
     const operations = this.#bindingOf?.(service)
     if (!operations) throw new TypeError('Service is outside this invocation’s pinned bindings.')
-    const capability = this.#facade(operations)
+    const capability = this.#facade(operations, this.#trace?.provider(service))
     this.#requireOpen()
     this.#capabilities.set(service, capability)
     return capability
   }
 
-  track<T>(operation: () => T): T {
-    return this.#call(operation, []) as T
+  track<T>(operation: () => T, service?: object): T {
+    return this.#call(operation, [], service && this.#trace?.provider(service)) as T
   }
 
   acquire<T>(service: object, driver: ResourceDriver<T>): Promise<InvocationOperations> {
@@ -101,6 +108,8 @@ export class InvocationScope {
     if (this.#state !== 'idle') return Promise.reject(new TypeError('Invocation already started.'))
     this.#state = 'running'
     try {
+      if (this.#external?.aborted) this.cancel(this.#external.reason)
+      else this.#external?.addEventListener('abort', this.#forwardAbort, { once: true })
       this.#requireOpen()
       const result = body(this)
       const promise = promiseOf(result)
@@ -121,18 +130,21 @@ export class InvocationScope {
     if (this.#state !== 'running') throw new TypeError('Invocation scope is closed.')
   }
 
-  #reserve(): () => void {
+  #reserve(onFinish?: () => void): () => void {
     let settle!: () => void
     const pending = new Promise<void>((resolve) => {
       settle = resolve
     })
     this.#pending.add(pending)
     return () => {
-      if (this.#pending.delete(pending)) settle()
+      if (this.#pending.delete(pending)) {
+        onFinish?.()
+        settle()
+      }
     }
   }
 
-  #facade(operations: OperationTable): InvocationOperations {
+  #facade(operations: OperationTable, provider?: TracedProvider): InvocationOperations {
     const facade: Record<string, Operation> = Object.create(null)
     for (const [name, operation] of operations) {
       if (typeof name !== 'string' || name === 'then' || typeof operation !== 'function') {
@@ -140,17 +152,22 @@ export class InvocationScope {
       }
       const reference = this.#nextOperation++
       this.#operations.set(reference, operation)
-      facade[name] = (...args: never[]) => this.#call(this.#operations.get(reference)!, args)
+      facade[name] = (...args: never[]) => this.#call(this.#operations.get(reference), args, provider)
     }
     return Object.freeze(facade)
   }
 
-  #call(operation: Operation, args: never[]): unknown {
+  #call(operation: Operation | undefined, args: never[], provider?: TracedProvider): unknown {
     this.#requireOpen()
-    const settle = this.#reserve()
+    const trace = this.#trace
+    const ticket = trace ? this.#nextWorkTicket++ : 0
+    trace?.emit(
+      provider ? { kind: 'call-start', ticket, provider } : { kind: 'operation-start', ticket },
+    )
+    const settle = this.#reserve(trace && (() => trace.emit({ kind: 'operation-finish', ticket })))
     let pending = false
     try {
-      const result = operation(...args)
+      const result = operation!(...args)
       const promise = promiseOf(result)
       if (!promise) {
         this.#requireOpen()
@@ -186,19 +203,34 @@ export class InvocationScope {
     }
     this.#requireOpen()
 
-    const resource: OwnedResource = {}
+    const ticket = this.#resources.length
+    const trace = this.#trace
+    const resource: OwnedResource = { ticket }
     this.#resources.push(resource)
+    trace?.emit({ kind: 'reserve', resource: trace.resource(service), ticket })
     const settle = this.#reserve()
     try {
-      const value = await acquire.call(driver, this.signal)
+      let value: T
+      try {
+        value = await acquire.call(driver, this.signal)
+      } catch (cause) {
+        trace?.emit({ kind: 'refused', ticket })
+        throw cause
+      }
       resource.release = () => release.call(driver, value)
+      trace?.emit({ kind: 'acquired', ticket })
       try {
         this.#requireOpen()
         const facade = this.#facade(project(value))
         this.#requireOpen()
         return facade
       } catch (cause) {
-        await this.#release(resource)
+        const reason = this.signal.aborted
+          ? 'signal'
+          : this.#state === 'draining'
+            ? 'body'
+            : 'projection'
+        await this.#release(resource, reason)
         throw cause
       }
     } finally {
@@ -206,24 +238,29 @@ export class InvocationScope {
     }
   }
 
-  async #release(resource: OwnedResource): Promise<void> {
+  async #release(resource: OwnedResource, reason: CleanupReason): Promise<void> {
     const release = resource.release
     resource.release = undefined
     if (!release) return
+    const { ticket } = resource
+    this.#trace?.emit({ kind: 'claim', ticket, reason })
     try {
       await release()
+      this.#trace?.emit({ kind: 'released', ticket })
     } catch (cause) {
       this.#cleanupFailures.push(cause)
+      this.#trace?.emit({ kind: 'leaked', ticket })
     }
   }
 
   async #finish<T>(outcome: Outcome<T>): Promise<T> {
     // This transition runs before the first await, including for a synchronous handler.
     this.#state = 'draining'
+    this.#trace?.emit({ kind: 'body-end' })
     try {
       await Promise.all(this.#pending)
       for (let index = this.#resources.length - 1; index >= 0; index--) {
-        await this.#release(this.#resources[index])
+        await this.#release(this.#resources[index], 'body')
       }
 
       const result = this.signal.aborted ? { ok: false as const, cause: this.signal.reason } : outcome
@@ -238,8 +275,13 @@ export class InvocationScope {
       this.#operations.clear()
       this.#bindingOf = undefined
       this.#resourceOf = undefined
-      this.#external?.removeEventListener('abort', this.#forwardAbort)
-      this.#state = 'closed'
+      try {
+        this.#external?.removeEventListener('abort', this.#forwardAbort)
+      } finally {
+        this.#state = 'closed'
+        this.#trace?.emit({ kind: 'ack' })
+        this.#trace = undefined
+      }
     }
   }
 }

@@ -72,8 +72,15 @@ alias({ name: 'ok', requires: [Registry, Host] }, ({ use, acquire }) => {
   assert.equal(result.plans, 0)
   assert.equal(result.verdict, 'unknown')
   assert.deepEqual(refused(result), [])
-  assert.equal(result.obligations.filter(({ phase }) => phase === 'handler').length, 2)
-  assert.ok(result.obligations.every(({ verdict }) => verdict === 'unknown'))
+  assert.equal(result.obligations.filter(({ phase }) => phase === 'handler').length, 3)
+  const convention = result.obligations.find(({ check }) => check === 'synchronous-activation')
+  assert.equal(convention.verdict, 'verified')
+  assert.equal(convention.evidence.kind, 'static-effect-proof')
+  assert.ok(
+    result.obligations
+      .filter((item) => item !== convention)
+      .every(({ verdict }) => verdict === 'unknown'),
+  )
   assert.strictEqual(analyzeEffectsSource(item.program, item.source), result)
 })
 
@@ -163,8 +170,8 @@ component({ name: 'bad' }, async () => {})
   assert.match(issues[0].message, /CL6001/)
 })
 
-test('project-only direct auditing reports incomplete coverage and strict fails closed', (context) => {
-  const item = fixture(context, preamble + "component({name:'ok'}, () => {})\n")
+test('project-only direct auditing keeps opaque execution unknown and strict fails closed', (context) => {
+  const item = fixture(context, preamble + "component({name:'open'}, () => { Math.random() })\n")
   const args = [bin, 'check', '--effects', '--project', item.config, '--format', 'json']
   const report = JSON.parse(execFileSync(process.execPath, args, { encoding: 'utf8' }))
   assert.equal(report.verdict, 'unknown')
@@ -221,4 +228,127 @@ component({name:'opaque'}, overridden.callback)
   assert.equal(result.verdict, 'unknown')
   assert.deepEqual(refused(result), [])
   assert.ok(result.diagnostics.some(({ message }) => /could not be resolved/.test(message)))
+})
+
+test('strict direct checks accept closed managed effects through immutable aliases and acyclic helpers', (context) => {
+  const item = fixture(
+    context,
+    preamble +
+      `
+const router = Registry
+const path = (name: string) => '/' + name
+component({ name: 'router', exports: [router], maxEffects: 1 }, (ctx) => ctx.provide(router))
+component({ name: 'plugin', requires: [router], maxEffects: 1 }, ({ use, has }) => {
+  const { register } = use(router)
+  const add = (key: string) => register(key, async () => {
+    const body = 'operational'
+    return body + '!'
+  })
+  if (has(router)) add(path('ready'))
+})
+`,
+  )
+  const result = analyzeEffectsSource(item.program, item.source)
+  assert.equal(result.verdict, 'admitted', JSON.stringify(result.diagnostics))
+  assert.equal(result.components, 2)
+  assert.deepEqual(result.diagnostics, [])
+  assert.ok(
+    result.obligations.every(
+      ({ verdict, evidence }) => verdict === 'verified' && evidence.kind === 'static-effect-proof',
+    ),
+  )
+  assert.deepEqual(
+    result.obligations
+      .filter(({ check }) => check === 'bounded-effects')
+      .map(({ evidence }) => evidence.effectUpperBound)
+      .sort(),
+    [0, 1, 1],
+  )
+  assert.ok(result.obligations.some(({ phase }) => phase === 'handler'))
+
+  const args = [bin, 'check', '--effects', '--project', item.config, '--strict', '--format', 'json']
+  const report = JSON.parse(execFileSync(process.execPath, args, { encoding: 'utf8' }))
+  assert.equal(report.verdict, 'admitted')
+  assert.equal(report.coverage.unknown, 0)
+  assert.equal(report.coverage.verified, result.obligations.length)
+})
+
+test('bounds, unchecked configuration access and recursive helpers remain independently unknown', (context) => {
+  const item = fixture(
+    context,
+    preamble +
+      `
+component({ name: 'budget', exports: [Registry], maxEffects: 0 }, (ctx) => ctx.provide(Registry))
+component({ name: 'getters' }, (_scope, config: {path:string}) => { if (config.path) {} })
+const loop = (): void => { loop() }
+component({ name: 'recursive' }, () => { loop() })
+`,
+  )
+  const result = analyzeEffectsSource(item.program, item.source)
+  assert.equal(result.verdict, 'unknown')
+  assert.equal(result.components, 3)
+  const budget = result.obligations.filter(({ line }) => line === 6)
+  assert.ok(budget.some(({ check, verdict }) => check === 'managed-effects' && verdict === 'verified'))
+  assert.ok(
+    budget.some(
+      ({ check, verdict, evidence }) =>
+        check === 'bounded-effects' &&
+        verdict === 'unknown' &&
+        evidence.runtimeGate === 'activation-effect-limit',
+    ),
+  )
+  assert.ok(
+    result.obligations.filter(
+      ({ check, verdict }) => check === 'synchronous-activation' && verdict === 'verified',
+    ).length === 3,
+  )
+  assert.ok(result.diagnostics.some(({ message }) => /acyclic/.test(message)))
+})
+
+test('opaque prototype reads and mutable captures cannot receive a closed-callback proof', (context) => {
+  const item = fixture(
+    context,
+    preamble +
+      `
+component({ name: 'proto' }, (ctx) => {
+  const inherited = (ctx as unknown as { constructor: unknown }).constructor
+  if (inherited) {}
+})
+const Responses = defineRegistryService<void, {status:string}>('responses')
+component({ name: 'shared result', requires: [Responses] }, (ctx) => {
+  const shared = { status: 'ready' }
+  ctx.use(Responses).register('/shared', async () => shared)
+})
+`,
+  )
+  const result = analyzeEffectsSource(item.program, item.source)
+  assert.equal(result.verdict, 'unknown')
+  assert.ok(result.diagnostics.some(({ message }) => /different callback/.test(message)))
+  assert.ok(
+    result.obligations.some(
+      ({ phase, check, verdict }) =>
+        phase === 'handler' && check === 'managed-effects' && verdict === 'unknown',
+    ),
+  )
+})
+
+test('first-class constructor uses prevent strict coverage from silently omitting definitions', (context) => {
+  const item = fixture(
+    context,
+    preamble +
+      `
+component({ name: 'known' }, () => {})
+const builders = [component]
+builders[0]({ name: 'untracked' }, () => {})
+`,
+  )
+  const result = analyzeEffectsSource(item.program, item.source)
+  assert.equal(result.components, 1)
+  assert.equal(result.verdict, 'unknown')
+  assert.ok(result.diagnostics.some(({ message }) => /first-class value/.test(message)))
+  assert.ok(
+    result.obligations.some(
+      ({ check, verdict }) => check === 'managed-effects' && verdict === 'unknown',
+    ),
+  )
 })

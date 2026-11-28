@@ -42,3 +42,43 @@ Each sample ran 250 four-route lifecycle cycles or 5,000 dispatches.
 
 The native result uses Cordis `4.0.0-rc.13` for lifecycle and the unpinned map adapter
 for dispatch. The script reports every sample mean and verifies the resulting behavior.
+
+## TypeScript effect analysis
+
+Run the analyzer against the same real TypeScript project as the compiler-only
+baseline. The optional arguments set the sample count and the number of warmed
+queries per sample.
+
+```sh
+pnpm build
+node benchmarks/analyzer.mjs
+node benchmarks/analyzer.mjs 5 100
+```
+
+`freshProcess` measures full subprocess time for `tsc --noEmit` and
+`cordis-lint check --effects --format json` with the same workspace TypeScript.
+These samples include Node startup and CLI output and share operating-system
+caches. The benchmark alternates tool order between samples.
+
+`freshProgram` separates configuration, Program creation and TypeScript
+diagnostics from a first effect audit on that newly checked Program. Both run
+inside one already started process. `reusedProgram` measures repeated TypeScript
+diagnostic queries and warm effect-cache hits with the same Program. The warm
+results are means of batched queries and are a measure of lookup overhead.
+
+The benchmark checks both TypeScript diagnostics and effect-audit coverage. The
+effect audit records runtime obligations, so an unknown verdict can be expected.
+The script records the actual verdict and has no timing thresholds.
+
+On Apple M4 with Node 24.22.3 and TypeScript 5.9.3, a five-sample run recognized
+8 components and 62 obligations across two source files. It reported `Unknown` with zero
+refusals. The median measurements were as follows.
+
+| Measurement                                                  |    Median |
+| ------------------------------------------------------------ | --------: |
+| Fresh process, `tsc --noEmit`                                | 290.86 ms |
+| Fresh process, `check --effects`                             | 433.19 ms |
+| In-process TypeScript configuration, Program and diagnostics | 142.80 ms |
+| First effect analysis after diagnostics                      |   2.55 ms |
+| Reused Program diagnostic query                              |  12.96 µs |
+| Reused Program cached effect query                           |   1.06 µs |

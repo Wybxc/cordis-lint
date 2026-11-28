@@ -97,6 +97,7 @@ pnpm test:integration
 pnpm test:pack
 pnpm benchmark
 pnpm benchmark:effects
+pnpm benchmark:analyzer
 ```
 
 Node tools and applications can build and run without Rocq. To reproduce formal verification,
