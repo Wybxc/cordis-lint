@@ -222,3 +222,80 @@ test('project analysis reports TypeScript failures separately from plan coverage
     actual.diagnostics.some((issue) => issue.stableCode === 'CL2006' && issue.code === 'TS2322'),
   )
 })
+
+test('closed plan admission leaves ordinary TypeScript render elaboration unknown', (context) => {
+  const source = fixture(
+    context,
+    literalDeclaration(empty) +
+      `import { createComponentAuthoring, defineService } from 'cordis-safe'
+const menu = defineService('menu', { register: (name: string) => ({ slot: name, value: '/' + name }) })
+const { defineComponent: describe } = createComponentAuthoring({ menu })
+export const component = describe({ requires: ['menu'] }, (ctx) => {
+  const entries: string[] = []
+  for (const entry of ['home', 'help']) entries.push(entry)
+  for (const entry of entries) ctx.use('menu').register(entry)
+})
+`,
+  ).analyze()
+  assert.equal(source.verdict, 'unknown')
+  assert.deepEqual(
+    source.diagnostics.map(({ stableCode }) => stableCode),
+    ['CL5001'],
+  )
+  assert.deepEqual(
+    source.obligations.map(({ kind, verdict }) => [kind, verdict]),
+    [
+      ['plan-admission', 'verified'],
+      ['effect-elaboration', 'unknown'],
+    ],
+  )
+})
+
+test('render source analysis locates direct ambient effects on authentic component callbacks', (context) => {
+  const source = fixture(
+    context,
+    `import { createComponentAuthoring } from 'cordis-safe'
+declare global { var counter: number }
+const authoring = createComponentAuthoring({})
+const render = () => {
+  process.on('exit', () => {})
+  globalThis.counter++
+}
+export const component = authoring.defineComponent({}, render)
+function unrelated(globalThis: { counter: number }) {
+  globalThis.counter++
+}
+`,
+    { types: ['node'] },
+  ).analyze()
+  assert.equal(source.verdict, 'refused')
+  assert.deepEqual(
+    source.diagnostics.map(({ stableCode, line, column }) => [stableCode, line, column]),
+    [
+      ['CL5002', 5, 3],
+      ['CL5003', 6, 3],
+    ],
+  )
+  assert.ok(
+    source.obligations.every(
+      ({ kind, verdict, evidence }) =>
+        kind === 'effect-elaboration' && verdict === 'refuted' && evidence.kind === 'ambient-effect',
+    ),
+  )
+})
+
+test('a structural lookalike is not attributed to cordis-safe effect authoring', (context) => {
+  const source = fixture(
+    context,
+    `interface ComponentAuthoring { defineComponent(data: unknown, render: () => void): void }
+declare const fake: ComponentAuthoring
+declare global { var counter: number }
+export const component = fake.defineComponent({}, () => { globalThis.counter++ })
+`,
+  ).analyze()
+  assert.equal(source.verdict, 'unknown')
+  assert.deepEqual(
+    source.diagnostics.map(({ stableCode }) => stableCode),
+    ['CL2004'],
+  )
+})

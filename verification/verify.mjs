@@ -2,6 +2,7 @@ import { verifyPreparedReads } from './conformance/prepared-reads.mjs'
 import { verifyFailureConfluence } from './conformance/failures.mjs'
 import { verifyResourceAccounting } from './conformance/resources.mjs'
 import { verifyRuntime } from './conformance/runtime.mjs'
+import { verifyScopedReference } from './conformance/scoped-reference.mjs'
 import { verifyQueuedRuntime } from './conformance/queue.mjs'
 import { kernelProtocol, rocqRevision, withRocqReference } from './extraction/build-reference.mjs'
 
@@ -17,7 +18,7 @@ try {
 }
 
 await withRocqReference(
-  async (run, { queueReplay }) => {
+  async (run, { queueReplay, scopedReplay }) => {
     const version = JSON.parse(run('version\n'))
     if (version.protocol !== kernelProtocol || version.revision !== rocqRevision) {
       throw new Error('The extracted kernel version disagrees with verification/rocq.lock.json.')
@@ -27,6 +28,7 @@ await withRocqReference(
     verifyFailureConfluence(api, run)
     await verifyResourceAccounting(api, run)
     verifyQueuedRuntime(api, run, queueReplay)
+    verifyScopedReference(api, scopedReplay)
   },
-  { queue: true },
+  { queue: true, scoped: true },
 )

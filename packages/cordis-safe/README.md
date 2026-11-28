@@ -1,5 +1,10 @@
 # cordis-safe
 
+Write effects with `defineService` and `createComponentAuthoring`. Component functions
+use typed domain capabilities and ordinary TypeScript helpers, and an explicit elaboration
+call turns their effects into an admitted plan.
+[Component functions](../../docs/guide/component-functions.md)
+
 A component plan declares the services it can resolve, the services it may provide, and a
 finite startup program. The runtime checks the whole plan, reserves provision names at
 installation, and tracks the inverse for every contribution. TypeScript code can host components,
@@ -110,6 +115,11 @@ function. Installation, teardown, and other mutating operations are asynchronous
 serialized within the runtime. A release failure still retracts the managed contribution
 and appears in `inspect().leaked` and `inspect().resourceFailures`. See the
 [resource guide](../../docs/guide/lifecycle.md#own-external-resources) for the host contract.
+
+Use `defineScopedPlan` and `createScopedRuntime` for private per-instance keys and public
+exports. Local dependencies select the nearest private ancestor. Global dependencies
+select a unique highest-priority active export and rebind when selection changes.
+See the [scoped services guide](../../docs/guide/scoped-services.md).
 
 To migrate a host, move lifecycle-owned configuration writes into contributions and turn
 startup or teardown callbacks into declarative service and child operations. Read the resolved

@@ -1,7 +1,11 @@
 # Package API
 
+- `defineService` defines typed contribution methods. `createComponentAuthoring` exposes
+  `defineComponent` and `elaboratePlan` for declaring and compiling component functions.
+  [Component functions](../guide/component-functions.md)
 - `cordis-safe` exports `definePlan`, `checkPlan`, `describePlan`, `componentsOf`,
-  `createRuntime`, `createQueuedRuntime` and `createResourceRuntime`. It also exports
+  `createRuntime`, `createQueuedRuntime` and `createResourceRuntime`. For [scoped services](../guide/scoped-services.md),
+  it exports `checkScopedPlan`, `defineScopedPlan`, `describeScopedPlan` and `createScopedRuntime`. It also exports
   declaration, diagnostic, lifecycle, resource driver, transition and inspection types.
 - `eslint-plugin-cordis` exports the ESLint flat config and plan rule. Its
   `eslint-plugin-cordis/analyzer` subpath exports independent plan, source and project

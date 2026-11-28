@@ -1,0 +1,66 @@
+# Scoped services
+
+Use a scoped plan when instances need private services or several providers can offer the same
+public service. A component declares its private names, exported names and dependencies. The
+plan's roots are the component names that the application may install directly. Child-only
+components are allocated by startup or reaction.
+
+```ts
+import { createScopedRuntime, defineScopedPlan } from 'cordis-safe'
+
+const plan = defineScopedPlan({
+  roots: ['plugin'],
+  components: {
+    plugin: {
+      requires: [],
+      private: ['cache'],
+      exports: {},
+      program: [
+        { op: 'provide', key: 'cache' },
+        { op: 'spawn', component: 'indexer' },
+      ],
+    },
+    indexer: {
+      requires: [{ kind: 'local', key: 'cache' }],
+      private: [],
+      exports: {},
+      program: [{ op: 'put', key: 'cache', slot: 'index', value: 'ready' }],
+    },
+  },
+})
+
+const runtime = createScopedRuntime(plan)
+runtime.install('plugin')
+runtime.install('plugin')
+runtime.settle()
+```
+
+Each installation has its own private `cache`. The nearest ancestor that declares a
+private name shadows more distant ancestors. Admission checks that every reachable
+parent path provides the declared local name. During teardown, a parent waits for a
+child holding its provision.
+
+An export declares a name and a nonnegative integer priority, for example
+`exports: { remote: 10 }`. A consumer declares `{ kind: 'global', key: 'remote' }`.
+Among active providers, the unique highest-priority provider wins. A tie reports the
+contenders through `selectExport('remote')`; `read('remote', slot)` returns
+`{ kind: 'conflict' }` while the tie persists. Ordinarily a host uses unique winners
+from `snapshot().services`. When the winner changes, the consumer drains its previous
+episode and binds to the new provider. Provision and operation tokens distinguish
+generations and exact contributions.
+
+Each startup spawn has a scope within its parent. Each reaction firing has its own
+scope, so concurrent calls to the same handler can independently provide and retract
+identically named private services. The scoped profile
+supports core startup instructions and static reactions. The guarantee matrix records
+the conditions of the upstream theorems and the scope of differential verification.
+
+Run the public service handover example and check its declaration from the repository root.
+
+```sh
+pnpm build
+node packages/eslint-plugin-cordis/bin/cordis-lint.mjs check --scoped --strict examples/plugin-system/scoped.json
+pnpm --filter @cordis-lint/example-plugin-system start:scoped
+```
+
+[Guarantee matrix](../guarantees/theorem-mapping.md) · [HTTP integration](../../tests/integration/scoped-services.test.mjs)

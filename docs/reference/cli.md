@@ -7,6 +7,8 @@ Its TypeScript mode reads compiler bindings and inline declarations without exec
 cordis-lint init
 cordis-lint check cordis.plan.json --strict
 cordis-lint check a.plan.json b.plan.json --strict --format json
+cordis-lint check scoped.plan.json --scoped --strict
+cordis-lint inspect scoped.plan.json --scoped
 cordis-lint check --project tsconfig.json --strict --format sarif
 cordis-lint check --project tsconfig.json --native --format sarif
 cordis-lint explain CL1012
@@ -15,9 +17,13 @@ cordis-lint inspect cordis.plan.json --format json
 
 `check` takes one or more explicit JSON plan files or a single TypeScript configuration. With no
 explicit input it checks `tsconfig.json` if present, then `cordis.plan.json`. In a TypeScript plan
-declaration, import `definePlan` directly from `cordis-safe` and call it with inline data in
+declaration, import `definePlan` or `defineScopedPlan` directly from `cordis-safe` and call it with inline data in
 a top-level `const`. A project scope that includes sources without a recognized plan can produce
-unknown coverage. Pass a TypeScript configuration scoped to plan declarations for a strict plan check.
+unknown coverage. Pass a TypeScript configuration scoped to plan declarations for a strict plan check. For JSON, pass `--scoped` to check or inspect a scoped declaration
+with its roots, dependency kinds and exports. TypeScript checking selects the model from
+the constructor binding. A component function requires its own elaboration evidence.
+The checker reports CL5001 when that evidence is missing, and reports CL5002 or CL5003
+for recognized ambient operations in the render source.
 
 With `--native`, run a migration audit on a TypeScript project. The audit uses its
 own scope and reports exact ranges for supported service and resource findings. Its

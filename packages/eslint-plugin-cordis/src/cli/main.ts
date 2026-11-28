@@ -1,8 +1,20 @@
 import { existsSync, readFileSync, writeFileSync } from 'node:fs'
 import { relative, resolve } from 'node:path'
 import { parseArgs } from 'node:util'
-import { analyzePlan, analyzeProject, type AnalysisReport } from '../analyzer/index.js'
-import { definePlan, describePlan, type PlanDeclaration } from 'cordis-safe'
+import {
+  analyzePlan,
+  analyzeProject,
+  analyzeScopedPlan,
+  type AnalysisReport,
+} from '../analyzer/index.js'
+import {
+  definePlan,
+  defineScopedPlan,
+  describePlan,
+  describeScopedPlan,
+  type PlanDeclaration,
+  type ScopedPlanDeclaration,
+} from 'cordis-safe'
 import {
   exitStatus,
   makeReport,
@@ -43,14 +55,14 @@ const version = (
   }
 ).version
 const defaultPlan = 'cordis.plan.json'
-const help = `Usage\n  cordis-lint check [<plan.json> ... | --project <tsconfig>] [--native] [--strict] [--format terminal|json|sarif]\n  cordis-lint explain [<CL code>] [--format terminal|json]\n  cordis-lint inspect [<plan.json>] [--format terminal|json]\n  cordis-lint init [<new-plan.json>]\n  cordis-lint --version\n\nWithout an explicit input, check uses tsconfig.json first, then cordis.plan.json.\nRefused checks and native findings exit 1. Unknown checks exit 1 under --strict. Usage and I/O errors exit 2.\n`
+const help = `Usage\n  cordis-lint check [<plan.json> ... | --project <tsconfig>] [--native | --scoped] [--strict] [--format terminal|json|sarif]\n  cordis-lint explain [<CL code>] [--format terminal|json]\n  cordis-lint inspect [<plan.json>] [--scoped] [--format terminal|json]\n  cordis-lint init [<new-plan.json>]\n  cordis-lint --version\n\nWithout an explicit input, check uses tsconfig.json first, then cordis.plan.json.\nRefused checks and native findings exit 1. Unknown checks exit 1 under --strict. Usage and I/O errors exit 2.\n`
 
 class UsageError extends Error {}
 
 const supportedFlags = {
-  check: ['project', 'native', 'strict', 'format'],
+  check: ['project', 'native', 'scoped', 'strict', 'format'],
   explain: ['format'],
-  inspect: ['format'],
+  inspect: ['format', 'scoped'],
   init: [],
 } as const
 
@@ -67,7 +79,7 @@ function formatOf(input: string | undefined, command: Command): Format {
   throw new UsageError(`Supported formats for ${command} are ${choices}.`)
 }
 
-function parsePlan(file: string): { input: unknown; report: AnalysisReport } {
+function parsePlan(file: string, scoped: boolean): { input: unknown; report: AnalysisReport } {
   const text = readFileSync(file, 'utf8').replace(/^\uFEFF/, '')
   let input: unknown
   try {
@@ -102,7 +114,7 @@ function parsePlan(file: string): { input: unknown; report: AnalysisReport } {
       },
     }
   }
-  const report = analyzePlan(input)
+  const report = scoped ? analyzeScopedPlan(input) : analyzePlan(input)
   return {
     input,
     report: {
@@ -113,20 +125,31 @@ function parsePlan(file: string): { input: unknown; report: AnalysisReport } {
   }
 }
 
+interface CheckOptions {
+  readonly project?: string
+  readonly strict: boolean
+  readonly native: boolean
+  readonly scoped: boolean
+  readonly format: Format
+}
+
 function check(
   paths: readonly string[],
-  project: string | undefined,
-  strict: boolean,
-  native: boolean,
-  format: Format,
+  { project, strict, native, scoped, format }: CheckOptions,
   io: Io,
   cwd: string,
 ): number {
+  if (scoped && native) throw new UsageError('Choose --scoped or --native.')
   if (project !== undefined && paths.length) throw new UsageError('Choose plan paths or --project.')
   if (project === '') throw new UsageError('--project requires a tsconfig path.')
   const defaultProject =
     paths.length === 0 && existsSync(resolve(cwd, 'tsconfig.json')) ? 'tsconfig.json' : undefined
-  const config = project ?? defaultProject
+  const config = project ?? (scoped ? undefined : defaultProject)
+  if (config !== undefined && scoped) {
+    throw new UsageError(
+      'Use --scoped with a JSON plan. TypeScript projects recognize defineScopedPlan directly.',
+    )
+  }
   let reports: AnalysisReport[]
   if (config !== undefined) {
     reports = [analyzeProject(resolve(cwd, config), { mode: native ? 'native' : 'plan' })]
@@ -137,7 +160,7 @@ function check(
       throw new UsageError(
         'Pass a JSON plan path or --project <tsconfig>. You can create a plan with cordis-lint init.',
       )
-    reports = files.map((path) => parsePlan(resolve(cwd, path)).report)
+    reports = files.map((path) => parsePlan(resolve(cwd, path), scoped).report)
   }
   const report = makeReport(reports, strict, cwd)
   printReport(report, format, version, io)
@@ -162,27 +185,35 @@ function explain(code: string | undefined, format: Format, io: Io): number {
   return 0
 }
 
-function inspect(path: string, format: Format, io: Io, cwd: string): number {
+function inspect(path: string, scoped: boolean, format: Format, io: Io, cwd: string): number {
   const file = resolve(cwd, path)
-  const { input, report } = parsePlan(file)
+  const { input, report } = parsePlan(file, scoped)
   if (report.verdict !== 'admitted') {
     const result = makeReport([report], true, cwd)
     printReport(result, format, version, io)
     return exitStatus(result)
   }
-  const description = describePlan(definePlan(input as PlanDeclaration))
+  const description = scoped
+    ? describeScopedPlan(defineScopedPlan(input as ScopedPlanDeclaration))
+    : describePlan(definePlan(input as PlanDeclaration))
   if (format === 'json') {
     const { programBound, rankBound, ...metadata } = description
     printJson(io, {
       formatVersion: 1,
       file: relative(cwd, file),
       bounds: { program: programBound, rank: rankBound },
+      ...(scoped ? { mode: 'scoped' } : {}),
       ...metadata,
     })
   } else {
     io.out(
       `${relative(cwd, file)}\nProgram bound ${description.programBound}\nRank bound ${description.rankBound}\n`,
     )
+    if ('roots' in description) {
+      for (const root of description.roots) io.out(`Root ${root}\n`)
+      for (const { component, rank } of description.ranks) io.out(`${component} rank ${rank}\n`)
+      return 0
+    }
     io.out(`No optional children ${description.noOptionalChildren ? 'yes' : 'no'}\n`)
     io.out(`No providing children ${description.noProvidingChildren ? 'yes' : 'no'}\n`)
 
@@ -229,6 +260,7 @@ export function main(
         project: { type: 'string' },
         strict: { type: 'boolean' },
         native: { type: 'boolean' },
+        scoped: { type: 'boolean' },
         format: { type: 'string' },
         help: { type: 'boolean', short: 'h' },
         version: { type: 'boolean' },
@@ -256,17 +288,20 @@ export function main(
       case 'check':
         return check(
           inputs,
-          values.project,
-          values.strict ?? false,
-          values.native ?? false,
-          format,
+          {
+            project: values.project,
+            strict: values.strict ?? false,
+            native: values.native ?? false,
+            scoped: values.scoped ?? false,
+            format,
+          },
           io,
           cwd,
         )
       case 'explain':
         return explain(inputs[0], format, io)
       case 'inspect':
-        return inspect(inputs[0] ?? defaultPlan, format, io, cwd)
+        return inspect(inputs[0] ?? defaultPlan, values.scoped ?? false, format, io, cwd)
       case 'init':
         return init(inputs[0] ?? defaultPlan, io, cwd)
     }

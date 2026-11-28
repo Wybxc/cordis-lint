@@ -1,5 +1,5 @@
-import { checkPlan } from 'cordis-safe'
-import { modelIssue, planObligation, report, type AnalysisReport } from './report.ts'
+import { checkPlan, checkScopedPlan } from 'cordis-safe'
+import { modelIssue, planObligation, report, type AnalysisReport, type PlanChecker } from './report.ts'
 
 export {
   renderDiagnostic,
@@ -13,16 +13,27 @@ export {
   type AnalysisObligation,
   type AnalysisReport,
   type AnalysisVerdict,
+  type PlanChecker,
 } from './report.ts'
 export { analyzeProject, type ProjectAnalysisOptions } from './project.ts'
 export { analyzeSource } from './source.ts'
 export { analyzeNativeSource, type NativeFinding } from './native.ts'
 
-export function analyzePlan(input: unknown): AnalysisReport {
-  const diagnostics = checkPlan(input).map((issue) => modelIssue(issue))
+const checks = { checkPlan, checkScopedPlan }
+
+function analyzeDeclaration(input: unknown, checker: PlanChecker): AnalysisReport {
+  const diagnostics = checks[checker](input).map((issue) => modelIssue(issue))
   const obligation = planObligation(diagnostics.length ? 'refuted' : 'verified', {
     kind: 'model-checker',
-    checker: 'checkPlan',
+    checker,
   })
   return report(1, diagnostics, [obligation], 0)
+}
+
+export function analyzePlan(input: unknown): AnalysisReport {
+  return analyzeDeclaration(input, 'checkPlan')
+}
+
+export function analyzeScopedPlan(input: unknown): AnalysisReport {
+  return analyzeDeclaration(input, 'checkScopedPlan')
 }

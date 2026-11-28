@@ -23,13 +23,16 @@ export default [
 
 ### `closed-plan`
 
-Declare each plan as a top-level `const` initialized by `definePlan` from
+Declare each plan as a top-level `const` initialized by `definePlan` or `defineScopedPlan` from
 `cordis-safe`. A renamed direct import is supported. Inline objects and
 arrays can contain strings, finite numbers, booleans, and null. Properties
 use explicit keys. The strict config reports model admission diagnostics,
 unresolved constructor bindings, syntax outside the closed declaration
 grammar, and missing parser services. A selected file without a recognized
-plan reports unknown.
+plan reports unknown. For `defineComponent` calls, the rule reports an unknown
+elaboration obligation (CL5001) or a recognized ambient process operation or global
+write (CL5002 or CL5003). An admitted lifecycle plan and a verified component
+elaboration are separate obligations.
 
 ### `native-lifecycle`
 
@@ -56,7 +59,8 @@ The analyzer reads TypeScript source without running project modules. It
 uses the admission checker from `cordis-safe` and reports typed admission
 obligations, coverage, and stable diagnostics. A `verified` obligation
 records successful admission of its declaration. Imported TypeScript project
-files without a recognized plan can make the project result unknown. Scope
+files without a recognized plan can make the project result unknown. For scoped JSON
+declarations, call `analyzeScopedPlan(rawJsonPlan)` or use `cordis-lint check --scoped`. Scope
 the project configuration to plan declarations when checking them in CI.
 
 Tools with a compiler program can call `analyzeSource(program, source)`.

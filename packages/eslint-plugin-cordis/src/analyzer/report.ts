@@ -9,6 +9,9 @@ const sourceCodes = {
   NO_ANALYSIS_SOURCE: 'CL2005',
   TYPESCRIPT_SOURCE: 'CL2006',
   ROCQ_TYPES: 'CL2007',
+  RENDER_UNVERIFIED: 'CL5001',
+  RENDER_HOST_EFFECT: 'CL5002',
+  RENDER_GLOBAL_WRITE: 'CL5003',
 } as const
 
 export const sourceDiagnosticCatalog: Readonly<Record<string, { title: string; description: string }>> =
@@ -49,6 +52,20 @@ export const sourceDiagnosticCatalog: Readonly<Record<string, { title: string; d
     CL2099: {
       title: 'Unknown source diagnostic',
       description: 'The analysis reported an unrecognized source condition.',
+    },
+    CL5001: {
+      title: 'Unverified component elaboration',
+      description:
+        'The render needs separate evidence of termination, purity and permitted inputs. Admission checks its generated lifecycle plan.',
+    },
+    CL5002: {
+      title: 'Ambient process effect in a component render',
+      description:
+        'Record a managed operation or name a resource driver to acquire and release the effect.',
+    },
+    CL5003: {
+      title: 'Ambient global write in a component render',
+      description: 'Represent the state change as a managed contribution or an owned resource.',
     },
   }
 
@@ -99,13 +116,19 @@ export interface AnalysisDiagnostic extends Diagnostic, AnalysisLocation {
   readonly category: 'refusal' | 'unknown' | 'finding'
 }
 
+export type PlanChecker = 'checkPlan' | 'checkScopedPlan'
+
 type PlanEvidence =
-  | { readonly kind: 'model-checker'; readonly checker: 'checkPlan' }
+  | { readonly kind: 'model-checker'; readonly checker: PlanChecker }
   | { readonly kind: 'front-end-refusal' }
   | { readonly kind: 'unsupported-source' }
 
 type NativeEvidence = { readonly kind: 'native-audit' }
-export type AnalysisEvidence = PlanEvidence | NativeEvidence
+type ElaborationEvidence =
+  | { readonly kind: 'unverified-elaboration' }
+  | { readonly kind: 'ambient-effect'; readonly operation: 'process' | 'global-write' }
+
+export type AnalysisEvidence = PlanEvidence | NativeEvidence | ElaborationEvidence
 
 interface PlanObligation extends AnalysisLocation {
   readonly kind: 'plan-admission'
@@ -119,7 +142,13 @@ interface NativeObligation extends AnalysisLocation {
   readonly evidence: NativeEvidence
 }
 
-export type AnalysisObligation = PlanObligation | NativeObligation
+interface ElaborationObligation extends AnalysisLocation {
+  readonly kind: 'effect-elaboration'
+  readonly verdict: 'refuted' | 'unknown'
+  readonly evidence: ElaborationEvidence
+}
+
+export type AnalysisObligation = PlanObligation | NativeObligation | ElaborationObligation
 
 export interface AnalysisCoverage {
   readonly sources: number
@@ -207,6 +236,9 @@ export function planObligation(
 }
 
 function freezeObligation(item: AnalysisObligation): AnalysisObligation {
+  if (item.kind === 'effect-elaboration') {
+    return Object.freeze({ ...item, evidence: Object.freeze({ ...item.evidence }) })
+  }
   if (item.kind === 'native-lifecycle') {
     return Object.freeze({ ...item, evidence: Object.freeze({ ...item.evidence }) })
   }

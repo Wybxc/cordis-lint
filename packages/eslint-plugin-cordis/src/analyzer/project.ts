@@ -116,7 +116,7 @@ export function analyzeProject(
       sourceIssue(
         {
           code: 'ROCQ_NO_PLAN',
-          message: 'The project contains no closed definePlan declaration.',
+          message: 'The project contains no closed Cordis plan declaration.',
           path: [],
         },
         'unknown',

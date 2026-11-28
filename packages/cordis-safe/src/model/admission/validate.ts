@@ -18,13 +18,14 @@ interface ProgramContext {
   readonly component: string
   readonly world: ReadonlyMap<string, PreparedReadAnswer>
   readonly spawns: SpawnSite[]
+  readonly scoped?: true
 }
 
 export function presenceKey(keys: readonly string[]): string {
   return JSON.stringify([...keys].sort())
 }
 
-class Admission {
+export class Admission {
   readonly diagnostics: Diagnostic[] = []
   readonly components = new Map<string, Component>()
   readonly spawnPaths = new WeakMap<Instruction, Path>()
@@ -272,6 +273,14 @@ class Admission {
         this.report('unreachable', site, 'An instruction cannot follow explicit failure.')
       const item = this.instruction(value, site)
       if (!item) return
+      if (context.scoped && (item.op === 'read' || item.op === 'put-read' || item.op === 'acquire')) {
+        this.report(
+          'scoped-instruction',
+          [...site, 'op'],
+          'Scoped startup supports provide, put, spawn and fail.',
+        )
+        return
+      }
 
       if (item.op === 'read') {
         const reply = context.world.get(item.request)

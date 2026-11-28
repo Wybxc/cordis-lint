@@ -1,12 +1,28 @@
 import { readFileSync, realpathSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { dirname, isAbsolute, relative, resolve, sep } from 'node:path'
-import { checkPlan } from 'cordis-safe'
-import { modelIssue, planObligation, report, sourceIssue, type AnalysisReport } from './report.ts'
+import { checkPlan, checkScopedPlan } from 'cordis-safe'
+import {
+  modelIssue,
+  planObligation,
+  report,
+  sourceIssue,
+  type AnalysisReport,
+  type AnalysisObligation,
+  type PlanChecker,
+} from './report.ts'
 import ts from 'typescript'
+import { inspectRenderSources } from './render-source.js'
 
 const PLAN_PACKAGE = 'cordis-safe'
-const CONSTRUCTOR = 'definePlan'
+const constructorsByName = { definePlan: 'checkPlan', defineScopedPlan: 'checkScopedPlan' } as const
+const checkers = { checkPlan, checkScopedPlan }
+
+type ConstructorName = keyof typeof constructorsByName
+
+function isConstructorName(name: string | undefined): name is ConstructorName {
+  return name !== undefined && Object.hasOwn(constructorsByName, name)
+}
 
 type Path = readonly (string | number)[]
 type PlanDiagnostic = ReturnType<typeof checkPlan>[number]
@@ -18,7 +34,7 @@ interface SourceDiagnostic extends PlanDiagnostic {
 
 interface PlanSite {
   readonly node: ts.Node
-  readonly checked: boolean
+  readonly checker?: PlanChecker
   readonly refused: boolean
 }
 
@@ -51,21 +67,18 @@ function installedPackageRoot(): string {
 }
 
 function inInstalledPackage(file: ts.SourceFile): boolean {
-  const path = relative(installedPackageRoot(), realpathSync(file.fileName))
-  return path !== '..' && !path.startsWith('..' + sep) && !isAbsolute(path)
+  try {
+    const path = relative(installedPackageRoot(), realpathSync(file.fileName))
+    return path !== '..' && !path.startsWith('..' + sep) && !isAbsolute(path)
+  } catch {
+    return false
+  }
 }
 
-function isInstalledConstructor(symbol: ts.Symbol | undefined): boolean {
-  return (
-    symbol?.name === CONSTRUCTOR &&
-    !!symbol.declarations?.some((decl) => {
-      try {
-        return inInstalledPackage(decl.getSourceFile())
-      } catch {
-        return false
-      }
-    })
-  )
+function installedConstructor(symbol: ts.Symbol | undefined): ConstructorName | undefined {
+  if (!symbol || !isConstructorName(symbol.name)) return
+  const installed = symbol.declarations?.some((decl) => inInstalledPackage(decl.getSourceFile()))
+  return installed ? symbol.name : undefined
 }
 
 function diagnostic(node: ts.Node, code: string, message: string, path: Path = []): SourceDiagnostic {
@@ -197,7 +210,7 @@ function packageSpecifier(specifier: ts.Node | undefined): boolean {
 
 function checkPlanSource(source: ts.SourceFile, checker: ts.TypeChecker): SourceCheck {
   const diagnostics: SourceDiagnostic[] = []
-  const constructors = new Set<ts.Symbol>()
+  const constructors = new Map<ts.Symbol, PlanChecker>()
   const sites: PlanSite[] = []
 
   function involvesConstructor(specifier: ts.Node | undefined): boolean {
@@ -207,7 +220,7 @@ function checkPlanSource(source: ts.SourceFile, checker: ts.TypeChecker): Source
   }
 
   function installedImport(symbol: ts.Symbol): boolean {
-    return isInstalledConstructor(importTarget(checker, symbol) ?? symbol)
+    return installedConstructor(importTarget(checker, symbol) ?? symbol) !== undefined
   }
 
   for (const statement of source.statements) {
@@ -217,7 +230,11 @@ function checkPlanSource(source: ts.SourceFile, checker: ts.TypeChecker): Source
       involvesConstructor(statement.moduleReference.expression)
     ) {
       diagnostics.push(
-        diagnostic(statement, 'ROCQ_IMPORT', 'Import definePlan as a named ES module import.'),
+        diagnostic(
+          statement,
+          'ROCQ_IMPORT',
+          'Import the plan constructor as a named ES module import.',
+        ),
       )
     }
     if (
@@ -233,13 +250,17 @@ function checkPlanSource(source: ts.SourceFile, checker: ts.TypeChecker): Source
           const symbol = checker.getSymbolAtLocation(element.name)
           return (
             !element.isTypeOnly &&
-            ((element.propertyName ?? element.name).text === CONSTRUCTOR ||
+            (isConstructorName((element.propertyName ?? element.name).text) ||
               (!!symbol && installedImport(symbol)))
           )
         })
       ) {
         diagnostics.push(
-          diagnostic(statement, 'ROCQ_IMPORT', 'Import definePlan directly in the declaring file.'),
+          diagnostic(
+            statement,
+            'ROCQ_IMPORT',
+            'Import the plan constructor directly in the declaring file.',
+          ),
         )
       }
     }
@@ -249,7 +270,7 @@ function checkPlanSource(source: ts.SourceFile, checker: ts.TypeChecker): Source
     if (!bindings || ts.isNamespaceImport(bindings)) {
       if (statement.importClause && involvesConstructor(statement.moduleSpecifier)) {
         diagnostics.push(
-          diagnostic(statement, 'ROCQ_IMPORT', 'Import the Rocq API through named ES module imports.'),
+          diagnostic(statement, 'ROCQ_IMPORT', 'Import the plan API through named ES module imports.'),
         )
       }
       continue
@@ -259,14 +280,14 @@ function checkPlanSource(source: ts.SourceFile, checker: ts.TypeChecker): Source
         diagnostic(
           statement.importClause.name,
           'ROCQ_IMPORT',
-          'Import the Rocq API through named ES module imports.',
+          'Import the plan API through named ES module imports.',
         ),
       )
     }
     for (const binding of bindings.elements) {
       const symbol = checker.getSymbolAtLocation(binding.name)
-      const installed = isInstalledConstructor(importTarget(checker, symbol))
-      const namesConstructor = (binding.propertyName ?? binding.name).text === CONSTRUCTOR
+      const installed = installedConstructor(importTarget(checker, symbol))
+      const namesConstructor = isConstructorName((binding.propertyName ?? binding.name).text)
       if (!(canonical && namesConstructor) && !installed) continue
       if (
         !canonical ||
@@ -280,12 +301,14 @@ function checkPlanSource(source: ts.SourceFile, checker: ts.TypeChecker): Source
           diagnostic(
             binding,
             'ROCQ_IMPORT',
-            'Resolve definePlan as a direct value import from the installed ' + PLAN_PACKAGE + '.',
+            'Resolve the plan constructor as a direct value import from the installed ' +
+              PLAN_PACKAGE +
+              '.',
           ),
         )
         continue
       }
-      constructors.add(symbol)
+      constructors.set(symbol, constructorsByName[installed])
     }
   }
 
@@ -299,27 +322,32 @@ function checkPlanSource(source: ts.SourceFile, checker: ts.TypeChecker): Source
         involvesConstructor(node.arguments[0])
       ) {
         diagnostics.push(
-          diagnostic(node, 'ROCQ_IMPORT', 'Import definePlan as a named ES module import.'),
+          diagnostic(node, 'ROCQ_IMPORT', 'Import the plan constructor as a named ES module import.'),
         )
       }
     }
     if (ts.isIdentifier(node)) {
       const symbol = referencedSymbol(checker, node)
-      if (symbol && constructors.has(symbol)) {
+      const admit = symbol && constructors.get(symbol)
+      if (admit) {
         const call = node.parent
         if (!ts.isCallExpression(call) || call.expression !== node) {
           diagnostics.push(
-            diagnostic(node, 'ROCQ_DECLARATION', 'Call definePlan directly with inline plan data.'),
+            diagnostic(
+              node,
+              'ROCQ_DECLARATION',
+              'Call the plan constructor directly with inline plan data.',
+            ),
           )
         } else {
-          sites.push(checkCall(call))
+          sites.push(checkCall(call, admit))
         }
       }
     }
     ts.forEachChild(node, visit)
   }
 
-  function checkCall(call: ts.CallExpression): PlanSite {
+  function checkCall(call: ts.CallExpression, admit: PlanChecker): PlanSite {
     const arg = call.arguments[0]
     if (
       !arg ||
@@ -331,23 +359,23 @@ function checkPlanSource(source: ts.SourceFile, checker: ts.TypeChecker): Source
         diagnostic(
           call,
           'ROCQ_DECLARATION',
-          'Declare the plan as a top-level const initialized by definePlan with one inline argument.',
+          'Declare the plan as a top-level const initialized by its constructor with one inline argument.',
         ),
       )
-      return { node: call, checked: false, refused: true }
+      return { node: call, refused: true }
     }
     const locations = new Map<string, ts.Node>()
     try {
       const input = readLiteral(arg, locations)
-      const results = checkPlan(input)
+      const results = checkers[admit](input)
       for (const result of results) {
         diagnostics.push({ ...result, node: siteFor(result.path, locations, arg), origin: 'model' })
       }
-      return { node: call, checked: true, refused: results.length > 0 }
+      return { node: call, checker: admit, refused: results.length > 0 }
     } catch (error) {
       if (!(error instanceof LiteralError)) throw error
       diagnostics.push(error.problem)
-      return { node: call, checked: false, refused: true }
+      return { node: call, refused: true }
     }
   }
 
@@ -386,7 +414,9 @@ export function analyzeSource(program: ts.Program, source: ts.SourceFile): Analy
   const cached = files.get(source)
   if (cached) return cached
 
-  const inspected = checkPlanSource(source, program.getTypeChecker())
+  const checker = program.getTypeChecker()
+  const inspected = checkPlanSource(source, checker)
+  const renders = inspectRenderSources(source, checker, inInstalledPackage)
   const at = (node: ts.Node) => {
     const point = source.getLineAndCharacterOfPosition(node.getStart(source))
     return { file, line: point.line + 1, column: point.character + 1 }
@@ -394,20 +424,53 @@ export function analyzeSource(program: ts.Program, source: ts.SourceFile): Analy
   const diagnostics = inspected.diagnostics.map(({ node, origin, ...raw }) =>
     origin === 'model' ? modelIssue(raw, at(node)) : sourceIssue(raw, 'refusal', at(node)),
   )
-  const obligations = inspected.sites.map(({ node, checked, refused }) =>
+  const obligations: AnalysisObligation[] = inspected.sites.map(({ node, checker, refused }) =>
     planObligation(
       refused ? 'refuted' : 'verified',
-      checked ? { kind: 'model-checker', checker: 'checkPlan' } : { kind: 'front-end-refusal' },
+      checker ? { kind: 'model-checker', checker } : { kind: 'front-end-refusal' },
       at(node),
     ),
   )
+  for (const { node, effects } of renders) {
+    if (effects.length === 0) {
+      const location = at(node)
+      diagnostics.push(
+        sourceIssue(
+          {
+            code: 'RENDER_UNVERIFIED',
+            message: 'The component render has no checked termination and purity evidence.',
+            path: [],
+          },
+          'unknown',
+          location,
+        ),
+      )
+      obligations.push({
+        kind: 'effect-elaboration',
+        verdict: 'unknown',
+        evidence: { kind: 'unverified-elaboration' },
+        ...location,
+      })
+    }
+    for (const effect of effects) {
+      const location = at(effect.node)
+      const code = effect.operation === 'process' ? 'RENDER_HOST_EFFECT' : 'RENDER_GLOBAL_WRITE'
+      diagnostics.push(sourceIssue({ code, message: effect.message, path: [] }, 'refusal', location))
+      obligations.push({
+        kind: 'effect-elaboration',
+        verdict: 'refuted',
+        evidence: { kind: 'ambient-effect', operation: effect.operation },
+        ...location,
+      })
+    }
+  }
   if (!inspected.sites.length && !diagnostics.length) {
     const location = { file, line: 1, column: 1 }
     diagnostics.push(
       sourceIssue(
         {
           code: 'ROCQ_NO_PLAN',
-          message: 'This source contains no closed definePlan declaration.',
+          message: 'This source contains no closed Cordis plan declaration.',
           path: [],
         },
         'unknown',

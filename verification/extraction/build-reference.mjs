@@ -72,7 +72,7 @@ function buildReplay(scratch, name, source, modules) {
 /** Build from an immutable pinned archive, leaving both worktrees untouched. */
 export async function withRocqReference(
   verify,
-  { checkout = process.env.CORDIS_ROCQ ?? defaultCheckout, queue = false } = {},
+  { checkout = process.env.CORDIS_ROCQ ?? defaultCheckout, queue = false, scoped = false } = {},
 ) {
   const checkoutRoot = resolve(checkout)
   checkPin(checkoutRoot)
@@ -89,6 +89,7 @@ export async function withRocqReference(
         '_CoqProject',
         'theories',
         'errors',
+        'keys',
       ])
     } catch (error) {
       throw new Error(
@@ -101,18 +102,27 @@ export async function withRocqReference(
     for (const path of sources(join(scratch, '_CoqProject'))) {
       run('rocq', ['compile', '-Q', 'theories', 'Cordis', path], { cwd: scratch })
     }
-    const namespaces = ['-Q', 'theories', 'Cordis', '-Q', 'errors/theories', 'CordisErr']
-    for (const path of sources(join(scratch, 'errors', '_CoqProject'))) {
-      run('rocq', ['compile', ...namespaces, `errors/${path}`], { cwd: scratch })
+    const namespaces = [
+      '-Q',
+      'theories',
+      'Cordis',
+      '-Q',
+      'errors/theories',
+      'CordisErr',
+      '-Q',
+      'keys/theories',
+      'CordisKeys',
+    ]
+    for (const extension of ['errors', 'keys']) {
+      for (const path of sources(join(scratch, extension, '_CoqProject'))) {
+        run('rocq', ['compile', ...namespaces, `${extension}/${path}`], { cwd: scratch })
+      }
     }
 
-    copyFileSync(join(verification, 'rocq', 'Extract.v'), join(scratch, 'Extract.v'))
-    run('rocq', ['compile', ...namespaces, 'Extract.v'], { cwd: scratch })
-    copyFileSync(
-      join(verification, 'rocq', 'FailureConfluence.v'),
-      join(scratch, 'FailureConfluence.v'),
-    )
-    run('rocq', ['compile', ...namespaces, 'FailureConfluence.v'], { cwd: scratch })
+    for (const proof of ['Extract.v', 'FailureConfluence.v', 'ScopedSelection.v']) {
+      copyFileSync(join(verification, 'rocq', proof), join(scratch, proof))
+      run('rocq', ['compile', ...namespaces, proof], { cwd: scratch })
+    }
     writeFileSync(
       join(scratch, 'revision.ml'),
       `let pin = ${JSON.stringify(rocqRevision)}\nlet protocol = ${kernelProtocol}\n`,
@@ -122,17 +132,23 @@ export async function withRocqReference(
       'reference.ml',
       'revision.ml',
     ])
-    let queueReplay
-    if (queue) {
-      copyFileSync(join(verification, 'rocq', 'QueueExtract.v'), join(scratch, 'QueueExtract.v'))
-      run('rocq', ['compile', '-Q', '.', '', ...namespaces, 'QueueExtract.v'], { cwd: scratch })
-      const queueExecutable = buildReplay(scratch, 'queue_replay', 'queue-replay.ml', [
-        'queue_reference.mli',
-        'queue_reference.ml',
-      ])
-      queueReplay = (input) => run(queueExecutable, [], { input })
+    const extensionReplay = (proof, driver, library, target) => {
+      copyFileSync(join(verification, 'rocq', proof), join(scratch, proof))
+      run('rocq', ['compile', '-Q', '.', '', ...namespaces, proof], { cwd: scratch })
+      const binary = buildReplay(scratch, target, driver, [`${library}.mli`, `${library}.ml`])
+      return (input) => run(binary, [], { input })
     }
-    return await verify((input) => run(executable, [], { input }), { executable, queueReplay })
+    const queueReplay = queue
+      ? extensionReplay('QueueExtract.v', 'queue-replay.ml', 'queue_reference', 'queue_replay')
+      : undefined
+    const scopedReplay = scoped
+      ? extensionReplay('ScopedExtract.v', 'scoped-replay.ml', 'scoped_reference', 'scoped_replay')
+      : undefined
+    return await verify((input) => run(executable, [], { input }), {
+      executable,
+      queueReplay,
+      scopedReplay,
+    })
   } finally {
     rmSync(scratch, { recursive: true, force: true })
   }

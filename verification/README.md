@@ -63,6 +63,29 @@ leaked token ledgers as well as the managed contribution state. Resource acquisi
 has its own runtime tests. The extracted resource scenario covers successful acquisition
 followed by normal or failed cleanup.
 
+The [scoped-key scenarios](conformance/scoped-reference.mjs) give the same declarations to
+`defineScopedPlan` and the extracted upstream `Scoped.kstep`. They compare accepted and refused
+actions, allocator state, enabled rules, fiber scopes, committed views, inverse stacks, scoped
+bindings, export conflicts and winners, and public observations through `createScopedRuntime`.
+The schedules cover private instance isolation, guarded child teardown, stale loading diversion,
+active rebinding after the winner leaves, and concurrent providing reactions at one handler site.
+
+`kstep_core` and `kwf_reachable` establish core correspondence and reachable well-formedness.
+The pinned `ScopedSafety.si_reachable` preserves unique scopes, and `insert_enabled`, `spawn_ok`,
+`react_enabled` and `provide_self` cover fresh insertion, a pending spawn, eligible reactions
+and ownership of a binding at the fiber's own scope. Each reaction scope records the handler
+index and the freshly allocated child identifier. `kstep_conservative` specializes states with
+no global dependencies and empty selections to the renamed core table using functional
+extensionality. Scoped progress, termination, confluence, and composition with other profiles
+remain open.
+
+[`ScopedSelection.v`](rocq/ScopedSelection.v) proves that the one-pass maximum and top-candidate
+update matches upstream selection and tie detection for every finite sequence of candidates
+with natural-number priorities. It also proves that permuting the same candidate multiset
+preserves the unique winner, tie status, and maximum priority, and preserves the top candidates
+up to permutation. This proof treats the candidate sequence as input. The differential gate
+compares TypeScript lifecycle steps, candidate maintenance, and selection on its covered schedules.
+
 The native builder installs `verification/extraction/lib/cordis-rocq` or
 `verification/extraction/lib/cordis-rocq.exe`, depending on the build platform. Use
 `--output <path>` to place the executable elsewhere. It reports the locked revision and the
@@ -93,3 +116,10 @@ ten commits ahead of the former fork pin. The queue adapter now supplies the ups
 root-eligibility predicate and preserves the existing admission policy. The pinned proofs also
 cover deterministic external reads and accounting for release failures under their respective
 models.
+
+The later scoped-key proof was introduced at
+[upstream `6487e8b`](https://github.com/alpha-beta-eta/cordis-rocq/commit/6487e8bc1af9ede9106d022bf0d3f68b7efe471c).
+[Upstream `18ca757`](https://github.com/alpha-beta-eta/cordis-rocq/commit/18ca7576fd5032e1f04b2a749ece1a9a72e9a5b8)
+adds the scoped safety proof and allocates a distinct scope for each reaction firing. The locked
+[upstream `67711c9`](https://github.com/alpha-beta-eta/cordis-rocq/commit/67711c916a180d61fc05a0233a915a283bdb694d)
+shares the same proof sources. Upstream visualization files have no role in the verification build.

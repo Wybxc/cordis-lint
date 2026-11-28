@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { rocqRevision } from '../extraction/build-reference.mjs'
 
-function internKey(value) {
+export function internKey(value) {
   if (Array.isArray(value)) return `[${value.map(internKey).join(',')}]`
   if (value !== null && typeof value === 'object') {
     return `{${Object.keys(value)
@@ -12,7 +12,7 @@ function internKey(value) {
   return JSON.stringify(value)
 }
 
-function makeInterner(initial = []) {
+export function makeInterner(initial = []) {
   const table = new Map()
   const values = []
   const intern = (value) => {

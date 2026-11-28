@@ -96,7 +96,7 @@ function createConsumer(directory, tarballs) {
     'pnpm-workspace.yaml': JSON.stringify({ overrides: { ...packageFiles, typescript } }),
     'tsconfig.json': JSON.stringify({
       compilerOptions: { module: 'NodeNext', strict: true, target: 'ES2022', outDir: 'out', types: [] },
-      files: ['consumer.ts', 'refused.ts'],
+      files: ['consumer.ts', 'refused.ts', 'authored.ts'],
     }),
     'tsconfig.cordis.json': JSON.stringify({ extends: './tsconfig.json', files: ['standalone.ts'] }),
     'standalone.ts': `import { definePlan } from 'cordis-safe'
@@ -105,7 +105,7 @@ import { analyzePlan } from 'eslint-plugin-cordis/analyzer'
 export const plan = definePlan(${JSON.stringify(declaration)})
 export const analysis = analyzePlan({ components: {} })
 `,
-    'consumer.ts': `import { createResourceRuntime, createRuntime, definePlan, describePlan, type Plan, type ResourceRuntime, type Runtime } from 'cordis-safe'
+    'consumer.ts': `import { createResourceRuntime, createRuntime, createScopedRuntime, definePlan, defineScopedPlan, describePlan, type Plan, type ResourceRuntime, type Runtime } from 'cordis-safe'
 import { analyzePlan, type AnalysisReport } from 'eslint-plugin-cordis/analyzer'
 import plugin from 'eslint-plugin-cordis'
 
@@ -131,7 +131,33 @@ export const resources: ResourceRuntime = createResourceRuntime(resourcePlan, {
     return async () => { releases++ }
   },
 })
+const scopedPlan = defineScopedPlan({
+  roots: ['source'],
+  components: {
+    source: {
+      requires: [],
+      private: [],
+      exports: { public: 1 },
+      program: [{ op: 'provide', key: 'public', initial: { status: 'ready' } }],
+    },
+  },
+})
+export const scoped = createScopedRuntime(scopedPlan)
 export const strict = plugin.configs.strict
+`,
+    'authored.ts': `import { createComponentAuthoring, createRuntime, defineService } from 'cordis-safe'
+const menu = defineService('menu', {
+  register: (name: string, href: string) => ({ slot: name, value: href }),
+})
+const { defineComponent, elaboratePlan } = createComponentAuthoring({ menu })
+const host = defineComponent({ provides: ['menu'] }, (ctx) => ctx.provide('menu'))
+const help = defineComponent({ requires: ['menu'] }, (ctx) => {
+  ctx.use('menu').register('help', '/help')
+})
+export const constructed = createRuntime(elaboratePlan(
+  { config: null, components: { host, help } },
+  { trust: 'execute-render-callbacks' },
+))
 `,
     'refused.ts': `import { definePlan } from 'cordis-safe'
 export const plan = definePlan(${JSON.stringify(rejected)})
@@ -139,7 +165,16 @@ export const plan = definePlan(${JSON.stringify(rejected)})
     'smoke.mjs': `import assert from 'node:assert/strict'
 import { ESLint } from 'eslint'
 import parser from '@typescript-eslint/parser'
-import { analysis, description, releases, resources, runtime, strict } from './out/consumer.js'
+import { analysis, description, releases, resources, runtime, scoped, strict } from './out/consumer.js'
+import { constructed } from './out/authored.js'
+
+constructed.install('host')
+const help = constructed.install('help')
+constructed.settle()
+assert.deepEqual(constructed.read('menu', 'help'), { kind: 'value', value: '/help' })
+constructed.dispose(help)
+constructed.settle()
+assert.deepEqual(constructed.read('menu', 'help'), { kind: 'absent' })
 
 assert.equal(analysis.verdict, 'admitted')
 assert.equal(description.rankBound, 1)
@@ -153,6 +188,13 @@ await resources.settle()
 assert.deepEqual(resources.read('events', 'count'), { kind: 'absent' })
 assert.equal(resources.inspect().released.length, 1)
 assert.equal(releases, 1)
+const publicProvider = scoped.install('source')
+scoped.settle()
+assert.deepEqual(scoped.selectExport('public'), { kind: 'selected', fiber: publicProvider, priority: 1 })
+assert.deepEqual(scoped.read('public', 'status'), { kind: 'value', value: 'ready' })
+scoped.dispose(publicProvider)
+scoped.settle()
+assert.deepEqual(scoped.selectExport('public'), { kind: 'absent' })
 const host = runtime.install('host')
 const extension = runtime.install('extension')
 runtime.settle()
@@ -171,10 +213,12 @@ const eslint = new ESLint({
     languageOptions: { parser, parserOptions: { project: './tsconfig.json', tsconfigRootDir: process.cwd() } },
   }],
 })
-const [admitted, refused] = await eslint.lintFiles(['consumer.ts', 'refused.ts'])
+const [admitted, refused, authored] = await eslint.lintFiles(['consumer.ts', 'refused.ts', 'authored.ts'])
 assert.deepEqual(admitted.messages, [])
 assert.equal(refused.errorCount, 1)
 assert.match(refused.messages[0].message, /^CL1013 /)
+assert.equal(authored.errorCount, 2)
+assert.ok(authored.messages.every((message) => /^CL5001 /.test(message.message)))
 `,
   }
   for (const [path, source] of Object.entries(files)) writeFileSync(join(directory, path), source)

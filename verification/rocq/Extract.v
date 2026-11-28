@@ -225,10 +225,10 @@ Lemma abstract_total_provisions (p : nat -> RComponent) :
     TotalProv contrib_service (fun c => abstract_component (p c)).
 Proof. intros H c k Present; apply abstract_total, H, Present. Qed.
 
-Definition rlife {C} (l : @Life nat reference_service C) : nat :=
+Definition rlife {K C} (l : @Life K reference_service C) : nat :=
   match l with Inactive _ None => 0 | Inactive _ (Some _) => 1 | Loading _ _ _ _ => 2
                | Active _ _ _ => 3 | Unloading _ _ _ _ => 4 end.
-Definition rerr {C} (l : @Life nat reference_service C) : nat :=
+Definition rerr {K C} (l : @Life K reference_service C) : nat :=
   let error := match l with Inactive _ z | Unloading _ _ _ z => z | _ => None end in
   match error with None => 0 | Some EUser => 1 | Some EOp => 2
                  | Some EUnresolved => 3 | Some EConflict => 4 end.

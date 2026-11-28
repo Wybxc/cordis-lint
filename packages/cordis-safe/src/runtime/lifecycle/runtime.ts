@@ -29,11 +29,32 @@ import {
 
 import { ContributionBag } from '../services/contribution.js'
 import type { ResourceRequest } from '../resources/types.js'
+import type { ScopedPlan } from '../../model/scoped.js'
+import {
+  physicalKey,
+  type ExportSelection,
+  type ScopedInstance,
+  type ScopePath,
+  type ScopeSegment,
+  ScopedServices,
+} from '../scoped/keys.js'
+
+export const resourceMode = Symbol('cordis resource driver mode')
+
+type EngineOptions =
+  | ({ readonly plan: Plan; readonly resources?: typeof resourceMode } & RuntimeOptions)
+  | { readonly scopedPlan: ScopedPlan }
+
+interface Placement {
+  readonly scope?: ScopedInstance
+  readonly keys: readonly string[]
+}
 
 interface Fiber {
   readonly id: FiberId
   readonly name: string
   readonly component: Component
+  readonly placement: Placement
   readonly parent: FiberId | null
   readonly children: Set<FiberId>
   status: Status
@@ -67,6 +88,7 @@ function fiberSnapshot(fiber: Fiber): FiberSnapshot {
 
 export class LifecycleRuntime implements Runtime {
   readonly #profile: RuntimeProfile
+  readonly #scope?: ScopedServices
   readonly #components: ReadonlyMap<string, Component>
   readonly #variants = new Map<Component, ReadonlyMap<string, readonly Instruction[]>>()
   readonly #fibers = new Map<FiberId, Fiber>()
@@ -76,10 +98,12 @@ export class LifecycleRuntime implements Runtime {
   readonly #bindingsByProvision = new Map<number, Binding>()
   #next = 0
 
-  constructor(plan: Plan, { profile = 'core' }: RuntimeOptions, resourceRuntime = false) {
-    const components = componentsOf(plan)
-    if (!resourceRuntime) {
-      const sites = describePlan(plan).resourceAcquisitions
+  constructor(options: EngineOptions) {
+    this.#scope = 'scopedPlan' in options ? new ScopedServices(options.scopedPlan) : undefined
+    const profile = 'plan' in options ? (options.profile ?? 'core') : 'core'
+    const components = 'plan' in options ? componentsOf(options.plan) : this.#scope!.components
+    if ('plan' in options && options.resources !== resourceMode) {
+      const sites = describePlan(options.plan).resourceAcquisitions
       if (sites.length) {
         throw new PlanRejected(
           sites.map(({ path }) => ({
@@ -99,8 +123,8 @@ export class LifecycleRuntime implements Runtime {
       throw new TypeError(`Unknown lifecycle profile ${profile}.`)
     }
     this.#profile = profile
-    if (profile === 'confluent-failures') {
-      const { blockers } = describePlan(plan).trackedFailure
+    if ('plan' in options && profile === 'confluent-failures') {
+      const { blockers } = describePlan(options.plan).trackedFailure
       if (blockers.length > 0) {
         throw new PlanRejected(
           blockers.map(({ kind, path }) => ({
@@ -179,16 +203,26 @@ export class LifecycleRuntime implements Runtime {
     return component
   }
 
-  #conflict(component: Component): string | undefined {
-    return component.provides.find((key) => this.#reservations.has(key))
+  #placement(component: Component, parent: Fiber | null, site?: ScopeSegment): Placement {
+    if (!this.#scope) return { keys: component.provides }
+    const scope = this.#scope.instance(
+      this.#next,
+      parent ? { name: parent.name, scope: parent.placement.scope!, site: site! } : undefined,
+    )
+    return { scope, keys: component.provides.map((name) => physicalKey(scope.path, name)) }
   }
 
-  #allocate(name: string, component: Component, parent: Fiber | null): FiberId {
+  #conflict(placement: Placement): string | undefined {
+    return placement.keys.find((key) => this.#reservations.has(key))
+  }
+
+  #allocate(name: string, component: Component, parent: Fiber | null, placement: Placement): FiberId {
     const id = this.#fresh() as FiberId
     const fiber: Fiber = {
       id,
       name,
       component,
+      placement,
       parent: parent?.id ?? null,
       children: new Set(),
       status: 'inactive',
@@ -201,7 +235,7 @@ export class LifecycleRuntime implements Runtime {
       provisionsHeld: 0,
     }
     this.#fibers.set(id, fiber)
-    for (const key of component.provides) this.#reservations.set(key, id)
+    for (const key of placement.keys) this.#reservations.set(key, id)
     if (parent) {
       parent.children.add(id)
       parent.undo.push({ kind: 'child', child: id })
@@ -209,16 +243,20 @@ export class LifecycleRuntime implements Runtime {
     return id
   }
 
-  #admit(name: string, parent: Fiber | null): FiberId {
+  #admit(name: string, parent: Fiber | null, site?: ScopeSegment): FiberId {
     const component = this.#component(name)
-    const conflict = this.#conflict(component)
+    if (!parent && this.#scope && !this.#scope.roots.has(name)) {
+      throw new TransitionRejected('disabled-input', `Component ${name} is not declared as a root.`)
+    }
+    const placement = this.#placement(component, parent, site)
+    const conflict = this.#conflict(placement)
     if (conflict !== undefined) {
       throw new TransitionRejected(
         'provision-conflict',
         `A present fiber already reserves service ${conflict}.`,
       )
     }
-    return this.#allocate(name, component, parent)
+    return this.#allocate(name, component, parent, placement)
   }
 
   install(name: string): FiberId {
@@ -262,7 +300,8 @@ export class LifecycleRuntime implements Runtime {
     if (fiber.status !== 'active' || fiber.disposed || child === undefined) {
       throw new TransitionRejected('disabled-input', `Fiber ${id} cannot handle event ${event}.`)
     }
-    return this.#admit(child, fiber)
+    const index = this.#scope ? Object.keys(fiber.component.reactions ?? {}).indexOf(event) : 0
+    return this.#admit(child, fiber, ['reaction', index, this.#next])
   }
 
   #visible(key: string): Binding | undefined {
@@ -282,15 +321,31 @@ export class LifecycleRuntime implements Runtime {
     )
   }
 
-  #target(fiber: Fiber, optional = fiber.optional): Map<string, number> | undefined {
+  #key(fiber: Fiber, name: string, selection?: ReadonlyMap<string, string>): string | undefined {
+    const scope = fiber.placement.scope
+    return scope ? this.#scope!.key(fiber.name, scope, name, selection) : name
+  }
+
+  #target(
+    fiber: Fiber,
+    optional = fiber.optional,
+    selection?: ReadonlyMap<string, string>,
+  ): Map<string, number> | undefined {
     if (fiber.disposed) return
     const target = new Map<string, number>()
-    for (const key of [...fiber.component.requires, ...optional]) {
+    for (const name of [...fiber.component.requires, ...optional]) {
+      const key = this.#key(fiber, name, selection)
+      if (key === undefined) return
       const binding = this.#visible(key)
       if (!binding) return
       target.set(key, binding.provision)
     }
     return target
+  }
+
+  #freshSelection(fiber: Fiber): boolean {
+    const scope = fiber.placement.scope
+    return scope === undefined || this.#scope!.fresh(fiber.name, scope)
   }
 
   #sameTarget(fiber: Fiber, view: ReadonlyMap<string, number> = fiber.view): boolean {
@@ -302,7 +357,11 @@ export class LifecycleRuntime implements Runtime {
   *#enabledAt(fiber: Fiber): Generator<LifecycleKind> {
     switch (fiber.status) {
       case 'inactive':
-        if (fiber.failure === undefined && this.#target(fiber, this.#present(fiber))) yield 'begin'
+        if (fiber.failure === undefined) {
+          const selection = this.#scope?.choose(fiber.name)
+          if ((!this.#scope || selection) && this.#target(fiber, this.#present(fiber), selection))
+            yield 'begin'
+        }
         if (fiber.disposed && fiber.children.size === 0) yield 'remove'
         if (
           this.#tracksFailureView() &&
@@ -313,14 +372,15 @@ export class LifecycleRuntime implements Runtime {
           yield 'clear-failure'
         break
       case 'loading': {
-        const fresh = this.#freshPresence(fiber)
+        const fresh = this.#freshPresence(fiber) && this.#freshSelection(fiber)
         const same = fresh && this.#sameTarget(fiber)
         if (fresh && (fiber.program[fiber.pc] !== undefined || same)) yield 'step'
         if (!same) yield 'divert'
         break
       }
       case 'active':
-        if (!this.#freshPresence(fiber) || !this.#sameTarget(fiber)) yield 'leave'
+        if (!this.#freshPresence(fiber) || !this.#freshSelection(fiber) || !this.#sameTarget(fiber))
+          yield 'leave'
         break
       case 'unloading': {
         const head = fiber.undo.at(-1)
@@ -354,6 +414,7 @@ export class LifecycleRuntime implements Runtime {
   }
 
   #unload(fiber: Fiber, failure?: Failure): LifecycleEvent {
+    if (fiber.status === 'active') this.#scope?.deactivate(fiber.id, fiber.name)
     fiber.status = 'unloading'
     fiber.failure = failure
     return statusEvent('unloading', failure)
@@ -378,8 +439,10 @@ export class LifecycleRuntime implements Runtime {
 
   #loadStep(fiber: Fiber): LifecycleEvent {
     const item = fiber.program[fiber.pc]
+    const scope = fiber.placement.scope
     if (item === undefined) {
       fiber.status = 'active'
+      if (scope) this.#scope!.activate(fiber.id, fiber.name, scope)
       return statusEvent('active')
     }
     switch (item.op) {
@@ -387,29 +450,33 @@ export class LifecycleRuntime implements Runtime {
         return this.#fail(fiber, 'user')
       case 'spawn': {
         const target = this.#component(item.component)
-        if (this.#conflict(target) !== undefined) return this.#fail(fiber, 'conflict')
-        const child = this.#allocate(item.component, target, fiber)
+        const placement = this.#placement(target, fiber, ['spawn', scope?.spawned ?? 0])
+        if (this.#conflict(placement) !== undefined) return this.#fail(fiber, 'conflict')
+        const child = this.#allocate(item.component, target, fiber, placement)
+        if (scope) scope.spawned++
         fiber.pc++
         return { kind: 'spawn', child }
       }
       case 'provide': {
-        if (this.#bindings.has(item.key)) return this.#fail(fiber, 'conflict')
+        const key = scope ? physicalKey(scope.path, item.key) : item.key
+        if (this.#bindings.has(key)) return this.#fail(fiber, 'conflict')
         const provision = this.#fresh()
         const binding: Binding = {
-          key: item.key,
+          key,
           provision,
           owner: fiber.id,
           contributions: new ContributionBag(item.initial),
         }
-        this.#bindings.set(item.key, binding)
+        this.#bindings.set(key, binding)
         this.#bindingsByProvision.set(provision, binding)
-        fiber.undo.push({ kind: 'provide', key: item.key, provision })
+        fiber.undo.push({ kind: 'provide', key, provision })
         fiber.pc++
-        return { kind: 'provide', key: item.key }
+        return { kind: 'provide', key }
       }
       case 'acquire':
       case 'put': {
-        const binding = this.#operationBinding(fiber, item.key)
+        const key = this.#key(fiber, item.key)
+        const binding = key === undefined ? undefined : this.#operationBinding(fiber, key)
         if (!binding) return this.#fail(fiber, 'unresolved')
         const token = this.#fresh()
         binding.contributions.put({
@@ -418,9 +485,9 @@ export class LifecycleRuntime implements Runtime {
           value: item.value,
           priority: item.priority ?? 0,
         })
-        fiber.undo.push({ kind: 'put', key: item.key, provision: binding.provision, token })
+        fiber.undo.push({ kind: 'put', key: binding.key, provision: binding.provision, token })
         fiber.pc++
-        return { kind: 'put', key: item.key, slot: item.slot }
+        return { kind: 'put', key: binding.key, slot: item.slot }
       }
     }
   }
@@ -443,7 +510,12 @@ export class LifecycleRuntime implements Runtime {
 
   #advanceAt(fiber: Fiber, kind: LifecycleKind): LifecycleEvent {
     switch (kind) {
-      case 'begin':
+      case 'begin': {
+        const scope = fiber.placement.scope
+        if (scope) {
+          scope.selected = this.#scope!.choose(fiber.name)!
+          scope.spawned = 0
+        }
         fiber.optional = this.#present(fiber)
         fiber.program =
           this.#variants.get(fiber.component)?.get(presenceKey(fiber.optional)) ??
@@ -453,6 +525,7 @@ export class LifecycleRuntime implements Runtime {
         fiber.pc = 0
         fiber.status = 'loading'
         return statusEvent('loading')
+      }
       case 'step':
         return this.#loadStep(fiber)
       case 'divert':
@@ -476,7 +549,7 @@ export class LifecycleRuntime implements Runtime {
         return statusEvent('inactive')
       case 'remove':
         this.#fibers.delete(fiber.id)
-        for (const key of fiber.component.provides) this.#reservations.delete(key)
+        for (const key of fiber.placement.keys) this.#reservations.delete(key)
         if (fiber.parent !== null) this.#fibers.get(fiber.parent)!.children.delete(fiber.id)
         return { kind }
     }
@@ -539,15 +612,31 @@ export class LifecycleRuntime implements Runtime {
   }
 
   read(key: string, slot: string): Resolution {
+    if (this.#scope) {
+      const selection = this.#scope.locate(key)
+      if (selection.kind !== 'selected') return { kind: selection.kind }
+      key = selection.candidate.key
+    }
     const binding = this.#visible(key)
     return binding ? binding.contributions.observe(slot) : { kind: 'absent' }
+  }
+
+  protected scopePath(fiber: FiberId): ScopePath {
+    return this.#fiber(fiber).placement.scope!.path
+  }
+
+  protected scopedSelection(name: string): ExportSelection {
+    return this.#scope!.observe(name)
   }
 
   snapshot(): Snapshot {
     const fibers = [...this.#fibers.values()].map(fiberSnapshot)
     const services: Snapshot['services'][number][] = []
-    for (const key of [...this.#bindings.keys()].sort()) {
-      const binding = this.#visible(key)
+    const keys = this.#scope?.candidateNames() ?? this.#bindings.keys()
+    for (const key of [...keys].sort()) {
+      const physical = this.#scope ? this.#scope.winner(key)?.key : key
+      if (physical === undefined) continue
+      const binding = this.#visible(physical)
       if (!binding) continue
       services.push({ key, owner: binding.owner, slots: binding.contributions.slots() })
     }
@@ -579,5 +668,5 @@ export class LifecycleRuntime implements Runtime {
 }
 
 export function createRuntime(plan: Plan, options: RuntimeOptions = {}): Runtime {
-  return new LifecycleRuntime(plan, options)
+  return new LifecycleRuntime({ plan, profile: options.profile })
 }

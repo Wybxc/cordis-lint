@@ -30,6 +30,13 @@ produce HTTP 409. Removing a contributor makes the surviving route available. Se
 
 ## Construction API
 
+Use [component functions](docs/guide/component-functions.md) to write domain effects with
+ordinary TypeScript functions, branches and loops. They elaborate to the lifecycle IR and
+use the same admission checker. The [engineering goal](docs/GOAL.md) defines the source
+certification boundary.
+
+The low-level IR is also accepted as data for tooling and replay.
+
 ```ts
 import { createRuntime, definePlan } from 'cordis-safe'
 
@@ -58,6 +65,8 @@ runtime.settle()
 ```
 
 The [component guide](docs/guide/components.md) covers optional services and event payloads.
+Use [scoped services](docs/guide/scoped-services.md) for private instance keys and public
+provider selection with explicit conflicts.
 The [migration guide](docs/guide/migration.md) shows how to introduce a managed service into
 a native Cordis project.
 

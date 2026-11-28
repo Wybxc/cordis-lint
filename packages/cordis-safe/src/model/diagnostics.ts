@@ -107,6 +107,21 @@ export const diagnosticCatalog: Readonly<Record<string, DiagnosticCatalogEntry>>
     summary: 'Admission could not read the declaration.',
     remedy: 'Use plain finite input or load it from trusted JSON text.',
   },
+  'scoped-dependency': {
+    code: 'CL1030',
+    summary: 'Unknown scoped dependency kind.',
+    remedy: 'Declare the dependency as local or global.',
+  },
+  'scoped-instruction': {
+    code: 'CL1031',
+    summary: 'The operation is outside scoped startup.',
+    remedy: 'Use provide, put, spawn or fail.',
+  },
+  'scoped-local-provider': {
+    code: 'CL1032',
+    summary: 'A private dependency has no guaranteed ancestor provider.',
+    remedy: 'Supply it privately on every reachable parent path, or declare a global dependency.',
+  },
   'prepared-read-answer': {
     code: 'CL1024',
     summary: 'Invalid answer in a component world.',

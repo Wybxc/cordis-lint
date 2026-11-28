@@ -224,3 +224,62 @@ test('a typed refusal reports source positions and unknown is only fatal in stri
   assert.equal(result.locations[0].physicalLocation.region.startLine, 2)
   assert.ok(result.locations[0].physicalLocation.region.startColumn > 1)
 })
+
+test('scoped JSON and typed plans use the same checker and source diagnostic', (context) => {
+  const work = fixture(context)
+  project(work)
+  const valid = {
+    roots: ['parent'],
+    components: {
+      parent: {
+        requires: [],
+        private: ['cache'],
+        exports: {},
+        program: [
+          { op: 'provide', key: 'cache' },
+          { op: 'spawn', component: 'child' },
+        ],
+      },
+      child: {
+        requires: [{ kind: 'local', key: 'cache' }],
+        private: [],
+        exports: {},
+        program: [{ op: 'put', key: 'cache', slot: 'active', value: true }],
+      },
+    },
+  }
+  work.file('good.json', valid)
+  const admitted = JSON.parse(
+    success(work.run('check', 'good.json', '--scoped', '--strict', '--format', 'json')),
+  )
+  assert.deepEqual(admitted.obligations[0].evidence, {
+    kind: 'model-checker',
+    checker: 'checkScopedPlan',
+  })
+  const inspection = JSON.parse(
+    success(work.run('inspect', 'good.json', '--scoped', '--format', 'json')),
+  )
+  assert.deepEqual(inspection.roots, ['parent'])
+  assert.deepEqual(inspection.bounds, { program: 2, rank: 1 })
+
+  const invalid = { ...valid, roots: ['child'] }
+  work.file('bad.json', invalid)
+  work.file(
+    'plan.ts',
+    "import { defineScopedPlan as scope } from 'cordis-safe'\nexport const plan = scope(" +
+      JSON.stringify(invalid, null, 2) +
+      ')\n',
+  )
+  const json = work.run('check', 'bad.json', '--scoped', '--strict', '--format', 'json')
+  const typed = work.run('check', '--project', 'tsconfig.json', '--strict', '--format', 'json')
+  assert.equal(json.status, 1)
+  assert.equal(typed.status, 1)
+  const expected = JSON.parse(json.stdout).diagnostics[0]
+  const checked = JSON.parse(typed.stdout)
+  assert.equal(checked.obligations[0].evidence.checker, 'checkScopedPlan')
+  assert.equal(checked.diagnostics[0].code, 'CL1032')
+  assert.equal(checked.diagnostics[0].code, expected.code)
+  assert.deepEqual(checked.diagnostics[0].path, ['components', 'child', 'requires', 0, 'key'])
+  assert.deepEqual(checked.diagnostics[0].path, expected.path)
+  assert.ok(checked.diagnostics[0].line > 1)
+})

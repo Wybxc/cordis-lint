@@ -67,3 +67,30 @@ export type {
   ResourceRuntime,
   ResourceTransition,
 } from './runtime/resources/types.js'
+export { checkScopedPlan, defineScopedPlan, describeScopedPlan } from './model/scoped.js'
+export type {
+  ScopedComponentDeclaration,
+  ScopedDependency,
+  ScopedInstruction,
+  ScopedPlan,
+  ScopedPlanDeclaration,
+  ScopedPlanDescription,
+} from './model/scoped.js'
+export { createScopedRuntime } from './runtime/scoped/runtime.js'
+export type { ScopedInspection, ScopedRuntime } from './runtime/scoped/runtime.js'
+export type { ExportSelection, ScopePath, ScopeSegment } from './runtime/scoped/keys.js'
+
+export { createComponentAuthoring, defineService } from './construction/index.js'
+export type {
+  AuthoringLimits,
+  AuthoringTrust,
+  AuthoredComponent,
+  ComponentAuthoring,
+  RenderContext,
+  RenderContribution,
+  RenderDeclaration,
+  Service,
+  ServiceCapability,
+  ServiceMenu,
+  ServiceOperations,
+} from './construction/index.js'

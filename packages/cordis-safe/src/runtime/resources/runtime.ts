@@ -6,7 +6,7 @@ import {
   type Diagnostic,
   type Plan,
 } from '../../model/index.js'
-import { LifecycleRuntime } from '../lifecycle/runtime.js'
+import { LifecycleRuntime, resourceMode } from '../lifecycle/runtime.js'
 import type { FiberId, LifecycleLabel, Resolution, Snapshot } from '../lifecycle/types.js'
 import type {
   ResourceDriver,
@@ -88,7 +88,7 @@ class ResourceMachine implements ResourceRuntime {
       }
     }
     if (diagnostics.length) throw new PlanRejected(diagnostics)
-    this.#core = new LifecycleRuntime(plan, {}, true)
+    this.#core = new LifecycleRuntime({ plan, resources: resourceMode })
   }
 
   #serial<T>(action: () => T | Promise<T>): Promise<T> {

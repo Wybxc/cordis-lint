@@ -1,0 +1,23 @@
+{
+  "roots": ["primary", "fallback", "commands"],
+  "components": {
+    "primary": {
+      "requires": [],
+      "private": [],
+      "exports": { "remote": 10 },
+      "program": [{ "op": "provide", "key": "remote", "initial": { "provider": "primary" } }]
+    },
+    "fallback": {
+      "requires": [],
+      "private": [],
+      "exports": { "remote": 10 },
+      "program": [{ "op": "provide", "key": "remote", "initial": { "provider": "fallback" } }]
+    },
+    "commands": {
+      "requires": [{ "kind": "global", "key": "remote" }],
+      "private": [],
+      "exports": {},
+      "program": [{ "op": "put", "key": "remote", "slot": "list", "value": "available" }]
+    }
+  }
+}
