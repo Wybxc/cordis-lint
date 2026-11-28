@@ -149,9 +149,11 @@ assert.match(refused.messages[0].message, /^CL1013 /)
 }
 
 function install(directory) {
+  // The second scratch install adds the ESLint host dependencies.
   pnpm(
     [
       'install',
+      '--no-frozen-lockfile',
       '--ignore-scripts',
       '--config.strict-dep-builds=false',
       '--config.auto-install-peers=false',
