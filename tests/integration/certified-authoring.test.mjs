@@ -194,7 +194,7 @@ test('two external configurations compile to independent scoped HTTP deployments
   assert.notEqual(production.evidence.configSha256, staging.evidence.configSha256)
   assert.notEqual(production.evidence.planSha256, staging.evidence.planSha256)
   assert.equal(readdirSync(root).includes('emitted-js'), false)
-  assert.deepEqual(production.plan.roots, ['primary', 'standby', 'client'])
+  assert.deepEqual(production.plan.roots, ['primary', 'standby', 'client', 'monitor'])
   writeFileSync(join(root, 'settings.production.json'), 'null')
 
   const prod = createCertifiedScopedSite(production.plan)
@@ -451,4 +451,114 @@ test('same-start scoped plans with startup children agree after two distinct lif
     assert.deepEqual(await get('/deployment'), conflict)
     assert.deepEqual(await get('/ready'), conflict)
   }
+})
+
+test('compiled startup and reaction clients inherit a typed monitor selection across standby handover', async (context) => {
+  const root = sourceFixture(context, scopedSample)
+  const { plan } = compileDeployment(root, 'production')
+  assert.deepEqual(plan.components.monitor.requires, [{ kind: 'global', key: 'routes' }])
+  assert.deepEqual(plan.components.monitor.program, [{ op: 'spawn', component: 'client' }])
+  assert.deepEqual(plan.components.monitor.reactions, { refresh: 'client' })
+
+  const { runtime, server, provider, extension } = createCertifiedScopedSite(plan)
+  const get = await listen(context, server)
+  const fiber = (id) => runtime.inspect().fibers.find((item) => item.id === id)
+  const childOfMonitor = () => runtime.inspect().fibers.find((item) => item.parent === monitor)
+  const routes = (owner) =>
+    runtime.inspect().bindings.find((item) => item.owner === owner && item.name === 'routes')
+  const view = ({ key, provision }) => [{ key, provision }]
+  const advanceToActive = (id) => {
+    while (fiber(id)?.status !== 'active') {
+      const label = runtime.enabled().find((item) => item.fiber === id)
+      assert.ok(label)
+      assert.ok(runtime.advance(label))
+    }
+  }
+
+  runtime.dispose(extension)
+  runtime.settle()
+  assert.deepEqual(await get('/ready'), missing)
+
+  const monitor = runtime.install('monitor')
+  advanceToActive(monitor)
+  const initialStartup = childOfMonitor()
+  assert.equal(initialStartup?.status, 'inactive')
+  const liveReaction = runtime.react(monitor, 'refresh')
+  advanceToActive(liveReaction)
+  const former = routes(provider)
+  assert.deepEqual(fiber(monitor).view, view(former))
+  assert.deepEqual(fiber(liveReaction).view, view(former))
+  const formerReady = former.entries.find(({ slot }) => slot === '/ready')
+  assert.ok(formerReady)
+  const pendingReaction = runtime.react(monitor, 'refresh')
+  assert.deepEqual(await get('/ready'), ok('production ready'))
+
+  const standby = runtime.install('standby')
+  advanceToActive(standby)
+  assert.equal(fiber(monitor).status, 'active')
+  assert.deepEqual(fiber(monitor).view, view(former))
+  assert.deepEqual(await get('/ready'), { status: 409, body: { error: 'route-conflict' } })
+  for (const id of [initialStartup.id, pendingReaction]) {
+    assert.equal(fiber(id).status, 'inactive')
+    assert.equal(runtime.advance({ kind: 'begin', fiber: id }), undefined)
+  }
+
+  runtime.dispose(provider)
+  const handover = runtime.settle()
+  const withdrawn = handover.findIndex(
+    ({ label, event }) =>
+      label.fiber === liveReaction &&
+      event.kind === 'undo' &&
+      event.action.kind === 'put' &&
+      event.action.token === formerReady.token,
+  )
+  const rebound = handover.findIndex(({ label }) => label.fiber === monitor && label.kind === 'begin')
+  assert.ok(withdrawn >= 0 && withdrawn < rebound)
+  for (const id of [initialStartup.id, liveReaction, pendingReaction]) {
+    assert.equal(fiber(id), undefined)
+  }
+
+  const startup = childOfMonitor()
+  assert.equal(startup.status, 'active')
+  assert.deepEqual(startup.scope, initialStartup.scope)
+  assert.deepEqual(startup.view, view(routes(standby)))
+  assert.deepEqual(fiber(monitor).view, startup.view)
+  assert.deepEqual(await get('/deployment'), ok('production standby'))
+  assert.deepEqual(await get('/ready'), ok('production ready'))
+
+  const anotherReaction = runtime.react(monitor, 'refresh')
+  advanceToActive(anotherReaction)
+  assert.deepEqual(fiber(anotherReaction).view, startup.view)
+  assert.equal(routes(standby).entries.filter(({ slot }) => slot === '/ready').length, 2)
+  runtime.dispose(anotherReaction)
+  runtime.settle()
+  assert.equal(routes(standby).entries.filter(({ slot }) => slot === '/ready').length, 1)
+  assert.deepEqual(await get('/ready'), ok('production ready'))
+
+  runtime.dispose(monitor)
+  runtime.settle()
+  assert.deepEqual(await get('/ready'), missing)
+  assert.deepEqual(await get('/deployment'), ok('production standby'))
+})
+
+test('compile refuses a typed monitor missing its child global need at both recorded IR paths', (context) => {
+  const declared = "requires: [{ kind: 'global', key: 'routes' }], reactions: { refresh: 'client' }"
+  assert.ok(scopedSample.includes(declared))
+  const root = sourceFixture(
+    context,
+    scopedSample.replace(declared, "reactions: { refresh: 'client' }"),
+  )
+  const { config, output } = deploymentFiles(root, 'production')
+  const { status, report } = compile(root, '--config', config, '--output', output)
+  assert.equal(status, 1, JSON.stringify(report))
+  assert.equal(report.verdict, 'refused')
+  assert.equal(report.plan, undefined)
+  assert.deepEqual(
+    report.diagnostics.map(({ code, path }) => ({ code, path })),
+    [
+      { code: 'CL1033', path: ['components', 'monitor', 'program', 0, 'component'] },
+      { code: 'CL1033', path: ['components', 'monitor', 'reactions', 'refresh'] },
+    ],
+  )
+  assert.equal(readdirSync(root).includes(output), false)
 })

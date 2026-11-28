@@ -24,4 +24,4 @@ Set Extraction Output Directory ".".
 Extraction "scoped_reference.ml"
   rkinit rkstep rktable rkenabled_rows rkfibers rkscope_metadata rkbinding_rows rkexport_rows
   rkeinit rkestep rkeenabled rkebinding_rows rkeexport_rows
-  rkcertificate rknospawn rk_no_global_child next erase.
+  rkcertificate rknospawn rk_child_globals_inherited next erase.

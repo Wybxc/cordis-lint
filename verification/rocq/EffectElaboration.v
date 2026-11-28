@@ -63,6 +63,29 @@ Proof.
   - eapply checked_provision_premises; exact Accepted.
 Qed.
 
+Lemma compiled_effect_depth effects bound :
+  recorded_effect_depth effects <= bound ->
+  Bounded reference_service bound (compile_effects effects).
+Proof.
+  revert bound; induction effects as [|effect tail IH]; intros bound H; [constructor|].
+  destruct effect; cbn [recorded_effect_depth] in H;
+    cbn [compile_effects rprovide rspawn rfail]; try solve [constructor].
+  all: destruct bound as [|bound]; [inversion H|].
+  all: apply Nat.succ_le_mono in H; constructor; auto.
+Qed.
+
+Theorem certified_effect_depth_premises bound available remaining effects :
+  certify_effect_depth bound available remaining effects = true ->
+  Bounded reference_service bound (compile_effects effects) /\
+  DeclaredProvisions reference_service remaining (compile_effects effects) /\
+  (forall k, In k remaining -> AllDoneProv reference_service k (compile_effects effects)).
+Proof.
+  unfold certify_effect_depth; intros H; apply andb_true_iff in H as [Limit Accepted].
+  split.
+  - apply compiled_effect_depth, Nat.leb_le, Limit.
+  - eapply checked_provision_premises; exact Accepted.
+Qed.
+
 Theorem checked_effect_access_at_prefix prefix suffix available remaining key op :
   check_effects available remaining (prefix ++ RecordContribute key op :: suffix) = true ->
   In key available \/ exists initial, In (RecordProvide key initial) prefix.

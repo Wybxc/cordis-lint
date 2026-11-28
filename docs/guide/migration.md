@@ -25,6 +25,13 @@ managed runtime and exposes its observations. Its cleanup should request disposa
 the runtime. [A working adapter](../../examples/existing-cordis) demonstrates this setup.
 
 For ordinary TypeScript modules, an analyzer result of `unknown` means the current frontend
-could not establish a closed declaration. Use JSON plans or direct `definePlan` declarations
-for effects moving under this runtime. Continue to test host callbacks, timers and external
+could not establish a closed declaration. Move managed effects into component functions and
+use `cordis-lint compile` to generate the admitted plan. The checker also supports explicit
+`definePlan` declarations and JSON plans. Continue to test host callbacks, timers and external
 resources under their own lifecycle contracts.
+
+For an existing scoped plan, declare every global dependency of a startup or reaction child
+on its parent. The child inherits that parent's committed provider selection. `CL1033` identifies
+the parent edge where a declaration is missing. Update consumers of
+`spawnConfluence.globalChildBlockers` to read `CL1033` from admission diagnostics.
+[Scoped service inheritance](scoped-services.md)

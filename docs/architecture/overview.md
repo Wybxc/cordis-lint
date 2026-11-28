@@ -1,5 +1,9 @@
 # Architecture
 
+The [direct-execution lifecycle effect system](lifecycle-effects.md) specifies the
+application-facing architecture and the obligations for its runtime and analyzer. The
+current Rocq-aligned implementation below provides executable reference evidence.
+
 | Package                | Responsibility                                                                                                                      |
 | ---------------------- | ----------------------------------------------------------------------------------------------------------------------------------- |
 | `cordis-safe`          | Closed program types, shared plan admission, diagnostic codes, lifecycle transitions, contribution services and runtime extensions. |

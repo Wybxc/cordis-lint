@@ -54,11 +54,16 @@ const client = site.defineComponent(
   },
 )
 
+const monitor = site.defineComponent(
+  { requires: [{ kind: 'global', key: 'routes' }], reactions: { refresh: 'client' } },
+  (ctx) => ctx.spawn('client'),
+)
+
 export const sitePlan = site.elaboratePlan(
   {
-    roots: ['primary', 'standby', 'client'],
+    roots: ['primary', 'standby', 'client', 'monitor'],
     config: configurationInput<DeploymentConfig>(),
-    components: { primary, standby, client, memoWriter },
+    components: { primary, standby, client, memoWriter, monitor },
   },
   { trust: 'execute-render-callbacks' },
 )

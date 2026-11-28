@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { once } from 'node:events'
 import { test } from 'node:test'
-import { createScopedRuntime, defineScopedPlan } from 'cordis-safe'
+import { createScopedRuntime, defineScopedPlan, PlanRejected } from 'cordis-safe'
 import { createRouteServer } from '../../examples/http-server/http-host.mjs'
 
 const remote = 'dshRemote'
@@ -308,4 +308,155 @@ test('concurrent firings of the same handler own independent private providers a
   const teardown = runtime.settle()
   undoIndex(teardown, independentDescendant.id, independentContribution)
   assert.deepEqual(runtime.inspect().bindings, [])
+})
+
+const policy = 'remotePolicy'
+const startupRoute = '/api/inherited-startup'
+const reactionRoute = '/api/inherited-reaction'
+
+function inheritedApplicationPlan() {
+  const global = (key) => ({ kind: 'global', key })
+  const fallback = exportProvider('fallback', 1)
+  const worker = (slot) => ({
+    requires: [global(remote)],
+    private: [],
+    exports: {},
+    program: [{ op: 'put', key: remote, slot, value: { state: 'connected' } }],
+  })
+  return {
+    roots: ['fallback', 'override', 'application'],
+    components: {
+      fallback: {
+        ...fallback,
+        exports: { ...fallback.exports, [policy]: 1 },
+        program: [...fallback.program, { op: 'provide', key: policy, initial: { mode: 'open' } }],
+      },
+      override: exportProvider('override', 2),
+      application: {
+        requires: [global(remote), global(policy)],
+        private: [],
+        exports: {},
+        program: [
+          { op: 'spawn', component: 'startup' },
+          { op: 'spawn', component: 'startup' },
+        ],
+        reactions: { opened: 'handler' },
+      },
+      startup: worker(startupRoute),
+      handler: worker(reactionRoute),
+    },
+  }
+}
+
+test('startup and reaction children inherit the parent selection through an HTTP provider handover', async (context) => {
+  const runtime = createScopedRuntime(defineScopedPlan(inheritedApplicationPlan()))
+  const get = await http(context, runtime)
+  const fiber = (id) => runtime.inspect().fibers.find((entry) => entry.id === id)
+  const startupChildren = (parent) =>
+    runtime.inspect().fibers.filter((entry) => entry.parent === parent && entry.component === 'startup')
+  const view = ({ key, provision }) => ({ key, provision })
+  const advanceToActive = (id) => {
+    while (fiber(id)?.status !== 'active') {
+      const label = runtime.enabled().find((item) => item.fiber === id)
+      assert.ok(label, `Expected an enabled step for fiber ${id}.`)
+      assert.ok(runtime.advance(label))
+    }
+  }
+
+  const fallback = runtime.install('fallback')
+  advanceToActive(fallback)
+  const application = runtime.install('application')
+  advanceToActive(application)
+  assert.deepEqual(fiber(application).view, [
+    view(bindingOf(runtime, fallback, remote)),
+    view(bindingOf(runtime, fallback, policy)),
+  ])
+  const [earlyStartup, pendingStartup] = startupChildren(application)
+  advanceToActive(earlyStartup.id)
+  const earlyReaction = runtime.react(application, 'opened')
+  advanceToActive(earlyReaction)
+  const pendingReaction = runtime.react(application, 'opened')
+  const former = bindingOf(runtime, fallback, remote)
+  assert.deepEqual(fiber(earlyStartup.id).view, [view(former)])
+  assert.deepEqual(fiber(earlyReaction).view, [view(former)])
+  assert.deepEqual(await get(endpoint), serving('fallback'))
+  assert.deepEqual(await get(startupRoute), connected)
+  assert.deepEqual(await get(reactionRoute), connected)
+
+  const override = runtime.install('override')
+  advanceToActive(override)
+  assert.equal(fiber(application).status, 'active')
+  assert.deepEqual(fiber(application).view[0], view(former))
+  const staleReaction = runtime.react(application, 'opened')
+  for (const id of [pendingStartup.id, pendingReaction, staleReaction]) {
+    assert.equal(fiber(id)?.status, 'inactive')
+    assert.equal(runtime.advance({ kind: 'begin', fiber: id }), undefined)
+  }
+  assert.deepEqual(await get(endpoint), serving('override'))
+  assert.deepEqual(await get(startupRoute), missing)
+  assert.deepEqual(await get(reactionRoute), missing)
+
+  const handover = runtime.settle()
+  const oldTokens = [tokenAt(former, startupRoute), tokenAt(former, reactionRoute)]
+  const startupUndo = undoIndex(handover, earlyStartup.id, oldTokens[0])
+  const reactionUndo = undoIndex(handover, earlyReaction, oldTokens[1])
+  const rebegin = handover.findIndex(
+    ({ label }) => label.fiber === application && label.kind === 'begin',
+  )
+  assert.ok(startupUndo < rebegin && reactionUndo < rebegin)
+  for (const id of [
+    earlyStartup.id,
+    pendingStartup.id,
+    earlyReaction,
+    pendingReaction,
+    staleReaction,
+  ]) {
+    assert.equal(fiber(id), undefined)
+  }
+  const inherited = bindingOf(runtime, override, remote)
+  assert.deepEqual(fiber(application).view, [
+    view(inherited),
+    view(bindingOf(runtime, fallback, policy)),
+  ])
+  const reloaded = startupChildren(application)
+  assert.deepEqual(
+    reloaded.map(({ scope }) => scope),
+    [earlyStartup.scope, pendingStartup.scope],
+  )
+  for (const child of reloaded) assert.deepEqual(child.view, [view(inherited)])
+  assert.equal(inherited.entries.filter(({ slot }) => slot === startupRoute).length, 2)
+  assert.ok(
+    bindingOf(runtime, fallback, remote).entries.every(({ token }) => !oldTokens.includes(token)),
+  )
+  assert.deepEqual(await get(startupRoute), connected)
+  assert.deepEqual(await get(reactionRoute), missing)
+
+  const replacementReaction = runtime.react(application, 'opened')
+  advanceToActive(replacementReaction)
+  assert.deepEqual(fiber(replacementReaction).view, [view(inherited)])
+  assert.deepEqual(await get(reactionRoute), connected)
+  assert.deepEqual(runtime.enabled(), [])
+})
+
+test('scoped application admission rejects child global needs missing from the parent selection', () => {
+  const declaration = inheritedApplicationPlan()
+  declaration.components.application.requires = [{ kind: 'global', key: policy }]
+
+  assert.throws(
+    () => defineScopedPlan(declaration),
+    (error) => {
+      assert.ok(error instanceof PlanRejected)
+      assert.deepEqual(
+        error.diagnostics
+          .filter(({ code }) => code === 'scoped-global-inheritance')
+          .map(({ path }) => path),
+        [
+          ['components', 'application', 'program', 0, 'component'],
+          ['components', 'application', 'program', 1, 'component'],
+          ['components', 'application', 'reactions', 'opened'],
+        ],
+      )
+      return true
+    },
+  )
 })

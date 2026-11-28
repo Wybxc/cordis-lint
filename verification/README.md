@@ -35,8 +35,9 @@ labels, including refusal. Related states agree on allocator, fibers, committed 
 undo stacks, binding owners and generations, and ghost logs. Their managed binding states
 agree as bags after erasure. The proof requires the concrete entries for still-live inverses
 to be present in their matching provision generation. A stale-generation inverse skips in both
-instances. Establishing this invariant for all reachable runs and lifting the step relation to
-scoped selection remain separate proof obligations.
+instances. [TokenErasureTrace.v](rocq/TokenErasureTrace.v) derives the live-token invariant
+for every reachable core state under bounded bodies and complete provisioning. Its trace
+theorem pairs acceptance and rejection and relates the final states for every core label list.
 
 The conformance gate compares accepted and rejected actions with the extracted semantics.
 It compares the allocator, fiber state, committed views, inverse stacks, invisible bindings,
@@ -93,6 +94,8 @@ actions, allocator state, enabled rules, fiber scopes, committed views, inverse 
 bindings, export conflicts and winners, and public observations through `createScopedRuntime`.
 The schedules cover private instance isolation, guarded child teardown, stale loading diversion,
 active rebinding after the winner leaves, and concurrent providing reactions at one handler site.
+The inheritance replay covers child start refusal after a higher-priority export appears,
+parent teardown, fresh spawn under the new winner, and reaction children with inherited choices.
 
 `kstep_core` and `kwf_reachable` establish core correspondence and reachable well-formedness.
 The pinned `ScopedSafety.si_reachable` preserves unique scopes, and `insert_enabled`, `spawn_ok`,
@@ -104,15 +107,17 @@ extensionality.
 
 `ScopedTerm.ktermination_reachable` proves termination of lifecycle-only runs from reachable
 states under a common program bound and a bounded rank increasing along the upstream
-`KAbove` edges. Under the rank premise, `ScopedProgress.kquiet_settled_reachable` makes a
-quiet reachable state settled. For a present, non-disposed fiber with no begin target,
+`KAbove` edges. Under the rank and `kSub` premises, `ScopedProgress.kquiet_settled_reachable`
+makes a quiet reachable state settled. For a present, non-disposed fiber with no begin target,
 `bt_none_reason` identifies an absent export candidate, a top-priority tie, or an invisible
 dependency key. The upstream rank relation includes all same-name private and exported
 providers paired with local and global dependencies, plus spawn and handler edges.
 
 [ScopedAdmission.v](rocq/ScopedAdmission.v) discharges the upstream program bound, provision
-completeness, and whole-name rank conditions on a checked finite replay table. It instantiates
-termination and settledness for the scoped managed reference. With no startup spawn, the
+completeness, and whole-name rank conditions on a checked finite replay table. It also reflects
+`kSub`, which requires each startup or reaction child's global dependencies to be declared globally
+by its parent. The child inherits the corresponding committed provider choices. These
+certificates instantiate termination and settledness for the scoped managed reference. With no startup spawn, the
 upstream control confluence theorem compares two lifecycle-only runs from a shared invariant
 state at quiet, failure-free endpoints. It preserves fiber identities, scopes, active
 statuses, binding owners, candidates and selected exports. The replay corollary derives
@@ -124,27 +129,37 @@ deployment.
 
 `ScopedSpawn.kspawn_confluence` extends the upstream theorem to spawning and equivalent
 service states. It assumes a common program bound, a bounded `KAbove` ranking, complete
-provisions, and that every spawned or reaction-handler component declares no global
-dependency. Its service hypotheses require well-behaved operations, uniform inverses,
+provisions, and `kSub`. Its service hypotheses require well-behaved operations, uniform inverses,
 token irrelevance, and conditional revert independence and commutativity for operation pairs
 that can meet. Two lifecycle-only runs must start from a common state satisfying `PInv`,
 `SLInv`, and `SI` and end quiet and failure-free. After normalizing stale selections on
-inactive fibers, the endpoints agree up to canonical fiber identity, including binding owners,
+inactive roots, the endpoints agree up to canonical fiber identity, including binding owners,
 service-state equivalence, export selection and ties.
 [ScopedSpawnConfluence.v](rocq/ScopedSpawnConfluence.v) discharges the service algebra for
-recorded contributions and checks `NoGlobalChild` over the same finite table as the rank
-certificate. It proves that an accepted root-only installation prefix establishes the start
-invariants and that slot resolution agrees at corresponding endpoint bindings.
+recorded contributions and transfers `kSub` from the concrete certificate to the erased table.
+It proves that an accepted root-only installation prefix establishes the start invariants.
+Its replay corollary uses empty enabled lists and error-free observations to discharge the
+endpoint premises. Slot resolution then agrees at corresponding bindings.
+
+[ScopedTokenErasure.v](rocq/ScopedTokenErasure.v) lifts the one-step relation to scoped
+selection, including fresh child inheritance, root re-selection, stale diversion and leave,
+and reaction stamping. [ScopedTokenErasureTrace.v](rocq/ScopedTokenErasureTrace.v) obtains
+the live-token invariant for every reachable state of a certified finite table. Its trace theorem
+pairs acceptance and relates final states for every scoped label list, including repeated
+reactions and the scoped provider inheritance rules. It uses the upstream program view
+augmented with existing children so that re-stamping a reaction cannot invalidate the
+provenance of an earlier child.
 
 [ScopedReplay.v](rocq/ScopedReplay.v) drives both extracted instances with each scoped
 trace. The gate compares admission, enabled labels, control state, allocations, views, inverse
 stacks, scope metadata, binding bags and export selection at every reported state. Erasing
-allocation tags keeps the multiplicity of equal contributions. The compiled TypeScript
-fixture withdraws one of two equal writes and tests the surviving contribution. Separate
+allocation tags keeps the multiplicity of equal contributions. The compiled TypeScript fixture
+covers inherited startup and reaction choices, and withdrawing one of two equal writes. Separate
 [HTTP integration](../tests/integration/certified-authoring.test.mjs) checks both the exact
 withdrawal and agreement across two schedules with different startup child IDs.
-Whole-lifecycle erasure for the scoped machine, TypeScript refinement,
-orchestration-interleaved confluence, and composition with failure profiles remain open.
+TypeScript refinement, orchestration-interleaved confluence, and composition with failure
+profiles remain open. The paired Rocq trace theorem supplies a reference bridge for the
+[direct execution architecture](../docs/architecture/lifecycle-effects.md).
 
 [`ScopedSelection.v`](rocq/ScopedSelection.v) proves that the one-pass maximum and top-candidate
 update matches upstream selection and tie detection for every finite sequence of candidates
@@ -194,6 +209,14 @@ adds scoped progress and termination.
 includes control confluence, proves scopes nonempty, and checks freshness by comparing the
 complete stored and current selections.
 [Upstream `a280c00`](https://github.com/alpha-beta-eta/cordis-rocq/commit/a280c000a5ae342b568ef6c5e2af26380c11077b)
-adds scoped spawn and service-state confluence. The current pin
-[`1933d81`](https://github.com/alpha-beta-eta/cordis-rocq/commit/1933d81f4ad258426b06157467001247428281c3)
-updates the ecosystem case notes and preserves the proof inputs.
+adds scoped spawn and service-state confluence.
+[Upstream `1933d81`](https://github.com/alpha-beta-eta/cordis-rocq/commit/1933d81f4ad258426b06157467001247428281c3)
+updates the ecosystem case notes. The current pin
+[`9d9cd2e`](https://github.com/alpha-beta-eta/cordis-rocq/commit/9d9cd2e9b6154b1290d3c67a85ce84224f22cd77)
+lets children inherit their parent's selection and extends scoped confluence to that profile.
+
+The later upstream candidate
+[`dac034d`](https://github.com/alpha-beta-eta/cordis-rocq/commit/dac034d4309c7d490e9d1128687cc07e2ac1f916)
+supplies the root instance ID through the orchestrator and refuses duplicate live instance
+IDs. It adds `ScopedDynamic` confluence and static assembly. Migrating the pin requires
+adapting the runtime and replay to preserve instance identity independently of allocation.

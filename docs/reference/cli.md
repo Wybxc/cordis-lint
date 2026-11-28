@@ -22,7 +22,8 @@ declaration, import `definePlan` or `defineScopedPlan` directly from `cordis-saf
 a top-level `const`. A project scope that includes sources without a recognized plan can produce
 unknown coverage. Pass a TypeScript configuration scoped to plan declarations for a strict plan check. For JSON, pass `--scoped` to check or inspect a scoped declaration
 with its roots, dependency kinds and exports. TypeScript checking selects the model from
-the constructor binding. A component function requires its own elaboration evidence.
+the constructor binding. `CL1033` identifies a spawn or reaction edge whose parent is missing a
+global dependency that its child must inherit. A component function requires its own elaboration evidence.
 The checker reports CL5001 when that evidence is missing, and reports CL5002 or CL5003
 for recognized ambient operations in the render source.
 

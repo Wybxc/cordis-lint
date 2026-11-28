@@ -48,17 +48,9 @@ export interface ScopedControlConfluence {
   readonly startupSpawnBlockers: readonly ScopedStartupSpawnBlocker[]
 }
 
-export interface ScopedGlobalChildBlocker {
-  readonly component: string
-  readonly target: string
-  readonly path: Path
-  readonly dependencies: readonly string[]
-}
-
 export interface ScopedSpawnConfluence {
   /** Checks declaration premises. The theorem also requires a service algebra and suitable runs. */
   readonly declarationEligible: boolean
-  readonly globalChildBlockers: readonly ScopedGlobalChildBlocker[]
 }
 
 export interface ScopedPlanDescription extends ScopedRanking {
@@ -286,36 +278,38 @@ function scopedControlConfluence(
   })
 }
 
-function scopedSpawnConfluence(
-  liveness: ScopedLiveness,
+/** A spawned fiber uses its parent's committed export selection. Check every
+ * child edge in the table, including edges outside the chosen roots (kSub). */
+function checkGlobalInheritance(
+  admission: Admission,
   components: Readonly<Record<string, ScopedComponentDeclaration>>,
   spawns: ReadonlyMap<string, readonly SpawnSite[]>,
-): ScopedSpawnConfluence {
-  const globalDependencies = new Map<string, readonly string[]>()
+): void {
+  const globals = new Map<string, readonly string[]>()
   for (const [name, component] of Object.entries(components)) {
-    const names = component.requires.filter(({ kind }) => kind === 'global').map(({ key }) => key)
-    if (names.length) globalDependencies.set(name, Object.freeze(names))
+    globals.set(
+      name,
+      component.requires.filter(({ kind }) => kind === 'global').map(({ key }) => key),
+    )
   }
-
-  const globalChildBlockers: ScopedGlobalChildBlocker[] = []
-  const check = (component: string, target: string, path: Path) => {
-    const dependencies = globalDependencies.get(target)
-    if (dependencies) {
-      globalChildBlockers.push(
-        Object.freeze({ component, target, path: Object.freeze([...path]), dependencies }),
-      )
+  for (const [parent, component] of Object.entries(components)) {
+    const available = new Set(globals.get(parent))
+    const check = (target: string, path: Path) => {
+      const missing = globals.get(target)!.filter((key) => !available.has(key))
+      if (missing.length) {
+        admission.report(
+          'scoped-global-inheritance',
+          path,
+          `Child ${JSON.stringify(target)} requires global services ${JSON.stringify(missing)} ` +
+            `that parent ${JSON.stringify(parent)} must declare as global dependencies.`,
+        )
+      }
     }
-  }
-  for (const [name, component] of Object.entries(components)) {
-    for (const { target, path } of spawns.get(name) ?? []) check(name, target, path)
+    for (const { target, path } of spawns.get(parent) ?? []) check(target, path)
     for (const [event, target] of Object.entries(component.reactions ?? {})) {
-      check(name, target, ['components', name, 'reactions', event])
+      check(target, ['components', parent, 'reactions', event])
     }
   }
-  return Object.freeze({
-    declarationEligible: liveness.eligible && globalChildBlockers.length === 0,
-    globalChildBlockers: Object.freeze(globalChildBlockers),
-  })
 }
 
 function validateScoped(
@@ -358,6 +352,7 @@ function validateScoped(
       admission.report(code, path, message),
     )
     if (!admission.diagnostics.length) {
+      checkGlobalInheritance(admission, components, spawns)
       checkAncestries(admission, components, roots, spawns, rankTable)
     }
     if (admission.diagnostics.length || !prepare) return { diagnostics: admission.diagnostics }
@@ -370,7 +365,7 @@ function validateScoped(
       ...describeRanks(rankTable),
       liveness,
       controlConfluence: scopedControlConfluence(liveness, spawns),
-      spawnConfluence: scopedSpawnConfluence(liveness, components, spawns),
+      spawnConfluence: Object.freeze({ declarationEligible: liveness.eligible }),
     })
     return {
       diagnostics: admission.diagnostics,

@@ -6,3 +6,5 @@
 - Add strict declaration checks, structured diagnostics and SARIF output.
 - Pin the Rocq lifecycle model by Git submodule and replay core, extension and failure traces.
 - Exercise actual HTTP, provider replacement, payload reactions and native Cordis integration.
+- Inherit scoped global service choices across startup and reaction child edges. Admission reports
+  missing parent dependencies as `CL1033`. Eligible plan metadata reports `spawnConfluence.declarationEligible`.

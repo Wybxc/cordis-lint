@@ -56,18 +56,26 @@ export class ScopedServices {
   }
 
   instance(
+    name: string,
     next: number,
     parent?: { name: string; scope: ScopedInstance; site: ScopeSegment },
   ): ScopedInstance {
     const local = new Map(parent?.scope.local)
+    const selected = new Map<string, string>()
     if (parent) {
       for (const key of this.#declarations[parent.name].private) {
         local.set(key, physicalKey(parent.scope.path, key))
       }
+      // The child keeps the inherited choices in its own declaration order.
+      for (const [key, kind] of this.#dependencies.get(name)!) {
+        if (kind === 'global') {
+          selected.set(key, parent.scope.selected.get(key) ?? physicalKey([], key))
+        }
+      }
     }
     const segment: ScopeSegment = Object.freeze(parent?.site ?? (['root', next] as const))
     const path = Object.freeze([segment, ...(parent?.scope.path ?? [])])
-    return { path, local, selected: new Map(), spawned: 0 }
+    return { path, local, selected, spawned: 0 }
   }
 
   key(name: string, scope: ScopedInstance, key: string, selected = scope.selected): string | undefined {

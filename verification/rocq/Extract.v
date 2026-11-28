@@ -189,6 +189,18 @@ Definition certify_effects (limit : nat) (available remaining : list nat)
     (effects : list RecordedEffect) : bool :=
   Nat.leb (length effects) limit && check_effects available remaining effects.
 
+(** The startup calculus counts operations, provisions, and spawns.
+    A terminal failure has the same depth as [PDone]. *)
+Fixpoint recorded_effect_depth (effects : list RecordedEffect) : nat :=
+  match effects with
+  | [] | RecordFail :: _ => 0
+  | _ :: tail => S (recorded_effect_depth tail)
+  end.
+
+Definition certify_effect_depth (bound : nat) (available remaining : list nat)
+    (effects : list RecordedEffect) : bool :=
+  Nat.leb (recorded_effect_depth effects) bound && check_effects available remaining effects.
+
 Definition compile_checked_effects limit available remaining effects : option RProg :=
   if certify_effects limit available remaining effects
   then Some (compile_effects effects)

@@ -6,29 +6,23 @@ plan's roots are the component names that the application may install directly. 
 components are allocated by startup or reaction.
 
 ```ts
-import { createScopedRuntime, defineScopedPlan } from 'cordis-safe'
+import { createScopedComponentAuthoring, createScopedRuntime, defineService } from 'cordis-safe'
 
-const plan = defineScopedPlan({
-  roots: ['plugin'],
-  components: {
-    plugin: {
-      requires: [],
-      private: ['cache'],
-      exports: {},
-      program: [
-        { op: 'provide', key: 'cache' },
-        { op: 'spawn', component: 'indexer' },
-      ],
-    },
-    indexer: {
-      requires: [{ kind: 'local', key: 'cache' }],
-      private: [],
-      exports: {},
-      program: [{ op: 'put', key: 'cache', slot: 'index', value: 'ready' }],
-    },
-  },
+const cache = defineService('cache', {
+  index: (key: string, value: string) => ({ slot: key, value }),
 })
-
+const { defineComponent, elaboratePlan } = createScopedComponentAuthoring({ cache })
+const plugin = defineComponent({ private: ['cache'] }, (ctx) => {
+  ctx.provide('cache')
+  ctx.spawn('indexer')
+})
+const indexer = defineComponent({ requires: [{ kind: 'local', key: 'cache' }] }, (ctx) => {
+  ctx.use('cache').index('index', 'ready')
+})
+const plan = elaboratePlan(
+  { roots: ['plugin'], config: null, components: { plugin, indexer } },
+  { trust: 'execute-render-callbacks' },
+)
 const runtime = createScopedRuntime(plan)
 runtime.install('plugin')
 runtime.install('plugin')
@@ -45,9 +39,16 @@ An export declares a name and a nonnegative integer priority, for example
 Among active providers, the unique highest-priority provider wins. A tie reports the
 contenders through `selectExport('remote')`; `read('remote', slot)` returns
 `{ kind: 'conflict' }` while the tie persists. Ordinarily a host uses unique winners
-from `snapshot().services`. When the winner changes, the consumer drains its previous
+from `snapshot().services`. When the winner changes, a root consumer drains its previous
 episode and binds to the new provider. Provision and operation tokens distinguish
 generations and exact contributions.
+
+A startup or reaction child inherits the physical provider choices committed by its
+parent, projected onto the child's own global dependencies. Declare each such dependency
+as global on every parent that can start the child. A parent can declare a dependency
+solely for a child to inherit. `CL1033` points to the spawn or reaction edge with a
+missing declaration. When an inherited choice becomes stale, the child waits and the
+parent's reconciliation retires the old child before starting a replacement episode.
 
 Each startup spawn has a scope within its parent. Each reaction firing has its own
 scope, so concurrent calls to the same handler can independently provide and retract
@@ -93,10 +94,9 @@ binding owners and export selection. Reactions can be part of the common startin
 state.
 
 For the theorem that includes startup spawns, `describeScopedPlan(plan).spawnConfluence`
-checks whether the declaration meets the liveness rank and `NoGlobalChild`. Every
-startup child and reaction target must avoid global dependencies. Local dependencies
-and exports are allowed. The erased Rocq service instance discharges the service algebra
-laws. The theorem also requires the common starting invariants and quiet, failure-free
+reports whether the declaration meets the liveness rank. Admission already enforces
+`kSub`, the child-global subset condition. The erased Rocq service instance discharges
+the service algebra laws. The theorem also requires the common starting invariants and quiet, failure-free
 endpoints. The runtime is checked on replayed schedules, including two HTTP runs that
 settle to the same export tie despite allocating different child identifiers.
 [Scoped verification](../../verification/README.md)

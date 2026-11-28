@@ -122,6 +122,7 @@ export async function withRocqReference(
     for (const proof of [
       'Extract.v',
       'TokenErasure.v',
+      'TokenErasureTrace.v',
       'FailureConfluence.v',
       'EffectElaboration.v',
       'ScopedSelection.v',
@@ -151,7 +152,14 @@ export async function withRocqReference(
       : undefined
     const scopedReplay = scoped
       ? extensionReplay(
-          ['ScopedExtract.v', 'ScopedAdmission.v', 'ScopedSpawnConfluence.v', 'ScopedReplay.v'],
+          [
+            'ScopedExtract.v',
+            'ScopedAdmission.v',
+            'ScopedSpawnConfluence.v',
+            'ScopedTokenErasure.v',
+            'ScopedTokenErasureTrace.v',
+            'ScopedReplay.v',
+          ],
           'scoped-replay.ml',
           'scoped_reference',
           'scoped_replay',

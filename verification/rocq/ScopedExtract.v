@@ -46,11 +46,21 @@ Definition rkcompile row :=
 Definition rktable rows c := rkcompile (rkrow rows c).
 Definition rkrank (ranks : list nat) c := nth c ranks 0.
 Definition rkcertify bound row :=
-  certify_effects bound (map fst (rkdeps row)) (rkprovisions row) (rkeffects row).
+  certify_effect_depth bound (map fst (rkdeps row)) (rkprovisions row) (rkeffects row).
 
 Definition rkspawns row :=
   flat_map (fun effect => match effect with RecordSpawn c => [c] | _ => [] end)
     (rkeffects row).
+Definition rkglobal_names (row : RKDeclaration) : list nat :=
+  map fst (filter snd (rkdeps row)).
+
+Definition rk_child_globals_inherited rows :=
+  forallb (fun parent =>
+    forallb (fun child =>
+      forallb (fun key => key_in key (rkglobal_names parent))
+        (rkglobal_names (rkrow rows child)))
+      (rkspawns parent ++ rkhandlers parent)) rows.
+
 Definition rkname_edge parent child :=
   existsb (fun key => key_in key (map fst (rkdeps child))) (rkprovisions parent).
 

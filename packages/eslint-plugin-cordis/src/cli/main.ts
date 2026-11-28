@@ -292,11 +292,6 @@ function inspect(path: string, scoped: boolean, format: Format, io: Io, cwd: str
       io.out(
         `Upstream spawn confluence declaration ${spawnConfluence.declarationEligible ? 'eligible' : 'premises unmet'}\n`,
       )
-      for (const { target, path, dependencies } of spawnConfluence.globalChildBlockers) {
-        io.out(
-          `  Global dependencies ${JSON.stringify(dependencies)} on ${JSON.stringify(target)} at ${JSON.stringify(path)}\n`,
-        )
-      }
       for (const { component, rank } of description.ranks) io.out(`${component} rank ${rank}\n`)
       return 0
     }

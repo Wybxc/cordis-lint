@@ -122,6 +122,13 @@ export const diagnosticCatalog: Readonly<Record<string, DiagnosticCatalogEntry>>
     summary: 'A private dependency has no guaranteed ancestor provider.',
     remedy: 'Supply it privately on every reachable parent path, or declare a global dependency.',
   },
+  'scoped-global-inheritance': {
+    code: 'CL1033',
+    summary:
+      'A startup or reaction child requires a global service absent from its parent’s dependencies.',
+    remedy:
+      'Declare the missing service as a global dependency on this parent so it can commit the selection the child inherits.',
+  },
   'prepared-read-answer': {
     code: 'CL1024',
     summary: 'Invalid answer in a component world.',

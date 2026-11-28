@@ -58,6 +58,30 @@ test('strict preset admits a closed declaration', (context) => {
   assert.deepEqual(lint(context, declarePlan(accepted)), [])
 })
 
+test('strict preset reports an inherited global dependency at the spawn target', (context) => {
+  const code = `import { defineScopedPlan } from 'cordis-safe'
+export const plan = defineScopedPlan({
+  roots: ['parent'],
+  components: {
+    parent: {
+      requires: [], private: [], exports: {},
+      program: [{ op: 'spawn', component: 'worker' }],
+    },
+    worker: {
+      requires: [{ kind: 'global', key: 'registry' }], private: [], exports: {}, program: [],
+    },
+  },
+})`
+  const [issue, ...rest] = lint(context, code)
+  assert.deepEqual(rest, [])
+  assert.match(issue.message, /^CL1033 .*registry/)
+  const lines = code.split('\n')
+  const line = lines.findIndex((line) => line.includes("component: 'worker'"))
+  assert.equal(issue.line, line + 1)
+  assert.equal(issue.column, lines[line].indexOf("'worker'") + 1)
+  assert.equal(issue.severity, 2)
+})
+
 test('strict preset reports unknown when a checked file has only ambient code', (context) => {
   const messages = lint(context, 'export const legacyValue = 1')
   assert.equal(messages.length, 1)

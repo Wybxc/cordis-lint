@@ -149,6 +149,7 @@ test('explain and inspect use public model information', (context) => {
   const { file, run } = fixture(context)
   success(run('init', 'my-plan.json'))
   assert.match(success(run('explain', 'CL1012')), /Declare the service in requires/)
+  assert.match(success(run('explain', 'CL1033')), /global dependency on this parent/)
   assert.match(success(run('explain', 'CL2004')), /No recognized plan/)
   assert.match(success(run('explain', 'CL3001')), /Invalid JSON plan text/)
   assert.equal(run('explain', 'CL0000').status, 2)
@@ -273,7 +274,7 @@ test('scoped JSON and typed plans use the same checker and source diagnostic', (
   assert.deepEqual(inspection.bounds, { program: 2, rank: 1 })
   assert.equal(inspection.liveness.eligible, true)
   assert.equal(inspection.liveness.rankBound, 1)
-  assert.deepEqual(inspection.spawnConfluence, { declarationEligible: true, globalChildBlockers: [] })
+  assert.deepEqual(inspection.spawnConfluence, { declarationEligible: true })
   assert.deepEqual(inspection.controlConfluence, {
     eligible: false,
     startupSpawnBlockers: [
@@ -305,6 +306,40 @@ test('scoped JSON and typed plans use the same checker and source diagnostic', (
   assert.deepEqual(checked.diagnostics[0].path, ['components', 'child', 'requires', 0, 'key'])
   assert.deepEqual(checked.diagnostics[0].path, expected.path)
   assert.ok(checked.diagnostics[0].line > 1)
+
+  const child = valid.components.child
+  const missingGlobal = {
+    ...valid,
+    components: {
+      ...valid.components,
+      child: { ...child, requires: [...child.requires, { kind: 'global', key: 'registry' }] },
+    },
+  }
+  work.file('missing-global.json', missingGlobal)
+  work.file(
+    'plan.ts',
+    "import { defineScopedPlan } from 'cordis-safe'\nexport const plan = defineScopedPlan(" +
+      JSON.stringify(missingGlobal, null, 2) +
+      ')\n',
+  )
+  const jsonRefusal = work.run(
+    'check',
+    'missing-global.json',
+    '--scoped',
+    '--strict',
+    '--format',
+    'json',
+  )
+  const sourceRefusal = work.run('check', '--project', 'tsconfig.json', '--strict', '--format', 'json')
+  assert.equal(jsonRefusal.status, 1)
+  assert.equal(sourceRefusal.status, 1)
+  const [jsonDiagnostic] = JSON.parse(jsonRefusal.stdout).diagnostics
+  const [sourceDiagnostic] = JSON.parse(sourceRefusal.stdout).diagnostics
+  assert.equal(jsonDiagnostic.code, 'CL1033')
+  assert.equal(sourceDiagnostic.code, jsonDiagnostic.code)
+  assert.deepEqual(sourceDiagnostic.path, ['components', 'parent', 'program', 1, 'component'])
+  assert.deepEqual(sourceDiagnostic.path, jsonDiagnostic.path)
+  assert.ok(sourceDiagnostic.line > 1)
 })
 
 test('compile interprets imported typed helpers and finite higher-order array methods', (context) => {

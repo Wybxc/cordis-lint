@@ -13,6 +13,10 @@ Lint checks declared dependencies before startup. Its runtime commits a provider
 each consumer, records an inverse for every contribution and waits for dependents and children
 during teardown.
 
+The [direct-execution architecture](docs/architecture/lifecycle-effects.md) defines the next
+application API, invocation ownership and verification obligations. The examples below run
+the current Rocq-aligned implementation.
+
 ## Quick start
 
 Use Node 22 or later and the pnpm version declared in `package.json`.
@@ -35,34 +39,35 @@ ordinary TypeScript functions, branches and loops. `cordis-lint compile` interpr
 supported declaration graph and writes lifecycle IR checked by the same admission code. The [engineering goal](docs/GOAL.md) defines the source
 certification boundary.
 
-The low-level IR is also accepted as data for tooling and replay.
-
 ```ts
-import { createRuntime, definePlan } from 'cordis-safe'
+import { createComponentAuthoring, createRuntime, defineService } from 'cordis-safe'
 
-const plan = definePlan({
-  components: {
-    web: {
-      requires: [],
-      provides: ['routes'],
-      program: [{ op: 'provide', key: 'routes' }],
-    },
-    help: {
-      requires: ['routes'],
-      provides: [],
-      program: [{ op: 'put', key: 'routes', slot: '/help', value: { title: 'Help' } }],
-    },
-  },
+const routes = defineService('routes', {
+  get: (path: string, title: string) => ({ slot: path, value: { title } }),
+})
+const { defineComponent, elaboratePlan } = createComponentAuthoring({ routes })
+const web = defineComponent({ provides: ['routes'] }, (ctx) => ctx.provide('routes'))
+const help = defineComponent({ requires: ['routes'] }, (ctx) => {
+  const router = ctx.use('routes')
+  router.get('/help', 'Help')
 })
 
+const plan = elaboratePlan(
+  { config: null, components: { web, help } },
+  { trust: 'execute-render-callbacks' },
+)
 const runtime = createRuntime(plan)
 runtime.install('web')
-const help = runtime.install('help')
+const plugin = runtime.install('help')
 runtime.settle()
 console.log(runtime.read('routes', '/help'))
-runtime.dispose(help)
+runtime.dispose(plugin)
 runtime.settle()
 ```
+
+The example uses the explicit callback trust boundary. For source-checked deployment,
+compile an exported plan with the CLI and deploy the admitted IR.
+[Runnable deployment](examples/basic/README.md)
 
 The [component guide](docs/guide/components.md) covers optional services and event payloads.
 Use [scoped services](docs/guide/scoped-services.md) for private instance keys and public

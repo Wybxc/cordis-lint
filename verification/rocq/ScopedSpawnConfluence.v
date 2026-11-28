@@ -14,11 +14,6 @@ Definition rkabstract_component (c : RKComponent) : @Scoped.XComponent nat contr
 
 Definition rkabstract_table rows c := rkabstract_component (rktable rows c).
 
-Definition rk_no_global_child rows :=
-  forallb (fun row => forallb
-    (fun child => negb (existsb snd (rkdeps (rkrow rows child))))
-    (rkspawns row ++ rkhandlers row)) rows.
-
 Lemma rkabstract_spawns rows parent child :
   KSpawns contrib_service (rkabstract_table rows) parent child ->
   KSpawns reference_service (rktable rows) parent child.
@@ -29,40 +24,18 @@ Proof.
   - now right.
 Qed.
 
-Lemma rk_erased_global_names rows child :
-  existsb snd (rkdeps (rkrow rows child)) = false ->
-  globals contrib_service (rkabstract_table rows) child = [].
-Proof.
-  unfold globals, rkabstract_table, rkabstract_component, rktable, rkcompile, rkcomponent.
-  cbn [xdeps].
-  induction (rkdeps (rkrow rows child)) as [|[key mode] rest IH]; [reflexivity|].
-  destruct mode; cbn [existsb snd map fst omap]; [discriminate|exact IH].
-Qed.
-
-Lemma rk_no_global_child_sound rows ranks bound rank_bound :
+Lemma rk_erased_globals_inherit rows ranks bound rank_bound :
   rkcertificate rows ranks bound rank_bound = true ->
-  rk_no_global_child rows = true ->
+  rk_child_globals_inherited rows = true ->
   forall parent child,
     KSpawns contrib_service (rkabstract_table rows) parent child ->
-    globals contrib_service (rkabstract_table rows) child = [].
+    forall key, In key (globals contrib_service (rkabstract_table rows) child) ->
+    In key (globals contrib_service (rkabstract_table rows) parent).
 Proof.
-  intros Checked NoGlobal parent child Spawn.
-  apply rkabstract_spawns in Spawn.
-  assert (LiveParent : parent < length rows).
-  { destruct (Nat.lt_ge_cases parent (length rows)) as [Listed|Missing]; [exact Listed|].
-    unfold KSpawns, rktable in Spawn; rewrite rkrow_outside in Spawn by exact Missing.
-    destruct Spawn as [Impossible|[]]; inversion Impossible. }
-  assert (ParentRow : In (rkrow rows parent) rows) by (apply nth_In; exact LiveParent).
-  unfold rk_no_global_child in NoGlobal.
-  apply forallb_forall with (x := rkrow rows parent) in NoGlobal; [|exact ParentRow].
-  assert (ChildEdge : In child (rkspawns (rkrow rows parent) ++ rkhandlers (rkrow rows parent))).
-  { apply in_or_app; destruct Spawn as [Spawn|Handler]; [left|now right].
-    apply rkspawns_spec.
-    destruct (rkchecked_row rows ranks bound rank_bound parent Checked LiveParent) as (Body & _).
-    unfold rkcertify, certify_effects in Body; apply andb_true_iff in Body as [_ Accepted].
-    eapply checked_effect_compile_spawn_iff; [exact Accepted | exact Spawn]. }
-  apply forallb_forall with (x := child) in NoGlobal; [|exact ChildEdge].
-  apply rk_erased_global_names, negb_true_iff, NoGlobal.
+  intros Checked Inherited parent child Spawn key Needed.
+  eapply (rk_child_globals_inherited_sound rows ranks bound rank_bound Checked Inherited parent child).
+  - now apply rkabstract_spawns.
+  - exact Needed.
 Qed.
 
 Lemma rk_erased_lift_no_read rows inst cursor p k tag slot :
@@ -112,7 +85,7 @@ Qed.
 Section ManagedScopedSpawn.
   Context (rows : list RKDeclaration) (ranks : list nat) (bound rank_bound : nat).
   Hypothesis certified : rkcertificate rows ranks bound rank_bound = true.
-  Hypothesis no_global_child : rk_no_global_child rows = true.
+  Hypothesis inherited : rk_child_globals_inherited rows = true.
 
   Local Abbreviation table := (rkabstract_table rows).
   Local Abbreviation program := (prog' Nat.eq_dec contrib_service table).
@@ -155,7 +128,7 @@ Section ManagedScopedSpawn.
   Proof.
     intros P S I L R QL QR FL FR.
     destruct rk_erased_premises as (ErasedBound & ErasedTotal & ErasedRank & RankBound).
-    pose proof (rk_no_global_child_sound _ _ _ _ certified no_global_child) as Child.
+    pose proof (rk_erased_globals_inherit _ _ _ _ certified inherited) as Child.
     destruct erased_contrib_hyps as [WB UI TI _ _].
     exact (kspawn_confluence Nat.eq_dec contrib_service table bound ErasedBound
       (rkrank ranks) rank_bound ErasedRank RankBound ErasedTotal Child WB UI TI
@@ -234,6 +207,37 @@ Section ManagedScopedSpawn.
             exact (Idle n f Present). }
     intros Installed; eapply Run; [apply pinv_init | apply ScopedSafety.si_init | |exact Installed].
     intros n f; discriminate.
+  Qed.
+
+  (** Finite checked declarations and executable observations suffice to
+      invoke confluence for two lifecycle schedules after root installation. *)
+  Corollary rk_erased_replay_spawn_confluence roots left_labels right_labels
+      (start left right : ErasedState) :
+    krun Nat.eq_dec contrib_service table (init contrib_service) (map OInsert roots) = Some start ->
+    Forall (fun label => exists n, In label (@lifecycle_labels nat n)) left_labels ->
+    Forall (fun label => exists n, In label (@lifecycle_labels nat n)) right_labels ->
+    krun Nat.eq_dec contrib_service table start left_labels = Some left ->
+    krun Nat.eq_dec contrib_service table start right_labels = Some right ->
+    rkenabled table left = [] -> rkenabled table right = [] ->
+    rk_no_reported_error left -> rk_no_reported_error right ->
+    Agree contrib_service (norm Nat.eq_dec contrib_service table left)
+      (norm Nat.eq_dec contrib_service table right) /\
+    (forall name, select Nat.eq_dec contrib_service table left name =
+       select Nat.eq_dec contrib_service table right name /\
+       tied Nat.eq_dec contrib_service table left name =
+       tied Nat.eq_dec contrib_service table right name).
+  Proof.
+    intros Installed LL RL LRun RRun QL QR FL FR.
+    destruct (rk_erased_insert_start _ _ Installed) as (P & Service & Unique).
+    pose proof (rk_replay_reachable _ _ _ _ _ Installed LRun) as ReachLeft.
+    pose proof (rk_replay_reachable _ _ _ _ _ Installed RRun) as ReachRight.
+    eapply rk_erased_spawn_confluence; try eassumption.
+    - eapply rk_lifecycle_replay; [exact LL | exact LRun].
+    - eapply rk_lifecycle_replay; [exact RL | exact RRun].
+    - eapply rkquiet_from_enabled; eassumption.
+    - eapply rkquiet_from_enabled; eassumption.
+    - eapply rk_no_failed_from_observation; eassumption.
+    - eapply rk_no_failed_from_observation; eassumption.
   Qed.
 
 End ManagedScopedSpawn.

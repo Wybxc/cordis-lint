@@ -136,9 +136,9 @@ let main () =
          | ["certify"; bound; rank_bound; ranks] ->
              declare ();
              let declared = rows () in
-             Printf.printf "{\"liveness\":%b,\"noStartupSpawn\":%b,\"noGlobalChild\":%b}\n%!"
+             Printf.printf "{\"liveness\":%b,\"noStartupSpawn\":%b,\"childGlobalsInherited\":%b}\n%!"
                (rkcertificate declared (fields nat ranks) (nat bound) (nat rank_bound))
-               (rknospawn declared) (rk_no_global_child declared)
+               (rknospawn declared) (rk_child_globals_inherited declared)
          | ["new"] -> declare (); loaded := rows (); started := true; reply line true
          | ["snapshot"] -> initialized (); reply line true
          | "apply" :: label ->

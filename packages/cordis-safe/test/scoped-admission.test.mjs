@@ -21,7 +21,7 @@ test('scoped admission tracks bounded ranks, finite declarations and opaque desc
     roots: ['provider', 'parent'],
     components: {
       provider: component({ exports: { catalog: 0 }, program: [provide('catalog')] }),
-      parent: parent('consumer'),
+      parent: { ...parent('consumer'), requires: [global('catalog')] },
       consumer: component({
         requires: [local('scope'), global('catalog')],
         program: [{ op: 'put', key: 'scope', slot: 'tool', value: true }, { op: 'fail' }],
@@ -35,19 +35,19 @@ test('scoped admission tracks bounded ranks, finite declarations and opaque desc
   assert.deepEqual(description, {
     roots: ['provider', 'parent'],
     programBound: 2,
-    rankBound: 1,
+    rankBound: 2,
     ranks: [
       { component: 'provider', rank: 0 },
-      { component: 'parent', rank: 0 },
-      { component: 'consumer', rank: 1 },
+      { component: 'parent', rank: 1 },
+      { component: 'consumer', rank: 2 },
     ],
     liveness: {
       eligible: true,
-      rankBound: 1,
+      rankBound: 2,
       ranks: [
         { component: 'provider', rank: 0 },
-        { component: 'parent', rank: 0 },
-        { component: 'consumer', rank: 1 },
+        { component: 'parent', rank: 1 },
+        { component: 'consumer', rank: 2 },
       ],
     },
     controlConfluence: {
@@ -60,17 +60,7 @@ test('scoped admission tracks bounded ranks, finite declarations and opaque desc
         },
       ],
     },
-    spawnConfluence: {
-      declarationEligible: false,
-      globalChildBlockers: [
-        {
-          component: 'parent',
-          target: 'consumer',
-          path: ['components', 'parent', 'program', 1, 'component'],
-          dependencies: ['catalog'],
-        },
-      ],
-    },
+    spawnConfluence: { declarationEligible: true },
   })
   assert.ok(Object.isFrozen(description.controlConfluence.startupSpawnBlockers))
   const [blocker] = description.controlConfluence.startupSpawnBlockers
@@ -136,7 +126,7 @@ test('a scoped plan can admit a shadowing child without satisfying the name-leve
   assert.equal(description.rankBound, 1)
   assert.equal(description.liveness.eligible, false)
   assert.deepEqual(description.controlConfluence, { eligible: false, startupSpawnBlockers: [] })
-  assert.deepEqual(description.spawnConfluence, { declarationEligible: false, globalChildBlockers: [] })
+  assert.deepEqual(description.spawnConfluence, { declarationEligible: false })
   const [{ code, path }] = description.liveness.diagnostics
   assert.equal(code, 'rank-cycle')
   assert.deepEqual(path, ['components', 'shadow', 'requires', 0, 'key'])
@@ -158,47 +148,44 @@ test('static reactions contribute to scoped rank without blocking lifecycle-only
   assert.deepEqual(controlConfluence, { eligible: true, startupSpawnBlockers: [] })
 })
 
-test('scoped spawn confluence reports startup and static reaction sites for global child dependencies', () => {
+test('scoped admission requires each child global to be declared as a global on every parent edge', () => {
   const declaration = {
     roots: ['base', 'rootConsumer'],
     components: {
       base: component({
+        requires: [global('catalog')],
         private: ['scope'],
         program: [provide('scope'), spawn('child')],
         reactions: { opened: 'child', private: 'localChild' },
+      }),
+      unusedParent: component({
+        requires: [global('catalog'), local('tools')],
+        reactions: { opened: 'child' },
       }),
       child: component({ requires: [local('scope'), global('catalog'), global('tools')] }),
       localChild: component({ requires: [local('scope')] }),
       rootConsumer: component({ requires: [global('tools')] }),
     },
   }
-  assert.deepEqual(checkScopedPlan(declaration), [])
-  const { spawnConfluence } = describeScopedPlan(defineScopedPlan(declaration))
-  assert.deepEqual(spawnConfluence, {
-    declarationEligible: false,
-    globalChildBlockers: [
-      {
-        component: 'base',
-        target: 'child',
-        path: ['components', 'base', 'program', 1, 'component'],
-        dependencies: ['catalog', 'tools'],
-      },
-      {
-        component: 'base',
-        target: 'child',
-        path: ['components', 'base', 'reactions', 'opened'],
-        dependencies: ['catalog', 'tools'],
-      },
+  const diagnostics = checkScopedPlan(declaration)
+  assert.deepEqual(
+    diagnostics.map(({ code, path }) => [code, path]),
+    [
+      ['scoped-global-inheritance', ['components', 'base', 'program', 1, 'component']],
+      ['scoped-global-inheritance', ['components', 'base', 'reactions', 'opened']],
+      ['scoped-global-inheritance', ['components', 'unusedParent', 'reactions', 'opened']],
     ],
-  })
-  assert.ok(Object.isFrozen(spawnConfluence) && Object.isFrozen(spawnConfluence.globalChildBlockers))
-  for (const blocker of spawnConfluence.globalChildBlockers) {
-    assert.ok(
-      Object.isFrozen(blocker) &&
-        Object.isFrozen(blocker.path) &&
-        Object.isFrozen(blocker.dependencies),
-    )
+  )
+  for (const { message } of diagnostics) assert.match(message, /requires global services \["tools"\]/)
+  assert.throws(() => defineScopedPlan(declaration), { diagnostics })
+
+  for (const name of ['base', 'unusedParent']) {
+    declaration.components[name].requires = [global('catalog'), global('tools')]
   }
+  assert.deepEqual(checkScopedPlan(declaration), [])
+  assert.deepEqual(describeScopedPlan(defineScopedPlan(declaration)).spawnConfluence, {
+    declarationEligible: true,
+  })
 })
 
 test('scoped spawn confluence admits startup and reaction children with local dependencies', () => {
@@ -216,5 +203,5 @@ test('scoped spawn confluence admits startup and reaction children with local de
   }
   const description = describeScopedPlan(defineScopedPlan(declaration))
   assert.equal(description.controlConfluence.eligible, false)
-  assert.deepEqual(description.spawnConfluence, { declarationEligible: true, globalChildBlockers: [] })
+  assert.deepEqual(description.spawnConfluence, { declarationEligible: true })
 })

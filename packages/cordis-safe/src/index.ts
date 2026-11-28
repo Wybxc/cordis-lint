@@ -77,7 +77,6 @@ export type {
   ScopedComponentDeclaration,
   ScopedControlConfluence,
   ScopedDependency,
-  ScopedGlobalChildBlocker,
   ScopedInstruction,
   ScopedLiveness,
   ScopedPlan,

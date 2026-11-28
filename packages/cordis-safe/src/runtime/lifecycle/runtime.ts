@@ -203,9 +203,10 @@ export class LifecycleRuntime implements Runtime {
     return component
   }
 
-  #placement(component: Component, parent: Fiber | null, site?: ScopeSegment): Placement {
+  #placement(name: string, component: Component, parent: Fiber | null, site?: ScopeSegment): Placement {
     if (!this.#scope) return { keys: component.provides }
     const scope = this.#scope.instance(
+      name,
       this.#next,
       parent ? { name: parent.name, scope: parent.placement.scope!, site: site! } : undefined,
     )
@@ -248,7 +249,7 @@ export class LifecycleRuntime implements Runtime {
     if (!parent && this.#scope && !this.#scope.roots.has(name)) {
       throw new TransitionRejected('disabled-input', `Component ${name} is not declared as a root.`)
     }
-    const placement = this.#placement(component, parent, site)
+    const placement = this.#placement(name, component, parent, site)
     const conflict = this.#conflict(placement)
     if (conflict !== undefined) {
       throw new TransitionRejected(
@@ -358,8 +359,13 @@ export class LifecycleRuntime implements Runtime {
     switch (fiber.status) {
       case 'inactive':
         if (fiber.failure === undefined) {
-          const selection = this.#scope?.choose(fiber.name)
-          if ((!this.#scope || selection) && this.#target(fiber, this.#present(fiber), selection))
+          const scope = fiber.placement.scope
+          let selection: ReadonlyMap<string, string> | undefined
+          if (scope) {
+            if (fiber.parent === null) selection = this.#scope!.choose(fiber.name)
+            else if (this.#freshSelection(fiber)) selection = scope.selected
+          }
+          if ((!scope || selection) && this.#target(fiber, this.#present(fiber), selection))
             yield 'begin'
         }
         if (fiber.disposed && fiber.children.size === 0) yield 'remove'
@@ -450,7 +456,7 @@ export class LifecycleRuntime implements Runtime {
         return this.#fail(fiber, 'user')
       case 'spawn': {
         const target = this.#component(item.component)
-        const placement = this.#placement(target, fiber, ['spawn', scope?.spawned ?? 0])
+        const placement = this.#placement(item.component, target, fiber, ['spawn', scope?.spawned ?? 0])
         if (this.#conflict(placement) !== undefined) return this.#fail(fiber, 'conflict')
         const child = this.#allocate(item.component, target, fiber, placement)
         if (scope) scope.spawned++
@@ -513,7 +519,7 @@ export class LifecycleRuntime implements Runtime {
       case 'begin': {
         const scope = fiber.placement.scope
         if (scope) {
-          scope.selected = this.#scope!.choose(fiber.name)!
+          if (fiber.parent === null) scope.selected = this.#scope!.choose(fiber.name)!
           scope.spawned = 0
         }
         fiber.optional = this.#present(fiber)

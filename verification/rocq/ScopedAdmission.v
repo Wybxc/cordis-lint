@@ -2,7 +2,7 @@
     scoped replay. It checks the upstream rank relation over name strings
     after interning, including names on both sides of local resolution. *)
 From Stdlib Require Import Bool List PeanoNat Lia.
-From Cordis Require Import Calculus Confluence Preservation Progress Termination.
+From Cordis Require Import Service Calculus Confluence Preservation Progress Termination.
 From CordisKeys Require Import Scoped ScopedTerm ScopedProgress ScopedConf.
 Require Import Extract FailureConfluence EffectElaboration ScopedExtract.
 Import ListNotations.
@@ -75,7 +75,7 @@ Proof.
   assert (Checked : forall c, rkcertify bound (rkrow rows c) = true).
   { intros c; destruct (Nat.lt_ge_cases c (length rows)) as [InTable|Outside].
     - exact (proj1 (rkchecked_row rows ranks bound rank_bound c Accepted InTable)).
-    - rewrite rkrow_outside by exact Outside; unfold rkcertify, rkempty, certify_effects.
+    - rewrite rkrow_outside by exact Outside; unfold rkcertify, rkempty, certify_effect_depth.
       reflexivity. }
   assert (Premises : forall c,
       Bounded reference_service bound (compile_effects (rkeffects (rkrow rows c))) /\
@@ -83,7 +83,7 @@ Proof.
         (compile_effects (rkeffects (rkrow rows c))) /\
       forall key, In key (rkprovisions (rkrow rows c)) ->
         AllDoneProv reference_service key (compile_effects (rkeffects (rkrow rows c)))).
-  { intros c; apply (certified_recording_premises bound (map fst (rkdeps (rkrow rows c)))).
+  { intros c; apply (certified_effect_depth_premises bound (map fst (rkdeps (rkrow rows c)))).
     exact (Checked c). }
   split; [intros c; exact (proj1 (Premises c))|].
   split; [intros c key Member; exact (proj2 (proj2 (Premises c)) key Member)|].
@@ -107,7 +107,7 @@ Proof.
       * apply rkname_edge_spec; exists key; auto.
     + assert (Listed : In child (rkspawns (rkrow rows c))).
       { apply rkspawns_spec.
-        specialize (Checked c); unfold rkcertify, certify_effects in Checked.
+        specialize (Checked c); unfold rkcertify, certify_effect_depth in Checked.
         apply andb_true_iff in Checked as [_ Rec].
         eapply checked_effect_compile_spawn_iff; [exact Rec|exact Spawn]. }
       exact (proj2 (ChildRanks child (in_or_app _ _ _ (or_introl Listed)))).
@@ -127,11 +127,49 @@ Proof.
   destruct (Nat.lt_ge_cases c (length rows)) as [InTable|Outside].
   - apply forallb_forall with (x := rkrow rows c) in NoSpawn; [|apply nth_In; exact InTable].
     destruct (rkchecked_row rows ranks bound rank_bound c Certified InTable) as (Checked & _).
-    unfold rkcertify, certify_effects in Checked; apply andb_true_iff in Checked as [_ Checked].
+    unfold rkcertify, certify_effect_depth in Checked; apply andb_true_iff in Checked as [_ Checked].
     assert (Listed : In child (rkspawns (rkrow rows c))).
     { apply rkspawns_spec; eapply checked_effect_compile_spawn_iff; [exact Checked|exact Spawn]. }
     destruct (rkspawns (rkrow rows c)); [contradiction|discriminate].
   - unfold rktable in Spawn; rewrite rkrow_outside in Spawn by exact Outside; inversion Spawn.
+Qed.
+
+Lemma rk_globals_names rows component :
+  globals reference_service (rktable rows) component = rkglobal_names (rkrow rows component).
+Proof.
+  unfold globals, rktable, rkcompile, rkcomponent, rkglobal_names.
+  cbn [xdeps].
+  induction (rkdeps (rkrow rows component)) as [|[key mode] rest IH]; [reflexivity|].
+  destruct mode; cbn [filter snd map fst omap]; now rewrite IH.
+Qed.
+
+(** Every global dependency of a recorded spawn or reaction child must
+    already be declared as global by that particular parent. *)
+Lemma rk_child_globals_inherited_sound rows ranks bound rank_bound :
+  rkcertificate rows ranks bound rank_bound = true ->
+  rk_child_globals_inherited rows = true ->
+  forall parent child, KSpawns reference_service (rktable rows) parent child ->
+  forall key, In key (globals reference_service (rktable rows) child) ->
+    In key (globals reference_service (rktable rows) parent).
+Proof.
+  intros Checked Subset parent child Spawn key Needed.
+  assert (LiveParent : parent < length rows).
+  { destruct (Nat.lt_ge_cases parent (length rows)) as [Listed|Missing]; [exact Listed|].
+    unfold KSpawns, rktable in Spawn; rewrite rkrow_outside in Spawn by exact Missing.
+    destruct Spawn as [Impossible|[]]; inversion Impossible. }
+  assert (ParentRow : In (rkrow rows parent) rows) by (apply nth_In; exact LiveParent).
+  unfold rk_child_globals_inherited in Subset.
+  apply forallb_forall with (x := rkrow rows parent) in Subset; [|exact ParentRow].
+  assert (ChildEdge : In child (rkspawns (rkrow rows parent) ++ rkhandlers (rkrow rows parent))).
+  { apply in_or_app; destruct Spawn as [Spawn|Handler]; [left|now right].
+    apply rkspawns_spec.
+    destruct (rkchecked_row rows ranks bound rank_bound parent Checked LiveParent) as (Body & _).
+    unfold rkcertify, certify_effect_depth in Body; apply andb_true_iff in Body as [_ Accepted].
+    eapply checked_effect_compile_spawn_iff; [exact Accepted | exact Spawn]. }
+  apply forallb_forall with (x := child) in Subset; [|exact ChildEdge].
+  rewrite rk_globals_names in Needed |- *.
+  apply key_in_spec.
+  now apply forallb_forall with (x := key) in Subset.
 Qed.
 
 Corollary rkcertified_termination rows ranks bound rank_bound state :
@@ -147,18 +185,21 @@ Qed.
 
 Corollary rkcertified_quiet_settled rows ranks bound rank_bound state :
   rkcertificate rows ranks bound rank_bound = true ->
+  rk_child_globals_inherited rows = true ->
   KReachable Nat.eq_dec reference_service (rktable rows) state ->
   kquiet Nat.eq_dec reference_service (rktable rows) state ->
   ksettled Nat.eq_dec reference_service (rktable rows) state.
 Proof.
-  intros H Reachable Quiet.
+  intros H Inherited Reachable Quiet.
   destruct (rkcertified_premises _ _ _ _ H) as (_ & _ & Ranked & RankBound).
+  pose proof (rk_child_globals_inherited_sound _ _ _ _ H Inherited) as ChildSubset.
   exact (kquiet_settled_reachable Nat.eq_dec reference_service Nat.eq_dec (rktable rows)
-    (rkrank ranks) rank_bound Ranked RankBound state Reachable Quiet).
+    (rkrank ranks) rank_bound Ranked RankBound ChildSubset state Reachable Quiet).
 Qed.
 
 Corollary rkcertified_selection_confluence rows ranks bound rank_bound start left right name :
   rkcertificate rows ranks bound rank_bound = true -> rknospawn rows = true ->
+  rk_child_globals_inherited rows = true ->
   KCInv Nat.eq_dec reference_service (rktable rows) bound start ->
   KLRun Nat.eq_dec reference_service (rktable rows) start left ->
   KLRun Nat.eq_dec reference_service (rktable rows) start right ->
@@ -170,11 +211,12 @@ Corollary rkcertified_selection_confluence rows ranks bound rank_bound start lef
   tied Nat.eq_dec reference_service (rktable rows) left name =
     tied Nat.eq_dec reference_service (rktable rows) right name.
 Proof.
-  intros H NoSpawn Start Left Right QuietLeft QuietRight CleanLeft CleanRight.
+  intros H NoSpawn Inherited Start Left Right QuietLeft QuietRight CleanLeft CleanRight.
   destruct (rkcertified_premises _ _ _ _ H) as (BoundedTable & Total & Ranked & RankBound).
   pose proof (rkcertified_no_startup_spawn _ _ _ _ H NoSpawn) as NoChild.
+  pose proof (rk_child_globals_inherited_sound _ _ _ _ H Inherited) as ChildSubset.
   exact (kselect_confluence Nat.eq_dec reference_service (rktable rows) bound BoundedTable
-    (rkrank ranks) rank_bound Ranked RankBound NoChild Total start left right Start Left Right
+    (rkrank ranks) rank_bound Ranked RankBound NoChild Total ChildSubset start left right Start Left Right
     QuietLeft QuietRight CleanLeft CleanRight name).
 Qed.
 
@@ -217,28 +259,33 @@ Proof.
 Qed.
 
 
+Section ReplayObservations.
+Context {Σ : Service}.
+Local Abbreviation ReplayTable := (nat -> @XComponent nat Σ nat).
+Local Abbreviation ReplayState := (@State RKKey Σ RKInst).
+
 Lemma rk_lifecycle_replay table start finish labels :
   Forall (fun label => exists n, In label (@lifecycle_labels nat n)) labels ->
-  krun Nat.eq_dec reference_service table start labels = Some finish ->
-  KLRun Nat.eq_dec reference_service table start finish.
+  krun Nat.eq_dec Σ table start labels = Some finish ->
+  KLRun Nat.eq_dec Σ table start finish.
 Proof.
   intros Lifecycle; revert start.
   induction Lifecycle as [|label labels [n IsLifecycle] _ IH]; intros start Run.
   - cbn in Run; injection Run as <-; constructor.
   - cbn [krun] in Run.
-    destruct (kstep Nat.eq_dec reference_service table start label) as [middle|] eqn:Step;
+    destruct (kstep Nat.eq_dec Σ table start label) as [middle|] eqn:Step;
       [|discriminate].
     eapply klr_cons; [exact IsLifecycle | exact Step | now apply IH].
 Qed.
 
 Lemma rk_lifecycle_missing table state n label :
   In label (@lifecycle_labels nat n) ->
-  fibers reference_service state n = None ->
-  rkstep table state label = None.
+  fibers Σ state n = None ->
+  kstep Nat.eq_dec Σ table state label = None.
 Proof.
   cbn [lifecycle_labels In].
   intros [<-|[<-|[<-|[<-|[<-|[<-|[<-|[<-|[]]]]]]]]] Missing;
-    cbn [rkstep Scoped.kstep klab step];
+    cbn [Scoped.kstep klab step];
     lazymatch goal with
     | |- (match ?lookup with Some _ => _ | None => _ end) = None =>
         let E := fresh in assert (E : lookup = None) by exact Missing; now rewrite E
@@ -246,49 +293,48 @@ Proof.
 Qed.
 
 Lemma rkquiet_from_enabled table state :
-  KReachable Nat.eq_dec reference_service table state ->
+  KReachable Nat.eq_dec Σ table state ->
   rkenabled table state = [] ->
-  kquiet Nat.eq_dec reference_service table state.
+  kquiet Nat.eq_dec Σ table state.
 Proof.
   intros Reachable Empty n label Lifecycle.
-  destruct (fibers reference_service state n) as [fiber|] eqn:At.
-  - pose proof (kwf_reachable Nat.eq_dec reference_service table state Reachable) as Wf.
-    assert (Name : In n (names reference_service state)).
+  destruct (fibers Σ state n) as [fiber|] eqn:At.
+  - pose proof (kwf_reachable Nat.eq_dec Σ table state Reachable) as Wf.
+    assert (Name : In n (names Σ state)).
     { apply in_seq; split; [lia|].
       eapply wf_names; [exact Wf|exact At]. }
-    change (rkstep table state label = None).
-    destruct (rkstep table state label) as [successor|] eqn:Step; [|reflexivity].
+    destruct (kstep Nat.eq_dec Σ table state label) as [successor|] eqn:Step; [|reflexivity].
     exfalso.
     assert (Enabled : In label (rkenabled table state)).
     { unfold rkenabled; apply filter_In; split.
       - apply in_flat_map; exists n; auto.
-      - fold (rkstep table state label); now rewrite Step. }
+      - now rewrite Step. }
     rewrite Empty in Enabled; contradiction.
   - exact (rk_lifecycle_missing table state n label Lifecycle At).
 Qed.
 
-Definition rk_no_reported_error (state : RKState) : Prop :=
+Definition rk_no_reported_error (state : ReplayState) : Prop :=
   Forall (fun '(_, _, _, _, _, error, _, _, _) => error = 0) (rkfibers state).
 
 Lemma rk_no_failed_from_observation table state :
-  KReachable Nat.eq_dec reference_service table state ->
+  KReachable Nat.eq_dec Σ table state ->
   rk_no_reported_error state ->
-  NoFailed reference_service state.
+  NoFailed Σ state.
 Proof.
   intros Reachable Observed n f error At Failed.
   unfold rk_no_reported_error in Observed.
   rewrite Forall_forall in Observed.
-  pose proof (kwf_reachable Nat.eq_dec reference_service table state Reachable) as Wf.
-  assert (Name : In n (names reference_service state)).
+  pose proof (kwf_reachable Nat.eq_dec Σ table state Reachable) as Wf.
+  assert (Name : In n (names Σ state)).
   { apply in_seq; split; [lia|]; eapply wf_names; [exact Wf|exact At]. }
   unfold rkfibers in Observed.
-  remember (comp reference_service f) as inst.
-  remember (life reference_service f) as lifecycle.
+  remember (comp Σ f) as inst.
+  remember (life Σ f) as lifecycle.
   assert (Reported : In
-      (n, base inst, parent reference_service f, rlife lifecycle, disposed reference_service f,
+      (n, base inst, parent Σ f, rlife lifecycle, disposed Σ f,
        rerr lifecycle, rkscope (scope inst),
-       map (fun '(key, pid) => (rkkey key, pid)) (view_of reference_service lifecycle),
-       map rkundo (acc_of reference_service lifecycle))
+       map (fun '(key, pid) => (rkkey key, pid)) (view_of Σ lifecycle),
+       map rkundo (acc_of Σ lifecycle))
       (rkfibers state)).
   { unfold rkfibers; apply in_flat_map; exists n; split; [exact Name|].
     lazymatch goal with
@@ -301,21 +347,33 @@ Proof.
   cbn in Observed; rewrite Failed in Observed; destruct error; discriminate.
 Qed.
 
-Lemma rk_krun_app (table : nat -> RKComponent) start left right :
-  krun Nat.eq_dec reference_service table start (left ++ right) =
-  match krun Nat.eq_dec reference_service table start left with
-  | Some middle => krun Nat.eq_dec reference_service table middle right
+Lemma rk_krun_app (table : ReplayTable) start left right :
+  krun Nat.eq_dec Σ table start (left ++ right) =
+  match krun Nat.eq_dec Σ table start left with
+  | Some middle => krun Nat.eq_dec Σ table middle right
   | None => None
   end.
 Proof.
   revert start; induction left as [|label left IH]; intros start; cbn [app krun].
   - reflexivity.
-  - destruct (kstep Nat.eq_dec reference_service table start label); [apply IH|reflexivity].
+  - destruct (kstep Nat.eq_dec Σ table start label); [apply IH|reflexivity].
 Qed.
+
+Lemma rk_replay_reachable (table : ReplayTable) prefix labels start finish :
+  krun Nat.eq_dec Σ table (init Σ) prefix = Some start ->
+  krun Nat.eq_dec Σ table start labels = Some finish ->
+  KReachable Nat.eq_dec Σ table finish.
+Proof.
+  intros Prefix Tail; exists (prefix ++ labels).
+  change (krun Nat.eq_dec Σ table (init Σ) (prefix ++ labels) = Some finish).
+  now rewrite rk_krun_app, Prefix.
+Qed.
+End ReplayObservations.
 
 Corollary rkcertified_replay_selection rows ranks bound rank_bound roots left_labels right_labels
     start left right name :
   rkcertificate rows ranks bound rank_bound = true -> rknospawn rows = true ->
+  rk_child_globals_inherited rows = true ->
   krun Nat.eq_dec reference_service (rktable rows) rkinit (map OInsert roots) = Some start ->
   Forall (fun label => exists n, In label (@lifecycle_labels nat n)) left_labels ->
   Forall (fun label => exists n, In label (@lifecycle_labels nat n)) right_labels ->
@@ -328,17 +386,9 @@ Corollary rkcertified_replay_selection rows ranks bound rank_bound roots left_la
   tied Nat.eq_dec reference_service (rktable rows) left name =
     tied Nat.eq_dec reference_service (rktable rows) right name.
 Proof.
-  intros H NoSpawn Installed LL RL LRun RRun QL QR FL FR.
-  assert (ReachLeft : KReachable Nat.eq_dec reference_service (rktable rows) left).
-  { exists (map OInsert roots ++ left_labels).
-    change (krun Nat.eq_dec reference_service (rktable rows) rkinit
-      (map OInsert roots ++ left_labels) = Some left).
-    rewrite rk_krun_app, Installed; exact LRun. }
-  assert (ReachRight : KReachable Nat.eq_dec reference_service (rktable rows) right).
-  { exists (map OInsert roots ++ right_labels).
-    change (krun Nat.eq_dec reference_service (rktable rows) rkinit
-      (map OInsert roots ++ right_labels) = Some right).
-    rewrite rk_krun_app, Installed; exact RRun. }
+  intros H NoSpawn Inherited Installed LL RL LRun RRun QL QR FL FR.
+  pose proof (rk_replay_reachable _ _ _ _ _ Installed LRun) as ReachLeft.
+  pose proof (rk_replay_reachable _ _ _ _ _ Installed RRun) as ReachRight.
   eapply rkcertified_selection_confluence; try eassumption.
   - exact (rkcertified_insert_start _ _ _ _ _ _ H NoSpawn Installed).
   - eapply rk_lifecycle_replay; [exact LL | exact LRun].

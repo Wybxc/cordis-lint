@@ -54,3 +54,9 @@ The integration test starts both deployments, activates a standby provider at th
 priority to observe HTTP 409, and removes the primary to verify the existing client
 rebinds to the standby. It also checks that the two private memo services have separate
 owners and verifies that invalid settings preserve the last compiled artifact.
+
+The plan also admits a `monitor` root. It starts `client` as a startup child and its
+`refresh` reaction can start another client. Both children inherit the monitor's
+committed route provider. If a provider change makes that selection stale, pending
+children wait for the monitor to reload. The integration test observes the old
+contribution draining and the new startup child's readiness route on the standby.

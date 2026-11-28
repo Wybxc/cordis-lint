@@ -69,12 +69,19 @@ test('projection budgets are enforced before rendering and instruction refusal s
 test('scoped authoring records provision, startup and reaction capabilities against one snapshot', () => {
   const cache = defineService('cache', { set: (slot, value) => ({ slot, value }) })
   const { defineComponent, elaboratePlan } = createScopedComponentAuthoring({ menu, cache })
-  const declaration = { private: ['cache'], exports: { menu: 7 }, reactions: { opened: 'worker' } }
-  const provider = defineComponent(declaration, (ctx) => {
-    ctx.provide('menu')
-    ctx.provide('cache')
-    ctx.spawn('worker')
-  })
+  const declaration = { exports: { menu: 7 } }
+  const provider = defineComponent(declaration, (ctx) => ctx.provide('menu'))
+  const parent = defineComponent(
+    {
+      requires: [{ kind: 'global', key: 'menu' }],
+      private: ['cache'],
+      reactions: { opened: 'worker' },
+    },
+    (ctx) => {
+      ctx.provide('cache')
+      ctx.spawn('worker')
+    },
+  )
   declaration.exports.menu = 1
   let escaped
   let renders = 0
@@ -96,7 +103,7 @@ test('scoped authoring records provision, startup and reaction capabilities agai
     },
   )
   const config = { path: '/ready' }
-  const input = { roots: ['provider'], config, components: { provider, worker } }
+  const input = { roots: ['provider', 'parent'], config, components: { provider, parent, worker } }
   assert.throws(() => elaboratePlan(input), /Explicit trust/)
   assert.throws(() => elaboratePlan({ ...input, roots: ['missing'] }, trust), /Unknown root/)
   assert.equal(renders, 0)
@@ -106,10 +113,11 @@ test('scoped authoring records provision, startup and reaction capabilities agai
   assert.throws(() => escaped.register('stale', '/stale'), /closed/)
   config.path = '/changed'
   const runtime = createScopedRuntime(plan)
-  const root = runtime.install('provider')
+  const exporter = runtime.install('provider')
+  const root = runtime.install('parent')
   runtime.settle()
   const selection = runtime.selectExport('menu')
-  assert.deepEqual(selection, { kind: 'selected', fiber: root, priority: 7 })
+  assert.deepEqual(selection, { kind: 'selected', fiber: exporter, priority: 7 })
   assert.deepEqual(runtime.read('menu', 'public'), { kind: 'value', value: '/ready' })
   const privateBinding = runtime.inspect().bindings.find(({ name }) => name === 'cache')
   assert.equal(privateBinding.entries[0].value, '/ready')
@@ -117,6 +125,7 @@ test('scoped authoring records provision, startup and reaction capabilities agai
   runtime.settle()
   assert.equal(runtime.inspect().fibers.find(({ id }) => id === reaction).status, 'active')
   runtime.dispose(root)
+  runtime.dispose(exporter)
   runtime.settle()
   assert.deepEqual(runtime.inspect().fibers, [])
   assert.deepEqual(runtime.inspect().bindings, [])
