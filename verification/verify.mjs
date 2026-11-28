@@ -27,6 +27,10 @@ import {
   runSpawnRestartEvidence,
   verifyCausalGenerationEvidence,
 } from './conformance/causal-generation-evidence.mjs'
+import {
+  runChildCaptureCausalityEvidence,
+  verifyChildCaptureCausalityEvidence,
+} from './conformance/child-capture-causality-evidence.mjs'
 import { runReactiveProgressEvidence } from './conformance/reactive-progress-evidence.mjs'
 import { verifyDataMembers } from './conformance/data-members.mjs'
 import { verifyDirectLifecycle } from './conformance/direct-lifecycle.mjs'
@@ -229,6 +233,11 @@ await withRocqReference(
       chronologicalReplay,
       schedulerEvidence,
       await runSpawnRestartEvidence(api),
+    )
+    verifyChildCaptureCausalityEvidence(
+      chronologicalReplay,
+      await runChildCaptureCausalityEvidence(api, 'host'),
+      await runChildCaptureCausalityEvidence(api, 'notification'),
     )
     const publicationCuts = await Promise.all(
       [false, true].map(async (throughRelay) => ({

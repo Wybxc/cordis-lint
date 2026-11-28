@@ -112,9 +112,12 @@ becomes stale. [DirectCatalogRank.v](../../verification/rocq/DirectCatalogRank.v
 final rank for all reachable prefixes. [JointSpawnBudget.v](../../verification/rocq/JointSpawnBudget.v)
 bounds accepted child allocations using actual activation budgets and places each spawn edge
 in that rank. [DirectOwnership.v](../../verification/rocq/DirectOwnership.v) requires the
-previous generation's close and finish between successive starts. Bounding total generation
-creation under finite management input and host settlement, and refining arbitrary TypeScript
-trace emission, are open.
+previous generation's close and finish between successive starts.
+[JointRootAttempt.v](../../verification/rocq/JointRootAttempt.v) locates an actual accepted
+restart or a lower-ranked provider's publish or close receipt between consecutive starts
+of the same root in a completed joint chronology. Bounding total generation creation under
+finite management input and host settlement, and refining arbitrary TypeScript trace emission,
+remain open.
 [Managed prompt publication fixture](../../tests/integration/prompt-publication.test.mjs) ·
 [Grouped HTTP and SQLite fixture](../../tests/integration/grouped-observation.test.mjs)
 

@@ -357,12 +357,42 @@ changed from an earlier view. [DirectStickyFailure.v](rocq/DirectStickyFailure.v
 an accepted retry after a recorded failure requires a different capture or a restart of the
 same instance.
 
+[JointRootAttempt.v](rocq/JointRootAttempt.v) proves that two successive starts of the same
+root in a completed joint chronology have a cause between them. The witness is an accepted
+restart of that root or an actual publish or close receipt changing a candidate for one of
+its declared dependencies. The affected provider has strictly lower rank in the final
+catalog. A close can contain the provider as a descendant. The witness includes its exact
+intermediate states, so equal captures at the two starts still allow a transient winner.
+[RankedRootBudget.v](rocq/RankedRootBudget.v) uses the disjoint intervals between starts to
+bound how often each root can start. The [catalog bound](rocq/RankedRootCatalogBudget.v)
+charges one first start per installed root, each accepted restart once, and each physical
+visibility cut once per root above an active source in that cut. The cut charge is
+conservative about dependency lanes. Root allocations and causes are read from the joint
+chronology's exact direct projection.
+
 [The causal replay fixtures](conformance/causal-generation-evidence.mjs) exercise a temporary
 winner in an optional tie and a SQLite startup failure followed by restart. The failed
 startup allocates children that never begin. Both complete tapes pass, and replay refuses
-the retry with its restart removed and a spawn with its frame budget reduced. Bounding the
-total number of physical generations still requires charging successive begins to accepted
-management actions or relevant provider changes, including the scopes of children.
+the retry with its restart removed and a spawn with its frame budget reduced.
+
+[The child capture comparison](conformance/child-capture-causality-evidence.mjs) uses a named
+Realm and actual SQLite work. A withdrawal inside a cancellation notification leaves the
+parent active long enough for the same physical child to start again. It loses an optional
+inherited binding and retains its private workspace binding before the parent's atomic close.
+Ordinary host withdrawal starts a new child under a new parent. The checker accepts both tapes
+and refuses the retries moved before withdrawal or using the withdrawn binding.
+
+[DirectChildAncestry.v](rocq/DirectChildAncestry.v) keeps a live child's exact parent
+present until the child is removed. An atomic close headed by another generation cannot
+retire the child without marking that parent. [JointChildCapture.v](rocq/JointChildCapture.v)
+proves that each successive capture of the same child under one physical parent is a
+proper ordered subsequence, provided its private dependencies are directly supplied by that
+parent. The [phase order](rocq/DirectPhaseRank.v) prevents a closed inherited binding from
+becoming available again. An [unchanged capture](rocq/FixedChildIntermediate.v) at both
+starts would remain unchanged at every intermediate state. [The retry proof](rocq/FixedChildRetry.v)
+then rules out an intervening close followed by a new start at that capture. Each such
+child starts at most once plus the number of bindings in its first capture. The remaining
+global bound must cover farther private ancestors and combine all generations across ranks.
 
 A nonempty scheduler sweep has a separate origin receipt. [SchedulerSweep.v](rocq/SchedulerSweep.v)
 uses the instance allocation order and recomputes the remaining scan after each accepted close
