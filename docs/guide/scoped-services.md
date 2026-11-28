@@ -95,6 +95,8 @@ state.
 For the theorem that includes startup spawns, `describeScopedPlan(plan).spawnConfluence`
 checks whether the declaration meets the liveness rank and `NoGlobalChild`. Every
 startup child and reaction target must avoid global dependencies. Local dependencies
-and exports are allowed. The theorem additionally assumes service algebra laws and
-invariants at the common starting state. Scoped service-state refinement of the
-TypeScript engine is still open.
+and exports are allowed. The erased Rocq service instance discharges the service algebra
+laws. The theorem also requires the common starting invariants and quiet, failure-free
+endpoints. The runtime is checked on replayed schedules, including two HTTP runs that
+settle to the same export tie despite allocating different child identifiers.
+[Scoped verification](../../verification/README.md)

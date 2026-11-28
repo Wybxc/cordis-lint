@@ -317,10 +317,22 @@ function certifiedControlConfluence(api, run) {
   const observed = ['catalog']
   const { declarations } = encodeScopedPlan(plan, observed)
   const certificate = (command) => JSON.parse(run([...declarations, command, ''].join('\n')))
-  assert.deepEqual(certificate('certify 1 1 0,0,1,0'), { liveness: true, noStartupSpawn: true })
+  assert.deepEqual(certificate('certify 1 1 0,0,1,0'), {
+    liveness: true,
+    noStartupSpawn: true,
+    noGlobalChild: true,
+  })
   // A private provider still has an edge to a same-name global consumer.
-  assert.deepEqual(certificate('certify 1 1 0,0,1,1'), { liveness: false, noStartupSpawn: true })
-  assert.deepEqual(certificate('certify 0 1 0,0,1,0'), { liveness: false, noStartupSpawn: true })
+  assert.deepEqual(certificate('certify 1 1 0,0,1,1'), {
+    liveness: false,
+    noStartupSpawn: true,
+    noGlobalChild: true,
+  })
+  assert.deepEqual(certificate('certify 0 1 0,0,1,0'), {
+    liveness: false,
+    noStartupSpawn: true,
+    noGlobalChild: true,
+  })
 
   const start = ['install 0', 'install 1', 'install 2', 'install 3']
   const early = runFixture(api, run, plan, observed, [
@@ -380,6 +392,7 @@ export function verifyScopedReference(api, run) {
       confluenceStates +
       ' matching states across 2 traces.',
   )
+  return count + confluenceStates
 }
 
 export function verifyScopedCompiledEffects(api, compileProject, run) {
@@ -394,14 +407,32 @@ export function verifyScopedCompiledEffects(api, compileProject, run) {
   const plan = result.plan
   const names = ['routes', 'memo']
   const ids = encodeScopedPlan(plan, names)
-  const { liveness, programBound } = api.describeScopedPlan(api.defineScopedPlan(plan))
+  const { liveness, programBound, spawnConfluence } = api.describeScopedPlan(api.defineScopedPlan(plan))
   assert.equal(liveness.eligible, true)
+  assert.equal(spawnConfluence.declarationEligible, true)
   const ranks = new Map(liveness.ranks.map(({ component, rank }) => [component, rank]))
   const vector = ids.components.values.map((component) => ranks.get(component)).join(',')
   const certificate = ['certify', programBound, liveness.rankBound, vector].join(' ')
-  assert.deepEqual(JSON.parse(run([...ids.declarations, certificate, ''].join('\n'))), {
+  const certify = (declarations) => JSON.parse(run([...declarations, certificate, ''].join('\n')))
+  assert.deepEqual(certify(ids.declarations), {
     liveness: true,
     noStartupSpawn: false,
+    noGlobalChild: spawnConfluence.declarationEligible,
+  })
+  const globalChild = {
+    ...plan,
+    components: {
+      ...plan.components,
+      memoWriter: {
+        ...plan.components.memoWriter,
+        requires: [{ kind: 'global', key: 'memo' }],
+      },
+    },
+  }
+  assert.deepEqual(certify(encodeScopedPlan(globalChild, names).declarations), {
+    liveness: true,
+    noStartupSpawn: false,
+    noGlobalChild: false,
   })
 
   const start = [
@@ -440,5 +471,38 @@ export function verifyScopedCompiledEffects(api, compileProject, run) {
   assert.deepEqual(exportState(trace[start.length + tie.length]).slice(0, 3), [0, null, true])
   assert.deepEqual(exportState(trace.at(-1)).slice(0, 3), [0, root(8), false])
   assert.deepEqual(trace.at(-1).enabled, [])
-  console.log('Rocq scoped source-compiled effects: ' + trace.length + ' matching states.')
+  const duplicateStart = [...start, 'install 2', ...activate(8), 'restart 6']
+  const duplicates = runFixture(api, run, plan, names, [
+    ...duplicateStart,
+    'undo 6',
+    'unloaded 6',
+    ...activate(6),
+  ]).trace
+  const routesKey = ids.names.values.indexOf('routes')
+  const readySlot = ids.slots.values.indexOf('/ready')
+  const readyEntries = (state) =>
+    state.bindings
+      .find(
+        ([[scope, key]]) => key === routesKey && JSON.stringify(scope) === JSON.stringify(root(0)),
+      )[4]
+      .filter(([, slot]) => slot === readySlot)
+  const overlapping = readyEntries(duplicates[duplicateStart.length])
+  assert.equal(overlapping.length, 2)
+  assert.deepEqual(overlapping[0].slice(1), overlapping[1].slice(1))
+  const inverse = fiber(duplicates[duplicateStart.length], 6)[8].find(([kind]) => kind === 0)
+  assert.ok(inverse)
+  const retiringTag = inverse[3] + 1
+  const withdrawn = readyEntries(duplicates[duplicateStart.length + 1])
+  assert.deepEqual(
+    withdrawn,
+    overlapping.filter(([tag]) => tag !== retiringTag),
+  )
+  assert.equal(withdrawn.length, 1)
+  assert.deepEqual(
+    readyEntries(duplicates.at(-1)).map((entry) => entry.slice(1)),
+    [overlapping[0].slice(1), overlapping[1].slice(1)],
+  )
+  const count = trace.length + duplicates.length
+  console.log(`Rocq scoped source-compiled effects: ${count} matching states across 2 traces.`)
+  return count
 }

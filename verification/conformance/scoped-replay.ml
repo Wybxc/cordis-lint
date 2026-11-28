@@ -78,17 +78,37 @@ let main () =
   let definitions = Hashtbl.create 16 in
   let rows () = List.init (Hashtbl.length definitions) (Hashtbl.find definitions) in
   let loaded = ref [] in
-  let table c = rktable !loaded c in
   let exports = ref [] in
   let started = ref false in
   let state = ref rkinit in
-  let reply accepted =
-    let s = !state in
+  let abstract = ref rkeinit in
+  (* Exact undo retains its token in the stack. The binding observation
+     forgets that allocation tag but preserves the multiplicity of equal puts. *)
+  let normalize_bindings abstract_entries bindings =
+    List.map (fun ((binding, entries), slots) ->
+      ((binding, List.sort compare (abstract_entries entries)), List.sort compare slots)) bindings
+  in
+  let reply action accepted =
+    let s = !state and e = !abstract and declarations = !loaded in
+    let counter = next reference_service s in
+    let enabled = rkenabled_rows declarations s in
+    let fibers = rkfibers reference_service s in
+    let bindings = rkbinding_rows declarations s in
+    let choices = rkexport_rows declarations s !exports in
+    let compare field actual expected =
+      if actual <> expected then failwith ("scoped erasure diverged after " ^ action ^ ": " ^ field)
+    in
+    compare "allocator" counter (next contrib_service e);
+    compare "enabled labels" enabled (rkeenabled declarations e);
+    compare "fibers, views and undo stacks" fibers (rkfibers contrib_service e);
+    compare "scope metadata" (rkscope_metadata reference_service s) (rkscope_metadata contrib_service e);
+    compare "binding bags and slot resolutions" (normalize_bindings erase bindings)
+      (normalize_bindings Fun.id (rkebinding_rows declarations e));
+    compare "export choices" choices (rkeexport_rows declarations e !exports);
     Printf.printf
       "{\"accepted\":%b,\"next\":%d,\"enabled\":%s,\"fibers\":%s,\"bindings\":%s,\"exports\":%s}\n%!"
-      accepted (next reference_service s) (list_json label_json (rkenabled table s))
-      (list_json fiber_json (rkfibers s)) (list_json binding_json (rkbindings table s))
-      (list_json export_json (rkexports table s !exports))
+      accepted counter (list_json label_json enabled)
+      (list_json fiber_json fibers) (list_json binding_json bindings) (list_json export_json choices)
   in
   let declare () = if !started then invalid_arg "scoped plan is already sealed" in
   let initialized () = if not !started then invalid_arg "scoped plan is not initialized" in
@@ -116,16 +136,19 @@ let main () =
          | ["certify"; bound; rank_bound; ranks] ->
              declare ();
              let declared = rows () in
-             Printf.printf "{\"liveness\":%b,\"noStartupSpawn\":%b}\n%!"
+             Printf.printf "{\"liveness\":%b,\"noStartupSpawn\":%b,\"noGlobalChild\":%b}\n%!"
                (rkcertificate declared (fields nat ranks) (nat bound) (nat rank_bound))
-               (rknospawn declared)
-         | ["new"] -> declare (); loaded := rows (); started := true; reply true
-         | ["snapshot"] -> initialized (); reply true
+               (rknospawn declared) (rk_no_global_child declared)
+         | ["new"] -> declare (); loaded := rows (); started := true; reply line true
+         | ["snapshot"] -> initialized (); reply line true
          | "apply" :: label ->
              initialized ();
-             (match rkstep table !state (parse_label label) with
-              | Some successor -> state := successor; reply true
-              | None -> reply false)
+             let parsed = parse_label label in
+             (match rkstep (rktable !loaded) !state parsed, rkestep !loaded !abstract parsed with
+              | Some successor, Some erased_successor ->
+                  state := successor; abstract := erased_successor; reply line true
+              | None, None -> reply line false
+              | _ -> failwith ("scoped erasure disagreed on admission of " ^ line))
          | _ -> invalid_arg ("invalid scoped command " ^ line));
         loop ()
   in

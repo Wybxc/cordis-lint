@@ -262,12 +262,12 @@ Proof.
     assert (Enabled : In label (rkenabled table state)).
     { unfold rkenabled; apply filter_In; split.
       - apply in_flat_map; exists n; auto.
-      - now rewrite Step. }
+      - fold (rkstep table state label); now rewrite Step. }
     rewrite Empty in Enabled; contradiction.
   - exact (rk_lifecycle_missing table state n label Lifecycle At).
 Qed.
 
-Definition rk_no_reported_error state : Prop :=
+Definition rk_no_reported_error (state : RKState) : Prop :=
   Forall (fun '(_, _, _, _, _, error, _, _, _) => error = 0) (rkfibers state).
 
 Lemma rk_no_failed_from_observation table state :

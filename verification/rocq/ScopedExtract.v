@@ -1,7 +1,7 @@
 (** A direct executable instance of the original upstream hygienic-key
     transition relation, with the same immutable contribution service. *)
 From Stdlib Require Import Bool List PeanoNat.
-From Cordis Require Import Calculus.
+From Cordis Require Import Service Calculus.
 From CordisKeys Require Import Scoped.
 Require Import Extract.
 Import ListNotations.
@@ -16,10 +16,6 @@ Definition RKObservedKey := (RKScope * nat)%type.
 Definition rkinit : RKState := @init RKKey reference_service RKInst.
 Definition rkstep (table : nat -> RKComponent) (s : RKState) (label : RLabel) :=
   Scoped.kstep Nat.eq_dec reference_service table s label.
-Definition rkenabled (table : nat -> RKComponent) (s : RKState) : list RLabel :=
-  filter (fun l => match rkstep table s l with Some _ => true | None => false end)
-    (flat_map (@lifecycle_labels nat) (names reference_service s)).
-
 Definition rkcomponent (deps : list (nat * bool)) privs (exports : list (nat * nat))
     handlers (body : RProg) : RKComponent :=
   @Scoped.mkX nat reference_service nat
@@ -83,7 +79,7 @@ Definition rkscope (scope : Scope) : RKScope :=
 Definition rkkey (key : RKKey) : RKObservedKey :=
   (rkscope (fst key), snd key).
 
-Definition rkundo (u : @Undo RKKey reference_service) :
+Definition rkundo {Σ : Service} (u : @Undo RKKey Σ) :
     nat * RKObservedKey * nat * nat :=
   match u with
   | UOp _ k p t _ => (0, rkkey k, p, t)
@@ -91,51 +87,65 @@ Definition rkundo (u : @Undo RKKey reference_service) :
   | USpawn _ child => (2, ([], 0), child, 0)
   end.
 
-Definition rkfibers (s : RKState) :
-    list (nat * nat * option nat * nat * bool * nat * RKScope *
-          list (RKObservedKey * nat) * list (nat * RKObservedKey * nat * nat)) :=
-  flat_map (fun n =>
-    match fibers reference_service s n with
-    | Some f =>
-        let inst := comp reference_service f in
-        let l := life reference_service f in
-        let view := map (fun '(key, pid) => (rkkey key, pid)) (view_of reference_service l) in
-        [(n, base inst, parent reference_service f, rlife l, disposed reference_service f, rerr l,
-          rkscope (scope inst), view, map rkundo (acc_of reference_service l))]
-    | None => []
-    end) (names reference_service s).
+Section ScopedObservation.
+  Context {Σ : Service}.
+  Local Notation Table := (nat -> @Scoped.XComponent nat Σ nat).
+  Local Notation ScopedState := (@State RKKey Σ RKInst).
 
-Definition rkbindings (table : nat -> RKComponent) (s : RKState) :
-    list (RKObservedKey * nat * nat * bool * list Entries * list (nat * nat * nat)) :=
-  flat_map (fun n =>
-    match fibers reference_service s n with
-    | Some f =>
-        let inst := comp reference_service f in
-        flat_map (fun name =>
-          let key := (scope inst, name) in
-          match binds reference_service s key with
-          | Some b =>
-              let data := bst reference_service b in
-              let slots := nodup Nat.eq_dec (map (fun e => snd (fst e)) data) in
-              [(rkkey key, owner reference_service b, pid reference_service b,
-                match visible reference_service s key with Some _ => true | _ => false end,
-                data, map (rresolve data) slots)]
-          | None => []
-          end) (Scoped.xprovs reference_service table (base inst))
-    | None => []
-    end) (names reference_service s).
+  Definition rkenabled (table : Table) (s : ScopedState) : list RLabel :=
+    filter (fun l => match Scoped.kstep Nat.eq_dec Σ table s l with
+                     | Some _ => true | None => false end)
+      (flat_map (@lifecycle_labels nat) (names Σ s)).
 
-Definition rkexports (table : nat -> RKComponent) (s : RKState) (exports : list nat) :
-    list (nat * option RKScope * bool * list (RKScope * nat)) :=
-  map (fun name =>
-    (name, option_map rkscope (Scoped.select Nat.eq_dec reference_service table s name),
-     Scoped.tied Nat.eq_dec reference_service table s name,
-     map (fun '(s, priority) => (rkscope s, priority))
-       (Scoped.candidates Nat.eq_dec reference_service table s name))) exports.
+  Definition rkfibers (s : ScopedState) :
+      list (nat * nat * option nat * nat * bool * nat * RKScope *
+            list (RKObservedKey * nat) * list (nat * RKObservedKey * nat * nat)) :=
+    flat_map (fun n =>
+      match fibers Σ s n with
+      | Some f =>
+          let inst := comp Σ f in
+          let l := life Σ f in
+          let view := map (fun '(key, id) => (rkkey key, id)) (view_of Σ l) in
+          [(n, base inst, parent Σ f, rlife l, disposed Σ f, rerr l,
+            rkscope (scope inst), view, map rkundo (acc_of Σ l))]
+      | None => []
+      end) (names Σ s).
 
-From Stdlib Require Extraction ExtrOcamlBasic ExtrOcamlNatInt.
-Extraction Language OCaml.
-Set Extraction Output Directory ".".
-Extraction "scoped_reference.ml"
-  rkinit rkstep rkenabled rkcomponent rkfibers rkbindings rkexports
-  rktable rkcertificate rknospawn next.
+  Definition rkscope_metadata (s : ScopedState) :=
+    flat_map (fun n =>
+      match fibers Σ s n with
+      | Some f =>
+          let inst := comp Σ f in
+          let observe := map (fun '(name, scope) => (name, rkscope scope)) in
+          [(n, observe (env inst), observe (sel inst), tick inst)]
+      | None => []
+      end) (names Σ s).
+
+  Definition rkbindings (entries : St Σ -> list Entries) (table : Table) (s : ScopedState) :
+      list (RKObservedKey * nat * nat * bool * list Entries * list (nat * nat * nat)) :=
+    flat_map (fun n =>
+      match fibers Σ s n with
+      | Some f =>
+          let inst := comp Σ f in
+          flat_map (fun name =>
+            let key := (scope inst, name) in
+            match binds Σ s key with
+            | Some b =>
+                let data := entries (bst Σ b) in
+                let slots := nodup Nat.eq_dec (map (fun e => snd (fst e)) data) in
+                [(rkkey key, owner Σ b, pid Σ b,
+                  match visible Σ s key with Some _ => true | _ => false end,
+                  data, map (rresolve data) slots)]
+            | None => []
+            end) (Scoped.xprovs Σ table (base inst))
+      | None => []
+      end) (names Σ s).
+
+  Definition rkexports (table : Table) (s : ScopedState) (exports : list nat) :
+      list (nat * option RKScope * bool * list (RKScope * nat)) :=
+    map (fun name =>
+      (name, option_map rkscope (Scoped.select Nat.eq_dec Σ table s name),
+       Scoped.tied Nat.eq_dec Σ table s name,
+       map (fun '(scope, priority) => (rkscope scope, priority))
+         (Scoped.candidates Nat.eq_dec Σ table s name))) exports.
+End ScopedObservation.

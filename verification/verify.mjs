@@ -32,8 +32,11 @@ await withRocqReference(
     verifyFailureConfluence(api, run)
     await verifyResourceAccounting(api, run)
     verifyQueuedRuntime(api, run, queueReplay)
-    verifyScopedReference(api, scopedReplay)
-    verifyScopedCompiledEffects(api, compileProject, scopedReplay)
+    const scopedStates = verifyScopedReference(api, scopedReplay)
+    const compiledStates = verifyScopedCompiledEffects(api, compileProject, scopedReplay)
+    console.log(
+      `Rocq scoped token erasure: ${scopedStates + compiledStates} matching concrete and erased observations.`,
+    )
   },
   { queue: true, scoped: true },
 )

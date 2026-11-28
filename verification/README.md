@@ -30,6 +30,14 @@ of the host view. The host view picks the highest priority among current dynamic
 a conflict for distinct tied values, and uses the initial declaration when a slot has no
 dynamic entries.
 
+[TokenErasure.v](rocq/TokenErasure.v) proves one-step correspondence for the core lifecycle
+labels, including refusal. Related states agree on allocator, fibers, committed views,
+undo stacks, binding owners and generations, and ghost logs. Their managed binding states
+agree as bags after erasure. The proof requires the concrete entries for still-live inverses
+to be present in their matching provision generation. A stale-generation inverse skips in both
+instances. Establishing this invariant for all reachable runs and lifting the step relation to
+scoped selection remain separate proof obligations.
+
 The conformance gate compares accepted and rejected actions with the extracted semantics.
 It compares the allocator, fiber state, committed views, inverse stacks, invisible bindings,
 contribution identities, slot resolutions, enabled lifecycle labels, and queue state. The
@@ -122,10 +130,21 @@ token irrelevance, and conditional revert independence and commutativity for ope
 that can meet. Two lifecycle-only runs must start from a common state satisfying `PInv`,
 `SLInv`, and `SI` and end quiet and failure-free. After normalizing stale selections on
 inactive fibers, the endpoints agree up to canonical fiber identity, including binding owners,
-service-state equivalence, export selection and ties. The local scoped rank certificate
-instantiates the no-startup-spawn control theorem. Applying the extended service-state
-conclusion to concrete token-owned runtime contributions requires a scoped erasure refinement.
-Orchestration-interleaved confluence and composition with failure profiles remain open.
+service-state equivalence, export selection and ties.
+[ScopedSpawnConfluence.v](rocq/ScopedSpawnConfluence.v) discharges the service algebra for
+recorded contributions and checks `NoGlobalChild` over the same finite table as the rank
+certificate. It proves that an accepted root-only installation prefix establishes the start
+invariants and that slot resolution agrees at corresponding endpoint bindings.
+
+[ScopedReplay.v](rocq/ScopedReplay.v) drives both extracted instances with each scoped
+trace. The gate compares admission, enabled labels, control state, allocations, views, inverse
+stacks, scope metadata, binding bags and export selection at every reported state. Erasing
+allocation tags keeps the multiplicity of equal contributions. The compiled TypeScript
+fixture withdraws one of two equal writes and tests the surviving contribution. Separate
+[HTTP integration](../tests/integration/certified-authoring.test.mjs) checks both the exact
+withdrawal and agreement across two schedules with different startup child IDs.
+Whole-lifecycle erasure for the scoped machine, TypeScript refinement,
+orchestration-interleaved confluence, and composition with failure profiles remain open.
 
 [`ScopedSelection.v`](rocq/ScopedSelection.v) proves that the one-pass maximum and top-candidate
 update matches upstream selection and tie detection for every finite sequence of candidates
@@ -173,7 +192,8 @@ adds the scoped safety proof and allocates a distinct scope for each reaction fi
 adds scoped progress and termination.
 [Upstream `7a970b9`](https://github.com/alpha-beta-eta/cordis-rocq/commit/7a970b9338ca7b2b317aa3f39a31113ecb2f79b5)
 includes control confluence, proves scopes nonempty, and checks freshness by comparing the
-complete stored and current selections. The locked
-[upstream `a280c00`](https://github.com/alpha-beta-eta/cordis-rocq/commit/a280c000a5ae342b568ef6c5e2af26380c11077b)
-adds scoped spawn and service-state confluence. Upstream visualization files have no role
-in the verification build.
+complete stored and current selections.
+[Upstream `a280c00`](https://github.com/alpha-beta-eta/cordis-rocq/commit/a280c000a5ae342b568ef6c5e2af26380c11077b)
+adds scoped spawn and service-state confluence. The current pin
+[`1933d81`](https://github.com/alpha-beta-eta/cordis-rocq/commit/1933d81f4ad258426b06157467001247428281c3)
+updates the ecosystem case notes and preserves the proof inputs.

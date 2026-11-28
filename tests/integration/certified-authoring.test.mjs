@@ -16,6 +16,7 @@ import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { test } from 'node:test'
 import { fileURLToPath } from 'node:url'
+import { defineScopedPlan, describeScopedPlan } from 'cordis-safe'
 import {
   createCertifiedScopedSite,
   createCertifiedSite,
@@ -304,4 +305,150 @@ test('an unused configuration is outside the selected deployment declaration', (
   assert.equal(result.report.verdict, 'unknown')
   assert.equal(result.report.plan, undefined)
   assert.equal(readdirSync(root).includes(output), false)
+})
+
+function compareJson(left, right) {
+  return JSON.stringify(left).localeCompare(JSON.stringify(right))
+}
+
+test('same-start scoped plans with startup children agree after two distinct lifecycle schedules', async (context) => {
+  const root = sourceFixture(context, scopedSample)
+  const { plan } = compileDeployment(root, 'production')
+  const description = describeScopedPlan(defineScopedPlan(plan))
+  assert.equal(description.spawnConfluence.declarationEligible, true)
+  assert.equal(description.controlConfluence.eligible, false)
+
+  function prepare() {
+    const run = createCertifiedScopedSite(plan)
+    const survivor = run.runtime.install('client')
+    run.runtime.settle()
+    const standby = run.runtime.install('standby')
+    run.runtime.restart(run.extension)
+    return { ...run, survivor, standby }
+  }
+
+  function fiber(run, id) {
+    const item = run.runtime.inspect().fibers.find(({ id: candidate }) => candidate === id)
+    assert.ok(item)
+    return item
+  }
+
+  function readyEntries(run) {
+    const binding = run.runtime
+      .inspect()
+      .bindings.find(({ owner, name }) => owner === run.provider && name === 'routes')
+    assert.ok(binding)
+    return binding.entries.filter(({ slot }) => slot === '/ready')
+  }
+
+  function advance(run, id) {
+    const label = run.runtime.enabled().find(({ fiber }) => fiber === id)
+    assert.ok(label)
+    const transition = run.runtime.advance(label)
+    assert.ok(transition)
+    return transition
+  }
+
+  function endpoint(run) {
+    const { fibers, bindings } = run.runtime.inspect()
+    return {
+      fibers: fibers
+        .map(({ scope, component, status, disposed, failure }) => ({
+          scope,
+          component,
+          status,
+          disposed,
+          failure,
+        }))
+        .sort(compareJson),
+      bags: bindings
+        .map(({ scope, name, initial, entries }) => ({
+          scope,
+          name,
+          initial,
+          entries: entries
+            .map(({ slot, value, priority }) => ({ slot, value, priority }))
+            .sort(compareJson),
+        }))
+        .sort(compareJson),
+      selection: run.runtime.selectExport('routes'),
+    }
+  }
+
+  const restartFirst = prepare()
+  const standbyFirst = prepare()
+  assert.deepEqual(restartFirst.runtime.inspect(), standbyFirst.runtime.inspect())
+  const getA = await listen(context, restartFirst.server)
+  const getB = await listen(context, standbyFirst.server)
+  assert.deepEqual(await getA('/deployment'), ok('production primary'))
+  assert.deepEqual(await getB('/ready'), ok('production ready'))
+  const { extension, survivor, standby } = restartFirst
+  const previous = fiber(restartFirst, extension).undo.find(({ kind }) => kind === 'put')
+  const kept = fiber(restartFirst, survivor).undo.find(({ kind }) => kind === 'put')
+  assert.ok(previous && kept)
+  assert.notEqual(previous.token, kept.token)
+  const overlapping = readyEntries(restartFirst)
+  assert.equal(overlapping.length, 2)
+  assert.deepEqual(overlapping[0].value, overlapping[1].value)
+
+  const undo = advance(restartFirst, extension)
+  assert.deepEqual(undo.event, { kind: 'undo', action: previous })
+  assert.deepEqual(
+    readyEntries(restartFirst).map(({ token }) => token),
+    [kept.token],
+  )
+  assert.deepEqual(await getA('/ready'), ok('production ready'))
+
+  while (fiber(restartFirst, extension).status !== 'active') {
+    advance(restartFirst, extension)
+  }
+  const refreshed = readyEntries(restartFirst).map(({ token }) => token)
+  assert.equal(refreshed.length, 2)
+  assert.ok(refreshed.includes(kept.token))
+  assert.ok(!refreshed.includes(previous.token))
+
+  const begin = advance(standbyFirst, standbyFirst.standby)
+  assert.equal(begin.label.kind, 'begin')
+  assert.notDeepEqual(begin.label, undo.label)
+  while (standbyFirst.runtime.selectExport('routes').kind !== 'conflict') {
+    advance(standbyFirst, standbyFirst.standby)
+  }
+  assert.deepEqual(readyEntries(standbyFirst), overlapping)
+
+  restartFirst.runtime.settle()
+  standbyFirst.runtime.settle()
+  for (const run of [restartFirst, standbyFirst]) {
+    assert.deepEqual(run.runtime.enabled(), [])
+    assert.ok(run.runtime.inspect().fibers.every(({ failure }) => failure === undefined))
+  }
+
+  const child = (run) =>
+    run.runtime
+      .inspect()
+      .fibers.find(({ parent, component }) => parent === standby && component === 'memoWriter')
+  const childA = child(restartFirst)
+  const childB = child(standbyFirst)
+  assert.ok(childA && childB)
+  assert.notEqual(childA.id, childB.id)
+  assert.deepEqual(childA.scope, childB.scope)
+  assert.deepEqual(endpoint(restartFirst), endpoint(standbyFirst))
+
+  const observed = endpoint(restartFirst)
+  assert.deepEqual(observed.selection, {
+    kind: 'conflict',
+    fibers: [restartFirst.provider, standby],
+    priority: 5,
+  })
+  const memoBags = observed.bags.filter(({ name }) => name === 'memo')
+  assert.equal(memoBags.length, 2)
+  assert.ok(
+    memoBags.every(({ entries }) =>
+      entries.some(({ slot, value }) => slot === 'deployment' && value === 'production ready'),
+    ),
+  )
+  const conflict = { status: 409, body: { error: 'route-conflict' } }
+  for (const get of [getA, getB]) {
+    assert.deepEqual(await get('/deployment'), conflict)
+    assert.deepEqual(await get('/ready'), conflict)
+  }
 })
