@@ -12,5 +12,6 @@ Build the packages with `pnpm build`, then run an example with
 | [async-resources](async-resources) | Cancel and join a host-owned timer before retiring its declared job. |
 | [existing-cordis](existing-cordis) | Add an admitted service to a native Cordis context.                  |
 
-The asynchronous report is a host adapter: its cancellation and I/O contracts are covered by
-ordinary engineering tests. The model's recovery theorem concerns the declared job contribution.
+The [async resource example](async-resources) uses `createResourceRuntime` to abort and
+join a timer on unload. It prints the held, released, and leaked tokens. The runtime
+accounts for the outcome reported by the host release function.

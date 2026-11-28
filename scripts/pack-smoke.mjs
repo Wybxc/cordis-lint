@@ -66,7 +66,11 @@ const declaration = {
     extension: {
       requires: ['catalog'],
       provides: [],
-      program: [{ op: 'put', key: 'catalog', slot: 'status', value: 'extended' }],
+      world: { mode: { kind: 'value', value: 'extended' } },
+      program: [
+        { op: 'read', request: 'mode', as: 'mode' },
+        { op: 'put-read', key: 'catalog', slot: 'status', from: 'mode' },
+      ],
     },
   },
 }
@@ -101,7 +105,7 @@ import { analyzePlan } from 'eslint-plugin-cordis/analyzer'
 export const plan = definePlan(${JSON.stringify(declaration)})
 export const analysis = analyzePlan({ components: {} })
 `,
-    'consumer.ts': `import { createRuntime, definePlan, describePlan, type Plan, type Runtime } from 'cordis-safe'
+    'consumer.ts': `import { createResourceRuntime, createRuntime, definePlan, describePlan, type Plan, type ResourceRuntime, type Runtime } from 'cordis-safe'
 import { analyzePlan, type AnalysisReport } from 'eslint-plugin-cordis/analyzer'
 import plugin from 'eslint-plugin-cordis'
 
@@ -109,6 +113,24 @@ export const plan: Plan = definePlan(${JSON.stringify(declaration)})
 export const description = describePlan(plan)
 export const analysis: AnalysisReport = analyzePlan({ components: {} })
 export const runtime: Runtime = createRuntime(plan)
+export let releases = 0
+const resourcePlan = definePlan({
+  components: {
+    host: {
+      requires: [],
+      provides: ['events'],
+      program: [
+        { op: 'provide', key: 'events' },
+        { op: 'acquire', driver: 'listener', key: 'events', slot: 'count', value: 1 },
+      ],
+    },
+  },
+})
+export const resources: ResourceRuntime = createResourceRuntime(resourcePlan, {
+  async listener() {
+    return async () => { releases++ }
+  },
+})
 export const strict = plugin.configs.strict
 `,
     'refused.ts': `import { definePlan } from 'cordis-safe'
@@ -117,10 +139,20 @@ export const plan = definePlan(${JSON.stringify(rejected)})
     'smoke.mjs': `import assert from 'node:assert/strict'
 import { ESLint } from 'eslint'
 import parser from '@typescript-eslint/parser'
-import { analysis, description, runtime, strict } from './out/consumer.js'
+import { analysis, description, releases, resources, runtime, strict } from './out/consumer.js'
 
 assert.equal(analysis.verdict, 'admitted')
 assert.equal(description.rankBound, 1)
+assert.equal(description.preparedReads[0].outcome, 'value')
+const owner = await resources.install('host')
+await resources.settle()
+assert.deepEqual(resources.read('events', 'count'), { kind: 'value', value: 1 })
+assert.equal(resources.inspect().held.length, 1)
+await resources.dispose(owner)
+await resources.settle()
+assert.deepEqual(resources.read('events', 'count'), { kind: 'absent' })
+assert.equal(resources.inspect().released.length, 1)
+assert.equal(releases, 1)
 const host = runtime.install('host')
 const extension = runtime.install('extension')
 runtime.settle()

@@ -36,6 +36,8 @@ export function encodePlan(plan, model = 'core') {
   const slots = makeInterner()
   const values = makeInterner()
   const payloads = makeInterner()
+  const requests = makeInterner()
+  const bindings = makeInterner()
   const payloadId = (value) => (value === undefined ? 0 : 1 + payloads.intern(value))
   const priorities = new Set([0])
   for (const component of Object.values(plan.components)) {
@@ -44,7 +46,9 @@ export function encodePlan(plan, model = 'core') {
       ...(component.variants ?? []).map((variant) => variant.program),
     ]) {
       for (const instruction of program) {
-        if (instruction.op === 'put') priorities.add(instruction.priority ?? 0)
+        if (instruction.op === 'put' || instruction.op === 'acquire' || instruction.op === 'put-read') {
+          priorities.add(instruction.priority ?? 0)
+        }
       }
     }
   }
@@ -64,8 +68,17 @@ export function encodePlan(plan, model = 'core') {
           break
         }
         case 'put':
+        case 'acquire':
           commands.push(
-            `put ${keys.intern(op.key)} ${slots.intern(op.slot)} ${priority.intern(op.priority ?? 0)} ${values.intern(op.value)}`,
+            `${op.op} ${keys.intern(op.key)} ${slots.intern(op.slot)} ${priority.intern(op.priority ?? 0)} ${values.intern(op.value)}`,
+          )
+          break
+        case 'read':
+          commands.push(`read ${requests.intern(op.request)} ${bindings.intern(op.as)}`)
+          break
+        case 'put-read':
+          commands.push(
+            `put-read ${keys.intern(op.key)} ${slots.intern(op.slot)} ${priority.intern(op.priority ?? 0)} ${bindings.intern(op.from)}`,
           )
           break
         case 'spawn':
@@ -97,6 +110,13 @@ export function encodePlan(plan, model = 'core') {
       commands.push(
         `handler ${list(cases.map(([id, target]) => `${id}:${components.intern(target)}`))}`,
       )
+    }
+    if (model === 'prepared-reads') {
+      const outcomes = Object.entries(component.world ?? {}).map(([request, answer]) => {
+        const reply = answer.kind === 'refused' ? 'none' : values.intern(answer.value)
+        return `${requests.intern(request)}:${reply}`
+      })
+      commands.push(`world ${list(outcomes)}`)
     }
     encodeProgram(component.program)
     for (const variant of variants) {

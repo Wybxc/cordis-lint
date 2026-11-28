@@ -33,6 +33,6 @@ the document's first line and carries the semantic key path in its properties.
 [SARIF 2.1.0 standard](https://docs.oasis-open.org/sarif/sarif/v2.1.0/os/sarif-v2.1.0-os.html)
 
 `explain` prints a diagnostic's meaning and remedy. With no code it lists the catalog. `inspect`
-reports computed startup and rank bounds and per-component ranks for an admitted JSON plan, plus the child restrictions
-used by extension profiles. Both accept `--format json`. `init` writes a starter JSON plan to
+reports startup bounds, per-component ranks and extension eligibility for an admitted JSON plan. It also lists
+prepared read outcomes and required host drivers with their declaration paths. Both accept `--format json`. `init` writes a starter JSON plan to
 `cordis.plan.json` or the supplied file path, using exclusive creation to preserve existing files.

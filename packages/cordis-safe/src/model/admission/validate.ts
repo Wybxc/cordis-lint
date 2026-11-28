@@ -1,11 +1,24 @@
 import { types } from 'node:util'
 import type { Component, ProgramVariant, Reaction } from '../component.js'
 import type { Diagnostic } from '../diagnostics.js'
-import type { Instruction, JsonValue } from '../program.js'
-import { rankPlan } from './ranking.js'
+import type {
+  DeclarationInstruction,
+  Instruction,
+  JsonValue,
+  PreparedReadAnswer,
+  PreparedReadInspection,
+  ResourceAcquisitionSite,
+} from '../program.js'
+import { rankPlan, type SpawnSite } from './ranking.js'
 
 type Path = Diagnostic['path']
 const hasOwn = Object.hasOwn
+
+interface ProgramContext {
+  readonly component: string
+  readonly world: ReadonlyMap<string, PreparedReadAnswer>
+  readonly spawns: SpawnSite[]
+}
 
 export function presenceKey(keys: readonly string[]): string {
   return JSON.stringify([...keys].sort())
@@ -14,6 +27,10 @@ export function presenceKey(keys: readonly string[]): string {
 class Admission {
   readonly diagnostics: Diagnostic[] = []
   readonly components = new Map<string, Component>()
+  readonly spawnPaths = new WeakMap<Instruction, Path>()
+  readonly preparedReads: PreparedReadInspection[] = []
+  readonly hostAcquisitions: (ResourceAcquisitionSite & { readonly reachable: boolean })[] = []
+  readonly #spawns = new Map<string, readonly SpawnSite[]>()
   ranks: ReadonlyMap<string, number> = new Map()
   children: ReadonlySet<string> = new Set()
   programBound = 0
@@ -125,7 +142,29 @@ class Admission {
     }
   }
 
-  instruction(input: unknown, path: Path): Instruction | undefined {
+  world(input: unknown, path: Path): ReadonlyMap<string, PreparedReadAnswer> {
+    const world = new Map<string, PreparedReadAnswer>()
+    const raw = this.record(input, path)
+    for (const [request, answer] of Object.entries(raw ?? {})) {
+      const site = [...path, request]
+      if (this.name(request, site) === undefined) continue
+      const entry = this.record(answer, site)
+      if (!entry) continue
+      if (entry.kind === 'value') {
+        this.record(answer, site, ['kind', 'value'])
+        const value = this.json(entry.value, [...site, 'value'])
+        if (value !== undefined) world.set(request, { kind: 'value', value })
+      } else if (entry.kind === 'refused') {
+        this.record(answer, site, ['kind'])
+        world.set(request, { kind: 'refused' })
+      } else {
+        this.report('prepared-read-answer', [...site, 'kind'], 'Expected an explicit value or refusal.')
+      }
+    }
+    return world
+  }
+
+  instruction(input: unknown, path: Path): DeclarationInstruction | undefined {
     const candidate = this.record(input, path)
     if (!candidate) return
     switch (candidate.op) {
@@ -145,22 +184,53 @@ class Admission {
         if (key !== undefined) return { op: 'provide', key, initial: Object.freeze(values) }
         return
       }
-      case 'put': {
-        const item = this.record(input, path, ['op', 'key', 'slot', 'value', 'priority'])!
+      case 'put':
+      case 'put-read':
+      case 'acquire': {
+        const op = candidate.op
+        const fields = ['op', 'key', 'slot', 'priority', op === 'put-read' ? 'from' : 'value']
+        if (op === 'acquire') fields.push('driver')
+        const item = this.record(input, path, fields)!
         const key = this.name(item.key, [...path, 'key'])
         const slot = this.name(item.slot, [...path, 'slot'])
-        const value = this.json(item.value, [...path, 'value'])
         const priority = hasOwn(item, 'priority') ? item.priority : 0
-        if (typeof priority !== 'number' || !Number.isSafeInteger(priority) || priority < 0) {
+        const validPriority =
+          typeof priority === 'number' && Number.isSafeInteger(priority) && priority >= 0
+        if (!validPriority) {
           this.report(
             'priority',
             [...path, 'priority'],
             'Expected a nonnegative safe integer priority.',
           )
+        }
+        if (op === 'put-read') {
+          const from = this.name(item.from, [...path, 'from'])
+          if (key !== undefined && slot !== undefined && from !== undefined && validPriority)
+            return { op, key, slot, from, priority }
           return
         }
-        if (key !== undefined && slot !== undefined && value !== undefined)
-          return { op: 'put', key, slot, value, priority }
+        const value = this.json(item.value, [...path, 'value'])
+        if (op === 'acquire') {
+          const driver = this.name(item.driver, [...path, 'driver'])
+          if (
+            key !== undefined &&
+            slot !== undefined &&
+            value !== undefined &&
+            validPriority &&
+            driver !== undefined
+          )
+            return { op, key, slot, value, priority, driver }
+          return
+        }
+        if (key !== undefined && slot !== undefined && value !== undefined && validPriority)
+          return { op, key, slot, value, priority }
+        return
+      }
+      case 'read': {
+        const item = this.record(input, path, ['op', 'request', 'as'])!
+        const request = this.name(item.request, [...path, 'request'])
+        const binding = this.name(item.as, [...path, 'as'])
+        if (request !== undefined && binding !== undefined) return { op: 'read', request, as: binding }
         return
       }
       case 'spawn': {
@@ -176,7 +246,7 @@ class Admission {
         this.report(
           'instruction',
           [...path, 'op'],
-          'Expected an instruction: provide, put, spawn or fail.',
+          'Expected an instruction: provide, put, read, put-read, acquire, spawn or fail.',
         )
     }
   }
@@ -186,60 +256,139 @@ class Admission {
     path: Path,
     requires: readonly string[],
     provides: readonly string[],
+    context: ProgramContext,
   ): Instruction[] {
     const required = new Set(requires)
     const declared = new Set(provides)
     const provided = new Set<string>()
+    const bindings = new Map<string, PreparedReadAnswer | undefined>()
     const program: Instruction[] = []
-    let failed = false
+    let sourceFailed = false
+    let stopped = false
+    let bound = 0
     this.array(input, path)?.forEach((value, index) => {
       const site = [...path, index]
-      if (failed) this.report('unreachable', site, 'An instruction cannot follow explicit failure.')
+      if (sourceFailed)
+        this.report('unreachable', site, 'An instruction cannot follow explicit failure.')
       const item = this.instruction(value, site)
       if (!item) return
-      program.push(item)
-      switch (item.op) {
+
+      if (item.op === 'read') {
+        const reply = context.world.get(item.request)
+        if (!reply) {
+          this.report(
+            'unknown-read-request',
+            [...site, 'request'],
+            `Request ${JSON.stringify(item.request)} has no answer in this component's fixed world.`,
+          )
+        } else {
+          this.preparedReads.push({
+            component: context.component,
+            request: item.request,
+            binding: item.as,
+            outcome: reply.kind,
+            path: site,
+          })
+          if (reply.kind === 'refused' && !stopped) {
+            program.push({ op: 'fail' })
+            stopped = true
+          }
+        }
+        if (bindings.has(item.as)) {
+          this.report(
+            'duplicate-read-binding',
+            [...site, 'as'],
+            `Read binding ${JSON.stringify(item.as)} is already declared.`,
+          )
+        } else {
+          bindings.set(item.as, reply)
+        }
+        return
+      }
+
+      let step: Instruction
+      if (item.op === 'put-read') {
+        if (!bindings.has(item.from)) {
+          this.report(
+            'unknown-read-binding',
+            [...site, 'from'],
+            `Read binding ${JSON.stringify(item.from)} must be declared earlier in this program.`,
+          )
+        }
+        const reply = bindings.get(item.from)
+        step = {
+          op: 'put',
+          key: item.key,
+          slot: item.slot,
+          value: reply?.kind === 'value' ? reply.value : null,
+          priority: item.priority,
+        }
+      } else {
+        step = item
+      }
+
+      // Check the source continuation even if this world already lowered a read to PFail.
+      switch (step.op) {
         case 'provide':
-          if (!declared.has(item.key))
+          if (!declared.has(step.key))
             this.report(
               'undeclared-provision',
               [...site, 'key'],
-              `Service ${item.key} is absent from provides.`,
+              `Service ${step.key} is absent from provides.`,
             )
-          if (provided.has(item.key))
+          if (provided.has(step.key))
             this.report(
               'duplicate-provision',
               [...site, 'key'],
-              `Service ${item.key} is already provided on this path.`,
+              `Service ${step.key} is already provided on this path.`,
             )
-          provided.add(item.key)
+          provided.add(step.key)
           break
         case 'put':
-          if (!required.has(item.key) && !provided.has(item.key)) {
+        case 'acquire':
+          if (!required.has(step.key) && !provided.has(step.key)) {
             this.report(
               'undeclared-access',
               [...site, 'key'],
-              `Service ${item.key} must be required or provided earlier on this path.`,
+              `Service ${step.key} must be required or provided earlier on this path.`,
             )
           }
+          if (step.op === 'acquire') {
+            this.hostAcquisitions.push({
+              component: context.component,
+              driver: step.driver,
+              path: site,
+              reachable: !stopped,
+            })
+          }
           break
+        case 'spawn': {
+          const path = Object.freeze([...site, 'component'])
+          context.spawns.push({ target: step.component, path })
+          if (!stopped) this.spawnPaths.set(step, path)
+          break
+        }
         case 'fail':
-          failed = true
+          sourceFailed = true
           break
       }
+
+      if (step.op !== 'fail') bound += 1
+      if (!stopped) program.push(step)
+      if (sourceFailed) stopped = true
     })
-    if (!failed) {
+    if (!sourceFailed) {
       for (const key of provides) {
         if (!provided.has(key))
           this.report('total-provision', path, `Successful startup must provide ${key}.`)
       }
     }
-    const bound = program.at(-1)?.op === 'fail' ? program.length - 1 : program.length
     this.programBound = Math.max(this.programBound, bound)
     return program
   }
 
-  component(input: unknown, path: Path): Component | undefined {
+  component(name: string, input: unknown): Component | undefined {
+    const path = ['components', name]
     const raw = this.record(input, path, [
       'requires',
       'provides',
@@ -247,6 +396,7 @@ class Admission {
       'optional',
       'variants',
       'reactions',
+      'world',
     ])
     if (!raw) return
     const requires = this.names(raw.requires, [...path, 'requires'])
@@ -260,7 +410,10 @@ class Admission {
           'A required service cannot also be optional.',
         )
     }
-    const program = this.program(raw.program, [...path, 'program'], requires, provides)
+    const world = hasOwn(raw, 'world') ? this.world(raw.world, [...path, 'world']) : new Map()
+    const context: ProgramContext = { component: name, world, spawns: [] }
+    this.#spawns.set(name, context.spawns)
+    const program = this.program(raw.program, [...path, 'program'], requires, provides, context)
     const variants: ProgramVariant[] = []
     const masks = new Set<string>()
     if (hasOwn(raw, 'variants')) {
@@ -287,7 +440,13 @@ class Admission {
         masks.add(mask)
         variants.push({
           when,
-          program: this.program(spec.program, [...site, 'program'], [...requires, ...when], provides),
+          program: this.program(
+            spec.program,
+            [...site, 'program'],
+            [...requires, ...when],
+            provides,
+            context,
+          ),
         })
       })
     }
@@ -326,10 +485,12 @@ class Admission {
     for (const [name, value] of Object.entries(components)) {
       const path = ['components', name]
       if (this.name(name, path) === undefined) continue
-      const component = this.component(value, path)
+      const component = this.component(name, value)
       if (component) this.components.set(name, component)
     }
-    const rank = rankPlan(this.components, (code, path, message) => this.report(code, path, message))
+    const rank = rankPlan(this.components, this.#spawns, (code, path, message) =>
+      this.report(code, path, message),
+    )
     this.ranks = rank.ranks
     this.children = rank.children
   }

@@ -103,20 +103,34 @@ test('queues reject plans outside the proved no-providing-child core profile', (
   const child = provider('child-key', 'child')
   const parent = { requires: [], provides: [], program: [] }
   const cases = [
-    [{ ...parent, program: [{ op: 'spawn', component: 'child' }] }, 'queue-child-provision'],
+    [
+      {
+        ...parent,
+        world: { status: { kind: 'value', value: true } },
+        program: [
+          { op: 'read', request: 'status', as: 'status' },
+          { op: 'spawn', component: 'child' },
+        ],
+      },
+      'queue-child-provision',
+      ['components', 'parent', 'program', 1, 'component'],
+    ],
     [{ ...parent, reactions: { attach: 'child' } }, 'queue-child-provision'],
     [{ ...parent, optional: ['perhaps'] }, 'queue-optional'],
     [{ ...parent, variants: [{ when: [], program: [] }] }, 'queue-optional'],
     [{ ...parent, reactions: { attach: { cases: { only: 'child' } } } }, 'queue-payload'],
   ]
-  for (const [declaration, code] of cases) {
+  for (const [declaration, code, path] of cases) {
     const plan = definePlan({ components: { parent: declaration, child } })
     assert.throws(
       () => createQueuedRuntime(plan),
       (error) =>
         error instanceof PlanRejected &&
         error.diagnostics.some(
-          (diagnostic) => diagnostic.code === code && diagnostic.path[1] === 'parent',
+          (diagnostic) =>
+            diagnostic.code === code &&
+            diagnostic.path[1] === 'parent' &&
+            (!path || diagnostic.path.join('.') === path.join('.')),
         ),
     )
   }

@@ -136,7 +136,7 @@ test('SARIF carries relative escaped URIs and consistent diagnostic rule metadat
 })
 
 test('explain and inspect use public model information', (context) => {
-  const { run } = fixture(context)
+  const { file, run } = fixture(context)
   success(run('init', 'my-plan.json'))
   assert.match(success(run('explain', 'CL1012')), /Declare the service in requires/)
   assert.match(success(run('explain', 'CL2004')), /No recognized plan/)
@@ -155,6 +155,31 @@ test('explain and inspect use public model information', (context) => {
   assert.equal(description.trackedFailure.rootOrchestrationRequired, true)
   assert.match(success(run('inspect', 'my-plan.json')), /Confluent startup with failures eligible/)
   assert.match(success(run('explain', 'CL1020')), /outside the confluent startup profile/)
+
+  file('effects.json', {
+    components: {
+      host: {
+        requires: [],
+        provides: ['hooks'],
+        world: { config: { kind: 'value', value: 'ready' } },
+        program: [
+          { op: 'read', request: 'config', as: 'input' },
+          { op: 'provide', key: 'hooks' },
+          { op: 'put-read', key: 'hooks', slot: 'config', from: 'input' },
+          { op: 'acquire', driver: 'listener', key: 'hooks', slot: 'report', value: null },
+        ],
+      },
+    },
+  })
+  assert.match(success(run('check', 'effects.json', '--strict')), /admitted for 1 plan/)
+  const effects = JSON.parse(success(run('inspect', 'effects.json', '--format', 'json')))
+  assert.equal(effects.preparedReads[0].outcome, 'value')
+  assert.deepEqual(effects.resourceAcquisitions, [
+    { component: 'host', driver: 'listener', path: ['components', 'host', 'program', 3] },
+  ])
+  const terminal = success(run('inspect', 'effects.json'))
+  assert.match(terminal, /Prepared read "config" value/)
+  assert.match(terminal, /Host driver "listener" required/)
 })
 
 test('default project checks the direct TypeScript plan without executing module code', (context) => {

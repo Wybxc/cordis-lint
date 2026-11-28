@@ -23,3 +23,58 @@ The `confluent-failures` profile uses the same view-scoped transition rules and 
 orchestration to roots. Admission rules out optional programs, reaction declarations and
 startup children that provide services for this profile. The formal agreement concerns
 quiet endpoints, the Active and failed bits, and managed service observations.
+
+## Own external resources
+
+Use `acquire` in a closed plan. Its `value` becomes the managed contribution and the
+immutable input to its named host driver. A driver acquires one resource and returns a
+release function for that exact instance. Use the asynchronous resource runtime to
+install and settle the plan.
+
+```ts
+import { createResourceRuntime, definePlan } from 'cordis-safe'
+
+const plan = definePlan({
+  components: {
+    hooks: {
+      requires: [],
+      provides: ['hooks'],
+      program: [
+        { op: 'provide', key: 'hooks' },
+        { op: 'acquire', key: 'hooks', slot: 'report', driver: 'listener', value: null },
+      ],
+    },
+  },
+})
+
+const runtime = createResourceRuntime(plan, {
+  listener() {
+    const report = () => console.log('reporting')
+    process.on('beforeExit', report)
+    return () => {
+      process.off('beforeExit', report)
+    }
+  },
+})
+
+const instance = await runtime.install('hooks')
+await runtime.settle()
+await runtime.dispose(instance)
+await runtime.settle()
+```
+
+The driver table comes from trusted host code. A rejected acquire must leave the host
+unchanged or finish its own cleanup before rejecting. Both acquire and release must
+eventually settle. A driver can read runtime observations and must not wait for a
+mutation on the same runtime while a step is pending. Synchronous reads and inspection
+show the last committed managed state until the driver settles.
+
+A rejected acquire marks startup failed and starts managed rollback. Failed native
+release is visible in `resourceFailures` as `leaked`, with its token, driver, fiber
+and error message. The ledger records the driver’s release outcome. Later teardown still runs. The managed state retracts the
+contribution in either release outcome. The runtime's ledger lasts for the lifetime
+of the instance. Persist its outcomes separately if they must survive process exit.
+
+The resource profile uses core startup programs and static reaction targets. See the
+[report regression](../../tests/integration/report-resources.test.mjs) for process
+listener counts across multiple real provider reloads.

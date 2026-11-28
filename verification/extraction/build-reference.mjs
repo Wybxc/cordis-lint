@@ -11,7 +11,7 @@ if (
   lock.format !== 1 ||
   !/^[a-f0-9]{40}$/.test(lock.revision) ||
   lock.submodule !== 'formal/cordis-rocq' ||
-  lock.kernelProtocol !== 1
+  lock.kernelProtocol !== 2
 ) {
   throw new Error('verification/rocq.lock.json contains an unsupported lock.')
 }
@@ -70,7 +70,7 @@ function buildReplay(scratch, name, source, modules) {
 }
 
 /** Build from an immutable pinned archive, leaving both worktrees untouched. */
-export function withRocqReference(
+export async function withRocqReference(
   verify,
   { checkout = process.env.CORDIS_ROCQ ?? defaultCheckout, queue = false } = {},
 ) {
@@ -132,7 +132,7 @@ export function withRocqReference(
       ])
       queueReplay = (input) => run(queueExecutable, [], { input })
     }
-    return verify((input) => run(executable, [], { input }), { executable, queueReplay })
+    return await verify((input) => run(executable, [], { input }), { executable, queueReplay })
   } finally {
     rmSync(scratch, { recursive: true, force: true })
   }

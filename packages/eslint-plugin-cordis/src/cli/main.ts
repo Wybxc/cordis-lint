@@ -189,6 +189,12 @@ function inspect(path: string, format: Format, io: Io, cwd: string): number {
     for (const { kind, path } of failure.blockers) {
       io.out(`  ${kind} at ${JSON.stringify(path)}\n`)
     }
+    for (const { request, outcome, path } of description.preparedReads) {
+      io.out(`Prepared read ${JSON.stringify(request)} ${outcome} at ${JSON.stringify(path)}\n`)
+    }
+    for (const { driver, path } of description.resourceAcquisitions) {
+      io.out(`Host driver ${JSON.stringify(driver)} required at ${JSON.stringify(path)}\n`)
+    }
     for (const { component, rank } of description.ranks) io.out(`${component} rank ${rank}\n`)
   }
   return 0

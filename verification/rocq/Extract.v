@@ -4,7 +4,8 @@
     identifies each dynamic contribution, including duplicates. *)
 From Stdlib Require Import List PeanoNat Bool Permutation.
 From Cordis Require Import Prelude Service Calculus Recovery Progress Termination Confluence Listeners Contrib Compose Summary ContribConf Ext.Optional Ext.Intersect.
-From CordisErr Require Import Superseded ViewFail.
+From CordisErr Require Import Superseded ViewFail Resource.
+From CordisErr Require Async.
 Import ListNotations.
 
 Definition PriorityValue := (nat * nat)%type.
@@ -14,9 +15,14 @@ Proof. decide equality; apply Nat.eq_dec. Defined.
 Definition Entries := Entry nat nat PriorityValue.
 Definition contrib_service : Service :=
   Contrib nat nat PriorityValue Nat.eq_dec Nat.eq_dec value_eq (fun _ => true) fst.
-Definition Put := (nat * PriorityValue)%type.
+(** The first field classifies an acquire in the ghost operation log.
+    Both kinds of contribution have the same managed operation. *)
+Definition Put := (bool * (nat * PriorityValue))%type.
+Definition is_acquire (a : Put) : bool := fst a.
+Definition put_slot (a : Put) : nat := fst (snd a).
+Definition put_data (a : Put) : PriorityValue := snd (snd a).
 Definition tagged (a : Put) (t : Tok) : Op contrib_service :=
-  Contribute ((S t, fst a), snd a).
+  Contribute ((S t, put_slot a), put_data a).
 
 (** Use the calculus token to keep two equal values separately withdrawable.
     This service has the same state and equivalence as [Contrib], but the
@@ -43,7 +49,7 @@ Lemma reference_indep (a b : Put) (ta tb : Tok) :
     ta <> tb -> RevertIndep (Σ := reference_service) a ta b tb.
 Proof.
   intros Ht.
-  assert (Hneq : ((S ta, fst a), snd a) <> ((S tb, fst b), snd b)).
+  assert (Hneq : ((S ta, put_slot a), put_data a) <> ((S tb, put_slot b), put_data b)).
   { intros H; congruence. }
   pose proof (contrib_revert_indep nat nat PriorityValue Nat.eq_dec Nat.eq_dec value_eq
     (fun _ => true) fst (tagged a ta) (tagged b tb) ta tb Hneq) as H.
@@ -63,7 +69,7 @@ Definition erase (s : list Entries) : list Entries := map erase_entry s.
 Definition entry_eq := entry_eq_dec nat nat PriorityValue Nat.eq_dec Nat.eq_dec value_eq.
 
 Lemma erase_put (a : Put) (t : Tok) s :
-  erase (((S t, fst a), snd a) :: s) = ((1, fst a), snd a) :: erase s.
+  erase (((S t, put_slot a), put_data a) :: s) = ((1, put_slot a), put_data a) :: erase s.
 Proof. reflexivity. Qed.
 
 Lemma erase_remove_live e s :
@@ -83,17 +89,17 @@ Theorem erased_contrib_hyps :
       (contrib_meet nat nat PriorityValue Nat.eq_dec Nat.eq_dec value_eq (fun _ => true) fst).
 Proof. apply contrib_hyps. Qed.
 
-Definition erased_op (a : Put) : Op contrib_service := Contribute ((1, fst a), snd a).
+Definition erased_op (a : Put) : Op contrib_service := Contribute ((1, put_slot a), put_data a).
 
 Lemma put_sets_actual_entry (a : Put) t s :
   @run reference_service a t s =
-  Some (((S t, fst a), snd a) :: s, remove_first Entries entry_eq ((S t, fst a), snd a), None).
+  Some (((S t, put_slot a), put_data a) :: s, remove_first Entries entry_eq ((S t, put_slot a), put_data a), None).
 Proof. reflexivity. Qed.
 
 Lemma put_sets_observed_entry (a : Put) t s :
   @run contrib_service (erased_op a) t (erase s) =
-  Some (erase (((S t, fst a), snd a) :: s),
-        remove_first Entries entry_eq ((1, fst a), snd a), None).
+  Some (erase (((S t, put_slot a), put_data a) :: s),
+        remove_first Entries entry_eq ((1, put_slot a), put_data a), None).
 Proof. reflexivity. Qed.
 
 Definition is_initial (e : Entries) : bool := Nat.eqb (fst (fst e)) 0.
@@ -136,10 +142,14 @@ Definition renabled (component : nat -> RComponent) (s : RState) : list RLabel :
 Definition rdone : RProg := PDone.
 Definition rfail : RProg := PFail.
 Definition rspawn c (p : RProg) : RProg := PSpawn c p.
-Definition rput k slot priority value (p : RProg) : RProg :=
-  POp (Σ := reference_service) k (slot, (priority, value)) (fun _ => p).
-Definition rprovide k (initial : list (nat * nat)) (p : RProg) : RProg :=
-  PProvide (Σ := reference_service) k (map (fun '(slot, value) => ((0, slot), (0, value))) initial) p.
+Definition r_contribute acquire k slot priority value (p : RProg) : RProg :=
+  POp (Σ := reference_service) k (acquire, (slot, (priority, value))) (fun _ => p).
+Definition rput := r_contribute false.
+Definition racquire := r_contribute true.
+Definition initial_entries (initial : list (nat * nat)) : list Entries :=
+  map (fun '(slot, value) => ((0, slot), (0, value))) initial.
+Definition rprovide k initial (p : RProg) : RProg :=
+  PProvide (Σ := reference_service) k (initial_entries initial) p.
 Definition rcomponent (requires provides reactions : list nat) (p : RProg) : RComponent :=
   mkComponent requires provides p reactions.
 
@@ -337,11 +347,86 @@ Definition rvclears (component : nat -> RComponent) (s : RVState) : list nat :=
 Definition rvfibers (s : RVState) :=
   projected_fibers (fun c => (c, [])) (fview reference_service s) (rvcore s).
 
+(** The native resource mode applies the upstream accounting transition.
+    Driver callbacks determine whether its undo label is [RCore] or [RFail]. *)
+Definition RRState := @Resource.RState nat reference_service nat.
+Definition rrinit : RRState := Resource.rinit reference_service.
+Definition rrcore (s : RRState) : RState := Resource.rcore reference_service s.
+Definition rrstep (component : nat -> RComponent) (s : RRState) (label : RLabel) :=
+  Resource.rstep Nat.eq_dec reference_service component is_acquire s (Resource.RCore label).
+Definition rrrelease_failed (component : nat -> RComponent) (s : RRState) fiber :=
+  Resource.rstep Nat.eq_dec reference_service component is_acquire s (Resource.RFail fiber).
+Definition rrenabled (component : nat -> RComponent) (s : RRState) : list RLabel :=
+  filter (fun l => match rrstep component s l with Some _ => true | None => false end)
+    (rlabels (rrcore s)).
+Definition rrreleased (s : RRState) := Resource.released reference_service s.
+Definition rrleaked (s : RRState) := Resource.leaked reference_service s.
+
+Definition rrheld (rs : RRState) : list nat :=
+  let s := rrcore rs in
+  let own n :=
+    match fibers reference_service s n with
+    | Some f => flat_map (fun item =>
+         match item with
+         | UOp _ _ _ t _ =>
+             match oplog reference_service s t with
+             | Some a => if is_acquire a then [t] else []
+             | None => []
+             end
+         | _ => []
+         end) (acc_of reference_service (life reference_service f))
+    | None => []
+    end in
+  let active := flat_map own (names reference_service s) in
+  filter (fun t => existsb (Nat.eqb t) active) (rev (names reference_service s)).
+
+Theorem rraccounted_at_unload (component : nat -> RComponent) (s : RRState) ls :
+  Resource.rrun_labels Nat.eq_dec reference_service component is_acquire rrinit ls = Some s ->
+  (forall n f, fibers reference_service (rrcore s) n = Some f ->
+    is_installed reference_service (life reference_service f) = false) ->
+  forall t a, oplog reference_service (rrcore s) t = Some a -> is_acquire a = true ->
+    In t (rrreleased s) \/ In t (rrleaked s).
+Proof. apply Resource.all_unloaded. Qed.
+
+(** Source-level fixed worlds use the original [EExt] and [unfold].
+    The source continuation is constructed before the world is supplied. *)
+Definition RAProg := @Async.EProg nat reference_service nat nat nat.
+Definition radone : RAProg := @Async.EDone nat reference_service nat nat nat.
+Definition rafail : RAProg := @Async.EFail nat reference_service nat nat nat.
+Definition raprovide k initial (p : RAProg) : RAProg :=
+  @Async.EProvide nat reference_service nat nat nat k (initial_entries initial) p.
+Definition raput k slot priority value (p : RAProg) : RAProg :=
+  @Async.EOp nat reference_service nat nat nat k (false, (slot, (priority, value))) (fun _ => p).
+Definition raspawn c (p : RAProg) : RAProg := @Async.ESpawn nat reference_service nat nat nat c p.
+Definition raread request (more : nat -> RAProg) : RAProg :=
+  @Async.EExt nat reference_service nat nat nat request more.
+
+Definition raworld (answers : list (nat * option nat)) request : option nat :=
+  match find (fun answer => Nat.eqb request (fst answer)) answers with
+  | Some (_, response) => response
+  | None => None
+  end.
+Definition raunfold answers (p : RAProg) : RProg :=
+  @Async.unfold nat reference_service nat nat nat (raworld answers) p.
+
+Lemma raunfold_read_value answers request more value :
+  raworld answers request = Some value ->
+  raunfold answers (raread request more) = raunfold answers (more value).
+Proof. intros H; unfold raunfold; cbn [raread Async.unfold]; rewrite H; reflexivity. Qed.
+
+Lemma raunfold_read_refused answers request more :
+  raworld answers request = None ->
+  raunfold answers (raread request more) = rfail.
+Proof. intros H; unfold raunfold; cbn [raread Async.unfold]; rewrite H; reflexivity. Qed.
+
 From Stdlib Require Extraction ExtrOcamlBasic ExtrOcamlNatInt.
 Extraction Language OCaml.
+Extraction Inline Resource.rinit Resource.rstep.
 Set Extraction Output Directory ".".
 Extraction "reference.ml"
   rinit rstep renabled rdone rfail rspawn rput rprovide rcomponent rfibers rbindings next
   rxinit rxstep rxenabled rxfibers rxcomponent
   rsstep rsenabled rvinit rvcore rvstep rvclear rvclears rvfibers
-  ricomponent ristep rireact rienabled.
+  ricomponent ristep rireact rienabled
+  racquire rrinit rrcore rrstep rrrelease_failed rrenabled rrheld rrreleased rrleaked
+  radone rafail raprovide raput raspawn raread raunfold.

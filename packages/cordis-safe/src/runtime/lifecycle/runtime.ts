@@ -28,6 +28,7 @@ import {
 } from './types.js'
 
 import { ContributionBag } from '../services/contribution.js'
+import type { ResourceRequest } from '../resources/types.js'
 
 interface Fiber {
   readonly id: FiberId
@@ -64,7 +65,7 @@ function fiberSnapshot(fiber: Fiber): FiberSnapshot {
   return failure === undefined ? state : { ...state, failure }
 }
 
-class LifecycleRuntime implements Runtime {
+export class LifecycleRuntime implements Runtime {
   readonly #profile: RuntimeProfile
   readonly #components: ReadonlyMap<string, Component>
   readonly #variants = new Map<Component, ReadonlyMap<string, readonly Instruction[]>>()
@@ -75,7 +76,20 @@ class LifecycleRuntime implements Runtime {
   readonly #bindingsByProvision = new Map<number, Binding>()
   #next = 0
 
-  constructor(plan: Plan, { profile = 'core' }: RuntimeOptions) {
+  constructor(plan: Plan, { profile = 'core' }: RuntimeOptions, resourceRuntime = false) {
+    const components = componentsOf(plan)
+    if (!resourceRuntime) {
+      const sites = describePlan(plan).resourceAcquisitions
+      if (sites.length) {
+        throw new PlanRejected(
+          sites.map(({ path }) => ({
+            code: 'resource-runtime-required',
+            path,
+            message: 'This instruction requires createResourceRuntime and an installed driver.',
+          })),
+        )
+      }
+    }
     if (
       profile !== 'core' &&
       profile !== 'superseded' &&
@@ -97,7 +111,7 @@ class LifecycleRuntime implements Runtime {
         )
       }
     }
-    this.#components = new Map(Object.entries(componentsOf(plan)))
+    this.#components = new Map(Object.entries(components))
     for (const component of this.#components.values()) {
       if (
         profile !== 'core' &&
@@ -116,9 +130,26 @@ class LifecycleRuntime implements Runtime {
     }
   }
 
-  #fresh(): number {
+  #nextIdentity(): number {
     if (this.#next >= Number.MAX_SAFE_INTEGER) throw new RangeError('Cordis identity space exhausted.')
-    return this.#next++
+    return this.#next
+  }
+
+  #fresh(): number {
+    const token = this.#nextIdentity()
+    this.#next++
+    return token
+  }
+
+  #operationBinding(fiber: Fiber, key: string): Binding | undefined {
+    const binding = this.#bindings.get(key)
+    const expected = fiber.view.get(key)
+    if (
+      binding &&
+      (expected === undefined ? binding.owner === fiber.id : binding.provision === expected)
+    ) {
+      return binding
+    }
   }
 
   #fiber(id: FiberId): Fiber {
@@ -376,15 +407,10 @@ class LifecycleRuntime implements Runtime {
         fiber.pc++
         return { kind: 'provide', key: item.key }
       }
+      case 'acquire':
       case 'put': {
-        const binding = this.#bindings.get(item.key)
-        const expected = fiber.view.get(item.key)
-        if (
-          !binding ||
-          (expected === undefined ? binding.owner !== fiber.id : binding.provision !== expected)
-        ) {
-          return this.#fail(fiber, 'unresolved')
-        }
+        const binding = this.#operationBinding(fiber, item.key)
+        if (!binding) return this.#fail(fiber, 'unresolved')
         const token = this.#fresh()
         binding.contributions.put({
           token,
@@ -456,12 +482,53 @@ class LifecycleRuntime implements Runtime {
     }
   }
 
-  advance(label?: LifecycleLabel): Transition | undefined {
+  #select(label?: LifecycleLabel): { label: LifecycleLabel; fiber: Fiber } | undefined {
     const next = label === undefined ? this.#preferred() : { kind: label.kind, fiber: label.fiber }
     if (!next) return
     const fiber = this.#fibers.get(next.fiber)
     if (!fiber || (label !== undefined && ![...this.#enabledAt(fiber)].includes(next.kind))) return
-    return { label: next, event: this.#advanceAt(fiber, next.kind) }
+    return { label: next, fiber }
+  }
+
+  advance(label?: LifecycleLabel): Transition | undefined {
+    const selected = this.#select(label)
+    if (!selected) return
+    return { label: selected.label, event: this.#advanceAt(selected.fiber, selected.label.kind) }
+  }
+
+  /** The resource wrapper holds an exclusive turn from preparation to commit. */
+  prepareResourceStep(label?: LifecycleLabel):
+    | {
+        label: LifecycleLabel
+        acquisition?: ResourceRequest
+        withdrawal?: number
+      }
+    | undefined {
+    const selected = this.#select(label)
+    if (!selected) return
+    const { label: next, fiber } = selected
+    if (next.kind === 'step') {
+      const item = fiber.program[fiber.pc]
+      if (item?.op === 'acquire' && this.#operationBinding(fiber, item.key)) {
+        const { driver, key, slot, value } = item
+        return {
+          label: next,
+          acquisition: { driver, key, slot, value, token: this.#nextIdentity(), fiber: fiber.id },
+        }
+      }
+    }
+    if (next.kind === 'undo') {
+      const undo = fiber.undo.at(-1)
+      if (undo?.kind === 'put') return { label: next, withdrawal: undo.token }
+    }
+    return { label: next }
+  }
+
+  rejectAcquisition(label: LifecycleLabel): Transition {
+    const prepared = this.prepareResourceStep(label)
+    if (!prepared?.acquisition) throw new Error('Expected a pending resource acquisition.')
+    this.#fresh()
+    return { label: prepared.label, event: this.#fail(this.#fiber(label.fiber), 'operation') }
   }
 
   settle(): readonly Transition[] {

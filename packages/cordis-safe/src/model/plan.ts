@@ -1,5 +1,6 @@
 import type { Component, PlanDeclaration, Reaction } from './component.js'
 import type { Diagnostic } from './diagnostics.js'
+import type { Instruction, PreparedReadInspection, ResourceAcquisitionSite } from './program.js'
 import { validate } from './admission/validate.js'
 
 declare const planBrand: unique symbol
@@ -8,7 +9,7 @@ export interface Plan {
 }
 
 export interface TrackedFailureBlocker {
-  readonly kind: 'optional-program' | 'providing-child' | 'declared-reaction'
+  readonly kind: 'optional-program' | 'providing-child' | 'declared-reaction' | 'host-acquisition'
   readonly component: string
   readonly path: Diagnostic['path']
 }
@@ -34,11 +35,14 @@ export interface PlanDescription {
   readonly noOptionalChildren: boolean
   readonly noProvidingChildren: boolean
   readonly trackedFailure: TrackedFailureCapabilities
+  readonly preparedReads: readonly PreparedReadInspection[]
+  readonly resourceAcquisitions: readonly ResourceAcquisitionSite[]
 }
 
 interface PreparedPlan {
   readonly components: Readonly<Record<string, Component>>
   readonly description: PlanDescription
+  readonly spawnPaths: WeakMap<Instruction, Diagnostic['path']>
 }
 
 const admitted = new WeakMap<Plan, PreparedPlan>()
@@ -78,6 +82,7 @@ function freezeComponent(component: Component): Component {
 function trackedFailureCapabilities(
   components: ReadonlyMap<string, Component>,
   children: ReadonlySet<string>,
+  acquisitions: readonly { component: string; path: Diagnostic['path'] }[],
 ): TrackedFailureCapabilities {
   const blockers: TrackedFailureBlocker[] = []
   const block = (kind: TrackedFailureBlocker['kind'], component: string, field: keyof Component) => {
@@ -90,6 +95,12 @@ function trackedFailureCapabilities(
     if (component.variants?.length) block('optional-program', name, 'variants')
     if (children.has(name) && component.provides.length) block('providing-child', name, 'provides')
     if (Object.keys(component.reactions ?? {}).length) block('declared-reaction', name, 'reactions')
+  }
+
+  for (const { component, path } of acquisitions) {
+    blockers.push(
+      Object.freeze({ kind: 'host-acquisition', component, path: Object.freeze([...path]) }),
+    )
   }
 
   return Object.freeze({
@@ -113,7 +124,11 @@ export function definePlan(input: PlanDeclaration): Plan {
   const plan = Object.freeze(Object.create(null)) as Plan
   const ranks = [...admission.ranks].map(([component, rank]) => Object.freeze({ component, rank }))
   const children = [...admission.children].map((child) => admission.components.get(child)!)
-  const trackedFailure = trackedFailureCapabilities(admission.components, admission.children)
+  const trackedFailure = trackedFailureCapabilities(
+    admission.components,
+    admission.children,
+    admission.hostAcquisitions,
+  )
   const description: PlanDescription = Object.freeze({
     programBound: admission.programBound,
     rankBound: ranks.reduce((bound, item) => Math.max(bound, item.rank), 0),
@@ -121,10 +136,26 @@ export function definePlan(input: PlanDeclaration): Plan {
     noOptionalChildren: children.every((child) => !child.optional?.length),
     noProvidingChildren: trackedFailure.noProvidingChildren,
     trackedFailure,
+    preparedReads: Object.freeze(
+      admission.preparedReads.map((read) =>
+        Object.freeze({ ...read, path: Object.freeze([...read.path]) }),
+      ),
+    ),
+    resourceAcquisitions: Object.freeze(
+      admission.hostAcquisitions
+        .filter(({ reachable }) => reachable)
+        .map(({ component, driver, path }) =>
+          Object.freeze({ component, driver, path: Object.freeze([...path]) }),
+        ),
+    ),
   })
   const components = Object.create(null) as Record<string, Component>
   for (const [name, component] of admission.components) components[name] = freezeComponent(component)
-  admitted.set(plan, { components: Object.freeze(components), description })
+  admitted.set(plan, {
+    components: Object.freeze(components),
+    description,
+    spawnPaths: admission.spawnPaths,
+  })
   return plan
 }
 
@@ -138,7 +169,14 @@ export function describePlan(plan: Plan): PlanDescription {
   return preparedPlan(plan).description
 }
 
-/** Returns the immutable declaration that was admitted by definePlan. */
+export function spawnSourcePath(
+  plan: Plan,
+  instruction: Extract<Instruction, { op: 'spawn' }>,
+): Diagnostic['path'] {
+  return preparedPlan(plan).spawnPaths.get(instruction)!
+}
+
+/** Returns the immutable runtime components after admission and prepared-read lowering. */
 export function componentsOf(plan: Plan): Readonly<Record<string, Component>> {
   return preparedPlan(plan).components
 }

@@ -1,11 +1,16 @@
-import type { Instruction } from '../program.js'
 import type { Component } from '../component.js'
 import type { Diagnostic } from '../diagnostics.js'
 
 type Path = Diagnostic['path']
 
+export interface SpawnSite {
+  readonly target: string
+  readonly path: Path
+}
+
 export function rankPlan(
   components: ReadonlyMap<string, Component>,
+  spawns: ReadonlyMap<string, readonly SpawnSite[]>,
   report: (code: string, path: Path, message: string) => void,
 ): { ranks: ReadonlyMap<string, number>; children: ReadonlySet<string> } {
   const ranks = new Map<string, number>()
@@ -43,15 +48,7 @@ export function rankPlan(
       children.add(target)
       edge(name, target, site)
     }
-    const spawnEdges = (program: readonly Instruction[], site: Path) => {
-      for (const [index, item] of program.entries()) {
-        if (item.op === 'spawn') childEdge(item.component, [...site, index, 'component'])
-      }
-    }
-    spawnEdges(component.program, [...path, 'program'])
-    component.variants?.forEach((variant, index) =>
-      spawnEdges(variant.program, [...path, 'variants', index, 'program']),
-    )
+    for (const { target, path: site } of spawns.get(name) ?? []) childEdge(target, site)
     for (const [event, target] of Object.entries(component.reactions ?? {})) {
       const site = [...path, 'reactions', event]
       if (typeof target === 'string') childEdge(target, site)

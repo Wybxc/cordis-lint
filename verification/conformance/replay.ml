@@ -21,9 +21,39 @@ let parse_op = function
   | [ "provide"; k; initial ] -> rprovide (integer k) (pairs initial)
   | [ "put"; k; slot; priority; value ] ->
       rput (integer k) (integer slot) (integer priority) (integer value)
+  | [ "acquire"; k; slot; priority; value ] ->
+      racquire (integer k) (integer slot) (integer priority) (integer value)
   | [ "spawn"; c ] -> rspawn (integer c)
   | [ "fail" ] -> fun _ -> rfail
   | op -> invalid_arg ("invalid instruction " ^ String.concat " " op)
+
+let world_answers word =
+  let answer field =
+    match String.split_on_char ':' field with
+    | [ request; "none" ] -> (integer request, None)
+    | [ request; value ] -> (integer request, Some (integer value))
+    | _ -> invalid_arg ("invalid world answer " ^ field)
+  in
+  if word = "-" then [] else List.map answer (String.split_on_char ',' word)
+
+let rec prepared_program bindings = function
+  | [] -> radone
+  | instruction :: rest ->
+      let tail () = prepared_program bindings rest in
+      (match instruction with
+       | [ "read"; request; binding ] ->
+           raread (integer request) (fun reply ->
+             prepared_program ((integer binding, reply) :: bindings) rest)
+       | [ "provide"; key; initial ] ->
+           raprovide (integer key) (pairs initial) (tail ())
+       | [ "put"; key; slot; priority; value ] ->
+           raput (integer key) (integer slot) (integer priority) (integer value) (tail ())
+       | [ "put-read"; key; slot; priority; binding ] ->
+           let value = List.assoc (integer binding) bindings in
+           raput (integer key) (integer slot) (integer priority) value (tail ())
+       | [ "spawn"; component ] -> raspawn (integer component) (tail ())
+       | [ "fail" ] -> rafail
+       | _ -> invalid_arg ("invalid prepared instruction " ^ String.concat " " instruction))
 
 let parse_label = function
   | [ "install"; c ] -> OInsert (integer c)
@@ -69,7 +99,7 @@ let encode_binding (((((k, n), p), visible), entries), slots) =
   Printf.sprintf "[%d,%d,%d,%b,%s,%s]" k n p visible
     (encode_list encode_entry entries) (encode_list encode_observation slots)
 
-type model = Core | Optional | Intersection | Superseded | ViewScopedFailures
+type model = Core | Optional | Intersection | Superseded | ViewScopedFailures | Resource | PreparedReads
 
 let main () =
   let core_components = Hashtbl.create 16 in
@@ -84,18 +114,26 @@ let main () =
   let core_state = ref rinit in
   let opt_state = ref rxinit in
   let view_state = ref rvinit in
-  let print_state accepted next_id enabled clears fibers bindings =
+  let resource_state = ref rrinit in
+  let print_state ?ledger accepted next_id enabled clears fibers bindings =
     let labels = List.map encode_label enabled @
                  List.map (Printf.sprintf "[\"clear-failure\",%d]") clears in
+    let resources = match ledger with
+      | None -> ""
+      | Some (held, released, leaked) ->
+          let tokens = encode_list string_of_int in
+          Printf.sprintf ",\"held\":%s,\"released\":%s,\"leaked\":%s"
+            (tokens held) (tokens released) (tokens leaked)
+    in
     Printf.printf
-      "{\"accepted\":%b,\"next\":%d,\"enabled\":%s,\"fibers\":%s,\"bindings\":%s}\n%!"
+      "{\"accepted\":%b,\"next\":%d,\"enabled\":%s,\"fibers\":%s,\"bindings\":%s%s}\n%!"
       accepted next_id (encode_list Fun.id labels) (encode_list encode_fiber fibers)
-      (encode_list encode_binding bindings)
+      (encode_list encode_binding bindings) resources
   in
   let respond accepted =
     match !model with
-    | Core | Superseded ->
-        let enabled = if !model = Core then renabled else rsenabled in
+    | Core | Superseded | PreparedReads ->
+        let enabled = if !model = Superseded then rsenabled else renabled in
         print_state accepted (next reference_service !core_state)
           (enabled core_component !core_state) [] (rfibers !core_state) (rbindings !keys !core_state)
     | Intersection ->
@@ -109,10 +147,23 @@ let main () =
         print_state accepted (next reference_service core)
           (renabled core_component core) (rvclears core_component !view_state)
           (rvfibers !view_state) (rbindings !keys core)
+    | Resource ->
+        let s = !resource_state in
+        let core = rrcore s in
+        print_state ~ledger:(rrheld s, rrreleased s, rrleaked s)
+          accepted (next reference_service core) (rrenabled core_component s)
+          [] (rfibers core) (rbindings !keys core)
   in
+  let read_instructions count = List.init (integer count) (fun _ -> fields (input_line stdin)) in
   let read_program count =
-    let instructions = List.init (integer count) (fun _ -> parse_op (fields (input_line stdin))) in
-    List.fold_right (fun op rest -> op rest) instructions rdone
+    List.fold_right (fun instruction rest -> parse_op instruction rest) (read_instructions count) rdone
+  in
+  let read_prepared_program count =
+    match fields (input_line stdin) with
+    | [ "world"; outcomes ] ->
+        let source = prepared_program [] (read_instructions count) in
+        raunfold (world_answers outcomes) source
+    | _ -> invalid_arg "expected a prepared component world"
   in
   let read_variant () =
     match fields (input_line stdin) with
@@ -145,11 +196,19 @@ let main () =
          | [ "model"; "intersection" ] -> declare (); model := Intersection
          | [ "model"; "superseded" ] -> declare (); model := Superseded
          | [ "model"; "view-scoped-failures" ] -> declare (); model := ViewScopedFailures
+         | [ "model"; "resource" ] -> declare (); model := Resource
+         | [ "model"; "prepared-reads" ] -> declare (); model := PreparedReads
          | [ "keys"; ks ] -> declare (); keys := ints ks
          | [ "component"; id; required; optional; provided; handlers; count; variant_count ] ->
              declare ();
              let families = List.init (integer handlers) (fun _ -> read_family ()) in
-             let body = read_program count in
+             let body =
+               if !model = PreparedReads then begin
+                 if optional <> "-" || variant_count <> "0" then
+                   invalid_arg "prepared-read replay uses core components";
+                 read_prepared_program count
+               end else read_program count
+             in
              let variants = List.init (integer variant_count) (fun _ -> read_variant ()) in
              Hashtbl.add core_components (integer id) (rcomponent (ints required) (ints provided) (List.map plain families) body);
              Hashtbl.add opt_components (integer id)
@@ -161,6 +220,10 @@ let main () =
              require_initialized ();
              if !model <> ViewScopedFailures then invalid_arg "clear-failure requires view-scoped-failures";
              apply (rvclear core_component) view_state (integer id)
+         | [ "apply"; "release-failed"; id ] ->
+             require_initialized ();
+             if !model <> Resource then invalid_arg "release-failed requires the resource model";
+             apply (rrrelease_failed core_component) resource_state (integer id)
          | [ "apply"; "react-payload"; n; index; encoded ] ->
              require_initialized ();
              if !model <> Intersection then invalid_arg "react-payload requires intersection";
@@ -170,11 +233,12 @@ let main () =
              require_initialized ();
              let parsed = parse_label label in
              (match !model with
-              | Core -> apply (rstep core_component) core_state parsed
+              | Core | PreparedReads -> apply (rstep core_component) core_state parsed
               | Optional -> apply (rxstep opt_component) opt_state parsed
               | Intersection -> apply (ristep intersection_component) core_state parsed
               | Superseded -> apply (rsstep core_component) core_state parsed
-              | ViewScopedFailures -> apply (rvstep core_component) view_state parsed)
+              | ViewScopedFailures -> apply (rvstep core_component) view_state parsed
+              | Resource -> apply (rrstep core_component) resource_state parsed)
          | _ -> invalid_arg ("invalid command " ^ line));
         commands ()
   in

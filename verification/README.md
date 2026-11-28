@@ -47,10 +47,26 @@ covers corresponding fibers, active and failed status, and managed observations 
 endpoints. The failure scenarios replay early failure with child rollback, late failure and
 static assembly through the extracted transition function.
 
+The [prepared-read scenarios](conformance/prepared-reads.mjs) give the JavaScript admission
+checker the source declaration and send the source instructions and each component's fixed world
+separately to the Rocq oracle. The oracle constructs upstream `Async.EExt` continuations and
+unfolds them using `Async.unfold` before replaying lifecycle transitions. The scenarios check
+reused answers, the difference between an explicit null answer and a refusal, and rollback
+of both contributions and provisional bindings after a refusal. These finite traces compare the
+TypeScript lowering with Rocq. The lemmas `raunfold_read_value` and `raunfold_read_refused` state the
+two lowering cases in the extracted reference.
+
+The [resource scenarios](conformance/resources.mjs) replay the async runtime's successful
+acquisitions and both cleanup outcomes through the extracted `Resource.rstep`. A throwing
+release is observed as the model's `RFail` transition. The gate compares the held, released and
+leaked token ledgers as well as the managed contribution state. Resource acquisition rejection
+has its own runtime tests. The extracted resource scenario covers successful acquisition
+followed by normal or failed cleanup.
+
 The native builder installs `verification/extraction/lib/cordis-rocq` or
 `verification/extraction/lib/cordis-rocq.exe`, depending on the build platform. Use
 `--output <path>` to place the executable elsewhere. It reports the locked revision and the
-protocol version before loading a plan. A process handles one immutable plan after initialization.
+protocol version before loading a plan. Protocol 2 adds the prepared-read and resource replay modes. A process handles one immutable plan after initialization.
 
 The gate establishes executable conformance over its covered traces for the JavaScript runtime.
 Runtime guarantees for the extracted machine inherit the conditions of their corresponding

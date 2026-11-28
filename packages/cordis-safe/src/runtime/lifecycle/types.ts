@@ -2,7 +2,7 @@ import type { JsonObject, JsonValue } from '../../model/index.js'
 
 declare const fiberBrand: unique symbol
 export type FiberId = number & { readonly [fiberBrand]: true }
-export type Failure = 'user' | 'unresolved' | 'conflict'
+export type Failure = 'user' | 'unresolved' | 'conflict' | 'operation'
 export type Status = 'inactive' | 'loading' | 'active' | 'unloading'
 
 export type LifecycleKind =

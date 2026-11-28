@@ -5,6 +5,7 @@ import {
   type Diagnostic,
   type Plan,
 } from '../../model/index.js'
+import { spawnSourcePath } from '../../model/plan.js'
 import {
   TransitionRejected,
   type FiberId,
@@ -51,7 +52,7 @@ export interface QueuedRuntime extends Pick<
   settle(): readonly QueueTransition[]
 }
 
-function queueDiagnostics(components: ReadonlyMap<string, Component>): Diagnostic[] {
+function queueDiagnostics(plan: Plan, components: ReadonlyMap<string, Component>): Diagnostic[] {
   const diagnostics: Diagnostic[] = []
   for (const [name, component] of components) {
     const path = ['components', name]
@@ -62,11 +63,11 @@ function queueDiagnostics(components: ReadonlyMap<string, Component>): Diagnosti
         message: 'Queued admission uses core programs without optional dependencies or variants.',
       })
     }
-    for (const [index, op] of component.program.entries()) {
+    for (const op of component.program) {
       if (op.op === 'spawn' && components.get(op.component)!.provides.length) {
         diagnostics.push({
           code: 'queue-child-provision',
-          path: [...path, 'program', index, 'component'],
+          path: spawnSourcePath(plan, op),
           message: `Queued admission requires spawned component ${op.component} to have no provisions.`,
         })
       }
@@ -111,7 +112,7 @@ class QueuedLifecycle implements QueuedRuntime {
 
   constructor(plan: Plan) {
     this.#components = new Map(Object.entries(componentsOf(plan)))
-    const diagnostics = queueDiagnostics(this.#components)
+    const diagnostics = queueDiagnostics(plan, this.#components)
     if (diagnostics.length) throw new PlanRejected(diagnostics)
     this.#core = createRuntime(plan)
   }

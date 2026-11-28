@@ -49,7 +49,7 @@ export const diagnosticCatalog: Readonly<Record<string, DiagnosticCatalogEntry>>
   instruction: {
     code: 'CL1008',
     summary: 'Unknown startup instruction.',
-    remedy: 'Choose provide, put, spawn or fail.',
+    remedy: 'Choose provide, put, read, put-read, acquire, spawn or fail.',
   },
   unreachable: {
     code: 'CL1009',
@@ -106,6 +106,41 @@ export const diagnosticCatalog: Readonly<Record<string, DiagnosticCatalogEntry>>
     code: 'CL1019',
     summary: 'Admission could not read the declaration.',
     remedy: 'Use plain finite input or load it from trusted JSON text.',
+  },
+  'prepared-read-answer': {
+    code: 'CL1024',
+    summary: 'Invalid answer in a component world.',
+    remedy: 'Use a value answer carrying finite JSON or an explicit refusal.',
+  },
+  'unknown-read-request': {
+    code: 'CL1025',
+    summary: 'A read has no declared world response.',
+    remedy: 'Declare a fixed answer for the request in this component’s world.',
+  },
+  'duplicate-read-binding': {
+    code: 'CL1026',
+    summary: 'A read binding is declared more than once.',
+    remedy: 'Choose a different binding name for the additional read.',
+  },
+  'unknown-read-binding': {
+    code: 'CL1027',
+    summary: 'An operation refers to an unavailable read binding.',
+    remedy: 'Bind the read earlier in the same base or variant program.',
+  },
+  'resource-runtime-required': {
+    code: 'CL1021',
+    summary: 'The declaration requires the resource runtime.',
+    remedy: 'Use createResourceRuntime with a driver for each acquire instruction.',
+  },
+  'resource-profile': {
+    code: 'CL1022',
+    summary: 'The declaration is outside the resource accounting profile.',
+    remedy: 'Use core startup programs and static reaction targets within the resource runtime.',
+  },
+  'missing-resource-driver': {
+    code: 'CL1023',
+    summary: 'The declared resource driver is unavailable.',
+    remedy: 'Install an own callable driver under the name used by acquire.',
   },
   'failure-profile': {
     code: 'CL1020',

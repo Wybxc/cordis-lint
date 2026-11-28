@@ -14,7 +14,7 @@ const destination = output
   ? resolve(output)
   : join(fileURLToPath(new URL('./extraction/lib/', import.meta.url)), filename)
 
-withRocqReference((run, { executable }) => {
+await withRocqReference((run, { executable }) => {
   const version = JSON.parse(run('version\n'))
   if (version.protocol !== kernelProtocol || version.revision !== rocqRevision) {
     throw new Error('The native kernel reported an unexpected protocol or Rocq revision.')

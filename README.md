@@ -80,7 +80,8 @@ The runtime has an extracted Rocq reference and state-by-state conformance tests
 contribution algebra is machine checked. The
 [guarantee matrix](docs/guarantees/theorem-mapping.md) lists the theorem assumptions,
 engineering checks and remaining proof obligations. Host I/O has its own ownership and
-failure contracts.
+failure contracts. The [dsh report acceptance matrix](docs/guarantees/limitations.md#practical-acceptance-from-the-dsh-report)
+links real HTTP and process-listener regressions to the lifecycle failures that motivated them.
 
 ## Development
 

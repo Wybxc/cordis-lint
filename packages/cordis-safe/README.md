@@ -62,6 +62,14 @@ to plan files. The [CLI](../eslint-plugin-cordis) can check the same declaration
 project or JSON file. `describePlan` exposes the computed finite program and rank bounds and
 whether child declarations meet the optional-confluence and queued-admission restrictions.
 
+A component can take a snapshot of external data as a fixed `world`. A declaration such as
+`world: { config: { kind: 'value', value: 'blue' } }` answers
+`{ op: 'read', request: 'config', as: 'selected' }`. A later
+`{ op: 'put-read', key: 'routes', slot: '/theme', from: 'selected' }` contributes the
+sealed value. `{ kind: 'refused' }` lowers to a startup failure at that point and rolls back
+the previous contributions. The host acquires input data before calling `definePlan`.
+Runtime retries reuse the sealed snapshot. Admit a new plan to use different answers.
+
 ## Run a plan
 
 Inputs `install`, `dispose`, `restart`, `reset` and `react` each submit one orchestration
@@ -94,6 +102,14 @@ inputs, and admits core plans whose startup children provide no keys. `describeP
 reports profile eligibility and the declaration paths that prevent it. The
 [guarantee matrix](../../docs/guarantees/theorem-mapping.md) gives the theorem conditions
 and the scope of the TypeScript replay.
+
+Use `createResourceRuntime` for owned resources such as process listeners and
+background tasks. An `acquire` instruction publishes a managed contribution and names a
+driver. The driver receives an immutable request and returns that instance's release
+function. Installation, teardown, and other mutating operations are asynchronous and
+serialized within the runtime. A release failure still retracts the managed contribution
+and appears in `inspect().leaked` and `inspect().resourceFailures`. See the
+[resource guide](../../docs/guide/lifecycle.md#own-external-resources) for the host contract.
 
 To migrate a host, move lifecycle-owned configuration writes into contributions and turn
 startup or teardown callbacks into declarative service and child operations. Read the resolved

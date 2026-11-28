@@ -1,8 +1,22 @@
 export { checkPlan, componentsOf, definePlan, describePlan, PlanRejected } from './model/plan.js'
 export { diagnosticCatalog, diagnosticCode } from './model/diagnostics.js'
 export type { Diagnostic, DiagnosticCatalogEntry } from './model/diagnostics.js'
-export type { Component, PlanDeclaration, ProgramVariant, Reaction } from './model/component.js'
-export type { Instruction, JsonObject, JsonValue } from './model/program.js'
+export type {
+  Component,
+  ComponentDeclaration,
+  PlanDeclaration,
+  ProgramVariant,
+  Reaction,
+} from './model/component.js'
+export type {
+  DeclarationInstruction,
+  Instruction,
+  JsonObject,
+  JsonValue,
+  PreparedReadAnswer,
+  PreparedReadInspection,
+  ResourceAcquisitionSite,
+} from './model/program.js'
 export type {
   Plan,
   PlanDescription,
@@ -41,3 +55,15 @@ export type {
   QueueTransition,
   QueuedRuntime,
 } from './runtime/extensions/queue.js'
+export { createResourceRuntime } from './runtime/resources/runtime.js'
+export type {
+  ResourceDriver,
+  ResourceDrivers,
+  ResourceFailure,
+  ResourceInspection,
+  ResourceOutcome,
+  ResourceRelease,
+  ResourceRequest,
+  ResourceRuntime,
+  ResourceTransition,
+} from './runtime/resources/types.js'
