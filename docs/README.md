@@ -1,15 +1,23 @@
 # Cordis Lint documentation
 
-Cordis Safe runs TypeScript plugins that can be installed, replaced and retired while their
-application is running. Cordis Lint checks lifecycle and ownership obligations in the source.
+Cordis Safe helps a running TypeScript application keep track of what its plugins add
+and when that work should end. Cordis Lint checks whether the source respects those
+boundaries.
 
 ## Tutorials
 
-Follow one of these guides with a terminal open.
+If you're new to Cordis, start with a blank file and build a terminal notebook.
+The lessons use the same application, so you can keep editing the file as you learn.
 
-- [Build a plugin-based notebook](tutorials/getting-started.md) starts with a single command and adds persistence, independent plugins, restart behavior and analysis.
-- [Build an HTTP application](tutorials/building-an-http-app.md) follows a request through a published route and a SQLite provider.
-- [Build an Agent Harness](tutorials/building-an-agent.md) follows a tool through discovery, execution and replacement.
+- [Build your first plugin](tutorials/getting-started.md) gives the notebook a command, removes that command, and connects two plugins through shared storage.
+- [Keep notes across a restart](tutorials/keeping-notes-across-restarts.md) replaces in-memory storage with SQLite and holds a command open while the connection is replaced.
+- [Let plugins extend the same application](tutorials/composing-notebook-plugins.md) makes two plugins compete for a command, adds a removable policy, and sends a note event to independently installed listeners.
+- [Check a plugin before running it](tutorials/checking-notebook-plugins.md) makes an unmanaged listener visible in an analysis report.
+
+You can then take the same ideas into another application.
+
+- [Build an HTTP notebook](tutorials/building-an-http-app.md) serves a first route, then connects it to shared storage.
+- [Build an agent with local tools](tutorials/building-an-agent.md) lets a plugin supply the description and implementation of a tool.
 
 ## How-to guides
 

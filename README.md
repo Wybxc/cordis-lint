@@ -1,19 +1,20 @@
 # Cordis Lint
 
-Cordis Lint helps you build TypeScript applications with plugins that can be installed, reloaded,
-and retired at runtime. Cordis Safe tracks what each plugin owns, which service generations a
-call uses, and when cleanup can begin. The toolchain is grounded in mechanized Cordis lifecycle
-semantics. [Rocq reference](formal/cordis-rocq)
+Cordis Safe lets you add and remove TypeScript plugins while an application is running.
+If a plugin registers a command, removing the plugin removes its command. If a command
+is already using a database connection, the connection stays open until the command
+finishes. Cordis Lint checks the source for lifecycle problems the runtime cannot see
+on its own.
 
-| Package                                                 | Use                                                                                        |
-| ------------------------------------------------------- | ------------------------------------------------------------------------------------------ |
-| [`cordis-safe`](packages/cordis-safe)                   | Build and run components with owned registrations, resources, and scoped calls.            |
-| [`eslint-plugin-cordis`](packages/eslint-plugin-cordis) | Check TypeScript source through ESLint, the standalone analyzer, or the `cordis-lint` CLI. |
+## Start here
 
-## Quick start
+Build a terminal notebook in one file. Begin with a plugin that answers `help`. Along the
+way you'll remove a plugin, add storage, and restart the database while a command is using
+it. The tutorial explains each concept when it first matters to the program.
+[Build your first plugin](docs/tutorials/getting-started.md)
 
-From a checkout of this repository, use Node 24 and the pnpm version in `package.json`.
-The packages support Node 22 or later.
+From an existing checkout, you can also run the first completed checkpoint. Use Node 24
+for the tutorials and the pnpm version in `package.json`.
 
 ```sh
 pnpm install --frozen-lockfile
@@ -21,14 +22,7 @@ pnpm build
 node examples/notebook-tutorial/01-first-plugin.ts
 ```
 
-The plugin registers and runs a help command.
-
-```json
-{ "kind": "value", "value": "Available commands: help" }
-```
-
-Continue from this program to add an uninstallable feature, share a notes service across
-plugins, and replace a live SQLite provider. [Build a plugin-based notebook](docs/tutorials/getting-started.md)
+The plugin prints `Available commands: help` as the result of the command.
 
 ## Documentation
 
@@ -46,6 +40,10 @@ plugins, and replace a live SQLite provider. [Build a plugin-based notebook](doc
 - The [DSH migrations](examples/dsh-free-search-settings) exercise authenticated settings changes, route competition, and real tool publications. The [coupled example](examples/dsh-free-search-settings#one-profile-from-settings-edit-to-tool-invocation) follows an edit through the settings event to a new tool version in the same profile. The [cache tool comparison](examples/dsh-free-search-cache) includes a matching workload benchmark.
 
 ## Development and verification
+
+The project has a plugin runtime and a source checker with ESLint rules and the
+`cordis-lint` command. Both packages support Node 22 or later.
+[cordis-safe](packages/cordis-safe) · [eslint-plugin-cordis](packages/eslint-plugin-cordis)
 
 ```sh
 pnpm build
@@ -67,6 +65,9 @@ pnpm verify
 [Contributing](CONTRIBUTING.md) · [Benchmarks](benchmarks/README.md) · [Verification procedure](verification/README.md)
 
 ## Research
+
+The project uses the mechanized Cordis lifecycle semantics in its pinned Rocq submodule.
+[Rocq reference](formal/cordis-rocq)
 
 The [guarantee matrix](docs/guarantees/theorem-mapping.md) tracks theorems, checked traces,
 runtime tests, and their applicability. The [research record](docs/research-status.md) describes

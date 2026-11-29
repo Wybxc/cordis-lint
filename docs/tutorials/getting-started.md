@@ -1,67 +1,200 @@
-# Build an extensible notebook
+# Cordis Safe from your first plugin
 
-Build a terminal notebook whose plugins add commands, select policies, and own a SQLite connection. Each stage is a complete TypeScript program. Run it first, then make the suggested change and compare the result.
+You're writing a terminal notebook. You want it to answer a `help` command today. Later,
+someone should be able to add a command without editing the part of your program that runs
+commands. In this lesson you'll write the first plugin, remove it while the application is
+running, and add a second plugin that can save and list notes.
 
-Use Node.js 24 and the pnpm version in the root package manifest. Run the commands from the repository root.
+You'll use TypeScript and Node.js. This is the first Cordis lesson.
+
+## Set up the project
+
+Use Node.js 24 and the pnpm version pinned in the repository's `package.json`.
+Run these commands from the directory where you keep projects.
 
 ```sh
+git clone https://github.com/Wybxc/cordis-lint.git
+cd cordis-lint
 pnpm install --frozen-lockfile
 pnpm build
 ```
 
-## 1. Add the first command
+If you already have a checkout, enter its root directory and run the last two commands.
+Create an empty `tutorial.ts` next to `package.json`. Keep editing this one file as you go.
 
-The notebook needs a `help` command. Define a service protocol whose `run` member takes a command name as its key, a string as its input, and returns a string. The command host provides the service. The help plugin requires it and contributes a handler during activation.
+## Give plugins a way to add commands
+
+A switch statement would be enough to answer `help`. Every additional command would
+then require editing that switch. Give the application a place where plugins can register
+their own command handlers instead.
+
+Start `tutorial.ts` with the imports and the description of that shared command service.
+
+<!-- notebook: imports -->
+
+```ts
+import { callback, createLifecycleRuntime, defineComponent, defineService } from 'cordis-safe'
+```
+
+<!-- notebook: commands -->
 
 ```ts
 const Commands = defineService('commands', {
   run: callback<[name: string], string, string>(),
 })
+```
 
+`Commands` is the reference both sides will use to find the same service. Its `run`
+member describes a table of functions. The type `[name: string]` says each function is
+registered under a command name. The next `string` describes what the function receives
+and the last one describes what it returns. We will send an empty input string to `help`.
+
+### Open the command table
+
+The service definition describes the table. Add a small part of the application that
+opens it when it starts. In Cordis, a part of the application that can start and stop
+independently is a **component**.
+
+<!-- notebook: command-host -->
+
+```ts
 const CommandHost = defineComponent({ name: 'command host', exports: [Commands] }, (ctx) => {
   ctx.provide(Commands)
 })
+```
 
+The first argument declares what the component offers. The second is its startup
+function. `exports: [Commands]` makes that service available to other components.
+`ctx.provide(Commands)` opens its managed command table. Cordis supplies the table
+because `run` was declared with `callback`.
+
+### Add the help plugin
+
+Below `CommandHost`, append a second component. It needs the command table, so declare
+`Commands` in `requires`. When the component starts, it uses the table to register a
+function called `help`.
+
+<!-- notebook: help -->
+
+```ts
 const Help = defineComponent({ name: 'help', requires: [Commands] }, (ctx) => {
   ctx.use(Commands).run('help', () => 'Available commands: help')
 })
 ```
 
-The host admits both definitions in `createLifecycleRuntime({ roots: [CommandHost, Help] })` and installs each definition. After `await runtime.settle()`, the host uses `runtime.bind(Commands).run('help', '')`. The result describes which handler selection occurred. [Complete first plugin](../../examples/notebook-tutorial/01-first-plugin.ts)
+`CommandHost` and `Help` can be written separately. Both know the `Commands` reference
+and what its members mean.
+
+### Run the command
+
+Append this block at the bottom of the file.
+
+<!-- notebook: host -->
+
+```ts
+const runtime = createLifecycleRuntime({ roots: [CommandHost, Help] })
+runtime.install(CommandHost, undefined)
+const help = runtime.install(Help, undefined)
+
+await runtime.settle()
+
+const commands = runtime.bind(Commands)
+console.log(JSON.stringify(await commands.run('help', '')))
+```
+
+`roots` lists which definitions the application may install directly.
+`install` creates an instance of a definition. Both definitions here need no
+per-instance configuration, so the second argument is `undefined`. `settle` waits
+for the current startup work. The application entry point uses `bind` to send a
+command to the registered handler.
 
 ```sh
-node examples/notebook-tutorial/01-first-plugin.ts
+node tutorial.ts
 ```
+
+<!-- notebook: check first plugin -->
 
 ```text
 {"kind":"value","value":"Available commands: help"}
 ```
 
-Edit a copy of the script in the same directory. Add a `version` registration to `Help`, then call `commands.run('version', '')` and print its result.
+The `value` tag means the command was found and called. Keep the `help` variable.
+It identifies this particular installation. [First plugin checkpoint](../../examples/notebook-tutorial/01-first-plugin.ts)
 
-## 2. Remove a plugin
+## Remove the plugin
 
-Run `help`, dispose the help plugin's install handle, then run the same command again. Keep the command host installed. The registration belongs to that help instance, so disposal withdraws its entry from the service. [Removal stage](../../examples/notebook-tutorial/02-remove-plugin.ts)
+Leave the command table running and remove only the Help instance.
+Add the last two lines below after your current `console.log`. The complete
+bottom block should now look like this.
+
+<!-- notebook: host -->
 
 ```ts
+const runtime = createLifecycleRuntime({ roots: [CommandHost, Help] })
+runtime.install(CommandHost, undefined)
+const help = runtime.install(Help, undefined)
+
+await runtime.settle()
+
+const commands = runtime.bind(Commands)
+console.log(JSON.stringify(await commands.run('help', '')))
 await runtime.dispose(help)
 console.log(JSON.stringify(await commands.run('help', '')))
 ```
 
 ```sh
-node examples/notebook-tutorial/02-remove-plugin.ts
+node tutorial.ts
 ```
+
+<!-- notebook: check remove the plugin -->
 
 ```text
 {"kind":"value","value":"Available commands: help"}
 {"kind":"absent"}
 ```
 
-Add a second command to the help plugin and call it on both sides of `dispose`. Its registration follows the same handle.
+Your code never removes the `help` entry from the table directly. When `Help`
+registered it during startup, Cordis recorded that the registration belonged to
+that installation. Disposing the installation withdraws its registration, while the
+table remains available. This is **ownership**. The work a component adds to the
+running application, such as this registration, is a **lifecycle effect**.
 
-## 3. Let two plugins share notes
+Read the registration as a description of what the running application should
+contain while this instance of `Help` is active. You used an ordinary TypeScript
+function to set it up. Cordis can remove the effect because that function used
+the managed command table.
 
-The command plugin needs somewhere to store notes. Give the store its own protocol, declare it as a dependency of `Notebook`, and put the array inside the `MemoryNotes` provider. The provider's `list` returns a copy, so callers can sort their own result without changing the store. [Shared definitions](../../examples/notebook-tutorial/notebook.ts)
+Try adding a `version` command inside `Help` and calling it before and after
+`dispose`. It follows the same installation. Undo that experiment before continuing
+if you want your output to match the next checkpoints exactly.
+[Removal checkpoint](../../examples/notebook-tutorial/02-remove-plugin.ts)
+
+## Share notes between parts of the application
+
+The next commands are `add` and `list`. You could keep an array inside the command
+plugin, but then another part of the application would have to go through the command
+plugin to read the notes. Give storage its own service. Later you'll be able to replace
+how storage works while keeping the command handlers.
+
+Add `operation` to your imports. The import block now reads as follows.
+
+<!-- notebook: imports -->
+
+```ts
+import {
+  callback,
+  createLifecycleRuntime,
+  defineComponent,
+  defineService,
+  operation,
+} from 'cordis-safe'
+```
+
+### Write storage that has no dependency on commands
+
+Add the next two blocks just above `const runtime`.
+
+<!-- notebook: notes -->
 
 ```ts
 const Notes = defineService('notes', {
@@ -70,200 +203,140 @@ const Notes = defineService('notes', {
 })
 ```
 
-The stage installs `Notebook` first and calls `list`. Its command appears after the host installs `MemoryNotes`, which satisfies the waiting dependency. The script then adds two notes. [Dependent collaboration stage](../../examples/notebook-tutorial/03-share-notes.ts)
+An `operation` describes a method that the provider implements.
+No other plugin needs to register `add` or `list`. This time `provide` takes
+an implementation with both methods.
+
+<!-- notebook: provider -->
+
+```ts
+const NotesProvider = defineComponent({ name: 'notes storage', exports: [Notes] }, (ctx) => {
+  const notes: string[] = []
+
+  ctx.provide(Notes, {
+    add(text) {
+      notes.push(text)
+    },
+    list() {
+      return [...notes]
+    },
+  })
+})
+```
+
+The array lives inside the storage instance. `list` returns a copy so callers
+can work with the result without modifying the stored notes.
+
+### Connect the command table to storage
+
+Add this plugin below `NotesProvider`, still above `const runtime`. It needs both
+services. Its handlers receive the command's input and an object called `scope`,
+which lets that particular call use its declared services.
+
+<!-- notebook: notebook -->
+
+```ts
+const Notebook = defineComponent({ name: 'notebook commands', requires: [Commands, Notes] }, (ctx) => {
+  const commands = ctx.use(Commands)
+
+  commands.run('add', (text, scope) => {
+    scope.use(Notes).add(text)
+    return 'Note added.'
+  })
+
+  commands.run('list', (_, scope) => {
+    return scope.use(Notes).list().join('\n')
+  })
+})
+```
+
+### See what happens when storage is missing
+
+Replace everything from `const runtime` to the end of the file with this block.
+Install the command plugin first, try `list`, and then install its storage.
+
+<!-- notebook: host -->
+
+```ts
+const runtime = createLifecycleRuntime({ roots: [CommandHost, Help, Notebook, NotesProvider] })
+runtime.install(CommandHost, undefined)
+runtime.install(Notebook, undefined)
+
+await runtime.settle()
+const commands = runtime.bind(Commands)
+console.log('Before storage', JSON.stringify(await commands.run('list', '')))
+
+runtime.install(NotesProvider, undefined)
+await runtime.settle()
+await commands.run('add', 'Learn Cordis')
+await commands.run('add', 'Write a plugin')
+console.log('List', JSON.stringify(await commands.run('list', '')))
+```
 
 ```sh
-node examples/notebook-tutorial/03-share-notes.ts
+node tutorial.ts
 ```
+
+<!-- notebook: check wait for storage -->
 
 ```text
 Before storage {"kind":"absent"}
 List {"kind":"value","value":"Learn Cordis\nWrite a plugin"}
 ```
 
-Replace either input passed to `commands.run('add', ...)` and check the list. The command component uses the store through `scope.use(Notes)` inside its handlers.
+Installing `Notebook` expressed that the application wanted it to run. Its
+startup function waited until both declared dependencies were available. Once
+storage appeared, the same installed instance started and registered its commands.
+The application did not have to retry the installation.
+[Dependency checkpoint](../../examples/notebook-tutorial/03-share-notes.ts)
 
-## 4. Read inside an invocation
+## Decide which work runs once and which runs per command
 
-Add a preview that waits for a turn of the event loop before making a fresh read. The activation callback runs synchronously and registers the command once for that generation. The registered handler runs for each request and can await business work. Its Call Scope supplies the service binding for that invocation. [Preview stage](../../examples/notebook-tutorial/04-read-in-a-handler.ts)
+Look again at the `list` registration. The outer function uses `ctx`.
+It runs when the plugin starts and adds a handler to the table. The inner
+function uses `scope`. It runs whenever somebody enters `list` and reads the
+notes at that moment. Cordis calls these stages **activation** and **invocation**.
 
-```ts
-ctx.use(Commands).run('preview', async (heading, scope) => {
-  await nextTurn()
-  const notes = scope.use(Notes).list()
-  return heading + '\n' + notes.map((note) => '- ' + note).join('\n')
-})
-```
+| When               | Handle  | What this plugin does                                        |
+| ------------------ | ------- | ------------------------------------------------------------ |
+| At activation      | `ctx`   | Registers `add` and `list` once for this start of the plugin |
+| At each invocation | `scope` | Reads or writes the notebook for the current command         |
 
-```sh
-node examples/notebook-tutorial/04-read-in-a-handler.ts
-```
+Place work that sets up a feature in activation. Place work that answers one
+request in its handler. Each handle expires with its stage. Keep `ctx` inside
+activation and use the `scope` passed to each new handler call.
 
-```text
-First preview {"kind":"value","value":"Notebook\n- Learn Cordis"}
-Second preview {"kind":"value","value":"Notebook\n- Learn Cordis\n- Write a plugin"}
-```
+Try making the difference visible. Replace only the bottom block again.
+Read the list, add another note, then ask the very same handler to read it again.
 
-Change the heading of the second request. Each request renders its own heading and observes the store when its handler executes.
-
-## 5. Own a SQLite connection
-
-Keep notes across a store reload by changing the installed `Notes` provider to `SQLiteNotes`. The provider opens a real SQLite file, creates the notes table, and publishes the same methods used by the command plugin. Register the connection and its release together. The runtime calls the release during teardown, after the users of that generation have drained. [SQLite provider](../../examples/notebook-tutorial/sqlite.ts)
+<!-- notebook: host -->
 
 ```ts
-const store = ctx.acquire({
-  acquire: () => openNotes(options),
-  release: (store) => store.close(),
-})
-ctx.provide(Notes, store.operations)
-```
+const runtime = createLifecycleRuntime({ roots: [CommandHost, Help, Notebook, NotesProvider] })
+runtime.install(CommandHost, undefined)
+runtime.install(NotesProvider, undefined)
+runtime.install(Notebook, undefined)
+await runtime.settle()
 
-Run the script. It writes to a temporary database, disposes the provider, and installs it again with the same file. The connection log records actual opens and closes. [SQLite ownership stage](../../examples/notebook-tutorial/05-own-a-database.ts)
+const commands = runtime.bind(Commands)
+await commands.run('add', 'Learn Cordis')
+console.log('First list', JSON.stringify(await commands.run('list', '')))
+await commands.run('add', 'Write a plugin')
+console.log('Second list', JSON.stringify(await commands.run('list', '')))
+```
 
 ```sh
-node examples/notebook-tutorial/05-own-a-database.ts
+node tutorial.ts
 ```
+
+<!-- notebook: check read in a handler -->
 
 ```text
-With storage removed {"kind":"absent"}
-After reopening the file {"kind":"value","value":"Saved to SQLite"}
-Connections ["open 1","close 1","open 2","close 2"]
+First list {"kind":"value","value":"Learn Cordis"}
+Second list {"kind":"value","value":"Learn Cordis\nWrite a plugin"}
 ```
 
-Add a second insert before disposing the first provider and verify that both rows survive reopening. The script deletes the temporary directory after closing the components.
-
-## 6. Prepare the store asynchronously
-
-The database directory may need creating before the connection opens. Use `ctx.start` to register asynchronous preparation from the synchronous activation callback. Inside the Startup Scope, acquire the connection and stage the provision with `startup.provide`. The dependent command becomes available when the startup generation publishes. [Async SQLite provider](../../examples/notebook-tutorial/sqlite.ts)
-
-```ts
-ctx.start(async (startup) => {
-  const store = await startup.acquire({
-    async acquire(signal) {
-      await mkdir(dirname(options.filename), { recursive: true })
-      signal.throwIfAborted()
-      return openNotes(options)
-    },
-    release: (store) => store.close(),
-  })
-  startup.provide(Notes, store.operations)
-})
-```
-
-The executable stage adds a gate inside `acquire` to pause the connection before it opens. It calls the command once while preparation is pending, then releases the gate and waits for settlement. [Async preparation stage](../../examples/notebook-tutorial/06-prepare-a-database.ts)
-
-```sh
-node examples/notebook-tutorial/06-prepare-a-database.ts
-```
-
-```text
-While opening storage {"kind":"absent"}
-After startup {"kind":"value","value":"Ready after startup"}
-Connections ["open 1","close 1"]
-```
-
-Put another command call before releasing the gate. Both calls see the same pending startup.
-
-## 7. Restart while a read is in flight
-
-Read the old SQLite connection, pause the handler, and issue `runtime.restart(storage)` from the host. The host can attempt another request during retirement. This example has one store provider, so the new request sees a temporary gap.
-
-```ts
-const restarting = runtime.restart(storage)
-const drain = runtime.drainRetired()
-```
-
-The admitted preview keeps the binding it captured. Its second SQL read still succeeds after the restart request. The old connection closes after the preview completes, and the replacement opens the same file. The host uses `drainRetired()` to wait for retiring managed work to finish. A handler that stays paused can keep the drain pending. The script releases its gate before awaiting those promises, which lets the held call finish. [Held read and drain stage](../../examples/notebook-tutorial/07-restart-with-a-held-read.ts)
-
-```sh
-node examples/notebook-tutorial/07-restart-with-a-held-read.ts
-```
-
-```text
-New request during restart {"kind":"absent"}
-While the old preview waits {"drained":false,"connections":["open 1"]}
-Admitted preview {"kind":"value","value":"Before restart -> Before restart"}
-After restart {"kind":"value","value":"Before restart"}
-Connections ["open 1","close 1","open 2"]
-```
-
-Move the second `notes.list()` above the gate and compare what this changes about the experiment. Keep it below the gate to test whether the retired connection remains usable by the admitted call.
-
-## 8. Resolve collisions through the protocol
-
-Two help plugins contribute the same key and default priority. Asking for `help` reports `conflict`. Removing one plugin restores a unique handler.
-
-For maximum note length, use a `priorityRegister`. Install the default length of 20 at priority 0 and a temporary length of 5 at priority 1. The add handler reads the winning value using its invocation scope. Removing the override exposes the default again. [Collision and policy stage](../../examples/notebook-tutorial/08-combine-plugins.ts)
-
-```sh
-node examples/notebook-tutorial/08-combine-plugins.ts
-```
-
-```text
-Two help plugins {"kind":"conflict"}
-One help plugin {"kind":"value","value":"Available commands: help"}
-Limit with override {"kind":"value","value":5}
-Add with override {"kind":"value","value":"Maximum note length is 5."}
-Limit after unloading override {"kind":"value","value":20}
-Add after unloading override {"kind":"value","value":"Note added."}
-```
-
-Change the override priority to 0. Inspect both the policy result and the add handler's response when there is no unique policy.
-
-## 9. Give listeners and publishers different permissions
-
-Add a multicast `created` member. Let the command emit during invocation and let observer plugins subscribe during activation. Declare each plugin's exact projection in its dependencies. Both projections reach the same event service.
-
-```ts
-const Listen = select(NoteEvents, { activate: ['created'] })
-const Publish = select(NoteEvents, { invoke: ['created'] })
-```
-
-Run the command twice with two observers installed, disposing the first observer between calls. The emission results and delivered messages show which owned registrations remain. [Event and projection stage](../../examples/notebook-tutorial/09-publish-a-note-event.ts)
-
-```sh
-node examples/notebook-tutorial/09-publish-a-note-event.ts
-```
-
-```text
-First add {"kind":"value","value":"Notified 2 listeners."}
-Second add {"kind":"value","value":"Notified 1 listeners."}
-Delivered notes ["first: Learn Cordis","second: Learn Cordis","second: Write a plugin"]
-```
-
-Dispose the second observer before the second call too. The note still saves and the emission has no listeners.
-
-## 10. Check the code you wrote
-
-Use the checker on three small TypeScript projects. JSON reports include the overall verdict, coverage counts under `coverage`, and individual obligations. Start with the first plugin, then check activation code that installs an ambient process listener, and finally check a working command that reads a text file. [First project](../../examples/notebook-tutorial/tsconfig.first.json), [Process-listener example](../../examples/notebook-tutorial/lint/refused.ts), [File-import example](../../examples/notebook-tutorial/lint/unknown.ts)
-
-```sh
-node packages/eslint-plugin-cordis/bin/cordis-lint.mjs check --effects --project examples/notebook-tutorial/tsconfig.first.json --format json
-node packages/eslint-plugin-cordis/bin/cordis-lint.mjs check --effects --project examples/notebook-tutorial/tsconfig.refused.json --format json
-node packages/eslint-plugin-cordis/bin/cordis-lint.mjs check --effects --project examples/notebook-tutorial/tsconfig.unknown.json --format json
-```
-
-| Project          | JSON verdict | What to inspect                                               | Exit |
-| ---------------- | ------------ | ------------------------------------------------------------- | ---- |
-| First plugin     | `admitted`   | The bounded source obligations are verified.                  | 0    |
-| Process listener | `refused`    | `CL6003` points to `process.on` in activation.                | 1    |
-| File import      | `unknown`    | `CL6000` identifies code that needs separate effect evidence. | 0    |
-
-Run the file import to see that a program with open source obligations can still execute through the runtime. Select `--strict` when you need the check to fail for open obligations. The strict command below exits with status 1. [CLI reference](../reference/cli.md)
-
-```sh
-node examples/notebook-tutorial/lint/unknown.ts
-node packages/eslint-plugin-cordis/bin/cordis-lint.mjs check --effects --strict --project examples/notebook-tutorial/tsconfig.unknown.json
-```
-
-The first command prints the contents of the bundled note.
-
-```text
-Imported {"kind":"value","value":"Notes from a real file"}
-```
-
-## Keep building
-
-For a practical next step, move the same command and resource pattern into an HTTP endpoint, or use it to add a tool to an agent. [HTTP and SQLite tutorial](./building-an-http-app.md), [Agent tutorial](./building-an-agent.md)
-
-Review the scope reference when you need to decide where to register a capability, prepare a resource, or run business work. [Scopes reference](../reference/scopes.md)
+You now have a command system, a storage provider, and a plugin that joins the two.
+The notes disappear when the process exits. Keep this file for the next lesson,
+where you'll save them to SQLite and replace the connection while a command is using it.
+[Keep notes across a restart](keeping-notes-across-restarts.md)
