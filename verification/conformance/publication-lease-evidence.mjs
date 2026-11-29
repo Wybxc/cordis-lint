@@ -166,6 +166,10 @@ function components(api) {
           }
           return { summary, details: await methods.details() }
         }
+        if (job.mode === 'discard-publication') {
+          void scope.withPublication(Visible, read)
+          return 'dispatched'
+        }
         return job.mode === 'use' ? read(scope.use(Visible)) : scope.withPublication(Visible, read)
       })
     },

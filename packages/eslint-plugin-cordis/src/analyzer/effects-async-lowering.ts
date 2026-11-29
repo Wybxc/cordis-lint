@@ -599,7 +599,7 @@ function inspectCandidates(
     const facts = asyncOwnershipSites(selected.handler, scope, {
       program,
       provenance,
-      typedWithScope: () => false,
+      typedFrameworkWork: () => false,
       providerScope: !!provider,
       onResolvedValue(value) {
         const entries = values.get(value.node)

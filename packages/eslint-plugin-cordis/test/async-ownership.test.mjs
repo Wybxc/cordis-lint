@@ -564,7 +564,7 @@ try {
     return asyncOwnershipSites(handler, handler.parameters[1], {
       program: item.program,
       provenance,
-      typedWithScope: () => false,
+      typedFrameworkWork: () => false,
       onResolvedValue: (fact) => resolutions.push(fact),
     })
   }

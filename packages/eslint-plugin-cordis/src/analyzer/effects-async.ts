@@ -18,7 +18,10 @@ export type ResolvedAsyncValue = {
   readonly helpers: readonly ts.CallExpression[]
 } & (
   | { readonly kind: 'record'; readonly fields: readonly string[] }
-  | { readonly kind: 'scope' | 'withScope' | 'closure' | 'invocation-method' | 'literal' }
+  | {
+      readonly kind:
+        'scope' | 'withScope' | 'withPublication' | 'closure' | 'invocation-method' | 'literal'
+    }
 )
 
 export type AsyncOwnership =
@@ -28,6 +31,13 @@ export type AsyncOwnership =
       readonly node: ts.CallExpression
       readonly helpers: readonly ts.CallExpression[]
       readonly authority: AsyncForkAuthority
+      readonly child?: Closure
+    }
+  | {
+      readonly verdict: 'verified'
+      readonly ownership: 'framework-publication'
+      readonly node: ts.CallExpression
+      readonly helpers: readonly ts.CallExpression[]
       readonly child?: Closure
     }
   | {
@@ -63,7 +73,7 @@ interface ActivationConfig {
 type Closure = Extract<Callback, ts.ArrowFunction | ts.FunctionExpression>
 type Authority =
   | { readonly kind: 'scope' | 'withScope'; readonly authority: AsyncForkAuthority }
-  | { readonly kind: 'invocation-method' }
+  | { readonly kind: 'withPublication' | 'invocation-method' }
   | { readonly kind: 'facade' }
 type RecordField = Exclude<Authority, { readonly kind: 'facade' }> | { readonly kind: 'literal' }
 type HostOrigin = { readonly kind: 'host-config'; readonly path: readonly string[] }
@@ -78,7 +88,7 @@ type Consumption = 'awaited' | 'returned' | 'discarded' | 'opaque'
 interface Syntax {
   readonly program: ts.Program
   readonly provenance: NativeProvenance
-  readonly typedWithScope: (call: ts.CallExpression) => boolean
+  readonly typedFrameworkWork: (call: ts.CallExpression) => boolean
   readonly providerScope?: boolean
   readonly activationConfig?: ActivationConfig
   /** Observe resolved reads or creations; surrounding control and effects remain separate. */
@@ -232,6 +242,7 @@ function carriesInvocation(value: Value | undefined): boolean {
   return (
     value?.kind === 'scope' ||
     value?.kind === 'withScope' ||
+    value?.kind === 'withPublication' ||
     value?.kind === 'invocation-method' ||
     value?.kind === 'facade'
   )
@@ -291,9 +302,10 @@ class OwnershipSites {
       invocationMethods.has(field) &&
       (field !== 'self' || this.syntax.providerScope)
     ) {
-      return field === 'withScope'
-        ? { kind: 'withScope', authority: step(value.authority, 'with-scope', at) }
-        : { kind: 'invocation-method' }
+      if (field === 'withScope') {
+        return { kind: 'withScope', authority: step(value.authority, 'with-scope', at) }
+      }
+      return { kind: field === 'withPublication' ? 'withPublication' : 'invocation-method' }
     }
   }
 
@@ -459,7 +471,12 @@ class OwnershipSites {
       if (ts.isFunctionLike(node) || ts.isClassLike(node)) return
       if (ts.isCallExpression(node)) {
         const value = this.#value(node.expression, environment)
-        if (value?.kind === 'withScope' || value?.kind === 'invocation-method') return node
+        if (
+          value?.kind === 'withScope' ||
+          value?.kind === 'withPublication' ||
+          value?.kind === 'invocation-method'
+        )
+          return node
         for (const input of node.arguments) {
           const argument = this.#value(input, environment)
           if (carriesInvocation(argument)) return input
@@ -519,7 +536,7 @@ class OwnershipSites {
       return ts.isArrowFunction(body) || (ts.isFunctionExpression(body) && !body.asteriskToken)
     }
     return (
-      target?.kind === 'invocation-method' &&
+      (target?.kind === 'invocation-method' || target?.kind === 'withPublication') &&
       call.arguments.every((argument) => this.#closedArgument(argument, environment, closure.callback))
     )
   }
@@ -572,6 +589,7 @@ class OwnershipSites {
             argument?.kind === 'scope' ||
             argument?.kind === 'facade' ||
             argument?.kind === 'withScope' ||
+            argument?.kind === 'withPublication' ||
             argument?.kind === 'invocation-method'
           )
         })
@@ -598,6 +616,19 @@ class OwnershipSites {
           node,
           helpers,
           authority: target.authority,
+          ...(child?.kind === 'closure' && { child: child.callback }),
+        })
+      } else if (
+        target?.kind === 'withPublication' &&
+        node.arguments.length === 2 &&
+        !node.arguments.some(ts.isSpreadElement)
+      ) {
+        const child = this.#value(node.arguments[1], environment)
+        this.#record({
+          verdict: 'verified',
+          ownership: 'framework-publication',
+          node,
+          helpers,
           ...(child?.kind === 'closure' && { child: child.callback }),
         })
       } else {
@@ -654,7 +685,7 @@ class OwnershipSites {
         if (
           this.hasInvocationParameter &&
           target?.kind !== 'closure' &&
-          this.syntax.typedWithScope(node)
+          this.syntax.typedFrameworkWork(node)
         ) {
           this.#record({ verdict: 'unknown', node, helpers })
         }
@@ -726,7 +757,7 @@ class OwnershipSites {
   #unknownFrameworkSites(body: ts.ConciseBody, helpers: readonly ts.CallExpression[]): void {
     if (!this.hasInvocationParameter) return
     immediateNodes(body, (node) => {
-      if (ts.isCallExpression(node) && this.syntax.typedWithScope(node)) {
+      if (ts.isCallExpression(node) && this.syntax.typedFrameworkWork(node)) {
         this.#record({ verdict: 'unknown', node, helpers })
       }
     })

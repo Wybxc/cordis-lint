@@ -701,6 +701,28 @@ function registrationMethod(
   }
 }
 
+const scopeBindingStability = new WeakMap<NativeProvenance, WeakMap<ts.Identifier, boolean>>()
+
+function stableScopeBinding(
+  name: ts.BindingName,
+  parameter: ts.ParameterDeclaration,
+  provenance: NativeProvenance,
+): boolean {
+  if (!ts.isIdentifier(name)) return false
+  let cache = scopeBindingStability.get(provenance)
+  if (!cache) scopeBindingStability.set(provenance, (cache = new WeakMap()))
+  const cached = cache.get(name)
+  if (cached !== undefined) return cached
+  const symbol = provenance.symbol(name)
+  // A var initializer can replace a parameter without an assignment expression.
+  const stable =
+    symbol?.valueDeclaration === name.parent &&
+    symbol.declarations?.length === 1 &&
+    bindingsAreStable(parameter.parent, new Set([symbol]), provenance)
+  cache.set(name, stable)
+  return stable
+}
+
 function methodFromParameter(
   expression: ts.Expression,
   name: string,
@@ -710,7 +732,11 @@ function methodFromParameter(
   if (!parameter) return false
   const access = registrationMethod(expression, provenance)
   if (access) {
-    return access.name === name && valueSymbol(access.base, provenance)?.valueDeclaration === parameter
+    return (
+      access.name === name &&
+      valueSymbol(access.base, provenance)?.valueDeclaration === parameter &&
+      stableScopeBinding(parameter.name, parameter, provenance)
+    )
   }
   const declaration = valueSymbol(expression, provenance)?.valueDeclaration
   if (
@@ -722,7 +748,11 @@ function methodFromParameter(
   )
     return false
   const key = declaration.propertyName ?? declaration.name
-  return (ts.isIdentifier(key) || ts.isStringLiteral(key)) && key.text === name
+  return (
+    (ts.isIdentifier(key) || ts.isStringLiteral(key)) &&
+    key.text === name &&
+    stableScopeBinding(declaration.name, parameter, provenance)
+  )
 }
 
 function implementationCall(
@@ -2310,13 +2340,18 @@ function inspectComponent(
       (parameter || activationConfig) &&
       (phase === 'handler' || phase === 'local-scope' || (phase === 'operation' && providerScope))
     ) {
-      const typedWithScope = (call: ts.CallExpression) =>
-        officialMethod(call, provenance, 'CallScope') === 'withScope' ||
-        officialMethod(call, provenance, 'ProviderScope') === 'withScope'
+      const typedFrameworkWork = (call: ts.CallExpression) => {
+        const method = officialMethod(call, provenance, 'CallScope')
+        return (
+          method === 'withScope' ||
+          method === 'withPublication' ||
+          officialMethod(call, provenance, 'ProviderScope') === 'withScope'
+        )
+      }
       for (const fact of asyncOwnershipSites(callback, parameter, {
         program,
         provenance,
-        typedWithScope,
+        typedFrameworkWork,
         providerScope,
         activationConfig,
       })) {
@@ -2342,6 +2377,10 @@ function inspectComponent(
           phase,
           check: 'async-work-ownership',
           verdict: fact.verdict,
+          ...(fact.verdict === 'verified' &&
+            fact.ownership === 'framework-publication' && {
+              conditionalOn: 'admitted-invocation',
+            }),
           evidence:
             fact.verdict === 'verified'
               ? {
@@ -2367,6 +2406,11 @@ function inspectComponent(
         if (fact.verdict === 'verified' && fact.ownership === 'framework-child') {
           localCall ??= fact.node
           if (fact.child) inspect(fact.child, 'local-scope', 0, undefined, providerScope)
+        } else if (fact.verdict === 'verified' && fact.ownership === 'framework-publication') {
+          publicationCall ??= fact.node
+          if (fact.child) inspect(fact.child, 'publication-scope', 0)
+          else if (fact.helpers.length || !publicationScopeCall(fact.node, owner, provenance))
+            check('publication-scope', fact.node, new Set())
         }
         if (fact.verdict === 'refuted') {
           diagnostics.push(

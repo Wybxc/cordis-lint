@@ -250,7 +250,7 @@ type DirectEffectEvidence =
 
 type AsyncOwnershipEvidence = {
   readonly kind: 'async-work-ownership'
-  readonly ownership: 'framework-child' | 'source-joined'
+  readonly ownership: 'framework-child' | 'framework-publication' | 'source-joined'
   readonly admission: 'conditional-on-success'
   readonly site: AnalysisLocation
   readonly helpers: readonly AnalysisLocation[]

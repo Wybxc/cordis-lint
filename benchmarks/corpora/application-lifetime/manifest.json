@@ -1,0 +1,156 @@
+{
+  "schema": 1,
+  "sourceRevision": "16db8d4",
+  "sourceSha256": {
+    "examples/agent-harness/app.ts": "0652afebad7893ed07d6fb8b632658d4ed71ea59834238702b3d86ea2ced480f",
+    "examples/agent-harness/domain.ts": "f55807c8eaf7759aaeefdb3020def653c687c436d3523b8b065d08a928055171",
+    "examples/agent-harness/native.ts": "8675dfbfb41c43e6a2e02f6dcdb7ca39fa93e23bfe2d95e1a410b75e3256ef15",
+    "examples/agent-harness/acceptance.ts": "34d321bdfeaefab93322fd08bc21b80c2b4ba9f392906e5651368e8395a7ade5",
+    "examples/agent-harness/prompt-ownership-evidence.mjs": "8b0ef8d85d17b83130fdb18799b6e0fe7127acec203a2483b3ce051943f5f9b4",
+    "examples/dsh-free-search-settings/fixture/managed-tools.ts": "6c3342ae4b8aec025efaf1e138b2f502b45fe339114e5aed2915c8df8ba3695f",
+    "examples/dsh-free-search-settings/fixture/coupled.mjs": "c61d17c79a970bc2d339aa7dacb9995fd93768307766dc402adb97408f3cd242",
+    "examples/dsh-free-search-settings/fixture/run.mjs": "cf8e31ceed3e04c5dbcf643ce2ac9fff182b5d409ae6734cc172ffed3d78b974",
+    "examples/dsh-free-search-settings/fixture/scoped-tools.mjs": "d123be243c67176b71295ada9c7d3d763dfde8f8c960b579da1422062ccb612e",
+    "examples/dsh-free-search-settings/fixture/scoped-reactions.mjs": "0b9032548fc24cb9a172f5b5364b451ba6b889d9ba6963ed34e3f6707f0fa3f5",
+    "examples/dsh-free-search-settings/fixture/package-lock.json": "a409640d56dda9184790343dd20c2e9a2bbfbbdba11273d8b53c2ba8cbe7397f"
+  },
+  "cases": [
+    {
+      "id": "agent-turn-local-scope",
+      "split": "holdout",
+      "group": "agent",
+      "project": "examples/agent-harness/tsconfig.json",
+      "file": "examples/agent-harness/app.ts",
+      "property": "async-work-ownership",
+      "phase": "handler",
+      "anchor": {
+        "text": "async (input, scope) =>"
+      },
+      "subject": "scope.withScope((turn) =>",
+      "truth": "satisfies",
+      "rationale": "The registered run handler returns the framework local-scope promise. Discovery, tool execution, the SQLite append and completion use its live child.",
+      "oracle": {
+        "kind": "real-application",
+        "detail": "Agent Harness SQLite workflow and exact local-child Ack before owner Ack."
+      }
+    },
+    {
+      "id": "agent-file-tool",
+      "split": "holdout",
+      "group": "agent",
+      "project": "examples/agent-harness/tsconfig.json",
+      "file": "examples/agent-harness/app.ts",
+      "property": "async-work-ownership",
+      "phase": "handler",
+      "anchor": {
+        "text": "(job, scope) =>\n          withWorkspaceOutcome"
+      },
+      "subject": "const file = await scope.acquire(InputFile, {",
+      "truth": "satisfies",
+      "rationale": "The returned result joins the selected workspace tool and its managed file acquisition. Old in-flight work drains across plugin replacement.",
+      "oracle": {
+        "kind": "real-application",
+        "detail": "Old real FileHandle resource is retained through a newer tool reply, then releases before the old selected callback acknowledges."
+      }
+    },
+    {
+      "id": "agent-ordered-audit",
+      "split": "holdout",
+      "group": "agent",
+      "project": "examples/agent-harness/tsconfig.json",
+      "file": "examples/agent-harness/app.ts",
+      "property": "ordered-continuation",
+      "phase": "handler",
+      "anchor": {
+        "text": "async (job, next) => {"
+      },
+      "subject": "return await next()",
+      "truth": "satisfies",
+      "rationale": "The audit uses next once in its try block and has no continuation authority use in finally.",
+      "oracle": {
+        "kind": "real-application",
+        "detail": "Each admitted audit layer forwards once in the real workflow; its successful file action log is closed before the final audit event."
+      }
+    },
+    {
+      "id": "native-prompt-rollback",
+      "split": "holdout",
+      "group": "agent",
+      "project": "benchmarks/corpora/application-lifetime/tsconfig.native.json",
+      "file": "examples/agent-harness/prompt-ownership-evidence.mjs",
+      "property": "managed-effects",
+      "phase": "activation",
+      "anchor": {
+        "text": "(ctx) => {\n      family ??="
+      },
+      "subject": "current.rows.add(row)",
+      "truth": "violates",
+      "rationale": "The native late-enrollment mode inserts an observer row, then exact prompt registration throws before its disposer is enrolled. The failed observer remains live.",
+      "oracle": {
+        "kind": "real-application",
+        "detail": "Existing paired Prompt Ownership scenario asserts a failed native mode still notifies after disposal and reload."
+      }
+    },
+    {
+      "id": "managed-prompt-rollback",
+      "split": "holdout",
+      "group": "agent",
+      "project": "benchmarks/corpora/application-lifetime/tsconfig.native.json",
+      "file": "examples/agent-harness/prompt-ownership-evidence.mjs",
+      "property": "managed-effects",
+      "phase": "activation",
+      "anchor": {
+        "text": "(ctx, { mode, id }) => {"
+      },
+      "subject": "ctx.use(Prompt).changed(() => {",
+      "truth": "satisfies",
+      "rationale": "The managed mode records its notification in the activation journal before the exact-name acquisition. A runtime rollback withdraws that precise staged observer when registration fails.",
+      "oracle": {
+        "kind": "real-application",
+        "detail": "Existing paired Prompt Ownership scenario and actual fault/undo/selection receipts prove the failed mode cannot be selected."
+      }
+    },
+    {
+      "id": "dsh-turn-publication",
+      "split": "holdout",
+      "group": "dsh",
+      "project": "benchmarks/corpora/application-lifetime/tsconfig.dsh.json",
+      "file": "examples/dsh-free-search-settings/fixture/managed-tools.ts",
+      "property": "async-work-ownership",
+      "phase": "handler",
+      "anchor": {
+        "text": "({ id, query, hold }, scope) =>"
+      },
+      "subject": "scope.withPublication(CacheSearch, async (selected) => {",
+      "truth": "satisfies",
+      "rationale": "The authored turn returns the scoped publication work, and its selected schema and query operations are awaited. A held English invocation finishes on its originally admitted publication after a fresh Chinese turn.",
+      "oracle": {
+        "kind": "real-application",
+        "detail": "Real authenticated profile edit, localized DSH prompt assembly and SQLite cache tool query; exact retained publication scope/member receipts."
+      },
+      "hostPremises": [
+        "Each admitted assembly and tool query returns or settles under the DSH host contract.",
+        "A supplied hold barrier eventually resumes. These premises concern progress, beyond ownership."
+      ]
+    },
+    {
+      "id": "dsh-scope-withdrawal",
+      "split": "holdout",
+      "group": "dsh",
+      "project": "benchmarks/corpora/application-lifetime/tsconfig.dsh.json",
+      "file": "examples/dsh-free-search-settings/fixture/scoped-reactions.mjs",
+      "property": "scope-lifetime",
+      "phase": "handler",
+      "anchor": {
+        "text": "async release({ withdraw }) {"
+      },
+      "subject": "await withdraw()",
+      "truth": "satisfies",
+      "rationale": "The attached restriction uses the exact captured DSH scope. Withdrawal acknowledges while that scope is still live, before either endpoint completes retirement.",
+      "oracle": {
+        "kind": "real-application",
+        "detail": "Actual published DSH Tools and Scope with both dependency endpoints disposed in independent orders and simultaneously."
+      }
+    }
+  ]
+}

@@ -207,6 +207,7 @@ export const lifecyclePropertyCatalog = Object.freeze({
     'The exact admitted work has framework ownership or the identified computation is joined by the source under its reported premises.',
     'invocation',
     'local-scope',
+    'publication',
     'provider-operation',
   ),
   'host-lifecycle-wait': property(
@@ -295,9 +296,9 @@ function claimOf(obligation: AnalysisObligation): ClassifiedLifecycleObligation[
           return 'supported-source-paths'
       }
     case 'async-work-ownership':
-      return obligation.evidence.ownership === 'framework-child'
-        ? 'admitted-framework-work-at-site'
-        : 'source-joined-work-at-site'
+      return obligation.evidence.ownership === 'source-joined'
+        ? 'source-joined-work-at-site'
+        : 'admitted-framework-work-at-site'
     case 'direct-effect-witness':
       if (obligation.evidence.property === 'activation-return') return 'activation-return-witness'
       return obligation.evidence.property === 'one-shot-continuation' ||

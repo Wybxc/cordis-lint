@@ -202,6 +202,66 @@ test(
 )
 
 test(
+  'discarding a publication promise leaves the old draft owned by the caller across replacement',
+  { timeout: 10_000 },
+  async (context) => {
+    const { runtime, actions, run, update, pause } = fixture(context)
+    await runtime.settle()
+    const gate = pause()
+    const pending = run({ mode: 'discard-publication', pause: gate })
+    const { summary, methods } = await Promise.race([gate.entered.promise, pending])
+    assert.deepEqual(summary, old.summary)
+    let finished = false
+    void pending.then(() => (finished = true))
+    const [held] = calls(runtime.takeReactiveTrace())
+    assert.equal(held.kind, 'call')
+    assert.equal(held.draft, 0)
+
+    update()
+    await runtime.settle()
+    assert.deepEqual(await run({ mode: 'publication' }), value(fresh))
+    await afterTurn()
+    assert.equal(finished, false)
+    assert.deepEqual(actions, ['open:0', 'open:1'])
+
+    gate.resume.resolve()
+    assert.deepEqual(await pending, value('dispatched'))
+    await runtime.drainRetired()
+    assert.deepEqual(actions, ['open:0', 'open:1', 'close:0'])
+    assertAckBeforeRelease(runtime.takeReactiveTrace(), held)
+    const chronology = runtime.takeChronologicalTrace()
+    const opened = chronology.find(
+      ({ kind, draft, lease }) =>
+        kind === 'publication-open' && draft === held.draft && lease === held.call,
+    )
+    assert.ok(opened)
+    const indexOfAck = (call) =>
+      chronology.findIndex(
+        ({ kind, event }) => kind === 'lifecycle' && event.kind === 'ack' && event.call === call,
+      )
+    const closed = chronology.findIndex(
+      ({ kind, scope }) => kind === 'publication-close' && scope === opened.scope,
+    )
+    assert.ok(closed >= 0 && closed < indexOfAck(opened.parent))
+    const raw = runtime.takeLifecycleTrace()
+    const indexOfRawAck = (call) => raw.findIndex((item) => item.kind === 'ack' && item.call === call)
+    assert.ok(
+      raw.some(
+        ({ kind, call, parent, work }) =>
+          kind === 'local-scope' &&
+          call === opened.scope &&
+          parent === opened.parent &&
+          work === opened.work,
+      ),
+    )
+    assert.ok(
+      indexOfRawAck(opened.scope) >= 0 && indexOfRawAck(opened.scope) < indexOfRawAck(opened.parent),
+    )
+    await assert.rejects(async () => methods.details())
+  },
+)
+
+test(
   'a throwing synchronous lease body revokes methods before waiting for detached work',
   { timeout: 10_000 },
   async (context) => {

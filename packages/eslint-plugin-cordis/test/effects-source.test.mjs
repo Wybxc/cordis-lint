@@ -2278,6 +2278,104 @@ void retained
   assert.match(escapes[0].message, /assigned to storage outside/)
 })
 
+test('startup read evidence requires the original scope or method binding', async (context) => {
+  const item = fixture(
+    context,
+    `
+import { defineComponent, defineService, published, select } from 'cordis-safe'
+const Policy = defineService('snapshot policy', { rules: published<{ revision: number }>() })
+const View = select(Policy, { startup: ['rules'] })
+const Other = select(Policy, { startup: ['rules'] })
+const Provider = defineComponent({ name: 'provider', exports: [Policy] }, ctx => {
+  ctx.provide(Policy, { rules: { revision: 7 } })
+})
+export const observed: Record<string, number> = {}
+const adapter = { read: () => ({ rules: { revision: 42 } }) }
+const ReplacedGranted = defineComponent({ name: 'replacement of granted scope', requires: [View] }, ctx => {
+  ctx.start(async startup => {
+    startup = adapter as unknown as typeof startup
+    observed.direct = startup.read(View).rules.revision
+  })
+})
+const ReplacedUndeclared = defineComponent({ name: 'replacement through closure', requires: [View] }, ctx => {
+  ctx.start(async startup => {
+    const swap = () => { startup = adapter as unknown as typeof startup }
+    swap()
+    observed.closure = startup.read(Other).rules.revision
+  })
+})
+const ReplacedMethod = defineComponent({ name: 'replacement of destructured method', requires: [View] }, ctx => {
+  ctx.start(async ({ read }) => {
+    ({ read } = adapter as unknown as { read: typeof read })
+    observed.destructured = read(Other).rules.revision
+  })
+})
+const ReplacedVar = defineComponent({ name: 'replacement by var initializer', requires: [View] }, ctx => {
+  ctx.start(async startup => {
+    var startup = adapter as unknown as typeof startup
+    observed.redeclared = startup.read(View).rules.revision
+  })
+})
+const Genuine = defineComponent({ name: 'authentic alias', requires: [View] }, ctx => {
+  ctx.start(async startup => {
+    const borrowed = startup
+    const { read } = borrowed
+    observed.genuine = read(View).rules.revision
+  })
+})
+const GenuineUndeclared = defineComponent({ name: 'authentic scope with undeclared reference', requires: [View] }, ctx => {
+  ctx.start(async startup => {
+    observed.forbidden = startup.read(Other).rules.revision
+  })
+})
+export const roots = [Provider, ReplacedGranted, ReplacedUndeclared, ReplacedMethod, ReplacedVar, Genuine, GenuineUndeclared]
+`,
+  )
+  assert.deepEqual(
+    ts.getPreEmitDiagnostics(item.program).map(({ messageText }) => messageText),
+    [],
+  )
+  const result = analyzeEffectsSource(item.program, item.source)
+  const reads = result.obligations.filter(({ check }) => check === 'startup-read-authority')
+  assert.deepEqual(
+    reads.map(({ verdict }) => verdict),
+    ['unknown', 'unknown', 'unknown', 'unknown', 'verified', 'refuted'],
+  )
+  assert.equal(result.diagnostics.filter(({ stableCode }) => stableCode === 'CL6004').length, 1)
+
+  const emitted = join(item.root, 'effects.mjs')
+  const { outputText } = ts.transpileModule(item.contents, {
+    compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2022 },
+  })
+  writeFileSync(emitted, outputText)
+  const { roots, observed } = await import(pathToFileURL(emitted).href)
+  const runtime = createLifecycleRuntime({ roots, traceLifecycle: true })
+  const handles = roots.map((component) => runtime.install(component, undefined))
+  try {
+    await runtime.settle()
+    const events = runtime.takeLifecycleTrace()
+    const publications = events
+      .filter(({ kind }) => kind === 'publish')
+      .map(({ generation }) => generation)
+    const failures = events.filter(({ kind }) => kind === 'fault').map(({ generation }) => generation)
+    const actualReads = events.filter(({ kind }) => kind === 'snapshot-read')
+    assert.deepEqual(observed, {
+      direct: 42,
+      closure: 42,
+      destructured: 42,
+      redeclared: 42,
+      genuine: 7,
+    })
+    assert.equal(publications.length, 6)
+    assert.equal(failures.length, 1)
+    assert.equal(actualReads.length, 1)
+    assert.equal(actualReads[0].generation, publications.at(-1))
+    assert.equal(actualReads[0].value, '{"revision":7}')
+  } finally {
+    await Promise.all(handles.map((handle) => runtime.dispose(handle)))
+  }
+})
+
 test('derivation analysis checks exact member grants and scope escape independently of opaque work', (context) => {
   const { program, source } = fixture(
     context,

@@ -50,6 +50,17 @@ so successful admission is tracked even when the caller discards the returned pr
 Immutable scope and method aliases can carry that evidence through an inspected helper.
 The registered child body still has its own execution and cleanup obligations.
 
+The same check recognizes `withPublication` from an authenticated invocation
+scope. It reports `framework-publication` when it can trace the call to the
+owned method, including through a local alias or an inspected helper. The
+claim applies after successful lease admission. The runtime holds the selected
+draft during the leased work even if the caller discards its promise. The
+callback's own scope and its host completion obligations are checked separately.
+In the Free Search settings migration, an admitted tool call can continue to
+use its English draft after a replacement has published the Chinese draft.
+[Free Search tool](../../examples/dsh-free-search-settings/fixture/managed-tools.ts) ·
+[Publication replacement and drain](../../tests/integration/publication-lease.test.mjs)
+
 For selected standard schedulers, the checker distinguishes a directly returned or awaited
 promise from raw scheduled work. A refusal requires a witnessed scheduling path that
 retains invocation authority at synchronous exit. The native-scheduler evidence states its
@@ -113,6 +124,12 @@ source verdicts against independently labeled subjects and a separate Node oracl
 It measures false certifications, defect recall and recognition coverage, even
 when no obligation is emitted at a labeled source location. The first property
 is the number of attempts to use an admitted ordered continuation.
+
+The application cohort binds individual source obligations to runtime receipts
+from the Agent Harness and Free Search migrations. It reports missing coverage
+separately and leaves host-dependent progress open even when a publication lease
+or child scope has verified ownership.
+[Application cases and reproduction](../../benchmarks/corpora/application-lifetime)
 
 ## Matched corpus recheck
 

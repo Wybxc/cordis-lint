@@ -130,6 +130,23 @@ summary theorem covers its own internal language. A checked lowering that
 establishes that this TypeScript transfer covers every concrete execution
 has yet to be established.
 
+The affine model now makes the completion obligation explicit. In
+`opaque_region_projects_in_context`, a finite region can be abstracted by
+its possible normal, throwing, and ordinary-return outcomes if it produces
+no events retained by the property and exits only in the modeled ways.
+The projection composes through sequences, branches, aliases, and calls.
+It preserves the order of retained events and the exact completion. A lowered
+source fragment also needs evidence that the chosen environment and guards
+are faithful. The model does not interpret TypeScript or host scheduling.
+
+A lower witness has an additional premise. The completion used by the
+abstract run must be realizable in the concrete region under the same modeled
+entry. The checked examples show a throw-only program whose upper approximation
+allows a duplicate, and an early helper return whose erasure can hide a
+duplicate. The source-to-model witness and runtime admission still have
+separate obligations.
+
+[Opaque business projection](../../verification/rocq/AffineOpaqueBusiness.v) ·
 [Continuation transfer](../../packages/eslint-plugin-cordis/src/analyzer/effects-continuation.ts) ·
 [Shared value references and access paths](../../packages/eslint-plugin-cordis/src/analyzer/lifecycle-value-flow.ts) ·
 [Affine summary model](../../verification/rocq/AffineEffectSummary.v)
