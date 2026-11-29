@@ -2294,3 +2294,61 @@ export const reversed = Object.freeze([
     )
   }
 })
+
+test('a proven cross-module parameter forwarder exposes a returned scope or capability', (context) => {
+  const item = fixture(
+    context,
+    `
+import { callback, defineComponent, defineService } from 'cordis-safe'
+import { forward, mutable, unrelated, drop, asyncForward, throughCjs } from './bridge.js'
+import * as bridge from './bridge.js'
+const Slots = defineService('direct callbacks', { resolve: callback<[string], unknown, unknown>() })
+defineComponent({ name: 'owner', requires: [Slots] }, ctx => {
+  const slots = ctx.use(Slots)
+  slots.resolve('scope escape', (_, scope) => forward(scope))
+  const alias = bridge.forward
+  slots.resolve('facade escape', (_, scope) => {
+    const facade = scope.use(Slots)
+    return { retained: alias(facade) }
+  })
+  slots.resolve('constant retained data', (_input, _scope) => forward('value'))
+  slots.resolve('written binding', (_, scope) => mutable(scope))
+  slots.resolve('unrelated signature', (_, scope) => unrelated(scope))
+  slots.resolve('discarded', (_, scope) => drop(scope))
+  slots.resolve('await is unsupported here', (_, scope) => asyncForward(scope))
+  slots.resolve('mutable module exports are unproved', (_, scope) => throughCjs(scope))
+  const forged = { forward: drop } as typeof bridge
+  slots.resolve('ordinary object receiver is unproved', (_, scope) => forged.forward(scope))
+})
+`,
+    {
+      'bridge.ts': `
+export { forward, mutable, unrelated, drop, asyncForward } from './origin.js'
+export { forward as throughCjs } from './common.cjs'
+`,
+      'common.cts': `
+export { forward } from './origin.js'
+module.exports = { forward: () => undefined }
+`,
+      'origin.ts': `
+export const forward = <Value>(value: Value): Value => { return value }
+export let mutable: (value: unknown) => unknown = forward
+mutable = () => undefined
+export declare const unrelated: typeof forward
+export const drop = <Value>(_value: Value): unknown => null
+export const asyncForward = async <Value>(value: Value): Promise<Value> => value
+`,
+    },
+  )
+  assert.deepEqual(ts.getPreEmitDiagnostics(item.program), [])
+  const result = analyzeEffectsSource(item.program, item.source)
+  const escapes = refused(result)
+  assert.deepEqual(
+    escapes.map(({ stableCode, line }) => [stableCode, item.contents.split('\n')[line - 1].trim()]),
+    [
+      ['CL6002', "slots.resolve('scope escape', (_, scope) => forward(scope))"],
+      ['CL6002', 'return { retained: alias(facade) }'],
+    ],
+  )
+  assert.equal(result.obligations.filter(({ phase }) => phase === 'handler').length, 27)
+})

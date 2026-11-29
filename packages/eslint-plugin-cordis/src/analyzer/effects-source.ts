@@ -439,9 +439,93 @@ function captures(
   return captured
 }
 
+function nativeModule(node: ts.Node | undefined): boolean {
+  return node?.getSourceFile().impliedNodeFormat === ts.ModuleKind.ESNext
+}
+
+function forwarderSymbol(expression: ts.Expression, checker: ts.TypeChecker): ts.Symbol | undefined {
+  if (ts.isIdentifier(expression)) return checker.getSymbolAtLocation(expression)
+  const property = member(expression)
+  const base = property && unwrap(property.base)
+  if (!property || !base || !ts.isIdentifier(base)) return
+  const namespace = checker.getSymbolAtLocation(base)
+  const declaration = namespace?.declarations?.[0]
+  if (!namespace || !declaration || !ts.isNamespaceImport(declaration) || !nativeModule(declaration))
+    return
+  const exports = checker.getImmediateAliasedSymbol(namespace)
+  if (!exports?.declarations?.some(ts.isSourceFile) || !nativeModule(exports.declarations[0])) return
+  return checker.getExportsOfModule(exports).find((symbol) => symbol.name === property.name)
+}
+
+function immutableForwarder(
+  input: ts.Expression,
+  provenance: NativeProvenance,
+): ts.ArrowFunction | ts.FunctionExpression | undefined {
+  const { checker } = provenance
+  const seen = new Set<ts.Symbol>()
+  let next: ts.Expression | undefined = input
+  while (next && seen.size < 128) {
+    const expression = unwrap(next)
+    if (ts.isArrowFunction(expression) || ts.isFunctionExpression(expression)) return expression
+    let symbol = forwarderSymbol(expression, checker)
+    let imported = !ts.isIdentifier(expression)
+    while (symbol && (symbol.flags & ts.SymbolFlags.Alias) !== 0) {
+      const [declaration] = symbol.declarations ?? []
+      if (
+        !declaration ||
+        seen.has(symbol) ||
+        seen.size >= 128 ||
+        (!ts.isImportSpecifier(declaration) && !ts.isExportSpecifier(declaration)) ||
+        !nativeModule(declaration)
+      )
+        return
+      seen.add(symbol)
+      imported = true
+      symbol = checker.getImmediateAliasedSymbol(symbol)
+    }
+    if (!symbol || seen.has(symbol) || (imported && !nativeModule(symbol.valueDeclaration))) return
+    seen.add(symbol)
+    next = constInitializer(symbol)
+  }
+}
+
+/** An exact synchronous identity helper returns its evaluated argument unchanged. */
+function forwardedArgument(
+  call: ts.CallExpression,
+  provenance: NativeProvenance,
+): ts.Expression | undefined {
+  const [argument] = call.arguments
+  if (call.arguments.length !== 1 || ts.isSpreadElement(argument) || ts.isOptionalChain(call)) return
+  const callback = immutableForwarder(call.expression, provenance)
+  if (
+    !callback ||
+    (ts.isFunctionExpression(callback) && callback.asteriskToken) ||
+    ts.getModifiers(callback)?.some(({ kind }) => kind === ts.SyntaxKind.AsyncKeyword) ||
+    callback.parameters.length !== 1
+  )
+    return
+  const [parameter] = callback.parameters
+  if (!ts.isIdentifier(parameter.name) || parameter.dotDotDotToken || parameter.initializer) return
+  const parameterSymbol = provenance.symbol(parameter.name)
+  if (!parameterSymbol) return
+  let body = callback.body
+  if (ts.isBlock(body)) {
+    const [statement] = body.statements
+    if (body.statements.length !== 1 || !ts.isReturnStatement(statement) || !statement.expression)
+      return
+    body = statement.expression
+  }
+  const returned = unwrap(body)
+  if (ts.isIdentifier(returned) && provenance.symbol(returned) === parameterSymbol) return argument
+}
+
 function containsAuthority(value: ts.Expression, owner: Owner, provenance: NativeProvenance): boolean {
   const expression = unwrap(value)
   if (owned(expression, owner, provenance)) return true
+  if (ts.isCallExpression(expression)) {
+    const argument = forwardedArgument(expression, provenance)
+    return !!argument && containsAuthority(argument, owner, provenance)
+  }
   if (ts.isObjectLiteralExpression(expression)) {
     return expression.properties.some((item) => {
       if (ts.isPropertyAssignment(item)) return containsAuthority(item.initializer, owner, provenance)
