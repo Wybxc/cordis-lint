@@ -36,6 +36,14 @@ observer is compared with extracted Rocq after repeated equal registrations, key
 mutation, complete withdrawal, reinsertion and stale withdrawal.
 [Data and store conformance](../../verification/conformance/data-members.mjs)
 
+[CatalogedCallback.v](../../verification/rocq/CatalogedCallback.v) proves that directory and
+selection use the same eligible rows and that withdrawing a unique registration token removes
+exactly its visible metadata occurrence. Selection at every other key is preserved. The
+runtime regression covers dependency retirement during abort reentry and a held call that
+finishes after its registration stops admitting work. The joint trace checks ownership and
+call selection. Payload encoding and discovery use engineering evidence.
+[Agent Harness regression](../../tests/integration/agent-harness.test.mjs) · [DSH migration](../../examples/dsh-free-search-cache)
+
 [CapabilityProjection.v](../../verification/rocq/CapabilityProjection.v) and
 [JointLifecycle.v](../../verification/rocq/JointLifecycle.v) check membership in the
 actual owner's phase grant and reuse of the exact associated binding and call work.
@@ -122,6 +130,14 @@ combines these facts into uniform physical-generation and per-watch attempt boun
 accepted prefixes. The bounds use one checked ranked catalog and a finite budget for actual
 root installations and restart receipts, including requests from callbacks. General host
 settlement, scheduler fairness, and arbitrary TypeScript trace emission remain open.
+[RankedComputationProgress.v](../../verification/rocq/RankedComputationProgress.v)
+establishes well-foundedness of productive continuation segments for physical starts and
+builds of finitely many named watchers under a fixed ranked catalog after the last root
+install or restart. [SweptRetirementProgress.v](../../verification/rocq/SweptRetirementProgress.v)
+constructs a direct retirement transition from a checked sweep fixed point under its idle-route,
+activation and host-readiness premises. [ProgressStutter.v](../../verification/rocq/ProgressStutter.v)
+exhibits authorized repeated startup reads and proves that they can be erased from an
+accepted trace while preserving the exact endpoint.
 [Managed prompt publication fixture](../../tests/integration/prompt-publication.test.mjs) ·
 [Grouped HTTP and SQLite fixture](../../tests/integration/grouped-observation.test.mjs)
 

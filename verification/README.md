@@ -402,6 +402,28 @@ declared dependencies, and `L` one plus the length of the catalog's checked orde
 The bound on starts is `I × (1 + 2I + E(D + 1))^L`. It counts requests issued from callbacks.
 The bound on a watch's attempts is twice that value and applies before completion.
 
+[RankedComputationProgress.v](rocq/RankedComputationProgress.v) gives accessibility
+for the accepted continuation relation that spends work on a physical start or a
+build for a watcher in a fixed finite list. It holds within the ranked declaration
+catalog after the last root install or explicit restart. With generation bound
+`B` and `N` listed watches, the proof budgets at most `B + N × (2 × B)` such receipts.
+A productive segment may include arbitrarily many other receipts.
+[ProgressStutter.v](rocq/ProgressStutter.v) computes a reachable authenticated startup
+read that leaves the exact chronological state unchanged. Any number of these reads
+can follow the same prefix. Erasing them preserves the endpoint of an accepted trace.
+Authentication of the original trace remains necessary.
+
+[SweptRetirementProgress.v](rocq/SweptRetirementProgress.v) constructs an accepted
+direct retirement step at a checked sweep fixed point. On a reachable prefix with
+an idle route batch, no activating episode, and a nonempty retiring set, the
+proof selects a generation whose captured dependents and begun children are
+absent. It may remove a dormant unwanted child, finish a settled startup, begin
+cleanup, claim the actual journal head, record the exact claimed undo, or
+finish retirement. The host premises exclude invocation holds and supply
+startup settlement or a matching cleanup outcome when required. The theorem
+uses the actual `D.next` and establishes one-step availability at that
+boundary. Eventual drain depends on fair scheduling and host settlement.
+
 The rank recurrence divides actual starts by placement. Roots at a given rank charge each
 installation and restart once overall. Each lower-rank generation contributes at most two
 visibility changes, each of which can affect every root at that rank. Children at a given

@@ -37,10 +37,18 @@
 缓存仍由上游模块持有，这组实验覆盖工具注册、调用与提供者代际。
 [锁定依赖及复现命令](../examples/dsh-free-search-cache)
 
+同一 SQLite 负载的计时交替运行原生和受管路径，并输出逐轮样本。两条路径共用 DSH 业务处理，
+各自使用不同的登记解析和管线复用方式。结果衡量这项迁移的实际端到端路径。
+[计时方法及结果](../examples/dsh-free-search-cache#steady-state-timing-on-the-same-workload)
+
 使用 `cordis-lint check --effects --project examples/agent-harness/tsconfig.json --format json`
 可复验静态分析覆盖。改为目录与执行共用登记后，重新测得 29 个声明、184 项义务，其中 60 项有证据、124 项为 Unknown，0 项被拒绝。
 启动读取站点的声明权限已获得证据。主要缺口包括有序中间件的顺序与回调、子作用域中的异步工作和不透明宿主资源，
 严格认证仍拒绝这些 Unknown。
+
+分析器能沿真实 ESM 导入和不可变别名追踪可检查的同步原样转发函数。通过这条路径返回
+作用域或服务门面会报告逃逸。可变绑定、CommonJS 转发和不透明函数仍需要其他证据。
+[跨模块回归](../packages/eslint-plugin-cordis/test/effects-source.test.mjs)
 
 发布切换的直接和传递依赖回归都在同步取消监听器中尝试进入旧处理器。协调器先标记整个失效闭包，
 再发送取消通知。此时新调用返回缺席，旧调用仍使用已固定的代际，切换落定后的新调用使用替代代际。
@@ -161,6 +169,13 @@ Agent Harness 中的目录与执行现在直接观察同一份回调登记。真
 在取消通知重入时，即使组件仍标为活跃，只要其依赖进入退役，目录和分派都会排除该候选。Rocq 证明单令牌
 撤销精确移除一项可见元数据，其他键的选择保持。轨迹回放核对所有权和调用收据，元数据编码目前由工程测试检查。
 [工程回归](../tests/integration/agent-harness.test.mjs) · [代数证明](../verification/rocq/CatalogedCallback.v)
+
+固定严格秩目录且根安装、重启请求结束后，有物理启动或指定有限观察集合内有派生构建的后续片段构成良基关系。
+被批准的启动读取可无限重复且状态不变，证明可从已验收轨迹擦除这些读取。在失效扫描固定点上，
+若调用持有已结束且所需宿主回执就绪，非空的退役集合有一个真实检查器可接受的下一步。
+其余事件的联合进展、公平性、宿主最终完成和任意 TypeScript 执行的精化仍需分别建立。
+[良基性](../verification/rocq/RankedComputationProgress.v) · [退役进展](../verification/rocq/SweptRetirementProgress.v)
+· [读取自环](../verification/rocq/ProgressStutter.v)
 
 ## 当前组合问题
 

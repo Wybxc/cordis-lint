@@ -71,6 +71,10 @@ Recognized literal capability projections retain separate activation, invocation
 Source assembly ranks their single physical dependency and includes the distinct grants in
 the row. At a genuine projected registration, the analysis can follow the handler and
 report a definite scope escape.
+A returned scope or facade also produces CL6002 when the analysis can follow
+an immutable alias or ESM export to a synchronous function that returns its single
+parameter unchanged. Mutable bindings, CommonJS forwarders, and opaque function
+bodies remain outside this inference.
 
 The source assembly inspector accepts placements such as
 `Object.freeze([Object.freeze({ component: Root, realm: Tenant })])`.
