@@ -95,6 +95,26 @@ opaque work.
 [Authored programs](../../verification/conformance/fixtures/lexical-guarded-program.ts) ·
 [Checked evidence](../../verification/conformance/lexical-binding-evidence.mjs)
 
+The continuation analysis now records initialized slots per execution path.
+A returned closure retains the identity of its original frame. It can read
+a constant initialized after the closure was created, including when the
+current caller has an identically named binding. Paths that return the
+closure before the constant initializes still lack the necessary evidence.
+
+The same capture query checks whether a closure passed to opaque code can
+gain authority later. An earlier analyzer verified a body that passed a
+closure to an opaque receiver before destructuring an alias of `next`.
+The receiver eventually invoked that closure, causing a second attempt
+on the same continuation. The analysis now inspects the pending destructuring
+declaration and returns Unknown for the opaque delivery.
+
+On 12 independently labeled programs, the repair increased verified safe
+cases from 2 of 6 to 6 of 6 and detected repeated attempts from 1 of 5 to 5 of
+5 on both Node 22 and 24. The remaining case throws before initialization and
+remains Unknown for this property. The benchmark verifies the actual runtime
+outcomes before measuring the static verdicts.
+[Held-out programs and reproduction](../../benchmarks/corpora/late-capture)
+
 ## Prior research and the adoption boundary
 
 - **Authority and closures.** Defensive Capability Analysis makes its guarantee for a

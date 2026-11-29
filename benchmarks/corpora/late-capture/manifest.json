@@ -1,0 +1,175 @@
+{
+  "schema": 1,
+  "property": "ordered-continuation",
+  "split": "independent-holdout",
+  "cases": [
+    {
+      "id": "early-zero",
+      "group": "paired-initialization",
+      "anchor": "(job0, next)=>{",
+      "truth": "satisfies",
+      "old": false,
+      "later": true,
+      "initialization": "early",
+      "forwarding": "direct",
+      "expected": {
+        "attempts": 0,
+        "outcome": "cached"
+      }
+    },
+    {
+      "id": "late-zero",
+      "group": "paired-initialization",
+      "anchor": "(job1, next)=>{",
+      "truth": "satisfies",
+      "old": false,
+      "later": true,
+      "initialization": "late",
+      "forwarding": "direct",
+      "expected": {
+        "attempts": 0,
+        "outcome": "cached"
+      }
+    },
+    {
+      "id": "early-repeat",
+      "group": "paired-initialization",
+      "anchor": "(job2, next)=>{",
+      "truth": "violates",
+      "old": true,
+      "later": false,
+      "initialization": "early",
+      "forwarding": "direct",
+      "expected": {
+        "attempts": 2,
+        "outcome": "repeat"
+      }
+    },
+    {
+      "id": "late-repeat",
+      "group": "paired-initialization",
+      "anchor": "(job3, next)=>{",
+      "truth": "violates",
+      "old": true,
+      "later": false,
+      "initialization": "late",
+      "forwarding": "direct",
+      "expected": {
+        "attempts": 2,
+        "outcome": "repeat"
+      }
+    },
+    {
+      "id": "late-single-forward",
+      "group": "return-completion",
+      "anchor": "(job4, next)=>{",
+      "truth": "satisfies",
+      "old": true,
+      "later": false,
+      "initialization": "late",
+      "forwarding": "direct",
+      "expected": {
+        "attempts": 1,
+        "outcome": "live"
+      }
+    },
+    {
+      "id": "late-aliased-zero",
+      "group": "forwarding-hop",
+      "anchor": "(job5, next)=>{",
+      "truth": "satisfies",
+      "old": false,
+      "later": true,
+      "initialization": "late",
+      "forwarding": "alias",
+      "expected": {
+        "attempts": 0,
+        "outcome": "cached"
+      }
+    },
+    {
+      "id": "late-aliased-repeat",
+      "group": "forwarding-hop",
+      "anchor": "(job6, next)=>{",
+      "truth": "violates",
+      "old": true,
+      "later": false,
+      "initialization": "late",
+      "forwarding": "alias",
+      "expected": {
+        "attempts": 2,
+        "outcome": "repeat"
+      }
+    },
+    {
+      "id": "late-destructured-zero",
+      "group": "authority-projection",
+      "anchor": "(job7, next)=>{",
+      "truth": "satisfies",
+      "old": false,
+      "later": true,
+      "initialization": "late",
+      "forwarding": "destructured",
+      "expected": {
+        "attempts": 0,
+        "outcome": "cached"
+      }
+    },
+    {
+      "id": "late-destructured-repeat",
+      "group": "authority-projection",
+      "anchor": "(job8, next)=>{",
+      "truth": "violates",
+      "old": true,
+      "later": false,
+      "initialization": "late",
+      "forwarding": "destructured",
+      "expected": {
+        "attempts": 2,
+        "outcome": "repeat"
+      }
+    },
+    {
+      "id": "late-shadowed-zero",
+      "group": "shadow-and-hop",
+      "anchor": "(job9, next)=>{",
+      "truth": "satisfies",
+      "old": false,
+      "later": true,
+      "initialization": "late",
+      "forwarding": "shadow",
+      "expected": {
+        "attempts": 0,
+        "outcome": "cached"
+      }
+    },
+    {
+      "id": "late-shadowed-repeat",
+      "group": "shadow-and-hop",
+      "anchor": "(job10, next)=>{",
+      "truth": "violates",
+      "old": true,
+      "later": false,
+      "initialization": "late",
+      "forwarding": "shadow",
+      "expected": {
+        "attempts": 2,
+        "outcome": "repeat"
+      }
+    },
+    {
+      "id": "returned-before-init",
+      "group": "uninitialized-control",
+      "anchor": "(job11, next)=>{",
+      "truth": "out-of-profile",
+      "old": true,
+      "later": false,
+      "initialization": "tdz",
+      "forwarding": "alias",
+      "expected": {
+        "attempts": 0,
+        "outcome": "tdz"
+      }
+    }
+  ]
+}

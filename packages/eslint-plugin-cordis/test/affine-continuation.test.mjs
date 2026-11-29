@@ -1,10 +1,10 @@
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import test from 'node:test'
 import { fileURLToPath } from 'node:url'
-import { analyzeEffectsSource } from 'eslint-plugin-cordis/analyzer'
+import { analyzeEffectsSource, inspectEffectsCertificates } from 'eslint-plugin-cordis/analyzer'
 import ts from 'typescript'
 
 const testDirectory = fileURLToPath(new URL('.', import.meta.url))
@@ -890,4 +890,162 @@ try {
     run.stdout.trim().split('\n'),
     cases.map(({ runtime }) => runtime),
   )
+})
+
+test('retains an immutable late guard from a completed defining invocation', (context) => {
+  const authored = readFileSync(
+    new URL('../../../verification/conformance/fixtures/lexical-guarded-program.ts', import.meta.url),
+    'utf8',
+  )
+  const original =
+    /        return \(step\) => \{\n          if \(typeof refresh === 'boolean' && refresh\) [\s\S]*?\n          return fallback\(\)\n        \}/g
+  assert.equal([...authored.matchAll(original)].length, 2)
+  const source = authored.replace(
+    original,
+    `        const held: Use = (step) => {
+          if (typeof enabled === 'boolean' && enabled) {
+            void step()
+            return step()
+          }
+          return fallback()
+        }
+        const enabled = refresh
+        return held`,
+  )
+  const cached = source.slice(
+    source.indexOf('export const CachedRequest'),
+    source.indexOf('export const DuplicateRequest'),
+  )
+  const split = cached
+    .replace('CachedRequest', 'SplitRequest')
+    .replace("name: 'cached request'", "name: 'split request'")
+    .replace("key: 'cache'", "key: 'split'")
+    .replace('(_, next)', '(trigger, next)')
+    .replace(
+      '        const enabled = refresh',
+      "        if (trigger === 'tdz') return held\n        const enabled = refresh",
+    )
+  const { obligations, file, root } = fixture(
+    context,
+    source +
+      split +
+      `
+import assert from 'node:assert/strict'
+import { createLifecycleRuntime } from 'cordis-safe'
+const runtime = createLifecycleRuntime({
+  roots: [Router, CachedRequest, DuplicateRequest, SplitRequest, Terminal],
+  traceLifecycle: true,
+})
+const tail: string[] = []
+const host = runtime.install(Router, undefined)
+const terminal = runtime.install(Terminal, tail)
+try {
+  const cached = runtime.install(CachedRequest, undefined)
+  try {
+    await runtime.settle()
+    assert.deepEqual(await runtime.bind(Desktop).request('weather'), { kind: 'value', value: 'offline widget' })
+    assert.deepEqual(tail, [])
+    assert.ok(!runtime.takeLifecycleTrace().some(event => event.kind === 'ordered-next'))
+  } finally {
+    await runtime.dispose(cached)
+  }
+  const duplicate = runtime.install(DuplicateRequest, undefined)
+  try {
+    await runtime.settle()
+    await assert.rejects(runtime.bind(Desktop).request('weather'), /Continuation has already been used/)
+    const trace = runtime.takeLifecycleTrace()
+    assert.equal(trace.filter(event => event.kind === 'ordered-next').length, 1)
+    assert.equal(trace.filter(event => event.kind === 'ordered-next-refused').length, 1)
+  } finally {
+    await runtime.dispose(duplicate)
+  }
+  const split = runtime.install(SplitRequest, undefined)
+  try {
+    await runtime.settle()
+    assert.deepEqual(await runtime.bind(Desktop).request('normal'), { kind: 'value', value: 'offline widget' })
+    await assert.rejects(runtime.bind(Desktop).request('tdz'), /Cannot access 'enabled' before initialization/)
+    assert.ok(!runtime.takeLifecycleTrace().some(event => event.kind === 'ordered-next'))
+  } finally {
+    await runtime.dispose(split)
+  }
+} finally {
+  await runtime.dispose(terminal)
+  await runtime.dispose(host)
+}
+`,
+  )
+  const lines = (source + split).split('\n')
+  const byKey = (key) => obligations.find(({ line }) => lines[line - 1].includes("key: '" + key + "'"))
+  assert.equal(byKey('cache').verdict, 'verified')
+  assert.equal(byKey('cache').evidence.continuationUpperBound, 0)
+  assert.equal(byKey('retry').verdict, 'refuted')
+  assert.equal(byKey('split').verdict, 'unknown')
+  const program = ts.createProgram([file], {
+    module: ts.ModuleKind.NodeNext,
+    target: ts.ScriptTarget.ES2022,
+    types: ['node'],
+    strict: true,
+  })
+  const certificates = inspectEffectsCertificates(program, program.getSourceFile(file)).filter(
+    ({ phase }) => phase === 'ordered-continuation',
+  )
+  assert.equal(certificates.length, 1)
+  const [certificate] = certificates
+  const read = certificate.events.find(
+    (event) =>
+      event.kind === 'read-value' &&
+      event.frame !== event.defining &&
+      source.slice(event.start, event.end) === 'enabled',
+  )
+  assert.deepEqual(read?.value, { kind: 'boolean', value: false })
+  const invocation = certificate.events.findIndex(
+    (event) => event.kind === 'invoke' && event.frame === read.frame,
+  )
+  const leave = certificate.events.findIndex(
+    (event) => event.kind === 'leave' && event.frame === read.defining,
+  )
+  assert.ok(leave >= 0 && leave < invocation, 'the defining invocation already returned')
+
+  const actual = spawnSync(process.execPath, [file], { cwd: root, encoding: 'utf8', timeout: 5000 })
+  assert.ifError(actual.error)
+  assert.equal(actual.status, 0, actual.stderr)
+})
+
+test('an escaped closure can reach a continuation initialized by later destructuring', (context) => {
+  const { file, root, obligations, report } = fixture(
+    context,
+    setup +
+      `
+const Host = defineComponent({ name: 'host', exports: [Pipeline] }, ctx => ctx.provide(Pipeline))
+let pending: () => void = () => {}
+function stash(task: () => void) { pending = task }
+function deliver() { pending() }
+const Layer = defineComponent({ name: 'escape', requires: [Register] }, ctx => {
+  ctx.use(Register).route({ key: 'escape' }, (_, next) => {
+    const deferred = () => { void late() }
+    stash(deferred)
+    const { call: late } = { call: next }
+    void next()
+    deliver()
+    return { kind: 'absent' }
+  })
+})
+const runtime = createLifecycleRuntime({ roots: [Host, Layer] })
+const host = runtime.install(Host, undefined)
+const layer = runtime.install(Layer, undefined)
+try {
+  await runtime.settle()
+  try { await runtime.bind(Pipeline).route('job') } catch (error) { console.log(String(error)) }
+} finally {
+  await runtime.dispose(layer)
+  await runtime.dispose(host)
+}
+`,
+  )
+  assert.equal(obligations[0].verdict, 'unknown')
+  assert.ok(!report.diagnostics.some(({ stableCode }) => stableCode === 'CL6007'))
+  const actual = spawnSync(process.execPath, [file], { cwd: root, encoding: 'utf8', timeout: 5000 })
+  assert.ifError(actual.error)
+  assert.equal(actual.status, 0, actual.stderr)
+  assert.match(actual.stdout, /Continuation has already been used/)
 })
