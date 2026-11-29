@@ -2,11 +2,11 @@
     Intake certifies readiness for every surviving queued offer at those boundaries. *)
 From Stdlib Require Import List PeanoNat Lia.
 Require CleanupCheckpointDelivery CleanupFIFO CleanupHeadDelivery CleanupReadyIntake
-  CheckedRetirementProfile RoutingBatchClean QueuedCleanPersistence JointDirectProjection.
+  CheckedRetirementProfile RoutingBatchClean RouteBoundaryClean QueuedCleanPersistence JointDirectProjection.
 Import ListNotations CleanupFIFO.FIFOProof CleanupHeadDelivery.HeadDelivery
   CleanupReadyIntake CheckedRetirementProfile CheckedRetirementProfile.DrainProfile
   CleanupCheckpointDelivery QueuedCleanPersistence JointDirectProjection.DirectProjection.
-Import RoutingBatchClean.
+Import RoutingBatchClean RouteBoundaryClean.RouteBoundary.
 
 Module RoutedQueue.
 
@@ -18,6 +18,8 @@ Inductive checked_block (before : Q.State) : list Q.Command -> Q.State -> Prop :
     Q.queued before = [] -> Q.next before event = Some after -> checked_block before [event] after
 | drain_single event after :
     event_drainb event = true -> Q.next before event = Some after -> checked_block before [event] after
+| route_boundary_single event after :
+    route_boundaryb event = true -> Q.next before event = Some after -> checked_block before [event] after
 | completed_routing request position decision reported calls after :
     Forall (BatchClean.requested_call request) calls ->
     Q.run Q.next before (routing_receipts request position decision reported calls) = Some after ->
@@ -26,20 +28,21 @@ Inductive checked_block (before : Q.State) : list Q.Command -> Q.State -> Prop :
 Lemma checked_block_is_actual before word after :
   checked_block before word after -> Q.run Q.next before word = Some after.
 Proof.
-  intros [event target _ Step|event target _ Step|request position decision reported calls target Calls Run];
-    [cbn [Q.run]; now rewrite Step|cbn [Q.run]; now rewrite Step|exact Run].
+  destruct 1; try assumption; cbn [Q.run]; now rewrite H0.
 Qed.
 
 Theorem checked_block_preserves_avoided_pending_offer before word after :
   checked_block before word after -> CheckpointDelivery.keeps_pending before word after.
 Proof.
   intros Block g Pending Avoided. destruct Block as
-    [event after Empty Step|event after Class Step|request position decision reported calls after Calls Run].
+    [event after Empty Step|event after Class Step|event after Boundary Step|request position decision reported calls after Calls Run].
   - destruct Pending as [Queued _]. now rewrite Empty in Queued.
   - inversion Avoided as [|? ? Different _]; subst.
     pose proof (accepted_runtime_drain_receipt_derives_pending_protection _ _ _ Class Step
       g Pending Different) as Approved.
     exact (QueuedClean.accepted_foreign_drain_step_preserves_queued_clean _ _ _ _ Approved Step Pending).
+  - destruct (accepted_route_boundary_keeps_cleanup_offers _ _ _ Boundary Step) as [Queue Restore].
+    destruct Pending as [Queued Offered]. split; [now rewrite Queue|now apply Restore].
   - destruct (BatchClean.accepted_synchronous_routing_batch_restores_queued_offers
       _ _ _ _ _ _ _ Calls Run) as (Queue & _ & Restore).
     destruct Pending as [Queued Offered]. split; [now rewrite Queue|now apply Restore].
@@ -53,13 +56,15 @@ Proof.
   - eapply accepted_queue_history_preserves_distinct_ids;
       [exact Unique|exact (checked_block_is_actual _ _ _ Block)].
   - destruct Block as
-      [event after Empty Step|event after Class Step|request position decision reported calls after Calls Run].
+      [event after Empty Step|event after Class Step|event after Boundary Step|request position decision reported calls after Calls Run].
     + eapply CleanupReady.accepted_protected_step_maintains_all_queued_offers;
         [exact Unique|exact Offered| |exact Step].
       intros g [Queued _] _. now rewrite Empty in Queued.
     + eapply CleanupReady.accepted_protected_step_maintains_all_queued_offers;
         [exact Unique|exact Offered| |exact Step].
       exact (accepted_runtime_drain_receipt_derives_pending_protection _ _ _ Class Step).
+    + destruct (accepted_route_boundary_keeps_cleanup_offers _ _ _ Boundary Step) as [Queue Restore].
+      intros g Held. apply Restore, Offered. now rewrite <- Queue.
     + destruct (BatchClean.accepted_synchronous_routing_batch_restores_queued_offers
         _ _ _ _ _ _ _ Calls Run) as (Queue & _ & Restore).
       intros g Held. apply Restore, Offered. now rewrite <- Queue.

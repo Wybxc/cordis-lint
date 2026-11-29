@@ -334,8 +334,10 @@ export async function withRocqReference(
               'RetirementBarrier.v',
               'RetirementBarrierFIFO.v',
               'RoutingBatchClean.v',
+              'RouteBoundaryClean.v',
               'CleanupCheckpointDelivery.v',
               'RoutedCleanupDelivery.v',
+              'RoutingBlockParser.v',
               'JointLifecycleExtract.v',
               'GuardedLocalDischarge.v',
               'RankedGuardedChronology.v',
@@ -364,6 +366,7 @@ export async function withRocqReference(
       chronologicalReplay: chronological && ((input) => directReplay(input, ['reactive'])),
       retirementSchedulingReplay:
         chronological && ((input) => directReplay(input, ['retirement-scheduling'])),
+      retirementBlockReplay: chronological && ((input) => directReplay(input, ['retirement-blocks'])),
     })
   } finally {
     rmSync(scratch, { recursive: true, force: true })

@@ -676,14 +676,23 @@ under the routing lock. The completed batch leaves the FIFO queue unchanged and
 restores every cleanup offer that was enabled before selection.
 [Routing batch frame](rocq/RoutingBatchClean.v)
 
-Delivery can be stated at boundaries between checked blocks. From an earlier empty queue,
-accepted drain commands, commands entered with an empty queue, and completed
-routing batches establish the readiness of every queued offer at each boundary.
-If the host eventually starts a continuously enabled head at these boundaries,
+Delivery can be stated at boundaries between checked blocks. From an earlier empty
+queue, accepted drain commands and route openings or pre-selection refusals preserve
+queued offers. A completed selection and admission batch restores the same offers.
+A reentrant route projector can execute separate lifecycle commands before the
+locked batch. When work is already queued, those commands need their own checked
+case. [Route boundary frame](rocq/RouteBoundaryClean.v)
+
+The extracted block checker validates each proposed boundary against the original
+command order. The fixture opens two routes after queue intake, rejects one key
+projection, and completes the other selection. It replays the same queued offer
+after each opening and refusal, and checks that four altered blocks are rejected
+without consuming the valid block that follows. [Block checker](rocq/RoutingBlockParser.v)
+
+If the host eventually starts a continuously enabled head at checked boundaries,
 a queued target starts after exactly its original predecessors. The theorem
 locates that first start in the actual accepted commands. Host delivery remains a
-premise. A route opening or a disposal request with an already nonempty queue is
-outside this profile. A reentrant route projector runs before the locked batch. [Checkpoint delivery](rocq/CleanupCheckpointDelivery.v) ·
+premise. Disposal requests with a nonempty queue still need a separate checked case. [Checkpoint delivery](rocq/CleanupCheckpointDelivery.v) ·
 [Checked routing delivery](rocq/RoutedCleanupDelivery.v)
 
 The routing fixture queues work through such a projector. Its receipt checks

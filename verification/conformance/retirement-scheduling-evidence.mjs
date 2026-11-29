@@ -371,3 +371,96 @@ export function verifyRoutingCleanupQueue(replay, { trace, call, routeEnd, first
   checkTape(replay, [...tape.slice(0, call), start, ...tape.slice(call)], call)
   return { receipts: trace.length, probes: 3 }
 }
+
+export async function runQueuedRouteBoundaryEvidence(api) {
+  const projectionFailure = new Error('Rejected route key')
+  const Routes = api.defineService('route around pending cleanup', {
+    get: api.callback({
+      key(path) {
+        if (path === '/refused') throw projectionFailure
+        return path
+      },
+    }),
+  })
+  const Receiver = api.defineComponent({ name: 'route owner', exports: [Routes] }, (ctx) => {
+    ctx.provide(Routes)
+    ctx.use(Routes).get('/ok', () => 'OK')
+  })
+  const Worker = api.defineComponent({ name: 'queued worker' }, () => {})
+  const runtime = api.createLifecycleRuntime({
+    roots: [Receiver, Worker],
+    traceRetirementScheduling: true,
+  })
+  const receiver = runtime.install(Receiver, undefined)
+  const worker = runtime.install(Worker, undefined)
+  const { generation } = runtime
+    .inspect()
+    .instances.find(({ component }) => component === 'queued worker')
+  const routes = runtime.bind(Routes)
+  const retired = runtime.dispose(worker)
+  const refused = assert.rejects(routes.get('/refused', null), (error) => error === projectionFailure)
+  try {
+    assert.deepEqual(await completes(routes.get('/ok', null), 'Route with queued cleanup'), {
+      kind: 'value',
+      value: 'OK',
+    })
+    await completes(refused, 'Failed route projection')
+  } finally {
+    await Promise.all([retired, runtime.dispose(receiver)])
+  }
+  assert.deepEqual(runtime.inspect(), { instances: [], cleanupFailures: [] })
+  return { trace: runtime.takeChronologicalTrace(), generation }
+}
+
+export function verifyQueuedRouteBoundaries(rawReplay, blockReplay, { trace, generation }) {
+  const is =
+    (name, predicate = () => true) =>
+    ({ kind, event }) =>
+      kind === 'lifecycle' && event.kind === name && predicate(event)
+  const openings = trace
+    .keys()
+    .filter((index) => is('route')(trace[index]))
+    .toArray()
+  const failed = trace.findIndex(is('route-end', ({ successful }) => !successful))
+  const select = trace.findIndex(is('select'))
+  const admitted = trace.findIndex(is('call'))
+  const finish = trace.findIndex(is('route-end', ({ successful }) => successful))
+  const clean = trace.findIndex(is('clean', (event) => event.generation === generation))
+  const enqueue = trace.findIndex(
+    (row) => row.kind === 'cleanup-queued' && row.generation === generation,
+  )
+  assert.equal(openings.length, 2)
+  assert.ok(enqueue >= 0 && enqueue < openings[0] && openings[0] < failed)
+  assert.ok(failed < openings[1] && openings[1] < select && select < clean)
+  assert.equal(admitted, select + 1)
+  assert.equal(finish, admitted + 1)
+
+  const tape = [...trace.map(wireChronological), 'joint-complete']
+  const rows = checkTape(rawReplay, tape)
+  const offer = 'clean ' + generation
+  for (const index of [...openings, failed]) {
+    assert.equal(rows[index].queuePending, true)
+    assert.equal(rows[index].drainProfile, false)
+    checkTape(rawReplay, [...tape.slice(0, index + 1), offer])
+  }
+
+  const word = tape.slice(select, finish + 1)
+  const before = tape.slice(0, select)
+  const after = tape.slice(finish + 1)
+  const block = word.join(' | ')
+  checkTape(blockReplay, [...before, block, ...after])
+  const wrongCall = wireChronological({
+    ...trace[admitted],
+    event: { ...trace[admitted].event, request: trace[admitted].event.request + 1 },
+  })
+  const mutations = [
+    word[0],
+    word.slice(0, -1).join(' | '),
+    [word[0], wrongCall, word[2]].join(' | '),
+    [word[0], offer, ...word.slice(1)].join(' | '),
+  ]
+  for (const mutation of mutations) {
+    checkTape(blockReplay, [...before, mutation, block, ...after], before.length)
+  }
+  return { receipts: trace.length, blocks: tape.length - word.length + 1, mutations: mutations.length }
+}

@@ -497,6 +497,11 @@ let run_chronological () =
       state := next;
       print_accepted accepted)
 
+let retirement_command = function
+  | ["cleanup-queued"; generation] -> RetirementScheduling.EnqueueClean (nat generation)
+  | ["retirement-pump-end"] -> RetirementScheduling.PumpEnd
+  | words -> RetirementScheduling.Receipt (publication_command words)
+
 let run_retirement_scheduling () =
   let state = ref RetirementScheduling.initial in
   for_lines (fun words ->
@@ -504,14 +509,26 @@ let run_retirement_scheduling () =
     let (accepted, next), classified = match words with
       | ["retirement-drained"] -> RetirementBarrier.replay_one !state, true
       | _ ->
-          let command = match words with
-            | ["cleanup-queued"; generation] -> RetirementScheduling.EnqueueClean (nat generation)
-            | ["retirement-pump-end"] -> RetirementScheduling.PumpEnd
-            | _ -> RetirementScheduling.Receipt (publication_command words) in
+          let command = retirement_command words in
           RetirementScheduling.replay_one !state command, DrainProfile.event_drainb command in
     state := next;
     Printf.printf "{\"accepted\":%b,\"queuePending\":%b,\"drainProfile\":%b}\n%!"
       accepted pending classified)
+
+let run_retirement_blocks () =
+  let state = ref RetirementScheduling.initial in
+  let rec split current preceding = function
+    | [] -> List.rev (List.rev current :: preceding)
+    | "|" :: rest -> split [] (List.rev current :: preceding) rest
+    | word :: rest -> split (word :: current) preceding rest in
+  for_lines (fun words ->
+    let commands = split [] [] words in
+    let next =
+      if List.exists (fun command -> command = []) commands then None
+      else BlockParser.check_block !state (List.map retirement_command commands) in
+    match next with
+    | Some after -> state := after; print_accepted true
+    | None -> print_accepted false)
 
 let () =
   match Array.to_list Sys.argv with
@@ -519,4 +536,5 @@ let () =
   | [_; "shadow"] -> run_shadow ()
   | [_; "reactive"] -> run_chronological ()
   | [_; "retirement-scheduling"] -> run_retirement_scheduling ()
-  | _ -> invalid_arg "expected joint, shadow, reactive or retirement-scheduling replay"
+  | [_; "retirement-blocks"] -> run_retirement_blocks ()
+  | _ -> invalid_arg "expected joint, shadow, reactive, retirement-scheduling or retirement-blocks replay"

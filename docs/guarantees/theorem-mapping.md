@@ -282,8 +282,13 @@ close restore all pre-selection cleanup offers and preserve FIFO order.
 [CleanupCheckpointDelivery.v](../../verification/rocq/CleanupCheckpointDelivery.v)
 and [RoutedCleanupDelivery.v](../../verification/rocq/RoutedCleanupDelivery.v)
 extend conditional delivery to observed schedules with these routing batches.
-The proof assumes host delivery for a continuously enabled queue head at block
-boundaries. The reentrant projector runs before the locked interval.
+[RouteBoundaryClean.v](../../verification/rocq/RouteBoundaryClean.v) frames
+plain, projected, and Realm route openings and pre-selection refusals.
+[RoutingBlockParser.v](../../verification/rocq/RoutingBlockParser.v) proves that
+the extracted block check accepts exactly the specified blocks and endpoint
+states. The delivery proof assumes host delivery for a continuously enabled
+queue head at block boundaries. The reentrant projector runs before the locked
+interval.
 [HTTP and SQLite conformance](../../verification/conformance/local-scope-evidence.mjs)
 [ProgressStutter.v](../../verification/rocq/ProgressStutter.v)
 exhibits authorized repeated startup reads and proves that they can be erased from an

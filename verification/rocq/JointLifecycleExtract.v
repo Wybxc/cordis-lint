@@ -2,7 +2,7 @@
 Require Import JointLifecycle.
 Require SourceScopeRefinement.
 Require Import RetirementScheduling.
-Require CheckedRetirementProfile RetirementBarrier.
+Require CheckedRetirementProfile RetirementBarrier RoutingBlockParser.
 Require Import DirectScopedBegin.
 Require DirectScopedPremises DirectScopedEndpoint DirectScopedAgreement CatalogRunTransport CatalogOptionalEndpoint.
 From Stdlib Require Extraction ExtrOcamlBasic ExtrOcamlNatInt.
@@ -26,5 +26,5 @@ Extraction "joint_reference.ml" JointReplay.initial JointReplay.replay_one Joint
   PublicationReplay.initial PublicationReplay.timeline PublicationReplay.replay_one
   RetirementScheduling.initial RetirementScheduling.replay_one
   CheckedRetirementProfile.DrainProfile.event_drainb
-  RetirementBarrier.RetirementBarrier.replay_one
+  RetirementBarrier.RetirementBarrier.replay_one RoutingBlockParser.BlockParser.check_block
   SourceScopeRefinement.SourceFork.replay_source_fork.

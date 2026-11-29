@@ -96,9 +96,11 @@ import {
 } from './conformance/managed-clean-evidence.mjs'
 import {
   runRetirementSchedulingEvidence,
+  runQueuedRouteBoundaryEvidence,
   runRoutingCleanupQueueEvidence,
   verifyObservedRetirement,
   verifyRetirementScheduling,
+  verifyQueuedRouteBoundaries,
   verifyRoutingCleanupQueue,
 } from './conformance/retirement-scheduling-evidence.mjs'
 import {
@@ -164,6 +166,7 @@ await withRocqReference(
       managedUpdateReplay,
       chronologicalReplay,
       retirementSchedulingReplay,
+      retirementBlockReplay,
     },
   ) => {
     const version = JSON.parse(run('version\n'))
@@ -224,6 +227,14 @@ await withRocqReference(
     )
     console.log(
       `Rocq routing cleanup queue: ${routingQueue.receipts} receipts and ${routingQueue.probes} refused commands inside the routing lock.`,
+    )
+    const routeBoundaries = verifyQueuedRouteBoundaries(
+      retirementSchedulingReplay,
+      retirementBlockReplay,
+      await runQueuedRouteBoundaryEvidence(api),
+    )
+    console.log(
+      `Rocq checked routing blocks: ${routeBoundaries.receipts} runtime receipts, ${routeBoundaries.blocks} accepted blocks and ${routeBoundaries.mutations} refused changes.`,
     )
     const liveBarrier = verifyLiveRetirementBarrier(
       retirementSchedulingReplay,
