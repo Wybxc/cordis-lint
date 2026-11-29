@@ -8,6 +8,14 @@ let businessDepth = 0
 const invocationWork = new AsyncLocalStorage<InvocationScope>()
 let executingScope: InvocationScope | undefined
 
+const scopeRevocation = new WeakMap<AbortSignal, AbortSignal>()
+const signalAborted = Object.getOwnPropertyDescriptor(AbortSignal.prototype, 'aborted')!.get!
+
+/** Preserve the managed parent signal when dispatch passes it to a child invocation. */
+export function isolateInvocationSignal(signal: AbortSignal): AbortSignal {
+  return scopeRevocation.has(signal) ? signal : AbortSignal.any([signal])
+}
+
 function runOwned<T>(scope: InvocationScope, work: () => T): T {
   const previous = executingScope
   executingScope = scope
@@ -103,6 +111,7 @@ function handled<T>(promise: Promise<T>): Promise<T> {
 export class InvocationScope {
   readonly #controller = new AbortController()
   readonly #signal: AbortSignal
+  readonly #revocation: AbortSignal
   #bindingOf?: (service: object) => InvocationOperationTable | undefined
   #resourceOf: InvocationOptions['resourceOf']
   #trace?: InvocationTraceScope
@@ -127,8 +136,16 @@ export class InvocationScope {
     this.#bindingOf = bindingOf
     this.#resourceOf = resourceOf
     this.#external = signal
-    // Native dependent signals are revoked before abort listeners can reenter a descendant.
-    this.#signal = signal ? AbortSignal.any([this.#controller.signal, signal]) : this.#controller.signal
+    const inherited = signal && scopeRevocation.get(signal)
+    // Native revocation covers the entire tree before any host abort listener can reenter.
+    this.#revocation = AbortSignal.any(
+      signal ? [this.#controller.signal, inherited ?? signal] : [this.#controller.signal],
+    )
+    // Deliver external cancellation through the managed controller. Descendants share
+    // that delivery context and are marked aborted before their parent's listeners run.
+    this.#signal =
+      signal && inherited ? AbortSignal.any([this.#controller.signal, signal]) : this.#controller.signal
+    scopeRevocation.set(this.#signal, this.#revocation)
     this.#trace = trace
     this.#reportCleanupFailure = reportCleanupFailure
     this.#forkScope = forkScope
@@ -144,9 +161,9 @@ export class InvocationScope {
 
   /** Cancellation revokes authority. The body and tracked work still own their pins until drain. */
   cancel(reason?: unknown): void {
-    if (this.#state === 'closed' || this.#controller.signal.aborted) return
+    if (this.#state === 'closed' || signalAborted.call(this.#controller.signal)) return
     this.#trace?.emit({ kind: 'signal' })
-    this.#controller.abort(reason)
+    runBusiness(() => this.#controller.abort(reason))
   }
 
   use(service: object): InvocationOperations {
@@ -215,10 +232,10 @@ export class InvocationScope {
     this.#state = 'running'
     return runBusiness(() => {
       try {
-        if (this.#external?.aborted) this.cancel(this.#external.reason)
+        if (this.#revocation.aborted) this.cancel(this.#revocation.reason)
         else if (this.#external) {
           this.#abortListener = addAbortListener(this.#external, () =>
-            this.cancel(this.#external?.reason),
+            this.cancel(this.#revocation.reason),
           )
         }
         this.#requireOpen()
@@ -240,7 +257,7 @@ export class InvocationScope {
   }
 
   #requireOpen(): void {
-    this.signal.throwIfAborted()
+    this.#revocation.throwIfAborted()
     if (this.#state !== 'running') throw new TypeError('Invocation scope is closed.')
   }
 
@@ -373,7 +390,7 @@ export class InvocationScope {
         this.#requireOpen()
         return facade
       } catch (cause) {
-        const reason = this.signal.aborted
+        const reason = this.#revocation.aborted
           ? 'signal'
           : this.#state === 'draining'
             ? 'body'
@@ -417,7 +434,9 @@ export class InvocationScope {
       }
 
       const result =
-        honorAbort && this.signal.aborted ? { ok: false as const, cause: this.signal.reason } : outcome
+        honorAbort && this.#revocation.aborted
+          ? { ok: false as const, cause: this.#revocation.reason }
+          : outcome
       if (this.#cleanupFailures.size) {
         const accounted =
           !result.ok && typeof result.cause === 'object' && result.cause !== null

@@ -53,6 +53,7 @@ import {
 import {
   InvocationScope,
   isBusinessInvocation,
+  isolateInvocationSignal,
   type InvocationOptions,
   type InvocationOperations,
   type CleanupFailure,
@@ -136,7 +137,7 @@ function dispatchSignal(signal?: AbortSignal): AbortSignal | undefined {
   if (types.isProxy(signal)) throw new TypeError('Expected an AbortSignal, not a proxy.')
   // Node may accept a signal-shaped object in any(). Brand-check without rejecting a real abort.
   signalAborted.call(signal)
-  return AbortSignal.any([signal])
+  return isolateInvocationSignal(signal)
 }
 
 export type DispatchResult<Response> = Selection<Response>
@@ -997,7 +998,7 @@ class DirectRuntime implements LifecycleRuntime {
         // Some Node versions accept an AbortSignal-shaped object in any().
         if (types.isProxy(signal)) throw new TypeError('Expected an AbortSignal, not a proxy.')
         AbortSignal.prototype.throwIfAborted.call(signal)
-        signal = AbortSignal.any([signal])
+        signal = isolateInvocationSignal(signal)
       }
       const isEligible = this.#registrationEligibility(binding)
       const eligible = binding.registry.activeEntries(

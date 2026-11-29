@@ -80,7 +80,9 @@ holds while a captured generation drains, provided the parent scope is
 still open. Parent cancellation propagates to descendants, and the parent
 joins admitted child work even if the body drops the returned promise.
 
-Cancellation prevents new work through the revoked scope. Already-admitted
+Cancellation prevents new work through the revoked scope. A listener on
+`scope.signal` runs under the managed callback guard even when the host
+initiates cancellation. Wait for teardown at the host boundary. Already-admitted
 work holds its generations until it and its cleanup settle. A plain
 operation in a held generation can still be called while that generation
 drains if the caller's scope remains open. Fresh routed work and new provider

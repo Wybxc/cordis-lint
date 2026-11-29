@@ -637,11 +637,13 @@ test('local scope cancellation revokes descendants before a parent abort listene
   const resume = Promise.withResolvers()
   const reason = new Error('request cancelled')
   let revoked
+  let descendantWasAborted
   const Component = defineComponent({ name: 'scope owner', exports: [Entry] }, (ctx) => {
     ctx.provide(Entry)
     ctx.use(Entry).run(async (_, scope) => {
       let descendant
       scope.signal.addEventListener('abort', () => {
+        descendantWasAborted = descendant.signal.aborted
         try {
           descendant.withScope(() => {})
         } catch (error) {
@@ -663,11 +665,57 @@ test('local scope cancellation revokes descendants before a parent abort listene
   try {
     await entered.promise
     controller.abort(reason)
+    assert.equal(descendantWasAborted, true)
     assert.equal(revoked, reason)
     resume.resolve()
     await assert.rejects(result, (error) => error === reason)
   } finally {
     resume.resolve()
+    await runtime.dispose(root)
+  }
+})
+
+test('host cancellation dispatches scope listeners in managed invocation context', async () => {
+  const Entry = defineProtocol('scope cancellation listener', { run: callback() })
+  const abort = new AbortController()
+  const entered = Promise.withResolvers()
+  const resume = Promise.withResolvers()
+  const observed = Promise.withResolvers()
+  const reason = new Error('host cancelled invocation')
+  const Owner = defineComponent({ name: 'scope cancellation owner', exports: [Entry] }, (ctx) => {
+    ctx.provide(Entry)
+    ctx.use(Entry).run(async (_, scope) => {
+      scope.signal.addEventListener(
+        'abort',
+        async () => {
+          await Promise.resolve()
+          try {
+            void runtime.settle()
+            observed.resolve(undefined)
+          } catch (cause) {
+            observed.resolve(cause)
+          }
+        },
+        { once: true },
+      )
+      entered.resolve()
+      await resume.promise
+    })
+  })
+  const runtime = createLifecycleRuntime({ roots: [Owner] })
+  const root = runtime.install(Owner, undefined)
+  const invocation = runtime.bind(Entry, { signal: abort.signal }).run(null)
+  const rejected = assert.rejects(invocation, (error) => error === reason)
+  try {
+    await entered.promise
+    abort.abort(reason)
+    assert.match(
+      (await observed.promise)?.message ?? '',
+      /Lifecycle waiting is unavailable in business callbacks/,
+    )
+  } finally {
+    resume.resolve()
+    await rejected
     await runtime.dispose(root)
   }
 })
