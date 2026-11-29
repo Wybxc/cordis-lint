@@ -515,11 +515,16 @@ schedules uses the erased service observation, while recovery traces include the
 | Recorded effect elaboration               | `compile_checked_effects_sound` gives `Bounded`, declared and total provisioning, access availability and exact operation and spawn occurrences for accepted recorded effects. It applies to the extracted replay compiler after recording and name encoding.                                                                                                                                                                                                                                                              | Trusted TypeScript authoring and the bounded source interpreter both generate admitted lifecycle IR. Separate replay compares each with the extracted model. The Rocq bridge starts at the recorded effects and its context.                                                                                                                                                                                                                                                                                                         |
 
 The upstream EDSL runtime also checks payload-indexed scoped reactions against
-a reference replay combining `Intersect` and `ViewFail`. At the `7917602` pin,
+a reference replay combining `Intersect` and `ViewFail`. At the `b81529f` pin,
 a local run of `RT_LIB=intersect sh rt/run.sh 4` reproduced agreement in all
 182,856 generated script and scheduler cases. This finite comparison covers
-the upstream EDSL scheduler and its reference profile.
-[Scoped-reaction comparison](https://github.com/alpha-beta-eta/cordis-rocq/blob/7917602eace732fc7fec99fe100d217ebd829f21/difftest/README.md)
+the upstream EDSL scheduler and its reference profile. The same upstream
+revision reports a real-host comparison of the `dsh-windows-mcp` rewrite.
+Its agent restrictions are stateful resources with intersecting lifetimes.
+Cordis Lint's [native Scope and Tools fixture](../../examples/dsh-free-search-settings#native-baseline-for-scoped-tool-restrictions)
+checks the host disposal behavior independently.
+[Scoped-reaction comparison](https://github.com/alpha-beta-eta/cordis-rocq/blob/b81529f6957a33a05ca7a7cf6c6f642cc3c3a4ef/difftest/README.md) ·
+[Upstream Windows MCP comparison](https://github.com/alpha-beta-eta/cordis-rocq/blob/b81529f6957a33a05ca7a7cf6c6f642cc3c3a4ef/docs/EDSL.md#L626-L689)
 
 [ExtSummary.v](https://github.com/alpha-beta-eta/cordis-rocq/blob/8a88372292083dd047953a3c746b0ac990178577/theories/Ext/ExtSummary.v)
 [Superseded.v](https://github.com/alpha-beta-eta/cordis-rocq/blob/8a88372292083dd047953a3c746b0ac990178577/errors/theories/Superseded.v)
