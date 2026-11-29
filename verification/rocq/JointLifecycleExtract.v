@@ -1,6 +1,7 @@
 (** Extract the joint checker and its source-authority transition together. *)
 Require Import JointLifecycle.
 Require SourceScopeRefinement.
+Require Import RetirementScheduling.
 Require Import DirectScopedBegin.
 Require DirectScopedPremises DirectScopedEndpoint DirectScopedAgreement CatalogRunTransport CatalogOptionalEndpoint.
 From Stdlib Require Extraction ExtrOcamlBasic ExtrOcamlNatInt.
@@ -22,4 +23,5 @@ Extraction "joint_reference.ml" JointReplay.initial JointReplay.replay_one Joint
   CatalogOptionalEndpoint.CatalogOptional.optional_endpoint_agreement_check
   ChronologicalReplay.initial ChronologicalReplay.replay_one
   PublicationReplay.initial PublicationReplay.timeline PublicationReplay.replay_one
+  RetirementScheduling.initial RetirementScheduling.replay_one
   SourceScopeRefinement.SourceFork.replay_source_fork.

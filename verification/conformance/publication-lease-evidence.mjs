@@ -166,7 +166,12 @@ function components(api) {
 
 export function createPublicationFixture(
   api,
-  { holdInitial = false, holdNextAcquisition = false, lateReleaseFailure } = {},
+  {
+    holdInitial = false,
+    holdNextAcquisition = false,
+    lateReleaseFailure,
+    traceRetirementScheduling = false,
+  } = {},
 ) {
   const references = components(api)
   const { Source, Publisher, Reader, Update, Client } = references
@@ -175,6 +180,7 @@ export function createPublicationFixture(
     traceReactive: true,
     traceLifecycle: true,
     traceChronological: true,
+    traceRetirementScheduling,
   })
   const directory = mkdtempSync(join(tmpdir(), 'cordis-publication-lease-'))
   const actions = []

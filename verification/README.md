@@ -45,6 +45,13 @@ instances. [TokenErasureTrace.v](rocq/TokenErasureTrace.v) derives the live-toke
 for every reachable core state under bounded bodies and complete provisioning. Its trace
 theorem pairs acceptance and rejection and relates the final states for every core label list.
 
+The service bridge projects the downstream store to a bag of fixed initializer entries
+and upstream-owned dynamic contributions. A fresh token gives the same insertion.
+An exact live inverse for a unique token agrees with upstream withdrawal and erasure.
+The downstream observation combines upstream dynamic selection with the initializer
+fallback. A computed reused-token case shows why freshness matters.
+[Token contribution bridge](rocq/TokenContribBridge.v)
+
 The conformance gate compares accepted and rejected actions with the extracted semantics.
 It compares the allocator, fiber state, committed views, inverse stacks, invisible bindings,
 contribution identities, slot resolutions, enabled lifecycle labels, and queue state. The
@@ -577,6 +584,29 @@ The same ranked theorem can take the local deadline and dispatch contracts for i
 observed handoff. The adapter obtains readiness and weak fairness from checked
 transitions in that same timeline.
 [Ranked local discharge](rocq/RankedLocalDischarge.v)
+
+The executable offer scan starts from the actual episode and child tables. It selects
+eligible direct retirement steps with host reports indexed by generation and exact
+claimed token. The checked wrapper adds acknowledgments for closed Joint scopes and
+applies the chronological guard. A swept reachable state with retirement work supplies
+an offer or an identified local wait. Future host outcomes remain premises.
+[Physical offers](rocq/PhysicalRetirementOffers.v) · [Checked offers](rocq/CheckedRetirementOffers.v)
+
+Set `traceRetirementScheduling: true` when constructing the runtime to include its
+cleanup enqueues and completed pump passes in the chronological trace. The extracted
+`retirement-scheduling` profile checks that an enqueue has a current chronological
+cleanup offer and that new cleanup jobs start in queue order. At an observed pump
+boundary, every currently enabled cleanup has been queued. The audit preserves the
+original publication trace and checks an empty queue at strict completion.
+
+The SQLite fixture keeps a physical release, a startup acquisition, and a managed
+draft outstanding in one runtime. An independent peer completes while the first
+release waits, and each delayed subsystem advances when its own outcome arrives.
+The audit rejects a skipped offer, a duplicate enqueue, an unqueued or out-of-order
+cleanup start, and premature enqueues against the two pending ledgers. The audit
+checks recorded boundaries. Delivery by the JavaScript host and completion of
+application work still require their respective host assumptions.
+[Queue audit](rocq/RetirementScheduling.v) · [SQLite retirement fixture](conformance/retirement-scheduling-evidence.mjs)
 
 The SQLite publication fixture holds an old read lease while the publisher closes with a
 replacement acquisition in flight. Once the reader acknowledges and its generation finishes,

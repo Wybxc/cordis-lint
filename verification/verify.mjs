@@ -94,6 +94,10 @@ import {
   runManagedCleanEvidence,
   verifyManagedCleanEvidence,
 } from './conformance/managed-clean-evidence.mjs'
+import {
+  runRetirementSchedulingEvidence,
+  verifyRetirementScheduling,
+} from './conformance/retirement-scheduling-evidence.mjs'
 import { verifyGroupedManagedUpdates, verifyManagedUpdates } from './conformance/managed-update.mjs'
 import {
   runLocalScopeEvidence,
@@ -150,6 +154,7 @@ await withRocqReference(
       directScopedReplay,
       managedUpdateReplay,
       chronologicalReplay,
+      retirementSchedulingReplay,
     },
   ) => {
     const version = JSON.parse(run('version\n'))
@@ -196,6 +201,14 @@ await withRocqReference(
     const localScope = await runLocalScopeEvidence(api, { chronological: true })
     verifyLocalScopeProbes(directReplay, localScope)
     verifyLocalScopeChronology(chronologicalReplay, localScope)
+    const retirementScheduling = verifyRetirementScheduling(
+      retirementSchedulingReplay,
+      chronologicalReplay,
+      await runRetirementSchedulingEvidence(api),
+    )
+    console.log(
+      `Rocq retirement scheduling: ${retirementScheduling.receipts} receipts and ${retirementScheduling.probes} refused scheduling probes.`,
+    )
     const releasedClean = await runManagedCleanEvidence(api)
     const leakedClean = await runManagedCleanEvidence(api, { throwAfterRelease: true })
     compareManagedCleanOutcomes(releasedClean, leakedClean)

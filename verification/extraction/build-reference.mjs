@@ -245,7 +245,6 @@ export async function withRocqReference(
               'JointLifecycle.v',
               'SourceScopeAuthority.v',
               'SourceScopeRefinement.v',
-              'JointLifecycleExtract.v',
               'PublicationProjection.v',
               'LexicalRealmRank.v',
               'ReactiveCutJoint.v',
@@ -308,7 +307,11 @@ export async function withRocqReference(
               'FairAcknowledgedRetirement.v',
               'SweptQuiescentRows.v',
               'FairDrainCompletion.v',
+              'PhysicalRetirementOffers.v',
+              'CheckedRetirementOffers.v',
               'ChronologicalPhysicalClean.v',
+              'RetirementScheduling.v',
+              'JointLifecycleExtract.v',
               'ActualSweepBoundary.v',
               'MixedScheduleProgress.v',
               'MixedDrainProgress.v',
@@ -343,6 +346,8 @@ export async function withRocqReference(
       directReplay,
       directScopedReplay: directReplay && ((input) => directReplay(input, ['shadow'])),
       chronologicalReplay: chronological && ((input) => directReplay(input, ['reactive'])),
+      retirementSchedulingReplay:
+        chronological && ((input) => directReplay(input, ['retirement-scheduling'])),
     })
   } finally {
     rmSync(scratch, { recursive: true, force: true })

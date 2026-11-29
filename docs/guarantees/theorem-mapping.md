@@ -229,6 +229,14 @@ condition for strict completion at every later state.
 [RankedLocalDischarge.v](../../verification/rocq/RankedLocalDischarge.v) supplies the
 ranked theorem's tail premise from the local deadlines and work conservation on the
 same observed schedule.
+[PhysicalRetirementOffers.v](../../verification/rocq/PhysicalRetirementOffers.v) computes
+direct retirement offers from finite state and exact host reports. Its checked wrapper
+adds Joint scope-closed acknowledgments and applies the chronological guard.
+[RetirementScheduling.v](../../verification/rocq/RetirementScheduling.v) checks the runtime's
+recorded physical cleanup enqueues, FIFO starts and absence of unqueued cleanups at
+pump boundaries. It preserves the exact publication replay. This is evidence for
+work-conserving cleanup admission at recorded boundaries. Delivery and settlement
+of host work remain separate premises.
 [HTTP and SQLite conformance](../../verification/conformance/local-scope-evidence.mjs)
 [ProgressStutter.v](../../verification/rocq/ProgressStutter.v)
 exhibits authorized repeated startup reads and proves that they can be erased from an

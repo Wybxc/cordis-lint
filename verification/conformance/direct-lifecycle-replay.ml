@@ -497,9 +497,21 @@ let run_chronological () =
       state := next;
       print_accepted accepted)
 
+let run_retirement_scheduling () =
+  let state = ref RetirementScheduling.initial in
+  for_lines (fun words ->
+    let command = match words with
+      | ["cleanup-queued"; generation] -> RetirementScheduling.EnqueueClean (nat generation)
+      | ["retirement-pump-end"] -> RetirementScheduling.PumpEnd
+      | _ -> RetirementScheduling.Receipt (publication_command words) in
+    let accepted, next = RetirementScheduling.replay_one !state command in
+    state := next;
+    print_accepted accepted)
+
 let () =
   match Array.to_list Sys.argv with
   | [_] -> run_joint ()
   | [_; "shadow"] -> run_shadow ()
   | [_; "reactive"] -> run_chronological ()
-  | _ -> invalid_arg "expected the joint, shadow or chronological replay"
+  | [_; "retirement-scheduling"] -> run_retirement_scheduling ()
+  | _ -> invalid_arg "expected joint, shadow, reactive or retirement-scheduling replay"

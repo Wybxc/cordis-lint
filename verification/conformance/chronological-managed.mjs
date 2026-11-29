@@ -66,6 +66,9 @@ export function wireChronological(receipt) {
       return 'close-origin sweep -'
     case 'visibility-cut':
       return `visibility-cut ${receipt.action} ${list(receipt.generations)}`
+    case 'cleanup-queued':
+      return 'cleanup-queued ' + receipt.generation
+    case 'retirement-pump-end':
     case 'visibility-end':
       return kind
     default:

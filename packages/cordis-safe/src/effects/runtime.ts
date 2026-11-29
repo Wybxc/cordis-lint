@@ -148,6 +148,8 @@ export interface LifecycleOptions {
   readonly traceLifecycle?: boolean
   readonly traceReactive?: boolean
   readonly traceChronological?: boolean
+  /** Includes cleanup enqueues and pump boundaries in the chronological trace. */
+  readonly traceRetirementScheduling?: boolean
 }
 
 export interface InstallOptions {
@@ -353,6 +355,7 @@ class DirectRuntime implements LifecycleRuntime {
   readonly #trace?: InvocationTrace
   readonly #lifecycle?: LifecycleTrace
   readonly #chronological?: ChronologicalTrace
+  readonly #retirementScheduling?: ChronologicalTrace
   #startupTrace?: StartupTraceEvent[]
   #reactiveTrace?: ReactiveTraceEvent[]
   #reactiveWatches?: Map<Binding, Set<ReactiveSubscription>>
@@ -398,13 +401,16 @@ class DirectRuntime implements LifecycleRuntime {
     traceLifecycle,
     traceReactive,
     traceChronological,
+    traceRetirementScheduling,
   }: LifecycleOptions) {
     const placements = initialPlacements(roots)
     this.#admissions = admitRealms(placements)
     if (traceInvocations) this.#trace = new InvocationTrace()
     if (traceStartup) this.#startupTrace = []
-    const chronological = traceChronological ? new ChronologicalTrace() : undefined
+    const chronological =
+      traceChronological || traceRetirementScheduling ? new ChronologicalTrace() : undefined
     this.#chronological = chronological
+    if (traceRetirementScheduling) this.#retirementScheduling = chronological
     if (traceReactive || chronological) this.#reactiveTrace = []
     if (traceLifecycle || chronological) {
       this.#lifecycle = new LifecycleTrace(
@@ -2523,6 +2529,7 @@ class DirectRuntime implements LifecycleRuntime {
             episode.children.size === 0
           ) {
             episode.cleaning = true
+            this.#retirementScheduling?.emit({ kind: 'cleanup-queued', generation: episode.id })
             void Promise.resolve().then(() => this.#clean(episode))
           }
           if (episode) continue
@@ -2548,6 +2555,7 @@ class DirectRuntime implements LifecycleRuntime {
     } finally {
       this.#pumping = false
     }
+    this.#retirementScheduling?.emit({ kind: 'retirement-pump-end' })
     if (!this.#unsettled()) {
       for (const resolve of this.#waiters) resolve()
       this.#waiters.clear()
