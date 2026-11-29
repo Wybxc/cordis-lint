@@ -13,7 +13,7 @@ The original submissions branched from `4c4726c4976ad8b6399b82e594d6a8b07803112d
 | [#5 Observation revisions](https://github.com/alpha-beta-eta/cordis-rocq/pull/5)          | `observation-revisions`               | `fb988fdab2b0e00128d57d6494e3946c4903f4ba`         | Closed without merge. Retained downstream      |
 | [#6 Asynchronous acquisition](https://github.com/alpha-beta-eta/cordis-rocq/pull/6)       | `async-resource-ledger`               | `7bf885460a5b09e728ea3e7012bf3ccc7363ab59`         | Draft. Native transition boundary              |
 | [#7 Optional view failure](https://github.com/alpha-beta-eta/cordis-rocq/pull/7)          | `optional-view-failure`               | `4c9c199b8f2f33149b84a76a589d9f5dd43d2e82` (merge) | Merged. Downstream proof reuse described below |
-| [#8 Invocation lifetime](https://github.com/alpha-beta-eta/cordis-rocq/pull/8)            | `invocation-admission-drain`          | `894281e5516dbef707521f32a7139477e18bd772`         | Draft. Restricted Intersect profile            |
+| [#8 Invocation lifetime](https://github.com/alpha-beta-eta/cordis-rocq/pull/8)            | `invocation-admission-drain`          | `7999cf85bd63dcb3f4641bddb11acbef2ba362f2`         | Draft. Guarded Intersect expiry                |
 
 The four merges are included in downstream's `8a88372` pin. The maintainer built the
 merged lexical change against Rocq 9.1 with all 25 audit commands closed and asked
@@ -95,17 +95,43 @@ Downstream commit `c01905a` selected `740a0a4c7ae669aaf938847545d784f4ef85e2a5`,
 
 ## #8 Invocation lifetime
 
-The maintainer asked for an Intersect extension with actual captured bindings and an invocation owner. The draft now contains a restricted profile that admits the actual reaction child and captures its dependency view in one step. Accepted traces expand to Intersect runs. Its proofs reuse Intersect shadow recovery and bounded, ranked lifecycle termination under their existing premises. The Core build, recursive kernel checks and all 22 new assumption audits passed. Re-review is deferred while general dispatch ownership and host drain are open. [Intersect profile on the draft branch](https://github.com/Wybxc/cordis-rocq/blob/894281e5516dbef707521f32a7139477e18bd772/theories/Ext/InvocationIntersect.v) · [Maintainer review](https://github.com/alpha-beta-eta/cordis-rocq/pull/8#issuecomment-7250108156) · [Draft reply](https://github.com/alpha-beta-eta/cordis-rocq/pull/8#issuecomment-7250322005) · [Proof follow-up](https://github.com/alpha-beta-eta/cordis-rocq/pull/8#issuecomment-7250631588)
+The maintainer accepted atomic `IReact` plus `LBegin` for the reaction-parent profile,
+with recovery, termination and the checked pins projected to native Intersect. The next
+review asked to keep the standalone ledger downstream and add a forced retirement
+outcome to the calculus.
+[Original review](https://github.com/alpha-beta-eta/cordis-rocq/pull/8#issuecomment-7250108156) ·
+[Expiry review](https://github.com/alpha-beta-eta/cordis-rocq/pull/8#issuecomment-7251431330)
 
-The unchanged draft also built with Rocq 9.1.1 and OCaml 4.14.2 over `8a88372`.
-All four proof modules passed independent kernel checks. The 22 bridge audits and
-13 admission-ledger audits closed.
+The updated draft records `Confirm` and `Expire` separately. Both perform the same
+checked native `ODispose`. Expiry needs a closing reaction owner or an exact captured
+provider that is closing. Atomic admission also checks those endpoints, including a
+provider that has received `ODispose` while native Core still exposes it as Active.
+[Native admission and expiry](https://github.com/Wybxc/cordis-rocq/blob/7999cf85bd63dcb3f4641bddb11acbef2ba362f2/theories/Ext/InvocationIntersect.v)
 
-Seal closes entry to new calls. Graceful drain lets admitted work finish with its captured bindings. Cancel-and-drain also requests cooperative cancellation and waits for acknowledgment. Both policies retain physical holds while admitted work remains outstanding. `IReact` followed by `LBegin` leaves an interval before capture. Actual schedules demonstrate this interval and show that a separate no-provision callback owner can retire while the dispatch child remains Active. In the restricted profile the owner is the reaction parent. The child keeps its view until confirmation, and the owner holds its undo stack until the child is removed. General selection and ownership authentication, nested work and host settlement need a wider semantics. The upstream Core component rank bounds structural dependencies. Call quantities, managed nested work, host termination and fairness need separate premises.
+An admitted scope has exactly one terminal record once all fibers are unloaded.
+Under the existing body bounds and rank assumptions, every autonomous lifecycle and
+expiry sequence terminates. A scheduler-quiet endpoint excludes unsettled scopes that
+block a requested retirement. A healthy pending scope can remain. Until either terminal
+outcome, the pin theorem retains the child, its exact view, and its physical providers.
+Owner teardown still depends on native child removal.
+[Outcome proof](https://github.com/Wybxc/cordis-rocq/blob/7999cf85bd63dcb3f4641bddb11acbef2ba362f2/theories/Ext/InvocationOutcomes.v) ·
+[Scheduler proof](https://github.com/Wybxc/cordis-rocq/blob/7999cf85bd63dcb3f4641bddb11acbef2ba362f2/theories/Ext/InvocationScheduler.v) ·
+[Physical hold proof](https://github.com/Wybxc/cordis-rocq/blob/7999cf85bd63dcb3f4641bddb11acbef2ba362f2/theories/Ext/InvocationHolds.v)
 
-Under the existing bounded-body and reachable-state premises, a prefix that omits the child's confirmation retains the child's installed state, parent and exact view. Each recorded dependency keeps the original physical PID and an installed provider. The owner's retirement actions require actual child removal even after confirmation. [Physical hold theorem](https://github.com/Wybxc/cordis-rocq/blob/894281e5516dbef707521f32a7139477e18bd772/theories/Ext/InvocationHolds.v)
+Core, keys, and errors built over `8a88372` under Rocq 9.1.1 and OCaml 4.14.2. All five
+invocation modules passed recursive kernel checks and all 35 audit commands closed.
+The proof applies to native lifecycle steps. A host that implements forced disposal
+must arrange revocation or fencing of application work. General dispatch and nesting
+remain open.
+[Upstream validation reply](https://github.com/alpha-beta-eta/cordis-rocq/pull/8#issuecomment-7251760427)
 
-Downstream invocation and joint replay check actual call tokens, pinned generations, child work, acknowledgments and cleanup. The existing `represented_pin_blocks_intersect_unload` bridge applies to the case where a distinct installed fiber retains the pinned binding under the Intersect ownership premises. This preserves a useful case of the original theorem and leaves full admission and drain compatibility open. [Invocation outline and theorem](../verification/rocq/InvocationLifetime.v) · [Replay](../verification/rocq/InvocationReplay.v) · [Runtime call sequence](../verification/conformance/invocation.mjs)
+Downstream invocation and joint replay check actual call tokens, pinned generations,
+child work, acknowledgments and cleanup. The `represented_pin_blocks_intersect_unload`
+bridge covers a distinct installed fiber that retains the pinned binding under the
+Intersect ownership premises.
+[Invocation bridge](../verification/rocq/InvocationLifetime.v) ·
+[Replay](../verification/rocq/InvocationReplay.v) ·
+[Runtime call sequence](../verification/conformance/invocation.mjs)
 
 ## Shared integration questions
 
