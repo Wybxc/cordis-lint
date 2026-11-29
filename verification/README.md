@@ -1486,6 +1486,14 @@ the preceding pin. The inventory distinguishes resources with an isolated
 inverse from overwrites that can erase another owner's contribution.
 [Upstream resource inventory](https://github.com/alpha-beta-eta/cordis-rocq/blob/0b1a097899b6af679d668d61d857bce61a30dde4/docs/PRIMITIVES.md)
 
+Upstream revision 107ac2d adds timeout and interval resources to the EDSL.
+The replay covers disposal, restart, and a callback queued before release.
+The Racket and OCaml examples exercise the reference runtime, and the same
+generated example exercises the upstream adapter against published Cordis. The pinned
+Rocq sources and the DSH payloads used by this repository are unchanged
+from the inventory revision.
+[Upstream timer resources](https://github.com/alpha-beta-eta/cordis-rocq/blob/107ac2d08993c701893ddc4299d240f0a2ce6542/docs/EDSL.md)
+
 The first comparison found
 [upstream `003066a`](https://github.com/alpha-beta-eta/cordis-rocq/commit/003066a393b666154855f7b101f4223e067fc6d3)
 ten commits ahead of the former fork pin. The queue adapter now supplies the upstream
