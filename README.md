@@ -42,6 +42,10 @@ The DSH migration runs the published `dsh-free-search` SQLite cache tool against
 runtimes. It compares the model-visible schema, actual execution results and behavior while
 the prompt provider restarts. [Run the DSH comparison](examples/dsh-free-search-cache)
 
+A second migration covers the plugin's settings editor. It verifies authenticated HTTP requests,
+persisted configuration edits, explicit route conflicts, and an admitted write that crosses
+provider replacement. [Run the DSH settings comparison](examples/dsh-free-search-settings)
+
 ## Construction API
 
 Define components and service identities in ordinary TypeScript. A component callback runs when
