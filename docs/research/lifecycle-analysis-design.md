@@ -275,11 +275,15 @@ Nine violations remain Unknown in static analysis while carrying two possible
 call paths. A path records helper call sites from the handler to the
 continuation attempt. Two calls through the same helper can therefore have
 different paths. Branch choice, opaque computation and await settlement are
-examples of premises still open. The deployed trace identifies the exact
-callback and call, while the static candidate identifies source expressions.
-The experiment checks their shared callback identity. Relating individual
-TypeScript call expressions to runtime trace events requires a separate
-source-semantics argument.
+examples of premises still open. An optional V8 experiment authenticates the
+loaded source scripts, then reads the actual physical recorder tuple and authored
+stack at both attempts. It observes ten pairs and matches all nine Unknown
+candidates at their exact ranges and helper paths. The async wrapper illustrates
+why both matter. Its two attempts reach the same expression in the helper but
+have distinct asynchronous caller frames. This establishes source positions for
+the observed executions. A general simulation from TypeScript to the analyzer
+and lifecycle model remains a separate obligation.
+[Expression comparison](../../benchmarks/corpora/lifecycle/expression-comparison.json)
 
 The same comparison locates a previously unrecognized Notebook host call.
 The timer awaits `config.onFlush` while the host owns the obligation to join

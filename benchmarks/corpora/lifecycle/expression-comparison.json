@@ -1,0 +1,586 @@
+{
+  "schema": 1,
+  "baselineRevision": "092514156bca2e7821e59b5485adddeca599afae",
+  "node": "v24.22.3",
+  "manifestDigest": "3fcc6f8e0bf146c8ffbd1bc272d298ef2799a088d0316d61a5f34b1a9a142cd6",
+  "baselineAnalyzerDigest": "a2a1b913b21feef772f1ac4da4a77daae461daaa97c58fec4d91fe353194ddab",
+  "candidateAnalyzerDigest": "136e14f7d9534b92fdb61bcc2b74287e296ecdb1df1a98e86f57770e253737c2",
+  "expressionRuntimeSha256": "a9c971aa1e4f6a46d7586c0a9c5512c403001e6c07ee3af38f77f0b3ce456ae0",
+  "static": {
+    "cases": 31,
+    "matrix": {
+      "satisfies": {
+        "verified": 14,
+        "refuted": 0,
+        "unknown": 1,
+        "unrecognized": 0
+      },
+      "violates": {
+        "verified": 0,
+        "refuted": 1,
+        "unknown": 9,
+        "unrecognized": 0
+      },
+      "contract-dependent": {
+        "verified": 0,
+        "refuted": 0,
+        "unknown": 4,
+        "unrecognized": 0
+      },
+      "out-of-scope": {
+        "verified": 0,
+        "refuted": 0,
+        "unknown": 1,
+        "unrecognized": 1
+      }
+    },
+    "falseCertifications": 0,
+    "falseRefutations": 0,
+    "detectionRecall": 0.1,
+    "certificationCoverage": 0.9333333333333333,
+    "recognitionCoverage": 0.967741935483871
+  },
+  "observedDevelopment": {
+    "expressionRuns": 19,
+    "observedExpressionPairs": 10,
+    "exactStaticCandidateMatches": 9,
+    "cases": 11,
+    "repeatAfterCompletedForward": 8,
+    "repeatBeforeForwardCompletion": 2,
+    "shortCircuits": 8,
+    "rolledBackRegistrations": 1,
+    "staticUnknownWithObservedRepeat": 9,
+    "staticCandidateWithObservedRepeat": 9
+  },
+  "exactMatches": [
+    "direct-twice",
+    "alias-twice",
+    "object-twice",
+    "destructure-twice",
+    "closure-twice",
+    "generic-twice",
+    "cross-module-twice",
+    "async-wrapper-twice",
+    "target-finally-masks-throw"
+  ],
+  "representativeCases": [
+    {
+      "id": "direct-twice",
+      "split": "development",
+      "file": "benchmarks/corpora/lifecycle/continuations.ts",
+      "sourceDigest": "8d3f656ddef9f23fada892fbbfec7256e9e7c13d023c3d8fd6b3295404fe3d62",
+      "source": {
+        "binding": "DirectTwice",
+        "component": "direct-twice",
+        "registration": {
+          "line": 45,
+          "column": 3,
+          "endLine": 49,
+          "endColumn": 5
+        },
+        "callback": {
+          "line": 45,
+          "column": 64,
+          "endLine": 49,
+          "endColumn": 4
+        },
+        "routeKey": "run",
+        "orderKey": "subject",
+        "priority": 10
+      },
+      "staticVerdict": "unknown",
+      "hasStaticCandidatePath": true,
+      "runs": [
+        {
+          "input": 0,
+          "root": 2,
+          "component": 2,
+          "instance": 2,
+          "generation": 2,
+          "registration": 1,
+          "service": 0,
+          "provider": 0,
+          "position": 0,
+          "request": 0,
+          "call": 0,
+          "outcome": "short-circuited",
+          "expressionEvidence": {
+            "kind": "v8-authored-call-stack",
+            "attempts": []
+          }
+        },
+        {
+          "input": 1,
+          "root": 2,
+          "component": 2,
+          "instance": 2,
+          "generation": 2,
+          "registration": 1,
+          "service": 0,
+          "provider": 0,
+          "position": 0,
+          "request": 0,
+          "call": 0,
+          "work": 0,
+          "refusalBeforeAck": true,
+          "firstCompletedBeforeRefusal": true,
+          "outcome": "repeat-after-completed-forward",
+          "expressionEvidence": {
+            "kind": "v8-authored-call-stack",
+            "attempts": [
+              {
+                "event": "ordered-next",
+                "async": false,
+                "completePath": true,
+                "site": {
+                  "file": "benchmarks/corpora/lifecycle/continuations.ts",
+                  "line": 47,
+                  "column": 11,
+                  "endLine": 47,
+                  "endColumn": 26
+                },
+                "via": []
+              },
+              {
+                "event": "ordered-next-refused",
+                "async": false,
+                "completePath": true,
+                "site": {
+                  "file": "benchmarks/corpora/lifecycle/continuations.ts",
+                  "line": 48,
+                  "column": 12,
+                  "endLine": 48,
+                  "endColumn": 27
+                },
+                "via": []
+              }
+            ],
+            "candidateAgreement": "exact"
+          }
+        }
+      ]
+    },
+    {
+      "id": "async-wrapper-twice",
+      "split": "development",
+      "file": "benchmarks/corpora/lifecycle/continuations.ts",
+      "sourceDigest": "8d3f656ddef9f23fada892fbbfec7256e9e7c13d023c3d8fd6b3295404fe3d62",
+      "source": {
+        "binding": "AsyncWrapperTwice",
+        "component": "async-wrapper-twice",
+        "registration": {
+          "line": 158,
+          "column": 3,
+          "endLine": 162,
+          "endColumn": 5
+        },
+        "callback": {
+          "line": 158,
+          "column": 64,
+          "endLine": 162,
+          "endColumn": 4
+        },
+        "routeKey": "run",
+        "orderKey": "subject",
+        "priority": 10
+      },
+      "staticVerdict": "unknown",
+      "hasStaticCandidatePath": true,
+      "runs": [
+        {
+          "input": 0,
+          "root": 2,
+          "component": 2,
+          "instance": 2,
+          "generation": 2,
+          "registration": 1,
+          "service": 0,
+          "provider": 0,
+          "position": 0,
+          "request": 0,
+          "call": 0,
+          "outcome": "short-circuited",
+          "expressionEvidence": {
+            "kind": "v8-authored-call-stack",
+            "attempts": []
+          }
+        },
+        {
+          "input": 1,
+          "root": 2,
+          "component": 2,
+          "instance": 2,
+          "generation": 2,
+          "registration": 1,
+          "service": 0,
+          "provider": 0,
+          "position": 0,
+          "request": 0,
+          "call": 0,
+          "work": 0,
+          "refusalBeforeAck": true,
+          "firstCompletedBeforeRefusal": true,
+          "outcome": "repeat-after-completed-forward",
+          "expressionEvidence": {
+            "kind": "v8-authored-call-stack",
+            "attempts": [
+              {
+                "event": "ordered-next",
+                "async": false,
+                "completePath": true,
+                "site": {
+                  "file": "benchmarks/corpora/lifecycle/helpers.ts",
+                  "line": 7,
+                  "column": 10,
+                  "endLine": 7,
+                  "endColumn": 24
+                },
+                "via": [
+                  {
+                    "file": "benchmarks/corpora/lifecycle/continuations.ts",
+                    "line": 160,
+                    "column": 11,
+                    "endLine": 160,
+                    "endColumn": 44,
+                    "async": true
+                  }
+                ]
+              },
+              {
+                "event": "ordered-next-refused",
+                "async": false,
+                "completePath": true,
+                "site": {
+                  "file": "benchmarks/corpora/lifecycle/helpers.ts",
+                  "line": 7,
+                  "column": 10,
+                  "endLine": 7,
+                  "endColumn": 24
+                },
+                "via": [
+                  {
+                    "file": "benchmarks/corpora/lifecycle/continuations.ts",
+                    "line": 161,
+                    "column": 12,
+                    "endLine": 161,
+                    "endColumn": 45,
+                    "async": true
+                  }
+                ]
+              }
+            ],
+            "candidateAgreement": "exact"
+          }
+        }
+      ]
+    }
+  ],
+  "replaySourcePaths": [
+    {
+      "id": "direct-twice",
+      "input": 1,
+      "attempts": [
+        {
+          "site": {
+            "file": "benchmarks/corpora/lifecycle/continuations.ts",
+            "line": 47,
+            "column": 11,
+            "endLine": 47,
+            "endColumn": 26
+          },
+          "via": []
+        },
+        {
+          "site": {
+            "file": "benchmarks/corpora/lifecycle/continuations.ts",
+            "line": 48,
+            "column": 12,
+            "endLine": 48,
+            "endColumn": 27
+          },
+          "via": []
+        }
+      ]
+    },
+    {
+      "id": "alias-twice",
+      "input": 1,
+      "attempts": [
+        {
+          "site": {
+            "file": "benchmarks/corpora/lifecycle/continuations.ts",
+            "line": 64,
+            "column": 11,
+            "endLine": 64,
+            "endColumn": 28
+          },
+          "via": []
+        },
+        {
+          "site": {
+            "file": "benchmarks/corpora/lifecycle/continuations.ts",
+            "line": 65,
+            "column": 12,
+            "endLine": 65,
+            "endColumn": 29
+          },
+          "via": []
+        }
+      ]
+    },
+    {
+      "id": "object-twice",
+      "input": 1,
+      "attempts": [
+        {
+          "site": {
+            "file": "benchmarks/corpora/lifecycle/continuations.ts",
+            "line": 81,
+            "column": 11,
+            "endLine": 81,
+            "endColumn": 38
+          },
+          "via": []
+        },
+        {
+          "site": {
+            "file": "benchmarks/corpora/lifecycle/continuations.ts",
+            "line": 82,
+            "column": 12,
+            "endLine": 82,
+            "endColumn": 39
+          },
+          "via": []
+        }
+      ]
+    },
+    {
+      "id": "destructure-twice",
+      "input": 1,
+      "attempts": [
+        {
+          "site": {
+            "file": "benchmarks/corpora/lifecycle/continuations.ts",
+            "line": 98,
+            "column": 11,
+            "endLine": 98,
+            "endColumn": 34
+          },
+          "via": []
+        },
+        {
+          "site": {
+            "file": "benchmarks/corpora/lifecycle/continuations.ts",
+            "line": 99,
+            "column": 12,
+            "endLine": 99,
+            "endColumn": 35
+          },
+          "via": []
+        }
+      ]
+    },
+    {
+      "id": "closure-twice",
+      "input": 1,
+      "attempts": [
+        {
+          "site": {
+            "file": "benchmarks/corpora/lifecycle/continuations.ts",
+            "line": 113,
+            "column": 27,
+            "endLine": 113,
+            "endColumn": 43
+          },
+          "via": [
+            {
+              "file": "benchmarks/corpora/lifecycle/continuations.ts",
+              "line": 115,
+              "column": 11,
+              "endLine": 115,
+              "endColumn": 20
+            }
+          ]
+        },
+        {
+          "site": {
+            "file": "benchmarks/corpora/lifecycle/continuations.ts",
+            "line": 113,
+            "column": 27,
+            "endLine": 113,
+            "endColumn": 43
+          },
+          "via": [
+            {
+              "file": "benchmarks/corpora/lifecycle/continuations.ts",
+              "line": 116,
+              "column": 12,
+              "endLine": 116,
+              "endColumn": 21
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "generic-twice",
+      "input": 1,
+      "attempts": [
+        {
+          "site": {
+            "file": "benchmarks/corpora/lifecycle/continuations.ts",
+            "line": 35,
+            "column": 3,
+            "endLine": 35,
+            "endColumn": 15
+          },
+          "via": [
+            {
+              "file": "benchmarks/corpora/lifecycle/continuations.ts",
+              "line": 130,
+              "column": 11,
+              "endLine": 130,
+              "endColumn": 34
+            }
+          ]
+        },
+        {
+          "site": {
+            "file": "benchmarks/corpora/lifecycle/continuations.ts",
+            "line": 35,
+            "column": 3,
+            "endLine": 35,
+            "endColumn": 15
+          },
+          "via": [
+            {
+              "file": "benchmarks/corpora/lifecycle/continuations.ts",
+              "line": 131,
+              "column": 12,
+              "endLine": 131,
+              "endColumn": 35
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "cross-module-twice",
+      "input": 1,
+      "attempts": [
+        {
+          "site": {
+            "file": "benchmarks/corpora/lifecycle/helpers.ts",
+            "line": 2,
+            "column": 10,
+            "endLine": 2,
+            "endColumn": 24
+          },
+          "via": [
+            {
+              "file": "benchmarks/corpora/lifecycle/continuations.ts",
+              "line": 145,
+              "column": 11,
+              "endLine": 145,
+              "endColumn": 44
+            }
+          ]
+        },
+        {
+          "site": {
+            "file": "benchmarks/corpora/lifecycle/helpers.ts",
+            "line": 2,
+            "column": 10,
+            "endLine": 2,
+            "endColumn": 24
+          },
+          "via": [
+            {
+              "file": "benchmarks/corpora/lifecycle/continuations.ts",
+              "line": 146,
+              "column": 12,
+              "endLine": 146,
+              "endColumn": 45
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "async-wrapper-twice",
+      "input": 1,
+      "attempts": [
+        {
+          "site": {
+            "file": "benchmarks/corpora/lifecycle/helpers.ts",
+            "line": 7,
+            "column": 10,
+            "endLine": 7,
+            "endColumn": 24
+          },
+          "via": [
+            {
+              "file": "benchmarks/corpora/lifecycle/continuations.ts",
+              "line": 160,
+              "column": 11,
+              "endLine": 160,
+              "endColumn": 44
+            }
+          ]
+        },
+        {
+          "site": {
+            "file": "benchmarks/corpora/lifecycle/helpers.ts",
+            "line": 7,
+            "column": 10,
+            "endLine": 7,
+            "endColumn": 24
+          },
+          "via": [
+            {
+              "file": "benchmarks/corpora/lifecycle/continuations.ts",
+              "line": 161,
+              "column": 12,
+              "endLine": 161,
+              "endColumn": 45
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "target-finally-masks-throw",
+      "input": 1,
+      "attempts": [
+        {
+          "site": {
+            "file": "benchmarks/corpora/lifecycle/continuations.ts",
+            "line": 218,
+            "column": 16,
+            "endLine": 218,
+            "endColumn": 28
+          },
+          "via": [
+            {
+              "file": "benchmarks/corpora/lifecycle/continuations.ts",
+              "line": 225,
+              "column": 7,
+              "endLine": 225,
+              "endColumn": 15
+            }
+          ]
+        },
+        {
+          "site": {
+            "file": "benchmarks/corpora/lifecycle/continuations.ts",
+            "line": 226,
+            "column": 14,
+            "endLine": 226,
+            "endColumn": 26
+          },
+          "via": []
+        }
+      ]
+    }
+  ]
+}

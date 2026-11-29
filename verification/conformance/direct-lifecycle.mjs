@@ -188,7 +188,7 @@ export function wireDirectLifecycle(event) {
   }
 }
 
-function checkReplay(replay, commands, note) {
+export function checkReplay(replay, commands, note) {
   const results = replay(commands.map(({ command }) => command).join('\n') + '\n')
     .trimEnd()
     .split('\n')

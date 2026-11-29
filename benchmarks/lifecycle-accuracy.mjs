@@ -256,6 +256,8 @@ const { values } = parseArgs({
     analyzer: { type: 'string', default: defaults.analyzer },
     baseline: { type: 'string' },
     deployment: { type: 'boolean' },
+    'deployment-expressions': { type: 'boolean' },
+    'source-replay-input': { type: 'boolean' },
     manifest: { type: 'string', default: defaults.manifest },
     split: { type: 'string', default: defaults.split },
     worker: { type: 'string' },
@@ -291,7 +293,8 @@ if (values.worker) {
   const manifestPath = resolve(values.manifest)
   const cases = readCases(manifestPath, values.split)
   const manifestDigest = digest(readFileSync(manifestPath))
-  const scopes = values.deployment ? new Map() : undefined
+  const deploymentRequested = values.deployment || values['deployment-expressions']
+  const scopes = deploymentRequested ? new Map() : undefined
   const candidate = evaluate(analyzer, cases, scopes)
   const baseline = values.baseline ? evaluate(realpathSync(resolve(values.baseline)), cases) : undefined
   const changes = baseline?.cases.flatMap((row, index) =>
@@ -306,15 +309,30 @@ if (values.worker) {
         ],
   )
   let deployment
-  if (values.deployment) {
+  let orderedSourceReplay
+  if (values['source-replay-input']) {
+    assert.ok(values['deployment-expressions'] && values.split !== 'holdout')
+  }
+  if (deploymentRequested) {
     const { joinContinuationDeployments } = await import('./corpora/lifecycle/deployment-join.mjs')
     const { runCorpusContinuationEvidence } =
       await import('./corpora/lifecycle/deployment-evidence.mjs')
-    const observations =
+    const captured =
       values.split === 'holdout'
-        ? []
-        : (await runCorpusContinuationEvidence(await import('cordis-safe'))).observations
-    deployment = joinContinuationDeployments({ manifestDigest, cases, scopes, observations })
+        ? { observations: [] }
+        : await runCorpusContinuationEvidence(await import('cordis-safe'), {
+            expressions: values['deployment-expressions'],
+          })
+    deployment = joinContinuationDeployments({ manifestDigest, cases, scopes, ...captured })
+    if (values['source-replay-input']) {
+      const { buildOrderedSourceScenarios } =
+        await import('../verification/conformance/ordered-source-evidence.mjs')
+      orderedSourceReplay = buildOrderedSourceScenarios(
+        deployment,
+        captured.observations,
+        manifestDigest,
+      )
+    }
   }
   process.stdout.write(
     JSON.stringify(
@@ -326,6 +344,7 @@ if (values.worker) {
         candidate,
         ...(baseline ? { baseline, changes } : {}),
         ...(deployment ? { deployment } : {}),
+        ...(orderedSourceReplay ? { orderedSourceReplay } : {}),
       },
       null,
       2,

@@ -316,6 +316,11 @@ owned registry token selected by the original locked batch. Its accepted
 trace includes the invocation admission, work start and finish, and a later
 physical acknowledgment. At the repeat cut, the original call remains
 pending and the saved ticket is unchanged.
+[OrderedSourceMarks.v](../../verification/rocq/OrderedSourceMarks.v) checks
+two authored paths against the same physical holder and saved ticket.
+The refusal check also applies before work completion and rejects marks
+on a physically acknowledged call. Loaded script identity and the mapping
+from V8 program counters to TypeScript ranges come from the host experiment.
 [Actual attempts and controls](../../benchmarks/corpora/lifecycle/deployment-oracle.mjs)
 
 [ReportRouteRecoveryBoundary.v](../../verification/rocq/ReportRouteRecoveryBoundary.v)

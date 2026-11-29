@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { spawnSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { readFileSync, realpathSync } from 'node:fs'
 import { test } from 'node:test'
@@ -16,7 +17,7 @@ import {
 const root = new URL('../../', import.meta.url)
 const sha256 = (input) => createHash('sha256').update(input).digest('hex')
 
-test('controlled continuation evidence joins only the frozen callback and exact admitted call', async () => {
+function readFrozenCases() {
   const manifest = readFileSync(new URL('benchmarks/corpora/lifecycle/manifest.json', root))
   const manifestDigest = sha256(manifest)
   const cases = JSON.parse(manifest).cases.map((item) => {
@@ -32,6 +33,11 @@ test('controlled continuation evidence joins only the frozen callback and exact 
       sourceDigest: sha256(text),
     }
   })
+  return { manifestDigest, cases }
+}
+
+test('controlled continuation evidence joins only the frozen callback and exact admitted call', async () => {
+  const { manifestDigest, cases } = readFrozenCases()
   const { observations } = await runCorpusContinuationEvidence(api)
   const inputs = { manifestDigest, cases, scopes: new Map(), observations }
   const joined = joinContinuationDeployments(inputs)
@@ -106,6 +112,11 @@ test('controlled continuation evidence joins only the frozen callback and exact 
     /frozen manifest/,
   )
 
+  assert.throws(
+    () => joinContinuationDeployments({ ...inputs, expressionRuntimeSha256: '0'.repeat(64) }),
+    /runtime script digest/,
+  )
+
   const copy = () => structuredClone(actual)
   const wrongPosition = copy()
   wrongPosition.trace.find(({ kind }) => kind === 'select').position += 1
@@ -140,4 +151,35 @@ test('controlled continuation evidence joins only the frozen callback and exact 
   earlyRefusal.receipts = continuationReuseReceipts(earlyRefusal.trace)
   assert.equal(earlyRefusal.receipts[0].firstCompletedBeforeRefusal, false)
   assert.throws(() => joinContinuationRun(earlyRefusal, direct.source))
+})
+
+test('the V8 recorder correlates exact executed call expressions with static helper paths', () => {
+  const benchmark = fileURLToPath(new URL('benchmarks/lifecycle-accuracy.mjs', root))
+  // Keep the debugger session independent of the already active test process.
+  const run = spawnSync(process.execPath, [benchmark, '--split', 'all', '--deployment-expressions'], {
+    cwd: fileURLToPath(root),
+    encoding: 'utf8',
+    timeout: 30_000,
+    maxBuffer: 2 * 1024 * 1024,
+  })
+  assert.ifError(run.error)
+  assert.equal(run.status, 0, run.stderr)
+  const { cases: joined, summary } = JSON.parse(run.stdout).deployment
+  assert.equal(summary.expressionRuns, 19)
+  assert.equal(summary.observedExpressionPairs, 10)
+  assert.equal(summary.exactStaticCandidateMatches, 9)
+  assert.equal(summary.staticUnknownWithObservedRepeat, 9)
+
+  const wrapper = joined.find(({ id }) => id === 'async-wrapper-twice')
+  assert.equal(wrapper.staticVerdict, 'unknown')
+  assert.deepEqual(wrapper.runs[0].expressionEvidence.attempts, [])
+  const { attempts, candidateAgreement } = wrapper.runs[1].expressionEvidence
+  assert.equal(candidateAgreement, 'exact')
+  assert.deepEqual(attempts[0].site, attempts[1].site)
+  assert.deepEqual(
+    attempts.map(({ via }) => via.map(({ line, async }) => [line, async])),
+    [[[160, true]], [[161, true]]],
+  )
+  const rollback = joined.find(({ id }) => id === 'target-registration-rolls-back')
+  assert.deepEqual(rollback.runs[0].expressionEvidence.attempts, [])
 })

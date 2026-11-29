@@ -8,6 +8,7 @@ import {
   awaitedContinuationCases,
   continuationReuseReceipts,
 } from './deployment-evidence.mjs'
+import { joinContinuationExpressions } from './deployment-expressions.mjs'
 
 const pins = {
   manifest: '3fcc6f8e0bf146c8ffbd1bc272d298ef2799a088d0316d61a5f34b1a9a142cd6',
@@ -380,15 +381,33 @@ export function joinContinuationRun(observation, source) {
   }
 }
 
-export function joinContinuationDeployments({ manifestDigest, cases, scopes, observations }) {
+export function joinContinuationDeployments({
+  manifestDigest,
+  cases,
+  scopes,
+  observations,
+  expressionRuntimeSha256,
+}) {
   assert.equal(manifestDigest, pins.manifest, 'deployment join requires the frozen manifest')
   const manifest = readFileSync(new URL('manifest.json', import.meta.url))
   assert.equal(digest(manifest), pins.manifest)
   const frozen = new Map(JSON.parse(manifest).cases.map((item) => [item.id, item]))
   const bytes = readFileSync(fixtureFile)
   assert.equal(digest(bytes), pins.source, 'deployment join requires the frozen source')
-  assert.equal(digest(readFileSync(new URL('helpers.ts', import.meta.url))), pins.helpers)
+  const helperFile = realpathSync(fileURLToPath(new URL('helpers.ts', import.meta.url)))
+  const helpers = readFileSync(helperFile)
+  assert.equal(digest(helpers), pins.helpers)
   const index = sourceIndex(bytes.toString('utf8'))
+  const scripts = expressionRuntimeSha256
+    ? new Map([
+        [fixtureFile, index.source],
+        [
+          helperFile,
+          ts.createSourceFile(helperFile, helpers.toString('utf8'), ts.ScriptTarget.Latest, true),
+        ],
+      ])
+    : undefined
+  if (scripts) assert.match(expressionRuntimeSha256, /^[a-f0-9]{64}$/)
   const groups = []
   const selected = cases.some(({ split }) => split === 'development') ? deploymentIds : []
   assert.equal(
@@ -396,7 +415,9 @@ export function joinContinuationDeployments({ manifestDigest, cases, scopes, obs
     selected.reduce((n, id) => n + (awaitedContinuationCases.includes(id) ? 2 : 1), 0),
     'complete controlled development runs',
   )
-  for (const observation of observations) assertCorpusContinuationCapture(observation)
+  for (const observation of observations) {
+    assertCorpusContinuationCapture(observation, expressionRuntimeSha256)
+  }
   for (const id of selected) {
     const item = exact(cases, (row) => row.id === id, 'frozen development case ' + id)
     const label = frozen.get(id)
@@ -420,15 +441,40 @@ export function joinContinuationDeployments({ manifestDigest, cases, scopes, obs
       source,
       staticVerdict: scope?.verdict ?? 'unrecognized',
       hasStaticCandidatePath: !!scope?.evidence?.continuationCandidate,
-      runs: variants.map((observation) => joinContinuationRun(observation, source)),
+      runs: variants.map((observation) => ({
+        ...joinContinuationRun(observation, source),
+        ...(scripts && {
+          expressionEvidence: joinContinuationExpressions(
+            observation,
+            scripts,
+            fixtureFile,
+            source.callback,
+            scope?.evidence?.continuationCandidate,
+          ),
+        }),
+      })),
     })
   }
-  const outcomes = groups.flatMap(({ runs }) => runs.map(({ outcome }) => outcome))
+  const runs = groups.flatMap((group) => group.runs)
+  const outcomes = runs.map(({ outcome }) => outcome)
+  const inspected = runs.flatMap(({ expressionEvidence }) =>
+    expressionEvidence ? [expressionEvidence] : [],
+  )
   const count = (result) => outcomes.filter((outcome) => outcome === result).length
   return {
     evidence: 'observed-controlled-deployment',
     split: 'development',
+    ...(scripts && { expressionRuntimeSha256 }),
     summary: {
+      ...(scripts && {
+        expressionRuns: inspected.length,
+        observedExpressionPairs: inspected.filter(
+          ({ attempts }) => attempts.length === 2 && attempts.every(({ completePath }) => completePath),
+        ).length,
+        exactStaticCandidateMatches: inspected.filter(
+          ({ candidateAgreement }) => candidateAgreement === 'exact',
+        ).length,
+      }),
       cases: groups.length,
       repeatAfterCompletedForward: count('repeat-after-completed-forward'),
       repeatBeforeForwardCompletion: count('repeat-before-forward-completion'),

@@ -284,6 +284,20 @@ same physical call row holds through the refusal cut, where the observer
 returns the original work ticket. The final physical acknowledgment removes
 that row. The theorem takes an accepted model trace. Source expression
 identity and JavaScript execution remain separate evidence.
+
+[OrderedSourceMarks.v](rocq/OrderedSourceMarks.v) checks independently
+supplied authored call paths against a common registration, selected token,
+pending call and work ticket. Its first mark erases to the existing forward
+step. Its accepted refusal leaves the state unchanged. Both synchronous
+refusal before work completion and refusal after completion can be marked
+while the call remains physically pending. Script authentication and
+program-counter mapping are supplied by the controlled Node observer. The
+gate runs that observer in a fresh child process and passes the nine
+observed pairs to the extracted checker. Their expected source paths come
+from the archived measurement, so verification can run as the analyzer's
+verdicts evolve. Each replay also checks a different call path, a different
+work ticket, and an attempt to attach the source mark after physical
+acknowledgment.
 [Controlled application trace runner](../benchmarks/corpora/lifecycle/deployment-oracle.mjs) ·
 [HTTP and SQLite refusal probes](conformance/ordered-continuation-evidence.mjs)
 

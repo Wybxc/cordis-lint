@@ -294,6 +294,7 @@ export async function withRocqReference(
               'JointDirectProjection.v',
               'OrderedContinuationHistory.v',
               'OrderedWitnessAuthority.v',
+              'OrderedSourceMarks.v',
               'JointGenerationBudget.v',
               'RankedRootViews.v',
               'DirectCatalogRank.v',

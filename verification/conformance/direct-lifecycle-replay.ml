@@ -256,9 +256,67 @@ let replay_with_ordered_refusal joint replay state words =
   | Some accepted -> (accepted, state)
   | None -> replay state words
 
+let marked_source_site word =
+  match String.split_on_char ':' word with
+  | [script; start_line; start_column; end_line; end_column] ->
+      let coordinate word =
+        let value = nat word in
+        if value = 0 || value > 1_000_000_000 then invalid_arg "source range coordinate";
+        value in
+      let sl = coordinate start_line and sc = coordinate start_column in
+      let el = coordinate end_line and ec = coordinate end_column in
+      if el < sl || (el = sl && ec <= sc) then invalid_arg "source range order";
+      SourceAttemptWire.site (nat script) sl sc el ec
+  | _ -> invalid_arg "source range syntax"
+
+let marked_source_path word =
+  match String.split_on_char ';' word with
+  | leaf :: via when List.length via < 256 ->
+      SourceAttemptWire.path (marked_source_site leaf) (List.map marked_source_site via)
+  | _ -> invalid_arg "source path syntax"
+
+let marked_source_origin owner registry token =
+  SourceFork.{ source_owner = nat owner; source_registry = nat registry;
+               source_registration = nat token }
+
+let replay_source_mark candidates state words =
+  let refuse = (false, state) in
+  let finish = function None -> refuse | Some next -> (true, next) in
+  try
+    match words with
+    | ["source-repeat-candidate"; id; owner; registry; token; registration; first; next] ->
+        let id = nat id in
+        if Hashtbl.mem candidates id then refuse else
+        let candidate = SourceAttemptWire.candidate (marked_source_site registration)
+          (marked_source_origin owner registry token) (marked_source_path first) (marked_source_path next) in
+        Hashtbl.add candidates id (candidate, None);
+        (true, state)
+    | [action; id; request; index; call; work; owner; registry; token; registration; path]
+      when action = "source-mark-first" || action = "source-mark-refused" ->
+        let id = nat id in
+        let forward = action = "source-mark-first" in
+        let mark = SourceAttemptWire.mark forward (nat request) (nat index) (nat call) (nat work)
+          (marked_source_site registration) (marked_source_origin owner registry token)
+          (marked_source_path path) in
+        (match Hashtbl.find_opt candidates id with
+         | Some (candidate, None) when forward ->
+             (match SourceAttemptWire.first state candidate mark with
+              | None -> refuse
+              | Some next ->
+                  Hashtbl.replace candidates id (candidate, Some mark);
+                  (true, next))
+         | Some (candidate, Some first) when not forward ->
+             finish (SourceAttemptWire.refusal state candidate first mark)
+         | _ -> refuse)
+    | _ -> refuse
+  with Invalid_argument _ | Failure _ -> refuse
+
 let run_joint () =
   let state = ref JointReplay.initial in
+  let candidates = Hashtbl.create 16 in
   let replay state = function
+      | ("source-repeat-candidate" | "source-mark-first" | "source-mark-refused") :: _ as words ->
+          replay_source_mark candidates state words
       | ["source-fork"; parent; ticket; child; owner; registry; registration; receiver; bindings] ->
           let origin = SourceFork.{ source_owner = nat owner; source_registry = nat registry;
                                     source_registration = nat registration } in

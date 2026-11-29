@@ -120,3 +120,28 @@ controls. Static verdicts and recall retain their original definitions. An
 optional static candidate path describes source flow, while the deployment
 receipt identifies the callback whose continuation reached the guard. This
 experiment covers development cases and requires fresh in-process captures.
+
+### Observe the executed call expressions
+
+```sh
+node benchmarks/lifecycle-accuracy.mjs --split all --deployment-expressions
+```
+
+This mode starts a local V8 Inspector session in a fresh Node process. At the
+existing runtime recorder, it reads the exact request, index, call and work
+ticket along with the synchronous or asynchronous caller frames. The loaded
+runtime and position-preserving TypeScript output must match the checked
+scripts. The report resolves the program counters to authored call ranges,
+matches both event tuples against the physical trace in order, and compares
+the resulting call paths with the analyzer's candidate paths.
+
+The development experiment records ten complete pairs across 19 executions.
+Nine pairs exactly match an Unknown static candidate. In the async-wrapper
+case, the same helper expression appears twice and different awaited caller
+frames distinguish the two attempts. Short circuits and the rolled-back
+registration produce no marked attempts. These are observed executions with
+the debugger attached. Static verdicts retain their existing accuracy metrics.
+The project verification gate replays the nine exact pairs against the
+extracted source-mark checker and exercises path, ticket and acknowledgment
+mutations.
+[Measured results](expression-comparison.json)

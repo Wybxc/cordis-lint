@@ -1,17 +1,37 @@
 (** Extract the joint checker and its source-authority transition together. *)
 Require Import JointLifecycle.
 Require SourceScopeRefinement ReactionReplay ReactionStartupReplay ReactionPublication ReactionRetirement.
-Require OrderedContinuationHistory.
+Require OrderedContinuationHistory OrderedSourceMarks.
 Require Import RetirementScheduling.
 Require CheckedRetirementProfile RetirementBarrier RoutingBlockParser.
 Require Import DirectScopedBegin.
 Require DirectScopedPremises DirectScopedEndpoint DirectScopedAgreement CatalogRunTransport CatalogOptionalEndpoint.
 From Stdlib Require Extraction ExtrOcamlBasic ExtrOcamlNatInt.
+From Stdlib Require Import PeanoNat.
+
+Module SourceAttemptWire.
+Definition Position := (nat * nat * nat * nat)%type.
+Definition position_eq : forall a b : Position, {a = b} + {a <> b}.
+Proof. repeat first [apply Nat.eq_dec | decide equality]. Defined.
+
+Definition site script start_line start_column end_line end_column :=
+  @OrderedSourceMarks.MarkedOrdered.site nat Position script (start_line, start_column, end_line, end_column).
+Definition path := @OrderedSourceMarks.MarkedOrdered.path nat Position.
+Definition candidate := @OrderedSourceMarks.MarkedOrdered.source_pair nat Position.
+Definition mark forward request index call work registration origin observed :=
+  @OrderedSourceMarks.MarkedOrdered.mark nat Position (if forward : bool then OrderedSourceMarks.MarkedOrdered.Forward else OrderedSourceMarks.MarkedOrdered.Refusal)
+    (OrderedSourceMarks.MarkedOrdered.frame request index call work) registration origin observed.
+Definition first := @OrderedSourceMarks.MarkedOrdered.before_first nat Position Nat.eq_dec position_eq.
+Definition refusal := @OrderedSourceMarks.MarkedOrdered.before_refusal nat Position Nat.eq_dec position_eq.
+End SourceAttemptWire.
+
 Extraction Language OCaml.
 Set Extraction Output Directory ".".
 Extraction "joint_reference.ml" JointReplay.initial JointReplay.replay_one JointReplay.R.make_import
   JointReplay.R.fixed_catalog_order
   OrderedContinuationHistory.OrderedHistory.observed_redemption
+  SourceAttemptWire.site SourceAttemptWire.path SourceAttemptWire.candidate SourceAttemptWire.mark
+  SourceAttemptWire.first SourceAttemptWire.refusal
   DirectScopedBegin.initial DirectScopedBegin.replay_one DirectScopedBegin.observe
   DirectScopedBegin.binding_pid DirectScopedBegin.observed_binding DirectScopedBegin.observe_failure
   DirectScopedBegin.observe_optional_view

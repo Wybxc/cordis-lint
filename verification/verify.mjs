@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { verifyOrderedSourceEvidence } from './conformance/ordered-source-evidence.mjs'
 import { runAgentHarnessEvidence } from '../examples/agent-harness/acceptance.ts'
 import {
   runCatalogAssemblyEvidence,
@@ -400,6 +401,7 @@ await withRocqReference(
     const leaseFreeStartup = await runLeaseFreeStructuredStartupEvidence(api)
     const ordered = await runOrderedContinuationEvidence(api)
     const observedContinuations = await runCorpusContinuationEvidence(api)
+    verifyOrderedSourceEvidence(directReplay)
     const agentHarness = await runAgentHarnessEvidence()
     const startupPolicy = await runAgentStartupPolicyEvidence()
     const realmEvidence = await runAgentRealmEvidence()

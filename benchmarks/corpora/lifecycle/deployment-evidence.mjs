@@ -227,7 +227,7 @@ export async function runContinuationControls(api) {
   return results
 }
 
-const corpusCaptures = new WeakSet()
+const corpusCaptures = new WeakMap()
 
 function freezeCapture(value) {
   if (value && typeof value === 'object') {
@@ -238,21 +238,47 @@ function freezeCapture(value) {
 }
 
 /** The join uses live captures from this runner in the current process. */
-export function assertCorpusContinuationCapture(observation) {
+export function assertCorpusContinuationCapture(observation, expressionRuntimeSha256) {
   assert.ok(corpusCaptures.has(observation), 'Expected the original controlled case capture.')
+  assert.equal(
+    corpusCaptures.get(observation),
+    expressionRuntimeSha256,
+    'Expected the runtime script digest of this controlled capture.',
+  )
 }
 
-export async function runCorpusContinuationEvidence(api) {
+export async function runCorpusContinuationEvidence(api, { expressions = false } = {}) {
   const { runContinuation, specimens } = await import('./continuations.ts')
-  const observations = await checkContinuationDeployments(async (id, input) => {
-    let trace
-    const component = Object.getOwnPropertyDescriptor(specimens, id)?.value
-    assert.ok(component, 'exact exported corpus component ' + id)
-    const result = await runContinuation(component, undefined, input, (events) => (trace = events))
-    return { ...result, trace }
-  })
-  for (const observation of observations) {
-    corpusCaptures.add(freezeCapture(observation))
+  const observer = expressions
+    ? await (await import('./continuation-observer.mjs')).createContinuationObserver()
+    : undefined
+  const expressionRuns = new Map()
+  let observations
+  try {
+    observations = await checkContinuationDeployments(async (id, input) => {
+      let trace
+      const component = Object.getOwnPropertyDescriptor(specimens, id)?.value
+      assert.ok(component, 'exact exported corpus component ' + id)
+      const run = () => runContinuation(component, undefined, input, (events) => (trace = events))
+      if (!observer) return { ...(await run()), trace }
+      const { result, attempts } = await observer.traceRun(run)
+      expressionRuns.set(id + '/' + input, attempts)
+      return { ...result, trace }
+    })
+  } finally {
+    await observer?.close()
   }
-  return { observations, controls: await runContinuationControls(api) }
+  for (const observation of observations) {
+    if (observer) {
+      const attempts = expressionRuns.get(observation.id + '/' + observation.input)
+      assert.ok(attempts, 'Expected an expression capture for this controlled run.')
+      observation.expressionAttempts = attempts
+    }
+    corpusCaptures.set(freezeCapture(observation), observer?.runtimeDigest)
+  }
+  return {
+    observations,
+    controls: await runContinuationControls(api),
+    ...(observer && { expressionRuntimeSha256: observer.runtimeDigest }),
+  }
 }
