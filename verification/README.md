@@ -346,6 +346,13 @@ catalog effect cap, `B` bounds physical generations, and `I` bounds admitted roo
 installations and restart requests. Chronological continuations spending those receipts,
 starting a generation or building a selected watch are well-founded after those inputs end.
 
+[DirectControlWork.v](rocq/DirectControlWork.v) shows that each accepted declaration extends
+the catalog by one entry. [DirectDisposeBudget.v](rocq/DirectDisposeBudget.v) shows that root
+disposal spends the wanted bit of that physical root. Only root installation adds that credit.
+[RankedControlWork.v](rocq/RankedControlWork.v) adds both receipt counts to the well-founded
+continuation relation and preserves them under publication expansion. The additional work is
+at most the finite catalog size plus the root installation and restart budget.
+
 `joint-complete` checks a full replay endpoint. [ReactiveFinalQuiet.v](rocq/ReactiveFinalQuiet.v)
 checks current active captures and rejects pending starts, sweeps and removals. A dormant root
 with no viable required view or a saved failure in the same view can stay dormant. The grouped

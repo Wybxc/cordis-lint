@@ -122,6 +122,9 @@ the final root installation or restart.
 includes accepted fault recording, startup settlement, and dormant-instance removal.
 The bound counts these receipts together with structural work in chronological and
 publication replay.
+[RankedControlWork.v](../../verification/rocq/RankedControlWork.v) includes accepted
+catalog declarations and root disposal in the working rank. Each consumes finite credit
+from the catalog or the installed root set. Publication expansion preserves those counts.
 [ChronologicalBucketCut.v](../../verification/rocq/ChronologicalBucketCut.v)
 derives each slot's exact membership from its captured physical provider, canonical
 position and active ownership at one checked cut. A grouped watch advances one revision for

@@ -338,6 +338,11 @@ budget. The proof charges these commands to admitted root and child instances, p
 restart requests and startup entries. Publication replay preserves their counts.
 [Ranked administrative work](../verification/rocq/RankedAdministrativeWork.v)
 
+Accepted declarations and root disposals add at most the catalog size and the installed
+root count. The chronological rank now includes these commands, and publication expansion
+preserves the combined measure. Work outside this measure retains separate progress premises.
+[Ranked control work](../verification/rocq/RankedControlWork.v)
+
 In accepted joint replay, the number of build attempts for each watcher is bounded by
 the number of visibility cuts. At an accepted quiet endpoint, physical publication and
 close events bound the cut count. A SQLite comparison shows that one external restart
