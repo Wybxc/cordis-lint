@@ -115,6 +115,31 @@ source-to-model correspondence and the relevant framework entry.
   [JaVerT 2.0](https://web.ist.utl.pt/jose.fragoso/papers/javert2.0.pdf) ·
   [Gillian](https://drops.dagstuhl.de/entities/document/10.4230/LIPIcs.ECOOP.2024.25)
 
+## Tool comparison and implementation decision
+
+Jelly found candidates through aliases, fields, destructuring and imported
+closures. It missed the actual Node EventEmitter delivery and did not connect
+Cordis's dispatcher to the registered handler. The framework's source
+registration and runtime admission must therefore create explicit call and
+ownership edges. Jelly can supply optional candidate lists and a comparative
+precision baseline.
+
+TAJS established two overwritten targets in a controlled ES5 program. It
+generalized observed call counts to a numeric class and its Node mode stopped
+at the genuine events builtin. Gillian proved a bounded ES5 closure example
+and gave a concrete input for a duplicate-use mutation. Node independently
+replayed that input. Its compiler rejected the modern Cordis fixture. A symbolic
+backend is a useful witness comparator once a Cordis fragment has a checked
+source translation and explicit host contracts.
+
+The Cordis baseline certified one more async-work obligation when a named
+handler and child function became arrows. Both variants produce the same
+concrete invocation and child-scope receipts. This points to shared ownership
+and call binding as an implementation priority. The trusted part of the
+analyzer needs authenticated entry points, conservative target and capture
+information, and sufficient source evidence for each definite error.
+[Executable probes, tool versions and raw outputs](../../evaluation/lifecycle-analyzer-tools)
+
 ## First measured comparison
 
 The dataset was labeled independently of the analyzer and split before the baseline
