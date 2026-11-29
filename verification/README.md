@@ -267,6 +267,15 @@ path with that cost. TypeScript lowering, source path feasibility and asynchrono
 sit outside these theorems. The verification build compiles the module and audits its theorem
 assumptions.
 
+[PrimitiveGuardSummary.v](rocq/PrimitiveGuardSummary.v) models strict
+primitive comparisons, immutable-slot numeric guards, and short-circuit
+completion. Its numeric partition includes unordered NaN and normalizes
+signed-zero threshold keys. Lowering preserves the order of operand effects
+and abrupt exits. The existing affine checker then bounds the uses of a
+borrowed continuation and excludes escape and borrowed return for an accepted
+guarded term. An application must supply the correspondence from its
+initialized slots and operand effects to this model.
+
 [OrderedContinuationHistory.v](rocq/OrderedContinuationHistory.v) proves that a
 sealed request retains the exact work ticket of a successful continuation use
 through all accepted later steps, including acknowledgment. Every further

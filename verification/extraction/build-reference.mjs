@@ -142,6 +142,7 @@ export async function withRocqReference(
       'MandatoryContribution.v',
       'ReportRouteAuthority.v',
       'AffineEffectSummary.v',
+      'PrimitiveGuardSummary.v',
       'InvocationLifetime.v',
       'InvocationReplay.v',
       'ManagedTimerReplay.v',

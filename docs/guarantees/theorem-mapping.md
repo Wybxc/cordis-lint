@@ -323,6 +323,12 @@ on a physically acknowledged call. Loaded script identity and the mapping
 from V8 program counters to TypeScript ranges come from the host experiment.
 [Actual attempts and controls](../../benchmarks/corpora/lifecycle/deployment-oracle.mjs)
 
+[PrimitiveGuardSummary.v](../../verification/rocq/PrimitiveGuardSummary.v)
+preserves compatible primitive executions through branch refinement and
+lowers guarded evaluation to the affine effect term with the same completion
+and event order. It establishes the affine bound for accepted summaries
+under a correspondence for immutable bindings and operand effects.
+
 [ReportRouteRecoveryBoundary.v](../../verification/rocq/ReportRouteRecoveryBoundary.v)
 illustrates the fixed-program premise on a real native Cordis recovery defect.
 Both recorded activations satisfy provision totality for the readiness marker.
