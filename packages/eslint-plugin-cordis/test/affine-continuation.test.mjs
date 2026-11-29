@@ -770,3 +770,124 @@ try {
     duplicate,
   ])
 })
+
+test('closure guards read the defining invocation even while a later factory call is active', (context) => {
+  const cases = [
+    {
+      name: 'saved true',
+      body: `
+        const step = factory(true, false, next, () => empty) as Use
+        return factory(false, true, next, step) as ReturnType<Use>
+      `,
+      verdict: 'refuted',
+      runtime: 'TypeError: Continuation has already been used.',
+    },
+    {
+      name: 'saved false',
+      body: `
+        const step = factory(false, false, next, () => empty) as Use
+        return factory(true, true, next, step) as ReturnType<Use>
+      `,
+      verdict: 'verified',
+      runtime: 'ok',
+    },
+    {
+      name: 'saved uninitialized binding',
+      body: `
+        const step = tdzFactory(false, next, () => empty) as Use
+        return tdzFactory(true, next, step) as ReturnType<Use>
+      `,
+      verdict: 'unknown',
+      runtime: "ReferenceError: Cannot access 'initialized' before initialization",
+    },
+    {
+      name: 'same frame later initialization',
+      body: `
+        const effect = () => {
+          if (enabled) { void next(); return next() }
+          return empty
+        }
+        const enabled = true
+        return effect()
+      `,
+      verdict: 'refuted',
+      runtime: 'TypeError: Continuation has already been used.',
+    },
+  ]
+  const factories = `
+const factory = (flag: boolean, invoke: boolean, owned: Continuation<string,string>, previous: Use): Use | ReturnType<Use> => {
+  if (invoke) return previous(owned)
+  return step => {
+    const enabled = typeof flag === 'boolean' && flag
+    if (enabled) { void step(); return step() }
+    return empty
+  }
+}
+const tdzFactory = (invoke: boolean, owned: Continuation<string,string>, previous: Use): Use | ReturnType<Use> => {
+  const action = (step: Continuation<string,string>) => {
+    if (initialized) { void step(); return step() }
+    return empty
+  }
+  if (!invoke) return action
+  const initialized = true
+  return previous(owned)
+}
+`
+  const layers = cases.map(
+    ({ name, body }, index) => `
+const Layer${index} = defineComponent({ name: ${JSON.stringify(name)}, requires: [Register] }, ctx => {
+  ctx.use(Register).route({ key: '${index}' }, (_job, next) => {
+    ${factories}
+    ${body}
+  })
+})
+`,
+  )
+  const item = fixture(
+    context,
+    setup +
+      `
+type Use = (step: Continuation<string, string>) => DispatchResult<string> | Promise<DispatchResult<string>>
+const Host = defineComponent({ name: 'host', exports: [Pipeline] }, ctx => ctx.provide(Pipeline))
+${layers.join('\n')}
+const runtime = createLifecycleRuntime({
+  roots: [Host, ${cases.map((_, index) => `Layer${index}`).join(', ')}],
+})
+const host = runtime.install(Host, undefined)
+try {
+  for (const Layer of [${cases.map((_, index) => `Layer${index}`).join(', ')}]) {
+    const layer = runtime.install(Layer, undefined)
+    try {
+      await runtime.settle()
+      await runtime.bind(Pipeline).route('job')
+      console.log('ok')
+    } catch (error) {
+      console.log(String(error))
+    } finally {
+      await runtime.dispose(layer)
+    }
+  }
+} finally {
+  await runtime.dispose(host)
+}
+`,
+  )
+  // Give the known factory calls their actual initialized lexical slots.
+  assert.deepEqual(
+    item.obligations.map(({ verdict }) => verdict),
+    cases.map(({ verdict }) => verdict),
+  )
+  assert.equal(item.obligations[1].evidence.continuationUpperBound, 0)
+  assert.equal(item.report.diagnostics.filter(({ stableCode }) => stableCode === 'CL6007').length, 2)
+  const run = spawnSync(process.execPath, [item.file], {
+    cwd: item.root,
+    encoding: 'utf8',
+    timeout: 5000,
+  })
+  assert.ifError(run.error)
+  assert.equal(run.status, 0, run.stderr)
+  assert.deepEqual(
+    run.stdout.trim().split('\n'),
+    cases.map(({ runtime }) => runtime),
+  )
+})

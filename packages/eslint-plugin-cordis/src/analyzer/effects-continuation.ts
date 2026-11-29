@@ -2,6 +2,7 @@ import ts from 'typescript'
 import type { Callback } from './effects-fragment.js'
 import { constInitializer, type NativeProvenance } from './native-provenance.js'
 import { bindingsAreStable, literalTruth } from './effects-reachability.js'
+import { comparePrimitives, literalPrimitive, type Primitive } from './effects-primitives.js'
 import {
   PlainRecordSyntax,
   simpleBindings,
@@ -41,7 +42,6 @@ type ContinuationCandidate = {
 }
 
 type Callable = ts.ArrowFunction | ts.FunctionExpression | ts.FunctionDeclaration
-type Primitive = string | number | boolean | null | undefined
 type Subject = object
 type Probe =
   | { readonly kind: 'number-type'; readonly subject: Subject }
@@ -62,17 +62,15 @@ type Constraint = {
   readonly numeric?: boolean
   readonly orders?: ReadonlyMap<number, number>
 }
-type Value =
-  | RecordField
-  | PlainRecord<RecordField>
-  | {
-      readonly kind: 'closure'
-      readonly body: Callable
-      readonly environment: ReadonlyMap<ts.Symbol, Value>
-    }
+type Closure = { readonly kind: 'closure'; readonly body: Callable; readonly scope: LexicalScope }
+type Value = RecordField | PlainRecord<RecordField> | Closure
 
-type State = {
+type LexicalScope = {
   readonly environment: ReadonlyMap<ts.Symbol, Value>
+  readonly frames: ReadonlyMap<Callable, object>
+}
+
+type State = LexicalScope & {
   readonly constraints: ReadonlyMap<Subject, Constraint>
   readonly firstAttempt?: Attempt
   readonly via: readonly ts.CallExpression[]
@@ -118,26 +116,12 @@ function subject(): RecordField {
 }
 
 function literalValue(node: ts.Expression): RecordField | undefined {
-  if (node.kind === ts.SyntaxKind.TrueKeyword) return literal(true)
-  if (node.kind === ts.SyntaxKind.FalseKeyword) return literal(false)
-  if (node.kind === ts.SyntaxKind.NullKeyword) return literal(null)
-  if (ts.isStringLiteralLike(node)) return literal(node.text)
-  if (ts.isNumericLiteral(node)) return literal(Number(node.text))
-  if (ts.isPrefixUnaryExpression(node)) {
-    if (node.operator === ts.SyntaxKind.ExclamationToken) {
-      const truth = literalTruth(node)
-      if (truth !== undefined) return literal(truth)
-    }
-    if (ts.isNumericLiteral(node.operand)) {
-      const value = Number(node.operand.text)
-      if (node.operator === ts.SyntaxKind.MinusToken) return literal(-value)
-      if (node.operator === ts.SyntaxKind.PlusToken) return literal(value)
-    }
+  const primitive = literalPrimitive(node)
+  if (primitive) return literal(primitive.value)
+  if (ts.isPrefixUnaryExpression(node) && node.operator === ts.SyntaxKind.ExclamationToken) {
+    const truth = literalTruth(node)
+    if (truth !== undefined) return literal(truth)
   }
-}
-
-function orderOf(left: number | string, right: number | string): number {
-  return left === right ? equal : left < right ? below : left > right ? above : unordered
 }
 
 class Unknown extends Error {
@@ -176,11 +160,10 @@ function constLocal(node: ts.Node | undefined): node is ts.VariableDeclaration {
   )
 }
 
-function within(node: ts.Node, scope: ts.Node): boolean {
-  for (let current: ts.Node | undefined = node; current; current = current.parent) {
-    if (current === scope) return true
+function lexicalParent(node: ts.Node): Callable | undefined {
+  for (let current: ts.Node | undefined = node.parent; current; current = current.parent) {
+    if (ts.isFunctionLike(current)) return callable(current) ? current : undefined
   }
-  return false
 }
 
 /** TypeScript classifies the runtime base of a class as a type node. */
@@ -199,6 +182,7 @@ class AffineAnalysis {
   readonly #active = new Set<Callable>()
   readonly #helpers = new Set<ts.CallExpression>()
   readonly #functionBindings = new Map<ts.Symbol, boolean>()
+  readonly #bindingOwners = new WeakMap<ts.Symbol, Callable | undefined>()
   readonly #formals = new WeakMap<Callable, readonly ts.Identifier[]>()
   #budget = 8192
   #possibleRepeat?: ContinuationCandidate
@@ -242,46 +226,87 @@ class AffineAnalysis {
     }
   }
 
+  #bindingOwner(symbol: ts.Symbol): Callable | undefined {
+    if (this.#bindingOwners.has(symbol)) return this.#bindingOwners.get(symbol)
+    const declaration = symbol.valueDeclaration
+    const owner =
+      declaration && (ts.isFunctionExpression(declaration) ? declaration : lexicalParent(declaration))
+    this.#bindingOwners.set(symbol, owner)
+    return owner
+  }
+
+  #closure(body: Callable, scope: LexicalScope): Closure {
+    const frames = new Map<Callable, object>()
+    for (let outer = lexicalParent(body); outer; outer = lexicalParent(outer)) {
+      const frame = scope.frames.get(outer)
+      if (frame) frames.set(outer, frame)
+    }
+    const environment = new Map<ts.Symbol, Value>()
+    for (const [symbol, value] of scope.environment) {
+      const owner = this.#bindingOwner(symbol)
+      if (owner && frames.has(owner)) environment.set(symbol, value)
+    }
+    return { kind: 'closure', body, scope: { environment, frames } }
+  }
+
+  #capturedScope({ scope }: Closure, caller: LexicalScope): LexicalScope {
+    const environment = new Map(scope.environment)
+    for (const [symbol, value] of caller.environment) {
+      if (environment.has(symbol)) continue
+      // A declaration can initialize after closure creation. Its value
+      // belongs to the closure only in that same activation of its owner.
+      const owner = this.#bindingOwner(symbol)
+      if (!owner) continue
+      const frame = scope.frames.get(owner)
+      if (frame && caller.frames.get(owner) === frame) environment.set(symbol, value)
+    }
+    return { environment, frames: scope.frames }
+  }
+
   #containsAuthority(
     node: ts.Node,
-    environment: ReadonlyMap<ts.Symbol, Value>,
-    scanned = new Set<ts.Node>(),
+    scope: LexicalScope,
+    scanned = new Map<LexicalScope['frames'], Set<ts.Node>>(),
     depth = 0,
   ): boolean {
-    if (scanned.has(node)) return false
+    const visited = scanned.get(scope.frames) ?? new Set()
+    if (visited.has(node)) return false
     const base = classBase(node)
-    if (base) return this.#containsAuthority(base, environment, scanned)
+    if (base) return this.#containsAuthority(base, scope, scanned, depth + 1)
     if (ts.isTypeNode(node)) return false
     if (depth > 128) throw new Unknown(node)
-    scanned.add(node)
+    visited.add(node)
+    scanned.set(scope.frames, visited)
     this.#tick(node)
     this.#guard(node)
     if (ts.isIdentifier(node)) {
       const symbol = this.#symbol(node)
-      const value = symbol && environment.get(symbol)
+      const value = symbol && scope.environment.get(symbol)
       if (value && this.#carriesRecord(value)) return true
       if (value?.kind === 'closure') {
         return this.#containsAuthority(
           value.body,
-          new Map([...value.environment, ...environment]),
+          this.#capturedScope(value, scope),
           scanned,
+          depth + 1,
         )
       }
       const declaration = symbol?.valueDeclaration
-      if (!value && declaration && [...this.#active].some((active) => within(declaration, active))) {
+      const owner = symbol && this.#bindingOwner(symbol)
+      if (!value && declaration && owner && scope.frames.has(owner)) {
         const initial = constInitializer(symbol)
-        if (initial && this.#containsAuthority(initial, environment, scanned, depth + 1)) return true
+        if (initial && this.#containsAuthority(initial, scope, scanned, depth + 1)) return true
         if (
           ts.isFunctionDeclaration(declaration) &&
           declaration.body &&
-          this.#containsAuthority(declaration.body, environment, scanned, depth + 1)
+          this.#containsAuthority(declaration.body, scope, scanned, depth + 1)
         )
           return true
       }
     }
     return (
       ts.forEachChild(node, (child) =>
-        this.#containsAuthority(child, environment, scanned, depth + 1) ? true : undefined,
+        this.#containsAuthority(child, scope, scanned, depth + 1) ? true : undefined,
       ) ?? false
     )
   }
@@ -297,7 +322,7 @@ class AffineAnalysis {
     return (
       this.#carriesRecord(value) ||
       (value.kind === 'closure' &&
-        this.#containsAuthority(value.body, new Map([...value.environment, ...state.environment])))
+        this.#containsAuthority(value.body, this.#capturedScope(value, state)))
     )
   }
 
@@ -391,17 +416,16 @@ class AffineAnalysis {
         declaration.body &&
         this.#fixedBinding(symbol, declaration)
       ) {
-        return { kind: 'closure', body: declaration, environment: state.environment }
+        return this.#closure(declaration, state)
       }
       if (!constLocal(declaration)) break
-      // Active-region consts enter the environment only as their initializer runs.
-      if ([...this.#active].some((active) => within(declaration, active))) break
+      // Local consts enter their captured frame only when their initializer runs.
+      const owner = this.#bindingOwner(symbol)
+      if (owner && state.frames.has(owner)) break
       if (!declaration.initializer) break
       input = this.unwrap(declaration.initializer)
     }
-    return callable(input) && input.body
-      ? { kind: 'closure', body: input, environment: state.environment }
-      : ordinary
+    return callable(input) && input.body ? this.#closure(input, state) : ordinary
   }
 
   #normal(state: State, value = ordinary): Evaluated {
@@ -413,7 +437,7 @@ class AffineAnalysis {
   }
 
   #opaqueState(node: ts.Node, state: State): State {
-    if (this.#containsAuthority(node, state.environment)) throw new Unknown(node)
+    if (this.#containsAuthority(node, state)) throw new Unknown(node)
     return this.#uncertain(state, 'opaque-evaluation')
   }
 
@@ -514,7 +538,7 @@ class AffineAnalysis {
     const projected = this.#recordProjection(node, state)
     if (projected) return result(projected)
     if (ts.isArrowFunction(node) || ts.isFunctionExpression(node)) {
-      return result({ kind: 'closure', body: node, environment: state.environment })
+      return result(this.#closure(node, state))
     }
     const constant = literalValue(node)
     if (constant) return result(constant)
@@ -657,15 +681,8 @@ class AffineAnalysis {
         const a = left.value.kind === 'ordinary' ? left.value.knowledge : undefined
         const b = right.value.kind === 'ordinary' ? right.value.knowledge : undefined
         if (a?.kind === 'literal' && b?.kind === 'literal') {
-          if (strict) {
-            return [this.#normal(state, literal((a.value === b.value) === (mask === equal)))]
-          }
-          if (
-            (typeof a.value === 'number' && typeof b.value === 'number') ||
-            (typeof a.value === 'string' && typeof b.value === 'string')
-          ) {
-            return [this.#normal(state, literal(!!(orderOf(a.value, b.value) & mask)))]
-          }
+          const compared = comparePrimitives(operator, a.value, b.value)
+          if (compared !== undefined) return [this.#normal(state, literal(compared))]
         }
         // Normalize the tested binding to the left. The operands were still
         // evaluated above in their original JavaScript order.
@@ -708,7 +725,7 @@ class AffineAnalysis {
     const callee = this.unwrap(node.expression)
     const projected = this.#recordProjection(callee, state)
     const target = projected ?? this.#callee(node.expression, state)
-    if (target.kind === 'ordinary' && this.#containsAuthority(node.expression, state.environment)) {
+    if (target.kind === 'ordinary' && this.#containsAuthority(node.expression, state)) {
       throw new Unknown(node.expression)
     }
     const name = ts.isIdentifier(callee) ? this.#symbol(callee) : undefined
@@ -750,11 +767,16 @@ class AffineAnalysis {
         this.#helpers.add(node)
         const entering = {
           ...state,
-          environment: new Map([...target.environment, ...state.environment]),
+          ...this.#capturedScope(target, state),
           via: [...state.via, node],
         }
         return this.#body(target.body, args, entering, joined).flatMap((exit): Result[] => {
-          const restored = { ...exit.state, environment: state.environment, via: state.via }
+          const restored = {
+            ...exit.state,
+            environment: state.environment,
+            frames: state.frames,
+            via: state.via,
+          }
           if (exit.exit === 'throw') {
             if (!asynchronous) return [this.#throw(restored)]
             // A rejected async helper returns a promise. At a joined call
@@ -869,7 +891,7 @@ class AffineAnalysis {
     }
     if (ts.isTryStatement(node) && !node.catchClause && node.finallyBlock) {
       const finallyBlock = node.finallyBlock
-      if (this.#containsAuthority(finallyBlock, state.environment)) throw new Unknown(finallyBlock)
+      if (this.#containsAuthority(finallyBlock, state)) throw new Unknown(finallyBlock)
       return this.#block(node.tryBlock.statements, state, joined).flatMap((incoming) =>
         this.#block(finallyBlock.statements, incoming.state, joined).map((finalizer) =>
           finalizer.exit === 'continue' ? { ...incoming, state: finalizer.state } : finalizer,
@@ -920,13 +942,10 @@ class AffineAnalysis {
     if (args.slice(parameters.length).some((value) => value.kind === 'next')) throw new Unknown(body)
     this.#active.add(body)
     try {
+      state = { ...state, frames: new Map(state.frames).set(body, {}) }
       if (ts.isFunctionExpression(body) && body.name) {
         // The inner name refers to the same closure even when its outer alias is different.
-        state = this.#bind(state, body.name, {
-          kind: 'closure',
-          body,
-          environment: state.environment,
-        })
+        state = this.#bind(state, body.name, this.#closure(body, state))
       }
       for (const [index, parameter] of parameters.entries()) {
         state = this.#bind(state, parameter, args[index] ?? ordinary)
@@ -950,6 +969,7 @@ class AffineAnalysis {
       const args = callback.parameters.length > 1 ? [input, next] : [input]
       const initial: State = {
         environment: new Map(),
+        frames: new Map(),
         constraints: new Map(),
         via: [],
         openPremises: [],

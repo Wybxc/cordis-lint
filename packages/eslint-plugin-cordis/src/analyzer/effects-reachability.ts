@@ -1,4 +1,5 @@
 import ts from 'typescript'
+import { literalPrimitive } from './effects-primitives.js'
 import type { NativeProvenance } from './native-provenance.js'
 
 export function unwrap(input: ts.Expression): ts.Expression {
@@ -16,15 +17,8 @@ export function unwrap(input: ts.Expression): ts.Expression {
 
 export function literalTruth(expression: ts.Expression): boolean | undefined {
   const value = unwrap(expression)
-  if (value.kind === ts.SyntaxKind.TrueKeyword) return true
-  if (value.kind === ts.SyntaxKind.FalseKeyword || value.kind === ts.SyntaxKind.NullKeyword) {
-    return false
-  }
-  if (ts.isStringLiteralLike(value)) return value.text !== ''
-  if (ts.isNumericLiteral(value)) {
-    const number = Number(value.text)
-    return Number.isNaN(number) ? undefined : number !== 0
-  }
+  const literal = literalPrimitive(value)
+  if (literal) return !!literal.value
   if (ts.isPrefixUnaryExpression(value) && value.operator === ts.SyntaxKind.ExclamationToken) {
     const operand = literalTruth(value.operand)
     if (operand !== undefined) return !operand
