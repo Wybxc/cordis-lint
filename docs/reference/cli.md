@@ -177,7 +177,19 @@ dependency replacement reuses the same Context and retires setup owned by the
 old episode. The deployment verdict stays Unknown. Literal JavaScript plugin
 exports can supply a conditional source subject. A typed Cordis registration
 can establish the entry from its compiler bindings.
-[Measured recovery cases](../../benchmarks/recovery-accuracy.md)
+
+CL4003 also recognizes a finite Node loader expression. It follows the imported
+`createRequire` and `pathToFileURL` functions from a literal package anchor to
+the installed Cordis entry. It reads that entry and its same-package declarations.
+The evidence records both paths, the package version, and the entry digest.
+This profile requires private, stable resolver and Context bindings,
+ordinary Node loading, and the installed Cordis API. The runtime must
+resolve from the same physical anchor. Emitting or moving the source can
+change that anchor. Other native checks use compiler-resolved Context
+declarations.
+[Measured recovery cases](../../benchmarks/recovery-accuracy.md) ·
+[Node resolver](https://nodejs.org/api/modules.html#requireresolverequest-options) ·
+[Node file imports](https://nodejs.org/api/esm.html#import-expressions)
 
 ## Exit codes and report formats
 

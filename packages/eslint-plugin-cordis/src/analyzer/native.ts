@@ -1,8 +1,10 @@
 import ts from 'typescript'
 import { bindingsAreStable } from './effects-reachability.js'
+import { NativeNodeLoader, type NativeNodeCordisResolution } from './native-node-loader.js'
 import {
   constInitializer,
   nativeRange,
+  precedingConst,
   NativeProvenance,
   unwrapNativeExpression,
   usesNativeBinding,
@@ -31,6 +33,7 @@ interface Setup {
   readonly injected: ReadonlySet<string>
   readonly entry: NativeRecoveryEntry
   readonly nativeContext: boolean
+  readonly loader?: NativeNodeCordisResolution
 }
 
 type SetupFunction =
@@ -43,13 +46,35 @@ function nameOf(property: ts.ObjectLiteralElementLike): string | undefined {
   }
 }
 
-function literal(input: ts.Expression | undefined): string | undefined {
+function literal(
+  input: ts.Expression | undefined,
+  provenance?: NativeProvenance,
+  seen = new Set<ts.Symbol>(),
+): string | undefined {
   if (!input) return
   const expression = unwrapNativeExpression(input)
-  return ts.isStringLiteralLike(expression) && expression.text ? expression.text : undefined
+  if (ts.isStringLiteralLike(expression)) return expression.text || undefined
+  if (!provenance || !ts.isIdentifier(expression)) return
+  const binding = provenance.symbol(expression)
+  const declaration = binding?.valueDeclaration
+  if (
+    !binding ||
+    seen.has(binding) ||
+    seen.size >= 32 ||
+    !declaration ||
+    !ts.isVariableDeclaration(declaration)
+  )
+    return
+  const source = precedingConst(declaration, expression)
+  if (!source) return
+  seen.add(binding)
+  return literal(source.initializer, provenance, seen)
 }
 
-function injectedKeys(input: ts.Expression): ReadonlySet<string> | undefined {
+function injectedKeys(
+  input: ts.Expression,
+  provenance: NativeProvenance,
+): ReadonlySet<string> | undefined {
   let expression = unwrapNativeExpression(input)
   if (
     ts.isAsExpression(expression) &&
@@ -62,7 +87,7 @@ function injectedKeys(input: ts.Expression): ReadonlySet<string> | undefined {
   const keys = new Set<string>()
   if (ts.isArrayLiteralExpression(expression)) {
     for (const entry of expression.elements) {
-      const key = literal(entry)
+      const key = literal(entry, provenance)
       if (!key) return
       keys.add(key)
     }
@@ -84,6 +109,7 @@ function setupByFunction(
   injected: ReadonlySet<string>,
   provenance: NativeProvenance,
   entry: NativeRecoveryEntry,
+  loader?: NativeNodeCordisResolution,
 ): Setup | undefined {
   const context = node.parameters[0]
   if (
@@ -99,12 +125,14 @@ function setupByFunction(
   // Cordis use uses a generic parameter, so an inline callback can be typed as any
   // by the compiler. The known native call itself supplies the first Context.
   const nativeContext =
-    (entry === 'cordis-registration' && !context.type) || provenance.contextType(context.name)
+    !loader &&
+    ((entry === 'cordis-registration' && !context.type) || provenance.contextType(context.name))
   // A JavaScript plugin can export a Cordis-compatible entry without naming
   // the Context type. Its exported ABI supplies a conditional source subject.
   const source = node.getSourceFile()
   if (
     !nativeContext &&
+    !loader &&
     (entry !== 'plugin-exports' ||
       !injected.size ||
       !/\.(?:mjs|js)$/.test(source.fileName) ||
@@ -113,23 +141,35 @@ function setupByFunction(
   )
     return
   const symbol = provenance.symbol(context.name)
-  if (symbol) return { injected, context: symbol, body: node.body, entry, nativeContext }
+  if (symbol)
+    return {
+      injected,
+      context: symbol,
+      body: node.body,
+      entry,
+      nativeContext,
+      ...(loader && { loader }),
+    }
 }
 
-function setupByCall(call: ts.CallExpression, provenance: NativeProvenance): Setup | undefined {
+function setupByCall(
+  call: ts.CallExpression,
+  provenance: NativeProvenance,
+  nodeLoader: NativeNodeLoader,
+): Setup | undefined {
   const callee = provenance.method(call, 'cordis')
-  if (
-    !callee ||
-    (callee.name.text !== 'use' && callee.name.text !== 'plugin') ||
-    !provenance.hostContext(callee.expression)
-  )
-    return
+  const typed =
+    callee &&
+    (callee.name.text === 'use' || callee.name.text === 'plugin') &&
+    provenance.hostContext(callee.expression)
+  const loader = typed ? undefined : nodeLoader.registration(call)
+  if (!typed && !loader) return
 
   const arg = call.arguments[0]
   if (!arg) return
   const component = unwrapNativeExpression(arg)
   if (ts.isFunctionExpression(component) || ts.isArrowFunction(component)) {
-    return setupByFunction(component, new Set(), provenance, 'cordis-registration')
+    return setupByFunction(component, new Set(), provenance, 'cordis-registration', loader)
   }
   if (!ts.isObjectLiteralExpression(component)) return
 
@@ -141,7 +181,9 @@ function setupByCall(call: ts.CallExpression, provenance: NativeProvenance): Set
     if (key === undefined || seen.has(key)) return
     seen.add(key)
     if (key === 'inject') {
-      const dependencies = ts.isPropertyAssignment(entry) ? injectedKeys(entry.initializer) : undefined
+      const dependencies = ts.isPropertyAssignment(entry)
+        ? injectedKeys(entry.initializer, provenance)
+        : undefined
       if (!dependencies) return
       injected = dependencies
     } else if (key === 'apply') {
@@ -152,7 +194,7 @@ function setupByCall(call: ts.CallExpression, provenance: NativeProvenance): Set
       }
     }
   }
-  if (apply) return setupByFunction(apply, injected, provenance, 'cordis-registration')
+  if (apply) return setupByFunction(apply, injected, provenance, 'cordis-registration', loader)
 }
 
 function directExport(source: ts.SourceFile, provenance: NativeProvenance, name: string) {
@@ -203,7 +245,7 @@ function exportedSetup(source: ts.SourceFile, provenance: NativeProvenance): Set
   )
     return
   const initializer = constInitializer(injection)
-  const declared = initializer && injectedKeys(initializer)
+  const declared = initializer && injectedKeys(initializer, provenance)
   if (declared) return setupByFunction(declaration, declared, provenance, 'plugin-exports')
 }
 
@@ -308,6 +350,7 @@ export function analyzeNativeSource(
   if (cached) return cached
 
   const provenance = new NativeProvenance(program.getTypeChecker())
+  const loader = new NativeNodeLoader(program, provenance)
   const findings = new Map<string, NativeFinding>()
   const emit = (finding: NativeFinding) => findings.set(finding.code + ':' + finding.start, finding)
   function audit(setup: Setup): void {
@@ -335,7 +378,7 @@ export function analyzeNativeSource(
   if (exported) audit(exported)
   function visit(node: ts.Node): void {
     if (ts.isCallExpression(node)) {
-      const setup = setupByCall(node, provenance)
+      const setup = setupByCall(node, provenance, loader)
       if (setup) audit(setup)
     }
     ts.forEachChild(node, visit)

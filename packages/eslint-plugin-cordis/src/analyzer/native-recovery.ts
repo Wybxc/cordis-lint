@@ -9,6 +9,7 @@ import {
   type NativeSourceRange,
 } from './native-provenance.js'
 import { valueSymbol } from './plain-record.js'
+import type { NativeNodeCordisResolution } from './native-node-loader.js'
 
 export type NativeRecoveryEntry = 'plugin-exports' | 'cordis-registration'
 
@@ -17,6 +18,7 @@ interface RecoverySetup {
   readonly context: ts.Symbol
   readonly injected: ReadonlySet<string>
   readonly entry: NativeRecoveryEntry
+  readonly loader?: NativeNodeCordisResolution
 }
 
 interface SkippedSetup {
@@ -37,6 +39,7 @@ const premises = Object.freeze([
 export interface NativeRecoveryEvidence {
   readonly kind: 'context-keyed-setup-guard'
   readonly entry: NativeRecoveryEntry
+  readonly loader?: NativeNodeCordisResolution
   readonly injected: readonly string[]
   readonly cache: NativeSourceRange
   readonly insertion: NativeSourceRange
@@ -275,6 +278,7 @@ export function nativeRecoveryGuards(
       evidence: Object.freeze({
         kind: 'context-keyed-setup-guard',
         entry: setup.entry,
+        ...(setup.loader && { loader: setup.loader }),
         injected: Object.freeze([...setup.injected]),
         cache: Object.freeze(nativeRange(source, declaration)),
         insertion: Object.freeze(nativeRange(source, insertion.call)),

@@ -1,9 +1,17 @@
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
-import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  realpathSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs'
 import { createRequire } from 'node:module'
 import { tmpdir } from 'node:os'
-import { dirname, join } from 'node:path'
+import { dirname, join, resolve } from 'node:path'
 import { test } from 'node:test'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import parser from '@typescript-eslint/parser'
@@ -327,4 +335,133 @@ host.use({
   assert.equal(warning.ruleId, 'cordis/native-lifecycle')
   assert.equal(warning.severity, 1)
   assert.equal(warning.line, guardLine)
+})
+
+test('native recovery authenticates a finite Node loader and rejects rebound inputs', (context) => {
+  const root = realpathSync(fixture(context))
+  const started = join(root, 'source-executed')
+  const source = `import { createRequire as makeRequire } from 'node:module'
+import { pathToFileURL as fileURL } from 'node:url'
+import { writeFileSync } from 'node:fs'
+writeFileSync(${JSON.stringify(started)}, 'executed')
+const loader = makeRequire(new URL('./package.json', import.meta.url))
+const { Context: Root } = await import(fileURL(loader.resolve('cordis')).href)
+const host = new Root()
+const seen = new WeakSet()
+const key = 'reportClock'
+host.use({
+  inject: [key],
+  apply(ctx) {
+    if (seen.has(ctx)) return
+    seen.add(ctx)
+    ctx.effect(() => () => {})
+  },
+})`
+
+  const foreign = join(root, 'foreign')
+  const foreignPackage = join(foreign, 'node_modules', 'cordis')
+  mkdirSync(foreignPackage, { recursive: true })
+  writeFileSync(join(foreign, 'package.json'), '{"type":"module"}')
+  writeFileSync(
+    join(foreignPackage, 'package.json'),
+    JSON.stringify({
+      type: 'module',
+      name: 'cordis',
+      version: '4.0.0-rc.13',
+      exports: { types: './index.d.ts', default: './index.js' },
+    }),
+  )
+  writeFileSync(join(foreignPackage, 'index.js'), 'export class Context {}\nexport function then() {}')
+  writeFileSync(
+    join(foreignPackage, 'index.d.ts'),
+    'export declare class Context { use(component: object): void }',
+  )
+
+  const variants = {
+    valid: source,
+    wrongSpecifier: source.replace("loader.resolve('cordis')", "loader.resolve('./index.js')"),
+    wrongBuiltin: source.replace("'node:module'", "'node:fs'"),
+    url: source.replace('const loader =', 'const URL = class {}; const loader ='),
+    metaAssignment: source.replace(
+      'const loader =',
+      "import.meta.url = 'file:///different/source.mjs'; const loader =",
+    ),
+    metaEscape: source.replace(
+      'const loader =',
+      "Object.assign(import.meta, { url: 'file:///different/source.mjs' }); const loader =",
+    ),
+    resolver: source.replace(
+      'const { Context:',
+      "Object.defineProperty(loader, 'resolve', {value: () => ''}); const { Context:",
+    ),
+    resolverExport: source.replace('const loader =', 'export const loader ='),
+    constructor: source.replace('const host =', 'Object.getPrototypeOf(Root); const host ='),
+    constructorExport: source.replace('const { Context:', 'export const { Context:'),
+    host: source.replace('const seen =', "Reflect.set(host, 'use', () => {}); const seen ="),
+    hostExport: source.replace('const host =', 'export const host ='),
+    openKey: source.replace('const key =', 'let key ='),
+    uninitializedKey: source.replace("const key = 'reportClock'\n", '') + "\nconst key = 'reportClock'",
+    thenable: source.replace("new URL('./package.json'", "new URL('./foreign/package.json'"),
+  }
+  const files = Object.entries(variants).map(([name, text]) => {
+    const file = name + '.mjs'
+    writeFileSync(join(root, file), text)
+    return file
+  })
+
+  writeFileSync(
+    join(root, 'tsconfig.loader.json'),
+    JSON.stringify({
+      compilerOptions: { ...compilerOptions, allowJs: true, checkJs: false, noEmit: true },
+      files: [...files, fileURLToPath(new URL('./report-routes.test.mjs', import.meta.url))],
+    }),
+  )
+  const { status, report } = runCheck(root, 'tsconfig.loader.json', '--native')
+  assert.equal(status, 1)
+  assert.equal(report.verdict, 'unknown')
+  assert.equal(report.coverage.refuted, 0)
+  assert.equal(existsSync(started), false)
+
+  const recoveries = report.obligations.filter(({ kind }) => kind === 'native-recovery')
+  assert.equal(recoveries.length, 2)
+  const synthetic = recoveries.find(({ file }) => file === 'valid.mjs')
+  const c2 = recoveries.find(({ file }) => file.endsWith('/tests/integration/report-routes.test.mjs'))
+  assert.deepEqual(synthetic.evidence.injected, ['reportClock'])
+  assert.deepEqual(c2.evidence.injected, ['reportWeb'])
+  for (const recovery of [synthetic, c2]) {
+    const { loader, skipped, entry } = recovery.evidence
+    assert.equal(entry, 'cordis-registration')
+    assert.equal(recovery.verdict, 'unknown')
+    assert.deepEqual(
+      skipped.map(({ operation }) => operation),
+      ['effect'],
+    )
+    assert.equal(loader.kind, 'node-cordis-resolution')
+    assert.equal(loader.package, 'cordis')
+    assert.match(loader.version, /^4\./)
+    assert.equal(resolve(root, loader.entryFile), realpathSync(fromExample.resolve('cordis')))
+    assert.match(loader.entrySha256, /^[a-f0-9]{64}$/)
+    assert.ok(loader.premises.includes('same-node-module-resolution'))
+  }
+  assert.equal(report.diagnostics.filter(({ code }) => code === 'CL4003').length, 2)
+
+  // A JavaScript write to a global can affect the TypeScript symbol for every
+  // source file in the program. Analyze this control in its own project.
+  writeFileSync(
+    join(root, 'replaced-url.mjs'),
+    source.replace('const loader =', "globalThis['URL'] = class {}; const loader ="),
+  )
+  writeFileSync(
+    join(root, 'tsconfig.replaced-url.json'),
+    JSON.stringify({
+      compilerOptions: { ...compilerOptions, allowJs: true, checkJs: false, noEmit: true },
+      files: ['replaced-url.mjs'],
+    }),
+  )
+  const replacedUrl = runCheck(root, 'tsconfig.replaced-url.json', '--native')
+  assert.equal(replacedUrl.status, 0)
+  assert.equal(
+    replacedUrl.report.obligations.some(({ kind }) => kind === 'native-recovery'),
+    false,
+  )
 })

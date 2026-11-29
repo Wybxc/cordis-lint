@@ -165,6 +165,14 @@ export function makeReport(reports: readonly AnalysisReport[], strict: boolean, 
               ...evidence,
               cache: relativeLocation(evidence.cache),
               insertion: relativeLocation(evidence.insertion),
+              ...(evidence.loader && {
+                loader: {
+                  ...evidence.loader,
+                  anchorFile: fileLocation(cwd, evidence.loader.anchorFile).file!,
+                  entryFile: fileLocation(cwd, evidence.loader.entryFile).file!,
+                  declarationFile: fileLocation(cwd, evidence.loader.declarationFile).file!,
+                },
+              }),
               skipped: evidence.skipped.map((item) => ({ ...item, site: relativeLocation(item.site) })),
             },
           }

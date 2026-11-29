@@ -2,9 +2,41 @@ import { readFileSync, realpathSync } from 'node:fs'
 import { dirname, join, sep } from 'node:path'
 import ts from 'typescript'
 
-interface PackageIdentity {
+export interface InstalledPackage {
+  readonly root: string
   readonly name: string
   readonly version: string
+  readonly type: 'module' | 'commonjs' | undefined
+}
+
+export function installedPackage(file: string): InstalledPackage | undefined {
+  let directory: string
+  try {
+    const physical = realpathSync(file)
+    if (!physical.split(sep).includes('node_modules')) return
+    directory = dirname(physical)
+  } catch {
+    return
+  }
+
+  for (;;) {
+    try {
+      const data = JSON.parse(readFileSync(join(directory, 'package.json'), 'utf8')) as {
+        name?: unknown
+        version?: unknown
+        type?: unknown
+      }
+      if (typeof data.name === 'string' && typeof data.version === 'string') {
+        const type = data.type === 'module' || data.type === 'commonjs' ? data.type : undefined
+        return { root: directory, name: data.name, version: data.version, type }
+      }
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') return
+    }
+    const parent = dirname(directory)
+    if (parent === directory) return
+    directory = parent
+  }
 }
 
 export function unwrapNativeExpression(input: ts.Expression): ts.Expression {
@@ -26,7 +58,7 @@ export function constInitializer(symbol: ts.Symbol | undefined): ts.Expression |
 }
 
 export class NativeProvenance {
-  readonly #packages = new WeakMap<ts.SourceFile, PackageIdentity | null>()
+  readonly #packages = new WeakMap<ts.SourceFile, InstalledPackage | null>()
 
   constructor(readonly checker: ts.TypeChecker) {}
 
@@ -37,40 +69,12 @@ export class NativeProvenance {
       : symbol
   }
 
-  #packageOf(source: ts.SourceFile): PackageIdentity | null {
-    if (this.#packages.has(source)) return this.#packages.get(source) ?? null
-
-    const remember = (identity: PackageIdentity | null) => {
-      this.#packages.set(source, identity)
-      return identity
-    }
-    if (!source.isDeclarationFile) return remember(null)
-
-    let directory: string
-    try {
-      const file = realpathSync(source.fileName)
-      if (!file.split(sep).includes('node_modules')) return remember(null)
-      directory = dirname(file)
-    } catch {
-      return remember(null)
-    }
-
-    for (;;) {
-      try {
-        const data = JSON.parse(readFileSync(join(directory, 'package.json'), 'utf8')) as {
-          name?: unknown
-          version?: unknown
-        }
-        if (typeof data.name === 'string' && typeof data.version === 'string') {
-          return remember({ name: data.name, version: data.version })
-        }
-      } catch (error) {
-        if ((error as NodeJS.ErrnoException).code !== 'ENOENT') return remember(null)
-      }
-      const parent = dirname(directory)
-      if (parent === directory) return remember(null)
-      directory = parent
-    }
+  #packageOf(source: ts.SourceFile): InstalledPackage | null {
+    const cached = this.#packages.get(source)
+    if (cached !== undefined) return cached
+    const identity = source.isDeclarationFile ? (installedPackage(source.fileName) ?? null) : null
+    this.#packages.set(source, identity)
+    return identity
   }
 
   fromPackage(declaration: ts.Node | undefined, name: 'cordis' | '@types/node'): boolean {
@@ -182,4 +186,27 @@ export function usesNativeBinding(
   seen.add(symbol)
   const initializer = constInitializer(symbol)
   return !!initializer && usesNativeBinding(initializer, target, provenance, seen)
+}
+
+/** Lexical declarations read by the finite loader and by literal metadata. */
+export function precedingConst(
+  declaration: ts.VariableDeclaration,
+  read: ts.Node,
+): { readonly initializer: ts.Expression; readonly scope: ts.Block | ts.SourceFile } | undefined {
+  const list = declaration.parent
+  const statement = list.parent
+  if (
+    !declaration.initializer ||
+    !ts.isVariableDeclarationList(list) ||
+    !(list.flags & ts.NodeFlags.Const) ||
+    !ts.isVariableStatement(statement) ||
+    ts.getModifiers(statement)?.some(({ kind }) => kind === ts.SyntaxKind.ExportKeyword)
+  )
+    return
+  const scope = statement.parent
+  if (!ts.isBlock(scope) && !ts.isSourceFile(scope)) return
+  let use: ts.Node | undefined = read
+  while (use?.parent && use.parent !== scope) use = use.parent
+  if (use?.parent !== scope || statement.end > use.getStart()) return
+  return { initializer: declaration.initializer, scope }
 }
