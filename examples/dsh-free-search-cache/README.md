@@ -47,3 +47,36 @@ other search tools would each require separate migration work. [Upstream cache i
 The fixture consumes MIT-licensed releases of the plugin and DSH packages.
 [Plugin license](https://github.com/DDDMUC/dsh-free-search/blob/adbbcbb2b91bf1b73b6535db8b24b0c33a6ceddb/LICENSE)
 · [DSH source repository](https://github.com/deepseek-ai/deepseek-harness)
+
+## Steady-state timing on the same workload
+
+The opt-in benchmark uses the fixture's registration and invocation paths. It alternates
+the order of implementations in paired blocks. Preflight compares model-visible JSON
+schemas and exact DSH results. Each measurement cycles through a cache hit with the
+default limit, a clamped limit, and a miss. Run from the repository root after the build
+and fixture installation above.
+
+```sh
+for i in 1 2 3; do
+  CORDIS_BENCH_REVISION="$(git rev-parse HEAD)" \
+    CORDIS_BENCH_ROUNDS=12 CORDIS_BENCH_OPERATIONS=2000 CORDIS_BENCH_WARMUP=1000 \
+    npm --prefix examples/dsh-free-search-cache/fixture run --silent benchmark > "run-$i.json"
+done
+```
+
+The reference run used the runtime at `fe0734356cc11724fa61a79f837f2018c46316fa` on Apple M4,
+macOS 26.4, Node 24.22.3, and SQLite 3.54.1. It used concurrency one, two cached pages,
+tracing disabled, and 2,000 warmup operations per path per workload in each process.
+Three fresh processes produced 36 paired blocks per workload.
+
+| Workload            | Native median µs/op | Managed median µs/op | Median paired ratio, managed/native | Paired ratio IQR |
+| ------------------- | ------------------: | -------------------: | ----------------------------------: | ---------------: |
+| Invoke              |              80.448 |               70.342 |                               0.870 |      0.864–0.880 |
+| Discover and invoke |              91.020 |               71.048 |                               0.781 |      0.771–0.795 |
+
+Discovery compares the native `tools.schemas()` inspection with the managed catalog.
+Both paths use DSH validation, SQLite execution, and rendering. The native executor
+reuses a pipeline that reads its scoped tool registry. The managed adapter creates a
+pipeline per call and supplies the selected definition. The results measure these
+integration paths for one tool in a small local cache. Full prompt assembly, provider
+replacement, concurrent execution, and larger registries require separate measurements.
