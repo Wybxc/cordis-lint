@@ -519,6 +519,21 @@ schedules uses the erased service observation, while recovery traces include the
 | Scoped dynamic and static assembly        | `ScopedDynamic.kdynamic_agree` and `kstatic_assembly` compare quiet, failure-free runs with the same surviving instance rows under their scope, rank and service hypotheses.                                                                                                                                                                                                                                                                                                                                               | The finite table theorem transports concrete typed inputs and the root ledger through erasure. An exact replay compares an interleaved temporary export and provider handover to static assembly. [ScopedDynamicConfluence.v](../../verification/rocq/ScopedDynamicConfluence.v)                                                                                                                                                                                                                                                     |
 | Recorded effect elaboration               | `compile_checked_effects_sound` gives `Bounded`, declared and total provisioning, access availability and exact operation and spawn occurrences for accepted recorded effects. It applies to the extracted replay compiler after recording and name encoding.                                                                                                                                                                                                                                                              | Trusted TypeScript authoring and the bounded source interpreter both generate admitted lifecycle IR. Separate replay compares each with the extracted model. The Rocq bridge starts at the recorded effects and its context.                                                                                                                                                                                                                                                                                                         |
 
+The direct host `runtime.react` API fixes a declared subject's physical generation.
+Its checked profile proves exact admission and capture, requires the inherited
+subject grant at descendant Begin, and refuses cleanup or finish of either
+endpoint while the attachment row exists. A close that reaches either endpoint
+also marks its unbegun attachments unwanted. The fixture replays exact release
+for overlapping retirement, with additional runs against the published DSH
+Scope and Tools packages. The direct profile covers synchronous attachment
+activation and asynchronous cleanup. The upstream capture lemma covers an
+accepted `IReact` followed by `LBegin` with a nominated visible key.
+Realm-level refinement and chronological asynchronous startup remain separate
+proof obligations.
+[Direct reaction checker](../../verification/rocq/ReactionReplay.v) ·
+[Upstream subject capture](../../verification/rocq/IntersectSubjectCapture.v) ·
+[Native DSH scope migration](../../examples/dsh-free-search-settings/README.md#two-ended-withdrawal-of-a-dsh-tool-restriction)
+
 The upstream EDSL runtime also checks payload-indexed scoped reactions against
 a reference replay combining `Intersect` and `ViewFail`. At the `b81529f` pin,
 a local run of `RT_LIB=intersect sh rt/run.sh 4` reproduced agreement in all

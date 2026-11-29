@@ -33,6 +33,7 @@
   "scripts": {
     "test": "node run.mjs",
     "test:coupled": "node run.mjs coupled",
+    "test:scoped-reactions": "node scoped-reactions.mjs",
     "test:scoped-tools": "node scoped-tools.mjs",
     "verify:coupled": "node verify-coupled.mjs"
   }

@@ -139,6 +139,12 @@ import {
 import { verifyScopedCompiledEffects, verifyScopedReference } from './conformance/scoped-reference.mjs'
 import { verifyQueuedRuntime } from './conformance/queue.mjs'
 import { runSealedSourceCatalogEvidence } from './conformance/sealed-source-evidence.mjs'
+import {
+  runReactionReplayEvidence,
+  runRealmReactionEvidence,
+  verifyReactionReplay,
+  verifyReactionTrace,
+} from './conformance/reaction-replay-evidence.mjs'
 import { kernelProtocol, rocqRevision, withRocqReference } from './extraction/build-reference.mjs'
 
 const packagePath = new URL('../packages/cordis-safe/lib/index.js', import.meta.url)
@@ -167,6 +173,7 @@ await withRocqReference(
       chronologicalReplay,
       retirementSchedulingReplay,
       retirementBlockReplay,
+      reactionReplay,
     },
   ) => {
     const version = JSON.parse(run('version\n'))
@@ -236,6 +243,12 @@ await withRocqReference(
     console.log(
       `Rocq checked routing blocks: ${routeBoundaries.receipts} runtime receipts, ${routeBoundaries.blocks} accepted blocks and ${routeBoundaries.mutations} refused changes.`,
     )
+    const reaction = verifyReactionReplay(reactionReplay, await runReactionReplayEvidence(api))
+    console.log(
+      `Rocq dual-endpoint reaction: ${reaction.receipts} real receipts, ${reaction.refusals} refusals.`,
+    )
+    const realmReaction = verifyReactionTrace(reactionReplay, await runRealmReactionEvidence(api))
+    console.log(`Rocq Realm reaction: ${realmReaction} receipts with separate own and captured lanes.`)
     const liveBarrier = verifyLiveRetirementBarrier(
       retirementSchedulingReplay,
       await runLiveRetirementBarrierEvidence(api),
@@ -344,6 +357,12 @@ await withRocqReference(
       const { verifyCoupledChronology } =
         await import('../examples/dsh-free-search-settings/fixture/verify-coupled.mjs')
       verifyCoupledChronology(chronologicalReplay)
+      const { runScopedReactionEvidence } =
+        await import('../examples/dsh-free-search-settings/fixture/scoped-reactions.mjs')
+      const { trace, attachments } = await runScopedReactionEvidence(api)
+      console.log(
+        `Rocq DSH scoped reactions: ${verifyReactionTrace(reactionReplay, trace)} real receipts, ${attachments.length} exact subject attachments.`,
+      )
     }
     if (process.env.CORDIS_VERIFY_WHALE === '1') {
       const { verifyWhaleRetirement } = await import('../examples/dsh-whale-widget/fixture/verify.mjs')

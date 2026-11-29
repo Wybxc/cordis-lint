@@ -135,6 +135,7 @@ export type {
   CallScope,
   ComponentRef,
   EffectComponentDeclaration,
+  EffectReactionDeclaration,
   EffectService,
   EmissionResult,
   EventCapability,

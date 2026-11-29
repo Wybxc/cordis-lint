@@ -54,17 +54,26 @@ export function wireDirectLifecycle(event) {
     case 'declare': {
       const declaration = `${component} ${event.budget} ${list(event.dependencies.map(([service, local, optional]) => `${service}:${Number(local)}:${Number(optional)}`))} ${list(event.provisions.map(([service, priority]) => `${service}:${priority ?? -1}`))} ${list(event.children)} ${list(event.resources)}`
       const grants = event.projectionGrants
+      let command
       if (event.published) {
         const members = list(
           event.published.map(
             ([service, names]) => `${service}:${names.length ? names.join('/') : '-'}`,
           ),
         )
-        return `declare-published ${declaration} ${Number(!!grants)} ${list(grants?.projections ?? [])} ${list(grants?.bases ?? [])} ${members}`
+        command = `declare-published ${declaration} ${Number(!!grants)} ${list(grants?.projections ?? [])} ${list(grants?.bases ?? [])} ${members}`
+      } else if (grants) {
+        command = `declare-projected ${declaration} ${list(grants.projections)} ${list(grants.bases)}`
+      } else {
+        command = `declare ${declaration}`
       }
-      return grants
-        ? `declare-projected ${declaration} ${list(grants.projections)} ${list(grants.bases)}`
-        : `declare ${declaration}`
+      if (!event.reactions?.length) return command
+      const edges = list(
+        event.reactions.map(
+          ({ component, service, projection }) => `${component}:${service}:${optional(projection)}`,
+        ),
+      )
+      return `declare-reactions ${edges} ${command}`
     }
     case 'projection': {
       const projection = `projection ${event.projection} ${event.service} ${list(event.activate)} ${list(event.invoke)}`
@@ -95,6 +104,8 @@ export function wireDirectLifecycle(event) {
       return `provide ${generation} ${event.service} ${event.asynchronous ? 'async' : 'sync'}`
     case 'spawn':
       return `spawn ${generation} ${instance} ${component} ${event.slot}`
+    case 'attach-reaction':
+      return `attach-reaction ${event.owner} ${event.subject} ${event.service} ${event.edge} ${component} ${instance}`
     case 'own': {
       const code = resourceCodes[event.resource]
       assert.ok(code !== undefined)

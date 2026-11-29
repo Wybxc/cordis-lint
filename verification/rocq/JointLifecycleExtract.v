@@ -1,6 +1,6 @@
 (** Extract the joint checker and its source-authority transition together. *)
 Require Import JointLifecycle.
-Require SourceScopeRefinement.
+Require SourceScopeRefinement ReactionReplay.
 Require Import RetirementScheduling.
 Require CheckedRetirementProfile RetirementBarrier RoutingBlockParser.
 Require Import DirectScopedBegin.
@@ -27,4 +27,5 @@ Extraction "joint_reference.ml" JointReplay.initial JointReplay.replay_one Joint
   RetirementScheduling.initial RetirementScheduling.replay_one
   CheckedRetirementProfile.DrainProfile.event_drainb
   RetirementBarrier.RetirementBarrier.replay_one RoutingBlockParser.BlockParser.check_block
-  SourceScopeRefinement.SourceFork.replay_source_fork.
+  SourceScopeRefinement.SourceFork.replay_source_fork
+  ReactionReplay.ReactionCheck.initial ReactionReplay.ReactionCheck.replay_one.

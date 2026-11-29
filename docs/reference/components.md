@@ -20,6 +20,7 @@ for a component with no configuration.
 | `provides`        | Service references to stage for lexical descendants.                                                                                                         |
 | `exports`         | Service references to stage for public selection. Use `{ service, priority }` to set a nonnegative safe-integer priority. A bare reference has priority `0`. |
 | `children`        | Component references that this activation can pass to `ctx.spawn`.                                                                                           |
+| `reactions`       | Host attachment edges. Each `{ component, subject }` identifies an effect definition and the exact reference it uses for the designated subject.             |
 | `resources`       | Operational service or protocol references that this component's invocations can pass to `scope.acquire`.                                                    |
 | `maxEffects`      | A nonnegative safe-integer effect limit. The default is `DEFAULT_ACTIVATION_EFFECT_LIMIT` (`4096`).                                                          |
 
@@ -60,6 +61,50 @@ If both a required and an optional projection of that service are declared,
 the physical binding is required. Declare a given reference once and choose
 one resolution mode, global or lexical, for each physical dependency.
 See [member projections](service-protocols.md#member-projections).
+
+## Effects owned by two components
+
+Use a reaction when an effect belongs to one plugin and applies to one live
+instance. For example, a policy plugin can restrict tools on a designated agent.
+
+```ts
+import { defineComponent, defineService, priorityRegister, select } from 'cordis-safe'
+
+const ToolPolicy = defineService('tool policy', {
+  restriction: priorityRegister<[string], 'deny'>(),
+})
+const Restrict = select(ToolPolicy, { activate: ['restriction'] })
+
+const Restriction = defineComponent(
+  { name: 'restriction', requires: [Restrict] },
+  (ctx, tool: string) => {
+    ctx.use(Restrict).restriction(tool, { value: 'deny' })
+  },
+)
+
+const PolicyPlugin = defineComponent(
+  { name: 'policy plugin', reactions: [{ component: Restriction, subject: Restrict }] },
+  () => {},
+)
+```
+
+Install an agent that exports `ToolPolicy` and a `PolicyPlugin` instance,
+then call `runtime.react(plugin, Restriction, agent, 'shell')` from the host.
+The activation uses the selected agent's exact provider generation even if
+two agents export the service at the same priority.
+
+The reaction must require its exact subject reference as a global dependency.
+Additional inherited dependencies follow the owner's captured view. Descendants
+that inherit the designated subject through their parent's view must use the
+same exact reference. A component that captures the subject cannot also
+provision that physical lane. A local dependency can still resolve to a
+separate private provision. The runtime validates these paths during admission.
+
+The plugin remains the lexical parent. The subject adds a second teardown
+dependency. Closing either one schedules withdrawal, and both wait for the
+reaction instance to be removed before physically releasing their own effects.
+A replacement of either endpoint needs a fresh host attachment.
+[Host operation](runtime.md#attach-an-effect-to-a-live-subject)
 
 ## Definition identity
 

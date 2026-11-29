@@ -1050,12 +1050,25 @@ export function proveActivation(
       scoped: !!closure.scoped || !!previous?.scoped,
     })
   }
+  const metadata = declaration && syntax.unwrap(declaration)
+  const reactions =
+    metadata &&
+    ts.isObjectLiteralExpression(metadata) &&
+    metadata.properties.find((property) => property.name && propertyName(property.name) === 'reactions')
   return {
     ...activation,
+    complete: activation.complete && !reactions,
+    ...(reactions && {
+      obstruction: {
+        node: reactions,
+        reason:
+          'Declared reactions require separate source evidence for their endpoint ranks and grants.',
+      },
+    }),
     synchronous: activation.complete || synchronousReturn(callback, syntax),
     effectUpperBound: activation.complete ? fragment.effects.upperBound : undefined,
     effectLimit: declaration && declaredLimit(declaration, syntax),
-    structural: activation.complete ? fragment.effects.structural : undefined,
+    structural: activation.complete && !reactions ? fragment.effects.structural : undefined,
     handlers,
     orderedHandlers,
     startup: fragment.startup,

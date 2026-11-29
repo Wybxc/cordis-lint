@@ -221,7 +221,10 @@ type DirectEffectEvidence =
   | {
       readonly kind: 'direct-effect-witness'
       readonly property:
-        'one-shot-continuation' | 'detached-invocation-authority' | 'host-lifecycle-wait'
+        | 'one-shot-continuation'
+        | 'detached-invocation-authority'
+        | 'host-lifecycle-wait'
+        | 'host-reaction'
       readonly sites: readonly AnalysisLocation[]
       readonly assumption?: 'standard-scheduler-intrinsics'
     }

@@ -64,6 +64,7 @@ export async function openScopedTools() {
     return {
       root,
       mint,
+      register: (target, name) => target.scope.ctx.tools.register(fixtureTool(name)),
       restrict: (target, filter) => target.scope.ctx.tools.restrict(filter),
       names: (target) =>
         root.tools
@@ -135,7 +136,7 @@ export async function runScopedToolsEvidence() {
         })
       },
     })
-    alpha.scope.ctx.tools.register(fixtureTool(localName))
+    host.register(alpha, localName)
     assert.deepEqual(host.names(alpha), [localName, echoName].sort())
     assert.equal(host.lookup(localName, beta), undefined)
     await Promise.all([alpha.scope.dispose(), alpha.scope.dispose()])

@@ -1008,13 +1008,13 @@ function knownRuntimeCall(
 
 const lifecycleWaits = new Set(['dispose', 'restart', 'settle', 'drainRetired'])
 
-interface LifecycleWait {
+interface LifecycleCall {
   readonly method: string
   readonly path: readonly ts.CallExpression[]
   readonly cancellation?: ts.CallExpression
 }
 
-class LifecycleWaits {
+class LifecycleCalls {
   readonly #named = new Map<ts.Symbol, boolean>()
 
   constructor(readonly provenance: NativeProvenance) {}
@@ -1086,7 +1086,7 @@ class LifecycleWaits {
   visit(
     entry: Callback,
     invocation: ts.ParameterDeclaration | undefined,
-    report: (wait: LifecycleWait) => void,
+    report: (call: LifecycleCall) => void,
   ): void {
     if ('asteriskToken' in entry && entry.asteriskToken) return
     let remaining = 8192
@@ -1105,7 +1105,7 @@ class LifecycleWaits {
         const name = callee?.name
         if (
           name &&
-          lifecycleWaits.has(name) &&
+          (name === 'react' || lifecycleWaits.has(name)) &&
           knownRuntimeCall(node, name, this.provenance, parameters)
         ) {
           report({ method: name, path: [...helpers, node], cancellation })
@@ -1575,7 +1575,7 @@ function inspectComponent(
   const activation = callbackOf(call.arguments[1], provenance)
   const proof = activationProof(call, provenance)
   const firstObligation = obligations.length
-  const lifecycle = new LifecycleWaits(provenance)
+  const lifecycle = new LifecycleCalls(provenance)
   const tested = new Map<
     Callback,
     Set<Phase | 'scoped-operation' | 'provider-local-scope' | 'continuation-handler'>
@@ -1726,7 +1726,7 @@ function inspectComponent(
     issues: ReadonlySet<Check>,
     callback?: Callback,
     deferredScope = false,
-    waitWitness?: DirectEffectObligation['evidence'],
+    lifecycleWitness?: DirectEffectObligation['evidence'],
   ): void {
     const tests: readonly Check[] =
       phase === 'activation'
@@ -1788,8 +1788,8 @@ function inspectComponent(
                   : { effectUpperBound: 0 }
                 : {}),
             }
-          : obligation === 'managed-effects' && waitWitness
-            ? waitWitness
+          : obligation === 'managed-effects' && lifecycleWitness
+            ? lifecycleWitness
             : {
                 kind: 'direct-effect-source',
                 ...(runtimeGate && { runtimeGate }),
@@ -1906,35 +1906,42 @@ function inspectComponent(
       const body = callbackOf(call.arguments[0], provenance, undefined, false)
       if (body) inspect(body, 'operation', 0, sources, true)
     }
-    let waitWitness: DirectEffectObligation['evidence'] | undefined
-    const reportedWaits = new Map<ts.CallExpression, Set<ts.CallExpression>>()
+    let lifecycleWitness: DirectEffectObligation['evidence'] | undefined
+    const reportedCalls = new Map<ts.CallExpression, Set<ts.CallExpression>>()
     const checkedReleases = new Set<Callback>()
-    function inspectWaits(
+    const checkedDriverBodies = new Set<Callback>()
+    function inspectLifecycleCalls(
       body: Callback,
-      release?: ts.CallExpression,
+      driver?: { site: ts.CallExpression; release: boolean },
       invocation?: ts.ParameterDeclaration,
     ): void {
       lifecycle.visit(body, invocation, ({ method, path, cancellation }) => {
+        const reaction = method === 'react'
+        if (!reaction && driver && !driver.release) return
         const location = path.find((site) => site.getSourceFile() === call.getSourceFile())
-        const anchor = location ?? release ?? call
+        const anchor = location ?? driver?.site ?? call
         const sink = path[path.length - 1]
-        const recorded = reportedWaits.get(anchor) ?? new Set()
+        const recorded = reportedCalls.get(anchor) ?? new Set()
         if (recorded.has(sink)) return
         recorded.add(sink)
-        reportedWaits.set(anchor, recorded)
-        waitWitness ??= {
+        reportedCalls.set(anchor, recorded)
+        lifecycleWitness ??= {
           kind: 'direct-effect-witness',
-          property: 'host-lifecycle-wait',
-          sites: (release ? [release, ...path] : path).map(range),
+          property: reaction ? 'host-reaction' : 'host-lifecycle-wait',
+          sites: (driver ? [driver.site, ...path] : path).map(range),
         }
-        const context = release
-          ? 'A managed release cannot wait for lifecycle work.'
-          : cancellation
-            ? 'An invocation cancellation listener cannot wait for lifecycle work.'
-            : 'Wait from the caller outside the managed callback.'
+        const context = reaction
+          ? 'Attach reactions from outside managed callbacks.'
+          : driver?.release
+            ? 'A managed release cannot wait for lifecycle work.'
+            : cancellation
+              ? 'An invocation cancellation listener cannot wait for lifecycle work.'
+              : 'Wait from the caller outside the managed callback.'
         const helper =
           path.length > (cancellation ? 2 : 1)
-            ? ' This call reaches the wait through a known helper.'
+            ? reaction
+              ? ' This call reaches the attachment through a known helper.'
+              : ' This call reaches the wait through a known helper.'
             : ''
         reject(
           'managed-effects',
@@ -1944,14 +1951,16 @@ function inspectComponent(
         )
       })
     }
-    function inspectReleaseWaits(
-      driver: Callback,
-      at: ts.CallExpression,
+    function inspectDriverCalls(
+      callback: Callback,
+      site: ts.CallExpression,
+      release: boolean,
       reference?: ts.Expression,
     ): void {
-      if (checkedReleases.has(driver) || (reference && lifecycle.callback(reference) !== driver)) return
-      checkedReleases.add(driver)
-      inspectWaits(driver, at)
+      const checked = release ? checkedReleases : checkedDriverBodies
+      if (checked.has(callback) || (reference && lifecycle.callback(reference) !== callback)) return
+      checked.add(callback)
+      inspectLifecycleCalls(callback, { site, release })
     }
     function startupCapture(driver: Callback, sources: Owner, projection: boolean): void {
       if (projection) {
@@ -1980,7 +1989,7 @@ function inspectComponent(
     }
     if (callback.body && !ts.isBlock(callback.body)) returns(callback.body)
     const invocation = phase === 'handler' || phase === 'local-scope' || providerScope
-    inspectWaits(callback, undefined, invocation ? parameter : undefined)
+    inspectLifecycleCalls(callback, undefined, invocation ? parameter : undefined)
 
     directNodes(callback, (node) => {
       if (phase === 'activation' && ts.isAwaitExpression(node)) synchronous(node)
@@ -2125,7 +2134,7 @@ function inspectComponent(
             if (method.name !== 'release' || !ts.isFunctionDeclaration(method.callback)) {
               startupCapture(method.callback, owner, method.name === 'operations')
             }
-            if (method.name === 'release') inspectReleaseWaits(method.callback, node, method.reference)
+            inspectDriverCalls(method.callback, node, method.name === 'release', method.reference)
           }
         }
       }
@@ -2133,8 +2142,9 @@ function inspectComponent(
         const index =
           phase === 'activation' || phase === 'startup-scope' || phase === 'derivation-scope' ? 0 : 1
         for (const method of methodsOf(node.arguments[index], provenance)) {
+          if (method.name !== 'acquire' && method.name !== 'release') continue
+          inspectDriverCalls(method.callback, node, method.name === 'release', method.reference)
           if (method.name !== 'release') continue
-          inspectReleaseWaits(method.callback, node, method.reference)
           const captured = captures(method.callback, owner, provenance)
           if (captured) {
             issues.add('scope-lifetime')
@@ -2145,7 +2155,7 @@ function inspectComponent(
     })
     if (phase === 'activation') {
       for (const driver of proof.startup) {
-        if (driver.release) inspectReleaseWaits(driver.node, driver.site)
+        inspectDriverCalls(driver.node, driver.site, driver.release)
         startupCapture(
           driver.node,
           { ...owner, symbols: new Set([...owner.symbols, ...driver.authority]) },
@@ -2212,7 +2222,7 @@ function inspectComponent(
       issues,
       callback,
       providerScope || continuationIndex !== undefined,
-      waitWitness,
+      lifecycleWitness,
     )
     if (continuationIndex !== undefined) {
       const result = analyzeOrderedContinuation(callback, provenance, unwrap)

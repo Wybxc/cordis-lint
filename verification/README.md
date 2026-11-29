@@ -18,6 +18,7 @@ own temporary directory.
 The coupled DSH migration can reuse the chronological checker built by this gate.
 Install its pinned fixture dependencies first and run `CORDIS_VERIFY_DSH=1 pnpm verify`.
 The run checks actual HTTP and tool publication receipts plus three altered receipts.
+It also replays the DSH Scope and Tools fixture's actual reaction attachments.
 [DSH fixture setup and scope](../examples/dsh-free-search-settings/README.md#replay-the-coupled-lifecycle)
 
 | Directory      | Contents                                                                       |
@@ -60,6 +61,45 @@ contributions, load diversion, partial activation failure, reset, optional depen
 payload reactions. The startup tests compare quiet states of dynamic and static assembly
 across different schedules. The superseded-load, view-scoped failure, and admission-queue
 profiles run against their corresponding Rocq transition functions.
+
+## Dual-endpoint reaction replay
+
+The direct checker validates the host's declared reaction edge, both live
+generation IDs, the exported subject lane, and the exact member grant. The
+attachment fixes one physical subject even when another live provider exports
+the same lane. Ordinary descendants that inherit this binding must keep the
+recorded grant and leave the captured lane free of an owned provision.
+Closing either endpoint marks the attachment unwanted, including
+before its first activation. An attachment row blocks cleanup of both endpoints
+until the instance is removed. The checker applies the ordinary joint guards
+to contribution, invocation and cleanup receipts.
+[ReactionReplay.v](rocq/ReactionReplay.v)
+
+Across any checked transcript, accepting cleanup or finish of either endpoint
+requires a prior accepted physical removal of that attachment. Rejected
+receipts leave the recorded hold intact. The trace proof requires no progress
+assumption about when host requests or cleanup occur.
+[ReactionLifetimeTrace.v](rocq/ReactionLifetimeTrace.v)
+
+The default gate records an attachment and a nested effect with a held async
+release. The Realm case reads the imported captured subject beside an independent
+private provision of the same protocol. Altered receipts redirect a capture,
+widen an inherited grant, add a conflicting provision, omit a closure member,
+or attempt early cleanup.
+`CORDIS_VERIFY_DSH=1` runs the published registry and scope fixture in the same
+reaction checker. That fixture owns the native scope's teardown and tests
+plugin-first, scope-first, and overlapping closure.
+[Receipt conformance](conformance/reaction-replay-evidence.mjs) ·
+[DSH fixture](../examples/dsh-free-search-settings/README.md#two-ended-withdrawal-of-a-dsh-tool-restriction)
+
+The checked direct profile covers synchronous attachment activation and
+asynchronous cleanup of admitted effects. Attachment startup and the
+chronological sweeper still need a combined transition proof and checker.
+The separate `Intersect` lemma derives an exact captured subject PID from accepted
+`IReact` and `LBegin` steps when the handler requires its visible provider key.
+A general translation from Realm lanes, explicit endpoint choices, and physical
+removal to that upstream model remains open.
+[IntersectSubjectCapture.v](rocq/IntersectSubjectCapture.v)
 
 [FailureConfluence.v](rocq/FailureConfluence.v) specializes the upstream view-scoped failure
 theorem to the erased contribution service. It proves total managed operations and checks that a

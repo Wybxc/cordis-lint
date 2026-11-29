@@ -148,6 +148,11 @@ export interface ServiceExport {
   readonly priority?: number
 }
 
+export interface EffectReactionDeclaration {
+  readonly component: AnyComponent
+  readonly subject: ServiceAccess
+}
+
 export interface EffectComponentDeclaration {
   readonly name: string
   readonly requires?: readonly (ServiceAccess | LocalServiceDependency)[]
@@ -155,6 +160,7 @@ export interface EffectComponentDeclaration {
   readonly provides?: readonly EffectService[]
   readonly exports?: readonly (EffectService | ServiceExport)[]
   readonly children?: readonly AnyComponent[]
+  readonly reactions?: readonly EffectReactionDeclaration[]
   readonly resources?: readonly (AnyOperationalService | AnyServiceProtocol)[]
   readonly maxEffects?: number
 }
@@ -441,6 +447,10 @@ export interface ComponentMetadata {
   readonly grants: ReadonlySet<ServiceAccess>
   readonly provisions: ReadonlyMap<EffectService, number | undefined>
   readonly children: ReadonlySet<AnyComponent>
+  readonly reactions: ReadonlyMap<
+    AnyComponent,
+    { readonly subject: ServiceAccess; readonly index: number }
+  >
   readonly resources: ReadonlySet<EffectService>
   readonly maxEffects: number
   activate(scope: unknown, config: unknown): unknown
@@ -749,6 +759,27 @@ export function defineComponent<const Declaration extends EffectComponentDeclara
   }
   const children = new Set(declaration.children ?? [])
   for (const child of children) componentMetadata(child)
+  const reactions = new Map<AnyComponent, { subject: ServiceAccess; index: number }>()
+  for (const { component, subject } of declaration.reactions ?? []) {
+    const effect = componentMetadata(component)
+    const service = physicalService(subject)
+    if (reactions.has(component))
+      throw new TypeError(`Duplicate reaction component ${effect.name} for ${name}.`)
+    if (
+      !effect.grants.has(subject) ||
+      !effect.dependencies.some(
+        (dependency) => dependency.service === service && !dependency.local && !dependency.optional,
+      )
+    ) {
+      throw new TypeError(`Reaction ${effect.name} must require its exact subject service.`)
+    }
+    for (const grant of effect.grants) {
+      if (grant !== subject && physicalService(grant) === service) {
+        throw new TypeError(`Reaction ${effect.name} has an alternate grant for its subject service.`)
+      }
+    }
+    reactions.set(component, { subject, index: reactions.size })
+  }
   const resources = new Set(declaration.resources ?? [])
   for (const service of resources) {
     if (serviceMetadata(service).registration !== undefined) {
@@ -762,6 +793,7 @@ export function defineComponent<const Declaration extends EffectComponentDeclara
     grants,
     provisions,
     children,
+    reactions,
     resources,
     maxEffects,
     activate: (scope, config) => activate(scope as ScopedActivation<Declaration>, config as Config),

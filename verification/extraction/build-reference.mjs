@@ -243,6 +243,7 @@ export async function withRocqReference(
               'ChronologicalBucketCut.v',
               'ReactiveCutAutomatic.v',
               'JointLifecycle.v',
+              'ReactionReplay.v',
               'SourceScopeAuthority.v',
               'SourceScopeRefinement.v',
               'PublicationProjection.v',
@@ -347,6 +348,8 @@ export async function withRocqReference(
               'RealmReplayWitness.v',
               'OrderedBatchTrace.v',
               'LocalScopeIntersect.v',
+              'IntersectSubjectCapture.v',
+              'ReactionLifetimeTrace.v',
             ],
             'direct-lifecycle-replay.ml',
             'joint_reference',
@@ -367,6 +370,7 @@ export async function withRocqReference(
       retirementSchedulingReplay:
         chronological && ((input) => directReplay(input, ['retirement-scheduling'])),
       retirementBlockReplay: chronological && ((input) => directReplay(input, ['retirement-blocks'])),
+      reactionReplay: directReplay && ((input) => directReplay(input, ['reactions'])),
     })
   } finally {
     rmSync(scratch, { recursive: true, force: true })

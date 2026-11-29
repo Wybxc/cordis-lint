@@ -4,7 +4,7 @@
 `LifecycleOptions.roots` lists admitted component definitions, either
 plain `ComponentRef` values or [Realm placements](realms.md). Call `install`
 to create an instance of an admitted root. The runtime checks the finite
-declaration graph, including spawn edges and possible providers for optional
+declaration graph, including spawn and reaction edges and possible providers for optional
 global dependencies. Cycles and invalid inherited dependencies are rejected.
 
 ## Install, restart, and dispose
@@ -28,6 +28,27 @@ current generation before the instance reactivates. Closing removes its
 availability for fresh work and retains holds for admitted calls, dependents
 and cleanup. Activation failures are available through `inspect()`. A failed
 instance can remain stable with the same view.
+
+## Attach an effect to a live subject
+
+`runtime.react(owner, component, subject, config)` takes two live handles and
+a reaction component declared by the owner's definition. The subject must
+provide the exact exported service lane declared for the reaction. Both
+generations and all required captures are checked before the runtime admits the
+attachment. Pass `undefined` for an effect with no configuration.
+
+The returned handle identifies the reaction instance. Disposing it removes
+its own effects. Disposing or restarting either endpoint also removes those
+effects. If both endpoints retire together, the attachment retires once.
+Neither endpoint releases its owned effects until the attachment is removed.
+A cleanup driver that has yet to finish can delay both endpoints.
+
+Call this operation from the host, outside activation, startup, invocation
+and managed retirement. When the subject wraps a native host resource, arrange
+for the resource's native disposal to happen during managed teardown. A
+notification received after native disposal arrives too late to order the
+cleanup. [Declaration and authority](components.md#effects-owned-by-two-components) ·
+[DSH scope example](../../examples/dsh-free-search-settings/README.md#two-ended-withdrawal-of-a-dsh-tool-restriction)
 
 ## Wait for lifecycle work
 

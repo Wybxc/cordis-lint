@@ -147,3 +147,28 @@ A full Agent and managed interoperation with Cordis Safe have separate lifecycle
 obligations, including sequencing the foreign scope's actual teardown after
 managed withdrawal. [Scope fixture](fixture/scoped-tools.mjs) ·
 [Upstream scoped reaction case](https://github.com/alpha-beta-eta/cordis-rocq/blob/7917602eace732fc7fec99fe100d217ebd829f21/docs/EDSL.md#L560-L623)
+
+## Two-ended withdrawal of a DSH tool restriction
+
+Run after the same fixture installation and workspace build.
+
+```sh
+npm --prefix examples/dsh-free-search-settings/fixture run test:scoped-reactions
+```
+
+The host attaches a Cordis Safe reaction to a plugin and one exact generation
+of a published DSH scope. Two scopes export the same protocol at equal priority.
+An attachment hides the native echo tool only in its intended scope, while
+the sibling and unscoped views keep their own visibility. An independent native
+filter survives withdrawal of the managed reaction.
+
+The test holds the real DSH restriction's disposer during scope-first,
+plugin-first, and same-turn retirement. During the pause the targeted scope's
+local tool remains registered. The disposer runs once, then native scope disposal
+can remove the local tool. Once retirement is requested, the host refuses a new
+attachment to the closing endpoint. A new scope installed at the same root slot
+receives a different generation and starts with its own tool visibility.
+
+The fixture uses real DSH Scope and Tools packages and synthetic in-process tools.
+It exercises registry visibility and teardown without opening an Agent, profile,
+or model connection. [Managed fixture](fixture/scoped-reactions.mjs)

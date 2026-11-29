@@ -10,6 +10,7 @@ import {
   ownLane,
   peekOwnLane,
   realmMetadata,
+  resolveLane,
   type Lane,
   type Realm,
 } from './realm.js'
@@ -86,6 +87,11 @@ export type LifecycleTraceEvent =
       readonly dependencies: readonly TraceDependency[]
       readonly provisions: readonly TraceProvision[]
       readonly children: readonly number[]
+      readonly reactions?: readonly {
+        readonly component: number
+        readonly service: number
+        readonly projection?: number
+      }[]
       readonly resources: readonly number[]
       readonly published?: readonly (readonly [service: number, members: readonly number[]])[]
       readonly projectionGrants?: {
@@ -132,6 +138,15 @@ export type LifecycleTraceEvent =
       readonly component: number
       readonly root: number
       readonly realm?: number
+    }
+  | {
+      readonly kind: 'attach-reaction'
+      readonly owner: number
+      readonly subject: number
+      readonly service: number
+      readonly edge: number
+      readonly component: number
+      readonly instance: number
     }
   | {
       readonly kind: 'request'
@@ -533,6 +548,16 @@ export class LifecycleTrace {
             priority ?? null,
           ]),
           children: [...metadata.children].map((child) => placed.get(child)!),
+          ...(metadata.reactions.size > 0 && {
+            reactions: [...metadata.reactions].map(([child, { subject }]) => {
+              const lane = resolveLane(realm, subject)
+              return {
+                component: placed.get(child)!,
+                service: this.service(lane),
+                ...(projectionMetadata(subject) && { projection: this.#projection(subject, lane) }),
+              }
+            }),
+          }),
           resources: [...metadata.resources].map((service) => this.service(ownLane(realm, service))),
           ...(projections.length > 0 && { projectionGrants: { projections, bases } }),
           ...(published.length > 0 && { published }),
@@ -551,7 +576,7 @@ export class LifecycleTrace {
         const component = this.#nextComponent++
         placed.set(frame.reference, component)
         pending.push({ component, metadata, reference: frame.reference })
-        const children = [...metadata.children]
+        const children = [...metadata.children, ...metadata.reactions.keys()]
         for (let index = children.length - 1; index >= 0; index--) {
           pending.push({ reference: children[index] })
         }

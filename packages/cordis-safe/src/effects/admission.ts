@@ -1,6 +1,6 @@
 import { Admission } from '../model/admission/validate.js'
 import { componentMetadata, isComponent, serviceMetadata, type ComponentRef } from './definitions.js'
-import { physicalService } from './projection.js'
+import { physicalService, type ServiceAccess } from './projection.js'
 import {
   assertRealm,
   defaultRealm,
@@ -106,12 +106,19 @@ export function admitRealms(roots: Iterable<RealmPlacement>): Catalog {
     realmRoots.set(root.component, placement)
     rootPlacements.add(placement)
   }
-  const children = new Map<Placement, readonly Placement[]>()
+  const edges = new Map<
+    Placement,
+    readonly { child: Placement; subject?: { lane: Lane; access: ServiceAccess } }[]
+  >()
   for (const parent of queue) {
-    children.set(
-      parent,
-      [...parent.definition.children].map((component) => place({ realm: parent.realm, component })),
-    )
+    const { realm, definition } = parent
+    edges.set(parent, [
+      ...[...definition.children].map((component) => ({ child: place({ realm, component }) })),
+      ...[...definition.reactions].map(([component, { subject }]) => ({
+        child: place({ realm, component }),
+        subject: { lane: resolveLane(realm, subject), access: subject },
+      })),
+    ])
   }
   const possibleProviders = new Map<Lane, Placement[]>()
   for (const placement of queue) {
@@ -122,7 +129,7 @@ export function admitRealms(roots: Iterable<RealmPlacement>): Catalog {
     }
   }
 
-  const successors = new Map(queue.map((p) => [p, new Set(children.get(p))]))
+  const successors = new Map(queue.map((p) => [p, new Set(edges.get(p)!.map(({ child }) => child))]))
   for (const placement of queue) {
     const inherited = new Set<Lane>()
     for (const { lane, local } of placement.dependencies) {
@@ -130,9 +137,9 @@ export function admitRealms(roots: Iterable<RealmPlacement>): Catalog {
       inherited.add(lane)
       for (const provider of possibleProviders.get(lane) ?? []) successors.get(provider)!.add(placement)
     }
-    for (const child of children.get(placement)!) {
+    for (const { child, subject } of edges.get(placement)!) {
       for (const { lane, local } of child.dependencies) {
-        if (!local && !inherited.has(lane)) {
+        if (!local && lane !== subject?.lane && !inherited.has(lane)) {
           throw new TypeError(
             `${child.definition.name} cannot inherit ${serviceMetadata(lane.service).name} from ${placement.definition.name}.`,
           )
@@ -159,6 +166,7 @@ export function admitRealms(roots: Iterable<RealmPlacement>): Catalog {
     throw new TypeError('Realm lifecycle dependency cycle prevents ranking.')
 
   const ancestry = new Map([...rootPlacements].map((p) => [p, new Set<Lane>()]))
+  const subjectGrants = new Map<Placement, ReadonlyMap<Lane, ServiceAccess>>()
   for (const placement of ordered) {
     const available = ancestry.get(placement)!
     for (const { lane, local, optional } of placement.dependencies) {
@@ -169,10 +177,34 @@ export function admitRealms(roots: Iterable<RealmPlacement>): Catalog {
       }
     }
     const outgoing = new Set([...available, ...placement.privateProvisions])
-    for (const child of children.get(placement)!) {
+    const protectedLanes = subjectGrants.get(placement)
+    for (const { child, subject } of edges.get(placement)!) {
       const existing = ancestry.get(child)
       if (!existing) ancestry.set(child, new Set(outgoing))
       else for (const lane of existing) if (!outgoing.has(lane)) existing.delete(lane)
+      if (!subject && !protectedLanes?.size) continue
+      const inherited = new Map(subjectGrants.get(child))
+      for (const { lane, local } of child.dependencies) {
+        if (local) continue
+        // An independently attached subject starts a new bound lane. An ordinary
+        // descendant may keep the existing capture only through the same access.
+        const access = lane === subject?.lane ? subject.access : protectedLanes?.get(lane)
+        if (!access) continue
+        if (child.privateProvisions.includes(lane) || child.exports.includes(lane)) {
+          throw new TypeError(
+            `${child.definition.name} cannot provide its captured reaction subject lane for ${serviceMetadata(lane.service).name}.`,
+          )
+        }
+        for (const grant of child.definition.grants) {
+          if (physicalService(grant) === lane.service && grant !== access) {
+            throw new TypeError(
+              `${child.definition.name} must inherit the exact reaction subject grant for ${serviceMetadata(lane.service).name}.`,
+            )
+          }
+        }
+        inherited.set(lane, access)
+      }
+      if (inherited.size > 0) subjectGrants.set(child, inherited)
     }
   }
   return { roots: permitted, ranks }

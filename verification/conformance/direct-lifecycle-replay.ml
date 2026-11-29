@@ -530,6 +530,29 @@ let run_retirement_blocks () =
     | Some after -> state := after; print_accepted true
     | None -> print_accepted false)
 
+let reaction_edge word =
+  match String.split_on_char ':' word with
+  | [component; service; access] -> {
+      ReactionCheck.effect_component = nat component;
+      subject_service = nat service;
+      subject_projection = optional nat access;
+    }
+  | _ -> invalid_arg ("invalid reaction edge " ^ word)
+
+let reaction_command = function
+  | "declare-reactions" :: edges :: declaration ->
+      ReactionCheck.DeclareReactions (command declaration, csv reaction_edge edges)
+  | ["attach-reaction"; owner; subject; service; handler; component; instance] ->
+      ReactionCheck.AttachReaction (nat owner, nat subject, nat service, nat handler, nat component, nat instance)
+  | words -> ReactionCheck.Ordinary (command words)
+
+let run_reactions () =
+  let state = ref ReactionCheck.initial in
+  for_lines (fun words ->
+    let accepted, next = ReactionCheck.replay_one !state (reaction_command words) in
+    state := next;
+    print_accepted accepted)
+
 let () =
   match Array.to_list Sys.argv with
   | [_] -> run_joint ()
@@ -537,4 +560,5 @@ let () =
   | [_; "reactive"] -> run_chronological ()
   | [_; "retirement-scheduling"] -> run_retirement_scheduling ()
   | [_; "retirement-blocks"] -> run_retirement_blocks ()
-  | _ -> invalid_arg "expected joint, shadow, reactive, retirement-scheduling or retirement-blocks replay"
+  | [_; "reactions"] -> run_reactions ()
+  | _ -> invalid_arg "expected joint, shadow, reactive, retirement-scheduling, retirement-blocks or reactions replay"

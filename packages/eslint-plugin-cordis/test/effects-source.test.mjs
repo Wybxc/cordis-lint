@@ -1261,6 +1261,156 @@ const runtime = createLifecycleRuntime({ roots: [{ realm, component: Registry },
   assert.match(refusals[2].message, /runtime.takeChronologicalTrace belongs at the host boundary/)
 })
 
+test('reaction metadata stays outside strict effects and sealed assembly certificates', (context) => {
+  const item = fixture(
+    context,
+    `
+import { defineComponent, defineService, select } from 'cordis-safe'
+const Subject = defineService('subject', {})
+const Exact = select(Subject, {})
+const Host = defineComponent({ name: 'host', exports: [Subject] }, ctx => ctx.provide(Subject))
+const Effect = defineComponent({ name: 'effect', requires: [Exact] }, () => {})
+const Plugin = defineComponent({
+  name: 'plugin',
+  "reactions": [{ component: Effect, subject: Exact }],
+}, () => {})
+export const roots = Object.freeze([Host, Plugin])
+export const ordinaryRoots = Object.freeze([Host])
+`,
+  )
+  assert.deepEqual(ts.getPreEmitDiagnostics(item.program), [])
+  const result = analyzeEffectsSource(item.program, item.source)
+  assert.equal(result.verdict, 'unknown')
+  assert.deepEqual(refused(result), [])
+  const reaction = result.structuralWords.at(-1)
+  assert.equal(reaction.status, 'unknown')
+  assert.match(reaction.reason, /Declared reactions.*endpoint ranks and grants/)
+  assert.equal(result.structuralWords[0].status, 'exact')
+  assert.equal(result.structuralWords[1].status, 'exact')
+  assert.ok(result.diagnostics.some(({ message }) => /Declared reactions/.test(message)))
+
+  const cli = spawnSync(
+    process.execPath,
+    [bin, 'check', '--effects', '--project', item.config, '--strict', '--format', 'json'],
+    { cwd: item.root, encoding: 'utf8' },
+  )
+  assert.equal(cli.status, 1, cli.stderr)
+  assert.equal(JSON.parse(cli.stdout).verdict, 'unknown')
+
+  const assembly = inspectEffectsAssembly(item.config, { entry: 'effects.ts', lexical: true })
+  assert.equal(assembly.status, 'unknown')
+  assert.equal(assembly.lexical.status, 'unknown')
+  assert.equal(assembly.checks.source, 'unknown')
+  assert.equal(assembly.ranks, undefined)
+  assert.deepEqual(
+    assembly.rows.map(({ name }) => name),
+    ['host'],
+  )
+  const ordinary = inspectEffectsAssembly(item.config, {
+    entry: 'effects.ts',
+    exportName: 'ordinaryRoots',
+    lexical: true,
+  })
+  assert.equal(ordinary.status, 'candidate')
+  assert.equal(ordinary.lexical.status, 'candidate')
+})
+
+test('managed callbacks and drivers reject only authentic host reaction calls', (context) => {
+  const item = fixture(
+    context,
+    `
+import {
+  callback, createLifecycleRuntime, defineComponent, defineService,
+  type ComponentHandle, type LifecycleRuntime,
+} from 'cordis-safe'
+const Routes = defineService('routes', { get: callback<[], null, null>() })
+const Registry = defineComponent({ name: 'registry', exports: [Routes] }, ctx => ctx.provide(Routes))
+const Effect = defineComponent({ name: 'effect' }, () => {})
+declare const owner: ComponentHandle
+declare const subject: ComponentHandle
+const ordinary = { react() {} }
+const standIn = ordinary as unknown as LifecycleRuntime
+function attach(target: LifecycleRuntime) {
+  target['react'](owner, Effect, subject, undefined)
+}
+const Owner = defineComponent({ name: 'owner', requires: [Routes] }, (ctx) => {
+  runtime.react(owner, Effect, subject, undefined) // activation
+  ordinary.react()
+  standIn.react(owner, Effect, subject, undefined)
+  ctx.acquire({
+    acquire() {
+      attach(runtime) // acquisition
+      return 1
+    },
+    release() { runtime.react(owner, Effect, subject, undefined) }, // release
+  })
+  ctx.start({
+    async acquire() {
+      runtime.react(owner, Effect, subject, undefined) // startup driver
+      return 1
+    },
+    release() {},
+  })
+  ctx.start(async startup => {
+    await startup.acquire({
+      async acquire() {
+        runtime.react(owner, Effect, subject, undefined) // scoped startup driver
+        return 1
+      },
+      release() {},
+    })
+  })
+  ctx.use(Routes).get(async (_request, scope) => {
+    attach(runtime) // handler
+    await scope.withScope(async () => {
+      runtime.react(owner, Effect, subject, undefined) // local scope
+    })
+    ordinary.react()
+    standIn.react(owner, Effect, subject, undefined)
+    return null
+  })
+})
+const runtime = createLifecycleRuntime({ roots: [Registry, Owner] })
+runtime.react(owner, Effect, subject, undefined) // host
+`,
+  )
+  assert.deepEqual(ts.getPreEmitDiagnostics(item.program), [])
+  const result = analyzeEffectsSource(item.program, item.source)
+  const violations = refused(result).filter(({ stableCode }) => stableCode === 'CL6003')
+  const lines = item.contents.split('\n')
+  assert.deepEqual(
+    violations.map(({ line }) => lines[line - 1].split('// ')[1]).sort(),
+    [
+      'activation',
+      'acquisition',
+      'release',
+      'startup driver',
+      'scoped startup driver',
+      'handler',
+      'local scope',
+    ].sort(),
+  )
+  assert.ok(
+    violations.every(({ message }) => /^runtime\.react belongs at the host boundary/.test(message)),
+  )
+  assert.equal(violations.filter(({ message }) => /known helper/.test(message)).length, 2)
+  assert.deepEqual(
+    result.obligations
+      .filter(
+        ({ evidence }) =>
+          evidence.kind === 'direct-effect-witness' && evidence.property === 'host-reaction',
+      )
+      .map(({ phase, verdict }) => [phase, verdict])
+      .sort(),
+    [
+      ['activation', 'refuted'],
+      ['handler', 'refuted'],
+      ['local-scope', 'refuted'],
+      ['startup-scope', 'refuted'],
+    ],
+  )
+})
+
 test('lifecycle waits in requests and release drivers belong at the host boundary', (context) => {
   const item = fixture(
     context,

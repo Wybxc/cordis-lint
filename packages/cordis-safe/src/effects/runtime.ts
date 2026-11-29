@@ -216,6 +216,7 @@ interface Instance {
   readonly realm: Realm
   readonly config: unknown
   readonly parent: Episode | undefined
+  readonly subject?: Binding
   readonly retired: Promise<void>
   readonly resolveRetired: () => void
   wanted: boolean
@@ -249,6 +250,7 @@ interface Episode {
   readonly holds: ReadonlySet<Episode>
   readonly provided: Map<EffectService, Binding>
   readonly children: Set<Instance>
+  subjectEffects?: Set<Instance>
   readonly undo: Undo[]
   readonly stop: AbortController
   derivations?: ReactiveSubscription[]
@@ -288,6 +290,12 @@ export interface LifecycleRuntime {
     component: ComponentRef<Config>,
     config: NoInfer<Config>,
     options?: InstallOptions,
+  ): ComponentHandle
+  react<Config>(
+    owner: ComponentHandle,
+    component: ComponentRef<Config>,
+    subject: ComponentHandle,
+    config: NoInfer<Config>,
   ): ComponentHandle
   /** Requests retirement synchronously. Call dispose from the host to wait for completion. */
   requestDispose(handle: ComponentHandle): void
@@ -514,6 +522,47 @@ class DirectRuntime implements LifecycleRuntime {
     this.#rootIds.add(instance)
     const handle = Object.freeze(Object.create(null)) as ComponentHandle
     this.#handles.set(handle, root)
+    this.#pump()
+    return handle
+  }
+
+  react<Config>(
+    owner: ComponentHandle,
+    component: ComponentRef<Config>,
+    subject: ComponentHandle,
+    config: NoInfer<Config>,
+  ): ComponentHandle {
+    this.#assertHostDispatch()
+    if (isManagedRetirement()) throw new TypeError('Invoke intersection reactions from the host.')
+    const parent = this.#instance(owner).episode
+    const target = this.#instance(subject).episode
+    if (!parent || !target || !this.#activeLineage(parent) || !this.#activeLineage(target)) {
+      throw new TypeError('A reaction requires two live endpoint generations.')
+    }
+    const declaration = parent.instance.definition.reactions.get(component)
+    if (!declaration) throw new TypeError('The owner has no declared edge to that reaction component.')
+    const realm = parent.instance.realm
+    const binding = target.provided.get(physicalService(declaration.subject))
+    if (
+      !binding ||
+      binding.priority === undefined ||
+      binding.lane !== resolveLane(realm, declaration.subject)
+    ) {
+      throw new TypeError('The subject does not provide the exact declared reaction lane.')
+    }
+    if (!this.#reactionReady(parent, binding, componentMetadata(component))) {
+      throw new TypeError('A reaction requires two live endpoints and all required captures.')
+    }
+    const effect = this.#allocate(
+      component,
+      config,
+      ['reaction', declaration.index],
+      realm,
+      parent,
+      binding,
+    )
+    const handle = Object.freeze(Object.create(null)) as ComponentHandle
+    this.#handles.set(handle, effect)
     this.#pump()
     return handle
   }
@@ -1531,42 +1580,64 @@ class DirectRuntime implements LifecycleRuntime {
   #allocate(
     ref: Component,
     config: unknown,
-    segment: ScopeSegment,
+    segment:
+      readonly [kind: 'root' | 'spawn', index: number] | readonly [kind: 'reaction', edge: number],
     realm: Realm,
     parent?: Episode,
+    subject?: Binding,
   ): Instance {
     let resolveRetired!: () => void
     const retired = new Promise<void>((resolve) => {
       resolveRetired = resolve
     })
+    const definition = componentMetadata(ref)
+    // Native Promise allocation can reenter before this instance is indexed.
+    if (subject && (!parent || !this.#reactionReady(parent, subject, definition))) {
+      throw new TypeError('The reaction no longer has two live endpoints and all required captures.')
+    }
+    const id = this.#nextInstance++
+    const scopeSegment: ScopeSegment =
+      segment[0] === 'reaction' ? ['reaction', segment[1], id] : segment
     const instance: Instance = {
-      id: this.#nextInstance++,
-      scope: Object.freeze([Object.freeze(segment), ...(parent?.instance.scope ?? [])]),
-      definition: componentMetadata(ref),
+      id,
+      scope: Object.freeze([Object.freeze(scopeSegment), ...(parent?.instance.scope ?? [])]),
+      definition,
       realm,
       config,
       parent,
+      subject,
       retired,
       resolveRetired,
       wanted: true,
     }
     this.#instances.add(instance)
     parent?.children.add(instance)
+    if (subject) (subject.episode.subjectEffects ??= new Set()).add(instance)
     const trace = this.#lifecycle
     if (trace) {
       const component = trace.component(ref, realm)
       const realmId = trace.realm(realm)
-      trace.emit(
-        parent
-          ? { kind: 'spawn', generation: parent.id, instance: instance.id, component, slot: segment[1] }
-          : {
-              kind: 'root',
-              instance: instance.id,
-              component,
-              root: segment[1],
-              ...(realmId !== undefined && { realm: realmId }),
-            },
-      )
+      if (parent && subject) {
+        trace.emit({
+          kind: 'attach-reaction',
+          owner: parent.id,
+          subject: subject.episode.id,
+          service: trace.service(subject.lane),
+          edge: segment[1],
+          component,
+          instance: id,
+        })
+      } else if (parent) {
+        trace.emit({ kind: 'spawn', generation: parent.id, instance: id, component, slot: segment[1] })
+      } else {
+        trace.emit({
+          kind: 'root',
+          instance: id,
+          component,
+          root: segment[1],
+          ...(realmId !== undefined && { realm: realmId }),
+        })
+      }
     }
     return instance
   }
@@ -1577,7 +1648,7 @@ class DirectRuntime implements LifecycleRuntime {
     )
   }
 
-  #local(instance: Instance, service: EffectService): Binding | undefined {
+  #local(instance: Pick<Instance, 'parent'>, service: EffectService): Binding | undefined {
     for (let owner = instance.parent; owner; owner = owner.instance.parent) {
       const binding = owner.provided.get(service)
       if (binding && binding.priority === undefined) return binding
@@ -1585,13 +1656,25 @@ class DirectRuntime implements LifecycleRuntime {
     return undefined
   }
 
-  #view(instance: Instance): View | undefined {
-    const { parent, definition, realm } = instance
+  #reactionReady(parent: Episode, subject: Binding, definition: ComponentMetadata): boolean {
+    return (
+      this.#activeLineage(parent) &&
+      this.#current(parent) &&
+      this.#activeLineage(subject.episode) &&
+      this.#current(subject.episode) &&
+      this.#view({ parent, subject, definition, realm: parent.instance.realm }) !== undefined
+    )
+  }
+
+  #view(instance: Pick<Instance, 'parent' | 'definition' | 'realm' | 'subject'>): View | undefined {
+    const { parent, definition, realm, subject } = instance
     if (parent && parent.phase !== 'active') return undefined
+    if (subject && subject.episode.phase !== 'active') return undefined
     const view = new Map<EffectService, Binding>()
     for (const { service, local, optional } of definition.dependencies) {
       let binding: Binding | undefined
-      if (local) binding = this.#local(instance, service)
+      if (subject?.service === service) binding = subject
+      else if (local) binding = this.#local(instance, service)
       else if (parent) binding = parent.view.get(service)
       else {
         const selected = this.#selectExport(dependencyLane(realm, service))
@@ -2412,7 +2495,9 @@ class DirectRuntime implements LifecycleRuntime {
       if (current.startup?.legacyTrace)
         this.#startupTrace?.push({ kind: 'close', generation: current.id })
       closed.push(current)
-      for (const child of current.children) {
+      const attached = current.subjectEffects
+      const dependants = attached?.size ? new Set([...current.children, ...attached]) : current.children
+      for (const child of dependants) {
         child.wanted = false
         if (child.episode) queued.push(child.episode)
       }
@@ -2535,7 +2620,8 @@ class DirectRuntime implements LifecycleRuntime {
             !episode.derivations?.some(({ watch }) => !watch.drained) &&
             episode.dependents === 0 &&
             episode.calls === 0 &&
-            episode.children.size === 0
+            episode.children.size === 0 &&
+            !episode.subjectEffects?.size
           ) {
             episode.cleaning = true
             this.#retirementScheduling?.emit({ kind: 'cleanup-queued', generation: episode.id })
@@ -2546,6 +2632,7 @@ class DirectRuntime implements LifecycleRuntime {
             this.#instances.delete(instance)
             if (instance.parent) instance.parent.children.delete(instance)
             else this.#rootIds.delete(instance.scope[0][1])
+            instance.subject?.episode.subjectEffects?.delete(instance)
             this.#lifecycle?.emit({ kind: 'remove', instance: instance.id })
             instance.resolveRetired()
             changed = true
