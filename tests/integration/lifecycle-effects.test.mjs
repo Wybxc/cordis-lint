@@ -797,3 +797,41 @@ test(
     }
   },
 )
+
+test(
+  'the Notebook joins a timer result while detached host work can outlive teardown',
+  { timeout: 15_000 },
+  async (context) => {
+    const started = Promise.withResolvers()
+    const release = Promise.withResolvers()
+    const phases = []
+    let hostWork
+    let detachedFinished = false
+    const app = await start(context, {
+      observer: {
+        beforeExit() {},
+        onEvent() {},
+        flushEveryMs: 1,
+        onWorkerState: (phase) => phases.push(phase),
+        onFlush(notes, batch) {
+          hostWork = release.promise.then(() => {
+            detachedFinished = true
+          })
+          started.resolve({ notes, source: batch.source })
+        },
+      },
+    })
+    try {
+      const note = { id: 1, tenant: 'alpha', text: 'detached host work' }
+      assert.deepEqual(await app.post(alpha, note.text), { status: 201, body: note })
+      assert.deepEqual(await started.promise, { notes: [note], source: 'timer' })
+      await app.dispose(app.observer)
+      assert.deepEqual(phases, ['started', 'draining', 'stopped'])
+      assert.equal(detachedFinished, false)
+    } finally {
+      release.resolve()
+      await hostWork
+    }
+    assert.equal(detachedFinished, true)
+  },
+)

@@ -113,7 +113,7 @@ Calls through a recognized activation configuration path can report
 handler awaits or returns the call's result. The host still needs to account
 for work it creates outside that result. A scoped capability passed to the
 callback produces a separate no-retention obligation with its source range.
-These obligations remain Unknown until their host contracts are established.
+The report leaves these obligations Unknown and names the needed host contracts.
 [Measured continuation cases](../research/lifecycle-analysis-design.md#first-measured-comparison)
 
 Recognized literal capability projections retain separate activation, invocation and startup masks.
