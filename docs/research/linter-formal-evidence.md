@@ -244,6 +244,27 @@ proof starts at already recorded finite effects.
    [Scoped endpoint proof](../../verification/rocq/DirectScopedAgreement.v) ·
    [Real catalog assembly fixture](../../tests/integration/catalog-assembly.test.mjs)
 
+## Source authority for a local scope
+
+`inspectAsyncSourceWitness` follows one ordinary callback from its
+invocation-scope parameter through local aliases, destructuring and known
+synchronous helpers to a single owned-child call. It returns a candidate
+word and the source occurrence and digest. The word describes the authority
+used to enter the child. The child's body and host settlement have their
+own proof obligations.
+
+The HTTP and SQLite evidence fixture loads the emitted module and associates
+the candidate with the actual runtime registration. At replay time the
+extracted joint checker compares the supplied owner, registry generation and
+registration token to the parent call. The accepted transition preserves
+the child's inherited snapshot and keeps the parent work ticket open until
+the child acknowledges. The fixture covers the byte and registration
+association. The Rocq proof covers the authority word and joint transition
+given that association. Unsupported source shapes remain Unknown.
+[Source inspector](../../packages/eslint-plugin-cordis/src/analyzer/effects-async-lowering.ts) ·
+[Joint source proof](../../verification/rocq/SourceScopeRefinement.v) ·
+[Executed evidence](../../verification/conformance/async-source-evidence.mjs)
+
 ## Reproducible distinctions
 
 The following commands ran on the audited revision with Node 24.22.3,

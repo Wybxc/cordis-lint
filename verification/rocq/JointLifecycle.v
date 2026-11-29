@@ -3369,24 +3369,3 @@ Print Assumptions JointReplay.combined_complete_checks_exact_direct_quiet.
 Print Assumptions ChronologicalReplay.chronological_complete_checks_both_quiet_layers.
 Print Assumptions ChronologicalReplay.completed_joined_sweep_reaches_model_fixed_point.
 Print Assumptions ChronologicalReplay.chronological_complete_has_fixed_catalog_order.
-Require Import DirectScopedBegin.
-Require DirectScopedPremises DirectScopedEndpoint DirectScopedAgreement CatalogRunTransport CatalogOptionalEndpoint.
-From Stdlib Require Extraction ExtrOcamlBasic ExtrOcamlNatInt.
-Extraction Language OCaml.
-Set Extraction Output Directory ".".
-Extraction "joint_reference.ml" JointReplay.initial JointReplay.replay_one JointReplay.R.make_import
-  JointReplay.R.fixed_catalog_order
-  DirectScopedBegin.initial DirectScopedBegin.replay_one DirectScopedBegin.observe
-  DirectScopedBegin.binding_pid DirectScopedBegin.observed_binding DirectScopedBegin.observe_failure
-  DirectScopedBegin.observe_optional_view
-  DirectScopedPremises.DirectScopedPremises.manifest_total_provision
-  DirectScopedPremises.DirectScopedPremises.manifest_ranked
-  DirectScopedPremises.DirectScopedPremises.manifest_globals_inherited
-  DirectScopedEndpoint.ScopedEndpoint.endpoint_certified DirectScopedEndpoint.ScopedEndpoint.endpoint_roots
-  DirectScopedAgreement.DirectAgreement.endpoint_agreement_check
-  CatalogRunTransport.CatalogTransport.manifest_extension
-  CatalogOptionalEndpoint.CatalogOptional.endpoint_view_status
-  CatalogOptionalEndpoint.CatalogOptional.optional_endpoint_check
-  CatalogOptionalEndpoint.CatalogOptional.optional_endpoint_agreement_check
-  ChronologicalReplay.initial ChronologicalReplay.replay_one
-  PublicationReplay.initial PublicationReplay.timeline PublicationReplay.replay_one.

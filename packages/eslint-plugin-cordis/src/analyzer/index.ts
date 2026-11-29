@@ -58,3 +58,11 @@ export {
   type EffectsAssembly,
   type EffectsAssemblyOptions,
 } from './effects-assembly.js'
+
+export {
+  inspectAsyncSourceWitness,
+  type AsyncScopeBinding,
+  type AsyncScopeSourceCandidate,
+  type AsyncScopeSourceEvidence,
+  type AsyncScopeWord,
+} from './effects-async-lowering.js'

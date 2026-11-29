@@ -649,6 +649,22 @@ parent return and throw, a failed release, and late physical file acquisition af
 The extracted checker refuses early work completion and invalid or revoked forks.
 [Structured scope trace](conformance/local-scope-evidence.mjs) · [Joint proof](rocq/JointLifecycle.v)
 
+The source-aware replay checks one additional link. The analyzer emits a candidate for a
+straight-line ordinary callback that reaches `withScope` through local aliases, destructuring
+or known synchronous helpers. Its source word records how each binding derives from the
+handler's invocation facade. The HTTP fixture verifies which emitted module ran and joins the
+candidate to the runtime's registered owner, service lane and selected call.
+
+The extracted `source-fork` transition checks the claimed owner, registry generation and
+registration token against the actual parent call in the joint state. It checks the source
+word and runs the ordinary joint fork transition. An accepted fork preserves the parent
+snapshot in the child and ties it to an unfinished parent work ticket. A failed check leaves
+the replay state unchanged. The fixture checks source parsing, module loading and the
+association of the source word with the registration. The Rocq result applies to the
+supplied word and observed execution. Other callback shapes, child bodies and host
+settlement still require evidence.
+[Source authority](rocq/SourceScopeAuthority.v) · [Joint transition](rocq/SourceScopeRefinement.v) · [HTTP evidence](conformance/async-source-evidence.mjs)
+
 [DirectScopedBegin.v](rocq/DirectScopedBegin.v) advances a reference state with the pinned
 `Scoped.kstep` while replaying required dependencies, publication, failure, and retirement. The
 manifest records each declaration's order of provisions and spawns and its terminal outcome. Each root slot

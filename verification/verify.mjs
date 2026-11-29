@@ -14,7 +14,14 @@ import {
 } from '../examples/agent-harness/prompt-publication-evidence.ts'
 import { runAgentRealmEvidence } from '../examples/agent-harness/realm-evidence.ts'
 import { runAgentStartupPolicyEvidence } from '../examples/agent-harness/policy-startup-evidence.ts'
-import { compileProject } from '../packages/eslint-plugin-cordis/lib/analyzer/index.js'
+import {
+  compileProject,
+  inspectAsyncSourceWitness,
+} from '../packages/eslint-plugin-cordis/lib/analyzer/index.js'
+import {
+  runAsyncSourceEvidence,
+  verifyAsyncSourceEvidence,
+} from './conformance/async-source-evidence.mjs'
 import { verifyCompiledEffects, verifyConstructedEffects } from './conformance/constructed-effects.mjs'
 import {
   verifyChronologicalGroupedObservations,
@@ -179,6 +186,11 @@ await withRocqReference(
     const localScope = await runLocalScopeEvidence(api, { chronological: true })
     verifyLocalScopeProbes(directReplay, localScope)
     verifyLocalScopeChronology(chronologicalReplay, localScope)
+    const sourceFork = await runAsyncSourceEvidence(api, inspectAsyncSourceWitness)
+    const sourceForkChecks = verifyAsyncSourceEvidence(directReplay, sourceFork)
+    console.log(
+      `Rocq source-owned HTTP scopes: ${sourceForkChecks.forks} source forks, ${sourceForkChecks.receipts} runtime receipts and ${sourceForkChecks.rejectedProbes} refused probes.`,
+    )
     const structuredStartup = await runStructuredStartupEvidence(api)
     const mixedStartup = await runMixedStructuredStartupEvidence(api)
     const leaseFreeStartup = await runLeaseFreeStructuredStartupEvidence(api)

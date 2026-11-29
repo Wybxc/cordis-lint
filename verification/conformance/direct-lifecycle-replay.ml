@@ -239,10 +239,23 @@ let for_lines consume =
     done
   with End_of_file -> ()
 
+let source_binding word =
+  match String.split_on_char ':' word with
+  | ["a"; target; source] -> ScopeWord.Alias (nat target, nat source)
+  | ["m"; target; source] -> ScopeWord.Project (nat target, nat source)
+  | _ -> invalid_arg ("invalid source scope binding " ^ word)
+
 let run_joint () =
   let state = ref JointReplay.initial in
   for_lines (fun words ->
-    let accepted, next = JointReplay.replay_one !state (command words) in
+    let accepted, next = match words with
+      | ["source-fork"; parent; ticket; child; owner; registry; registration; receiver; bindings] ->
+          let origin = SourceFork.{ source_owner = nat owner; source_registry = nat registry;
+                                    source_registration = nat registration } in
+          SourceFork.replay_source_fork !state
+            (nat parent) (nat ticket) (nat child) origin (csv source_binding bindings) (nat receiver)
+      | _ -> JointReplay.replay_one !state (command words)
+    in
     state := next;
     print_accepted accepted)
 

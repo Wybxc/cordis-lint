@@ -215,6 +215,15 @@ The HTTP export regressions exercise the same rules with SQLite and real tempora
 An existing physical Intersect hold witness survives the fork and still blocks undo and child
 retirement of the pinned provider under the upstream well-formedness and unloading premises.
 [Local scope proof](../../verification/rocq/JointLifecycle.v) · [Intersect transport](../../verification/rocq/LocalScopeIntersect.v) · [HTTP export fixture](../../verification/conformance/local-scope-evidence.mjs)
+
+A closed source path may also supply the authority word for a local fork.
+`accepted_source_fork_uses_exact_parent` derives the lexical authority path, the parent
+call's exact owner and registration, and the physical parent-ticket link. The child retains
+the invocation snapshot, and a premature finish of the parent ticket is refused. The proof
+assumes that the source word corresponds to the claimed registration. The HTTP and SQLite
+fixture checks this association against the emitted module and runtime selection.
+[Source-to-fork proof](../../verification/rocq/SourceScopeRefinement.v) · [Source-aware HTTP fixture](../../verification/conformance/async-source-evidence.mjs)
+
 [StructuralKeys.v](../../verification/rocq/StructuralKeys.v) proves injective tree-key encoding over
 distinct abstract atoms, namespace disjointness, independent withdrawal at equal keys, and a pointwise
 product observation for owned registrations. The mixed protocol replay observes one provider generation
