@@ -18,7 +18,8 @@
     "verify": "pnpm build && node verification/verify.mjs",
     "benchmark": "pnpm build && node benchmarks/runtime.mjs",
     "benchmark:effects": "pnpm build && node benchmarks/effects.mjs",
-    "benchmark:analyzer": "pnpm build && node benchmarks/analyzer.mjs"
+    "benchmark:analyzer": "pnpm build && node benchmarks/analyzer.mjs",
+    "benchmark:lifecycle-analysis": "pnpm build && node benchmarks/lifecycle-accuracy.mjs"
   },
   "devDependencies": {
     "@types/node": "^24.0.0",

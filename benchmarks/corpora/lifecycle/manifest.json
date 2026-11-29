@@ -1,0 +1,577 @@
+{
+  "schema": 1,
+  "cases": [
+    {
+      "id": "direct-once",
+      "split": "development",
+      "group": "continuation",
+      "project": "benchmarks/corpora/lifecycle/tsconfig.json",
+      "file": "benchmarks/corpora/lifecycle/continuations.ts",
+      "property": "ordered-continuation",
+      "phase": "handler",
+      "anchor": {
+        "text": "async (safeDirect, next) => {"
+      },
+      "truth": "satisfies",
+      "rationale": "Call the parameter itself. There is one call on the positive branch, and none on the other branch.",
+      "oracle": {
+        "kind": "native-execution-and-source-review",
+        "detail": "Run oracle.mjs for direct-once. The actual ordered pipeline observes downstream entries and the runtime refusal on a repeat."
+      }
+    },
+    {
+      "id": "direct-twice",
+      "split": "development",
+      "group": "continuation",
+      "project": "benchmarks/corpora/lifecycle/tsconfig.json",
+      "file": "benchmarks/corpora/lifecycle/continuations.ts",
+      "property": "ordered-continuation",
+      "phase": "handler",
+      "anchor": {
+        "text": "async (badDirect, next) => {"
+      },
+      "truth": "violates",
+      "rationale": "Call the parameter itself. Input 1 reaches both calls against the same continuation without an intervening close.",
+      "oracle": {
+        "kind": "native-execution-and-source-review",
+        "detail": "Run oracle.mjs for direct-twice. The actual ordered pipeline observes downstream entries and the runtime refusal on a repeat."
+      }
+    },
+    {
+      "id": "alias-once",
+      "split": "development",
+      "group": "continuation",
+      "project": "benchmarks/corpora/lifecycle/tsconfig.json",
+      "file": "benchmarks/corpora/lifecycle/continuations.ts",
+      "property": "ordered-continuation",
+      "phase": "handler",
+      "anchor": {
+        "text": "async (safeAlias, next) => {"
+      },
+      "truth": "satisfies",
+      "rationale": "An immutable local alias denotes the same closure. There is one call on the positive branch, and none on the other branch.",
+      "oracle": {
+        "kind": "native-execution-and-source-review",
+        "detail": "Run oracle.mjs for alias-once. The actual ordered pipeline observes downstream entries and the runtime refusal on a repeat."
+      },
+      "variantOf": "direct-once"
+    },
+    {
+      "id": "alias-twice",
+      "split": "development",
+      "group": "continuation",
+      "project": "benchmarks/corpora/lifecycle/tsconfig.json",
+      "file": "benchmarks/corpora/lifecycle/continuations.ts",
+      "property": "ordered-continuation",
+      "phase": "handler",
+      "anchor": {
+        "text": "async (badAlias, next) => {"
+      },
+      "truth": "violates",
+      "rationale": "An immutable local alias denotes the same closure. Input 1 reaches both calls against the same continuation without an intervening close.",
+      "oracle": {
+        "kind": "native-execution-and-source-review",
+        "detail": "Run oracle.mjs for alias-twice. The actual ordered pipeline observes downstream entries and the runtime refusal on a repeat."
+      },
+      "variantOf": "direct-twice"
+    },
+    {
+      "id": "object-once",
+      "split": "development",
+      "group": "continuation",
+      "project": "benchmarks/corpora/lifecycle/tsconfig.json",
+      "file": "benchmarks/corpora/lifecycle/continuations.ts",
+      "property": "ordered-continuation",
+      "phase": "handler",
+      "anchor": {
+        "text": "async (safeObject, next) => {"
+      },
+      "truth": "satisfies",
+      "rationale": "A fresh local object holds the same continuation in an own field. There is one call on the positive branch, and none on the other branch.",
+      "oracle": {
+        "kind": "native-execution-and-source-review",
+        "detail": "Run oracle.mjs for object-once. The actual ordered pipeline observes downstream entries and the runtime refusal on a repeat."
+      },
+      "variantOf": "direct-once"
+    },
+    {
+      "id": "object-twice",
+      "split": "development",
+      "group": "continuation",
+      "project": "benchmarks/corpora/lifecycle/tsconfig.json",
+      "file": "benchmarks/corpora/lifecycle/continuations.ts",
+      "property": "ordered-continuation",
+      "phase": "handler",
+      "anchor": {
+        "text": "async (badObject, next) => {"
+      },
+      "truth": "violates",
+      "rationale": "A fresh local object holds the same continuation in an own field. Input 1 reaches both calls against the same continuation without an intervening close.",
+      "oracle": {
+        "kind": "native-execution-and-source-review",
+        "detail": "Run oracle.mjs for object-twice. The actual ordered pipeline observes downstream entries and the runtime refusal on a repeat."
+      },
+      "variantOf": "direct-twice"
+    },
+    {
+      "id": "destructure-once",
+      "split": "development",
+      "group": "continuation",
+      "project": "benchmarks/corpora/lifecycle/tsconfig.json",
+      "file": "benchmarks/corpora/lifecycle/continuations.ts",
+      "property": "ordered-continuation",
+      "phase": "handler",
+      "anchor": {
+        "text": "async (safeDestructure, next) => {"
+      },
+      "truth": "satisfies",
+      "rationale": "Destructuring a fresh own field copies the same continuation. There is one call on the positive branch, and none on the other branch.",
+      "oracle": {
+        "kind": "native-execution-and-source-review",
+        "detail": "Run oracle.mjs for destructure-once. The actual ordered pipeline observes downstream entries and the runtime refusal on a repeat."
+      },
+      "variantOf": "direct-once"
+    },
+    {
+      "id": "destructure-twice",
+      "split": "development",
+      "group": "continuation",
+      "project": "benchmarks/corpora/lifecycle/tsconfig.json",
+      "file": "benchmarks/corpora/lifecycle/continuations.ts",
+      "property": "ordered-continuation",
+      "phase": "handler",
+      "anchor": {
+        "text": "async (badDestructure, next) => {"
+      },
+      "truth": "violates",
+      "rationale": "Destructuring a fresh own field copies the same continuation. Input 1 reaches both calls against the same continuation without an intervening close.",
+      "oracle": {
+        "kind": "native-execution-and-source-review",
+        "detail": "Run oracle.mjs for destructure-twice. The actual ordered pipeline observes downstream entries and the runtime refusal on a repeat."
+      },
+      "variantOf": "direct-twice"
+    },
+    {
+      "id": "closure-once",
+      "split": "development",
+      "group": "continuation",
+      "project": "benchmarks/corpora/lifecycle/tsconfig.json",
+      "file": "benchmarks/corpora/lifecycle/continuations.ts",
+      "property": "ordered-continuation",
+      "phase": "handler",
+      "anchor": {
+        "text": "async (safeClosure, next) => {"
+      },
+      "truth": "satisfies",
+      "rationale": "A local zero-argument closure closes over exactly one invocation continuation. There is one call on the positive branch, and none on the other branch.",
+      "oracle": {
+        "kind": "native-execution-and-source-review",
+        "detail": "Run oracle.mjs for closure-once. The actual ordered pipeline observes downstream entries and the runtime refusal on a repeat."
+      },
+      "variantOf": "direct-once"
+    },
+    {
+      "id": "closure-twice",
+      "split": "development",
+      "group": "continuation",
+      "project": "benchmarks/corpora/lifecycle/tsconfig.json",
+      "file": "benchmarks/corpora/lifecycle/continuations.ts",
+      "property": "ordered-continuation",
+      "phase": "handler",
+      "anchor": {
+        "text": "async (badClosure, next) => {"
+      },
+      "truth": "violates",
+      "rationale": "A local zero-argument closure closes over exactly one invocation continuation. Input 1 reaches both calls against the same continuation without an intervening close.",
+      "oracle": {
+        "kind": "native-execution-and-source-review",
+        "detail": "Run oracle.mjs for closure-twice. The actual ordered pipeline observes downstream entries and the runtime refusal on a repeat."
+      },
+      "variantOf": "direct-twice"
+    },
+    {
+      "id": "generic-once",
+      "split": "development",
+      "group": "continuation",
+      "project": "benchmarks/corpora/lifecycle/tsconfig.json",
+      "file": "benchmarks/corpora/lifecycle/continuations.ts",
+      "property": "ordered-continuation",
+      "phase": "handler",
+      "anchor": {
+        "text": "async (safeGeneric, next) => {"
+      },
+      "truth": "satisfies",
+      "rationale": "The closed generic helper invokes its provided function exactly once per call. There is one call on the positive branch, and none on the other branch.",
+      "oracle": {
+        "kind": "native-execution-and-source-review",
+        "detail": "Run oracle.mjs for generic-once. The actual ordered pipeline observes downstream entries and the runtime refusal on a repeat."
+      },
+      "variantOf": "direct-once"
+    },
+    {
+      "id": "generic-twice",
+      "split": "development",
+      "group": "continuation",
+      "project": "benchmarks/corpora/lifecycle/tsconfig.json",
+      "file": "benchmarks/corpora/lifecycle/continuations.ts",
+      "property": "ordered-continuation",
+      "phase": "handler",
+      "anchor": {
+        "text": "async (badGeneric, next) => {"
+      },
+      "truth": "violates",
+      "rationale": "The closed generic helper invokes its provided function exactly once per call. Input 1 reaches both calls against the same continuation without an intervening close.",
+      "oracle": {
+        "kind": "native-execution-and-source-review",
+        "detail": "Run oracle.mjs for generic-twice. The actual ordered pipeline observes downstream entries and the runtime refusal on a repeat."
+      },
+      "variantOf": "direct-twice"
+    },
+    {
+      "id": "cross-module-once",
+      "split": "development",
+      "group": "continuation",
+      "project": "benchmarks/corpora/lifecycle/tsconfig.json",
+      "file": "benchmarks/corpora/lifecycle/continuations.ts",
+      "property": "ordered-continuation",
+      "phase": "handler",
+      "anchor": {
+        "text": "async (safeCrossModule, next) => {"
+      },
+      "truth": "satisfies",
+      "rationale": "The imported helper has an ordinary implementation that calls its argument once. There is one call on the positive branch, and none on the other branch.",
+      "oracle": {
+        "kind": "native-execution-and-source-review",
+        "detail": "Run oracle.mjs for cross-module-once. The actual ordered pipeline observes downstream entries and the runtime refusal on a repeat."
+      },
+      "variantOf": "direct-once"
+    },
+    {
+      "id": "cross-module-twice",
+      "split": "development",
+      "group": "continuation",
+      "project": "benchmarks/corpora/lifecycle/tsconfig.json",
+      "file": "benchmarks/corpora/lifecycle/continuations.ts",
+      "property": "ordered-continuation",
+      "phase": "handler",
+      "anchor": {
+        "text": "async (badCrossModule, next) => {"
+      },
+      "truth": "violates",
+      "rationale": "The imported helper has an ordinary implementation that calls its argument once. Input 1 reaches both calls against the same continuation without an intervening close.",
+      "oracle": {
+        "kind": "native-execution-and-source-review",
+        "detail": "Run oracle.mjs for cross-module-twice. The actual ordered pipeline observes downstream entries and the runtime refusal on a repeat."
+      },
+      "variantOf": "direct-twice"
+    },
+    {
+      "id": "async-wrapper-once",
+      "split": "development",
+      "group": "continuation",
+      "project": "benchmarks/corpora/lifecycle/tsconfig.json",
+      "file": "benchmarks/corpora/lifecycle/continuations.ts",
+      "property": "ordered-continuation",
+      "phase": "handler",
+      "anchor": {
+        "text": "async (safeAsyncWrapper, next) => {"
+      },
+      "truth": "satisfies",
+      "rationale": "The imported async helper awaits one promise turn before forwarding exactly once, and the handler joins its result. There is one call on the positive branch, and none on the other branch.",
+      "oracle": {
+        "kind": "native-execution-and-source-review",
+        "detail": "Run oracle.mjs for async-wrapper-once. The actual ordered pipeline observes downstream entries and the runtime refusal on a repeat."
+      },
+      "variantOf": "direct-once"
+    },
+    {
+      "id": "async-wrapper-twice",
+      "split": "development",
+      "group": "continuation",
+      "project": "benchmarks/corpora/lifecycle/tsconfig.json",
+      "file": "benchmarks/corpora/lifecycle/continuations.ts",
+      "property": "ordered-continuation",
+      "phase": "handler",
+      "anchor": {
+        "text": "async (badAsyncWrapper, next) => {"
+      },
+      "truth": "violates",
+      "rationale": "The imported async helper awaits one promise turn before forwarding exactly once, and the handler joins its result. Input 1 reaches both calls against the same continuation without an intervening close.",
+      "oracle": {
+        "kind": "native-execution-and-source-review",
+        "detail": "Run oracle.mjs for async-wrapper-twice. The actual ordered pipeline observes downstream entries and the runtime refusal on a repeat."
+      },
+      "variantOf": "direct-twice"
+    },
+    {
+      "id": "exclusive-branches",
+      "split": "development",
+      "group": "continuation",
+      "project": "benchmarks/corpora/lifecycle/tsconfig.json",
+      "file": "benchmarks/corpora/lifecycle/continuations.ts",
+      "property": "ordered-continuation",
+      "phase": "handler",
+      "anchor": {
+        "text": "async (exclusive, next) => {"
+      },
+      "truth": "satisfies",
+      "rationale": "Both tests observe one immutable number. Greater-than-zero and less-than-or-equal-to-zero are mutually exclusive, including the case where neither holds for NaN.",
+      "oracle": {
+        "kind": "native-execution-and-source-review",
+        "detail": "Run oracle.mjs for exclusive-branches. The actual ordered pipeline observes downstream entries and the runtime refusal on a repeat."
+      }
+    },
+    {
+      "id": "opaque-business-once",
+      "split": "development",
+      "group": "continuation",
+      "project": "benchmarks/corpora/lifecycle/tsconfig.json",
+      "file": "benchmarks/corpora/lifecycle/continuations.ts",
+      "property": "ordered-continuation",
+      "phase": "handler",
+      "anchor": {
+        "text": "async (opaque, next) => {"
+      },
+      "truth": "satisfies",
+      "rationale": "Under standard ECMAScript intrinsics, only primitive numeric values and a local data object reach the opaque business calculation. The continuation remains local and has one syntactic call.",
+      "oracle": {
+        "kind": "native-execution-and-source-review",
+        "detail": "Run oracle.mjs for opaque-business-once. The actual ordered pipeline observes downstream entries and the runtime refusal on a repeat."
+      }
+    },
+    {
+      "id": "config-forwarder",
+      "split": "development",
+      "group": "continuation",
+      "project": "benchmarks/corpora/lifecycle/tsconfig.json",
+      "file": "benchmarks/corpora/lifecycle/continuations.ts",
+      "property": "ordered-continuation",
+      "phase": "handler",
+      "anchor": {
+        "text": "async (delegated, next) => {"
+      },
+      "truth": "contract-dependent",
+      "rationale": "An externally supplied callback can use the forwarded continuation once, twice, or keep it. Its TypeScript type does not specify affine use.",
+      "oracle": {
+        "kind": "native-execution-and-source-review",
+        "detail": "Run oracle.mjs for config-forwarder. The actual ordered pipeline observes downstream entries and the runtime refusal on a repeat."
+      }
+    },
+    {
+      "id": "config-shared-object",
+      "split": "development",
+      "group": "continuation",
+      "project": "benchmarks/corpora/lifecycle/tsconfig.json",
+      "file": "benchmarks/corpora/lifecycle/continuations.ts",
+      "property": "ordered-continuation",
+      "phase": "handler",
+      "anchor": {
+        "text": "async (shared, next) => {"
+      },
+      "truth": "contract-dependent",
+      "rationale": "The external call receives only a box, but can recover the continuation from its field. An affine access contract or a non-use contract can rule out a second attempt.",
+      "oracle": {
+        "kind": "native-execution-and-source-review",
+        "detail": "Run oracle.mjs for config-shared-object. The actual ordered pipeline observes downstream entries and the runtime refusal on a repeat."
+      }
+    },
+    {
+      "id": "ordinary-same-name",
+      "split": "development",
+      "group": "continuation",
+      "project": "benchmarks/corpora/lifecycle/tsconfig.json",
+      "file": "benchmarks/corpora/lifecycle/continuations.ts",
+      "property": "ordered-continuation",
+      "phase": "handler",
+      "anchor": {
+        "text": "async (ordinary, _downstream) => {"
+      },
+      "truth": "satisfies",
+      "rationale": "The two invocations target a local function named next. The checked parameter is an unused ordered continuation. The authenticated ordered continuation is used zero times.",
+      "oracle": {
+        "kind": "native-execution-and-source-review",
+        "detail": "Run oracle.mjs for ordinary-same-name. The actual ordered pipeline observes downstream entries and the runtime refusal on a repeat."
+      }
+    },
+    {
+      "id": "target-finally-masks-throw",
+      "split": "development",
+      "group": "targeted-control-flow",
+      "project": "benchmarks/corpora/lifecycle/tsconfig.json",
+      "file": "benchmarks/corpora/lifecycle/continuations.ts",
+      "property": "ordered-continuation",
+      "phase": "handler",
+      "anchor": {
+        "text": "(masked, next) => {"
+      },
+      "truth": "violates",
+      "rationale": "The finally return masks the helper throw. The second call is reached with the same invocation continuation already consumed.",
+      "oracle": {
+        "kind": "native-execution-and-source-review",
+        "detail": "The actual pipeline at input 1 executes one terminal call and rejects the next attempt."
+      }
+    },
+    {
+      "id": "target-loop-returns",
+      "split": "development",
+      "group": "targeted-control-flow",
+      "project": "benchmarks/corpora/lifecycle/tsconfig.json",
+      "file": "benchmarks/corpora/lifecycle/continuations.ts",
+      "property": "ordered-continuation",
+      "phase": "handler",
+      "anchor": {
+        "text": "(looped, next) => {"
+      },
+      "truth": "violates",
+      "rationale": "The syntactically unbounded loop immediately returns from the helper. The dead throw does not prevent use at the caller, and the second call is reached.",
+      "oracle": {
+        "kind": "native-execution-and-source-review",
+        "detail": "The actual pipeline at input 1 executes one terminal call and rejects the next attempt."
+      }
+    },
+    {
+      "id": "target-registration-rolls-back",
+      "split": "development",
+      "group": "targeted-control-flow",
+      "project": "benchmarks/corpora/lifecycle/tsconfig.json",
+      "file": "benchmarks/corpora/lifecycle/continuations.ts",
+      "property": "ordered-continuation",
+      "phase": "handler",
+      "anchor": {
+        "text": "async (rolledBack, next) => {"
+      },
+      "truth": "out-of-scope",
+      "rationale": "The callback would repeat the continuation if it entered, but the enclosing activation always fails after registering it. Property scoring is for reachable admitted callbacks. A conditional callback report can be retained separately.",
+      "oracle": {
+        "kind": "native-execution-and-source-review",
+        "detail": "The actual runtime reports failed activation and publishes only the independent terminal."
+      }
+    },
+    {
+      "id": "ordinary-host-same-name",
+      "split": "development",
+      "group": "targeted-control-flow",
+      "project": "benchmarks/corpora/lifecycle/tsconfig.json",
+      "file": "benchmarks/corpora/lifecycle/continuations.ts",
+      "property": "ordered-continuation",
+      "phase": "handler",
+      "anchor": {
+        "text": "export function ordinaryHost("
+      },
+      "truth": "out-of-scope",
+      "rationale": "This is an ordinary host function. Its parameter is not introduced by an ordered protocol registration.",
+      "oracle": {
+        "kind": "native-execution-and-source-review",
+        "detail": "The ordinary function legitimately invokes its argument twice in Node, without any Cordis continuation."
+      }
+    },
+    {
+      "id": "agent-authorize",
+      "split": "holdout",
+      "group": "agent-harness",
+      "project": "examples/agent-harness/tsconfig.json",
+      "file": "examples/agent-harness/app.ts",
+      "property": "ordered-continuation",
+      "phase": "handler",
+      "anchor": {
+        "text": "async (job, next, scope) => {"
+      },
+      "truth": "satisfies",
+      "rationale": "Authorization short circuits with denial or conflict. The remaining branch invokes the actual continuation exactly once after reading the policy. The policy reader receives no continuation and cannot recover the local parameter.",
+      "oracle": {
+        "kind": "application-source-review-and-native-integration",
+        "detail": "The paired Agent Harness runs allowed and denied tools, including policy conflict and reload, via tests/integration/agent-harness.test.mjs."
+      }
+    },
+    {
+      "id": "agent-audit",
+      "split": "holdout",
+      "group": "agent-harness",
+      "project": "examples/agent-harness/tsconfig.json",
+      "file": "examples/agent-harness/app.ts",
+      "property": "ordered-continuation",
+      "phase": "handler",
+      "anchor": {
+        "text": "async (job, next) => {"
+      },
+      "truth": "satisfies",
+      "rationale": "The only continuation call is returned from the try block and awaited. The finally block records an audit entry and has no continuation reference.",
+      "oracle": {
+        "kind": "application-source-review-and-native-integration",
+        "detail": "The paired Agent Harness compares entry and exit audit records under real managed and Cordis execution, including a held invocation."
+      }
+    },
+    {
+      "id": "agent-tool-terminal",
+      "split": "holdout",
+      "group": "agent-harness",
+      "project": "examples/agent-harness/tsconfig.json",
+      "file": "examples/agent-harness/app.ts",
+      "property": "ordered-continuation",
+      "phase": "handler",
+      "anchor": {
+        "text": "async (job, _, scope) => {"
+      },
+      "truth": "satisfies",
+      "rationale": "The terminal uses its declared ToolRun capability. The unused second parameter is never read or passed to the nested tool callback.",
+      "oracle": {
+        "kind": "application-source-review-and-native-integration",
+        "detail": "The paired Agent Harness checks file-backed tool success, exact conflicts and withdrawal. The call-local property follows by inspection of the unused capability."
+      }
+    },
+    {
+      "id": "agent-session-local-scope",
+      "split": "holdout",
+      "group": "agent-harness",
+      "project": "examples/agent-harness/tsconfig.json",
+      "file": "examples/agent-harness/app.ts",
+      "property": "async-work-ownership",
+      "phase": "handler",
+      "anchor": {
+        "text": "scope.withScope((turn) =>"
+      },
+      "truth": "satisfies",
+      "rationale": "The application returns the structured child computation and passes its own closures to performTurn. For this subject the unfinished work represented by performTurn is returned, with its called service promises awaited by the audited domain implementation.",
+      "oracle": {
+        "kind": "application-source-review-and-native-integration",
+        "detail": "The actual held tool request completes across unmount in tests/integration/agent-harness.test.mjs. Scope tracking itself is a runtime guarantee and is not scored as a static proof."
+      }
+    },
+    {
+      "id": "notebook-host-flush",
+      "split": "holdout",
+      "group": "lifecycle-effects",
+      "project": "examples/lifecycle-effects/tsconfig.json",
+      "file": "examples/lifecycle-effects/app.ts",
+      "property": "async-work-ownership",
+      "phase": "handler",
+      "anchor": {
+        "text": "await config.onFlush?.(pending.splice(0), {\n          source: 'timer',"
+      },
+      "truth": "contract-dependent",
+      "rationale": "The observer awaits the value returned by onFlush. A callback can return a promise representing its entire batch or return after spawning detached work. Joining that promise only implies whole-batch ownership under the host completion contract.",
+      "oracle": {
+        "kind": "application-source-review-and-native-integration",
+        "detail": "Verification conformance managed-timer-evidence.mjs exercises a cooperative onFlush across real HTTP and SQLite retirement. A detached host completion is intentionally not guaranteed by that observation."
+      }
+    },
+    {
+      "id": "notebook-audit-borrow",
+      "split": "holdout",
+      "group": "lifecycle-effects",
+      "project": "examples/lifecycle-effects/tsconfig.json",
+      "file": "examples/lifecycle-effects/app.ts",
+      "property": "scope-lifetime",
+      "phase": "handler",
+      "anchor": {
+        "text": "(note, scope) => record(note, scope.use(Notes))"
+      },
+      "truth": "contract-dependent",
+      "rationale": "The host-provided record callback can use the declared SQLite facade while its returned promise is active or retain it for later. Avoiding an expired use requires a host borrow contract.",
+      "oracle": {
+        "kind": "application-source-review-and-native-integration",
+        "detail": "Existing real NoteAudit integration holds a compliant handler over provider restart. Oracle adds positive in-scope use and a retained-facade refusal on the unchanged NoteAudit component."
+      }
+    }
+  ]
+}

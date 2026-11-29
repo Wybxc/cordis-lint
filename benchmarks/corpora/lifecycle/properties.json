@@ -1,0 +1,38 @@
+{
+  "ordered-continuation": {
+    "layer": "admission-safety",
+    "kind": "direct-effects",
+    "check": "ordered-continuation",
+    "property": "On each admitted middleware invocation, the supplied continuation is called at most once. Counting attempts includes attempts rejected by the runtime's guard."
+  },
+  "async-work-ownership": {
+    "layer": "bug-finding",
+    "kind": "direct-effects",
+    "check": "async-work-ownership",
+    "property": "The selected asynchronous work is joined by its source owner or admitted and tracked by the framework until acknowledgment."
+  },
+  "managed-effects": {
+    "layer": "bug-finding",
+    "kind": "direct-effects",
+    "check": "managed-effects",
+    "property": "The selected callback performs lifecycle registration, process effects and resource ownership through a valid manager."
+  },
+  "scope-lifetime": {
+    "layer": "bug-finding",
+    "kind": "direct-effects",
+    "check": "scope-lifetime",
+    "property": "The selected scope and its borrowed authority stay within their valid lifetime."
+  },
+  "bounded-effects": {
+    "layer": "admission-safety",
+    "kind": "direct-effects",
+    "check": "bounded-effects",
+    "property": "The selected activation completes its managed effects within its declared effect budget, assuming the execution premises of the check."
+  },
+  "driver-acquisition-exactness": {
+    "layer": "theorem-certification",
+    "kind": null,
+    "check": null,
+    "property": "Each successful acquisition transfers one owned external resource and each supported failure leaves no resource without a legitimate owner; valid release undoes only the corresponding acquisition."
+  }
+}
