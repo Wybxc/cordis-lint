@@ -11,6 +11,14 @@ import type { NativeProvenance } from './native-provenance.js'
 type Field = { readonly key: string; readonly input: ts.Expression }
 type Binding = { readonly key: string; readonly name: ts.Identifier }
 
+interface RecordShape {
+  readonly literal: ts.ObjectLiteralExpression
+  readonly fields: readonly Field[]
+  readonly children: ReadonlyMap<string, RecordShape | undefined>
+}
+
+type Alias = { readonly name: ts.Identifier; readonly record: RecordShape }
+
 export type PlainRecord<Value> = {
   readonly kind: 'record'
   readonly fields: ReadonlyMap<string, Value>
@@ -36,7 +44,8 @@ export function simpleBindings(pattern: ts.BindingName): readonly Binding[] | un
 
 function outerExpression(node: ts.Expression): ts.Expression {
   const inner = unwrap(node)
-  while (ts.isExpression(node.parent) && unwrap(node.parent) === inner) node = node.parent
+  while (node.parent && ts.isExpression(node.parent) && unwrap(node.parent) === inner)
+    node = node.parent
   return node
 }
 
@@ -68,23 +77,26 @@ function mayWrite(node: ts.Node, region?: ts.Node): boolean {
   return false
 }
 
-function projectedOnly(
-  reference: ts.Expression,
-  fields: ReadonlySet<string>,
-  region?: ts.Node,
-): boolean {
-  const expression = outerExpression(reference)
-  const access = ts.isExpression(expression.parent) && staticMember(expression.parent)
-  if (access && access.base === expression && fields.has(access.key)) {
-    return !mayWrite(expression.parent, region)
+function literalTreeRoot(literal: ts.ObjectLiteralExpression): ts.ObjectLiteralExpression | undefined {
+  let root = literal
+  for (let depth = 0; depth <= 128; depth++) {
+    const value = outerExpression(root)
+    const parent = value.parent
+    if (
+      !parent ||
+      !ts.isPropertyAssignment(parent) ||
+      parent.initializer !== value ||
+      !ts.isObjectLiteralExpression(parent.parent)
+    ) {
+      return root
+    }
+    root = parent.parent
   }
-  const destination = constDeclaration(expression)
-  return !!destination && simpleBindings(destination.name)?.every(({ key }) => fields.has(key)) === true
 }
 
 /**
- * Establishes that a fresh object identity stays local and that all uses read
- * its declared own data fields. Type annotations confer no immutability.
+ * Checks own fields of fresh inline records and follows their nested data aliases.
+ * A consumer must establish leaf values and their behavior when called as members.
  */
 export class PlainRecordSyntax {
   readonly #cache = new WeakMap<ts.ObjectLiteralExpression, readonly Field[] | null>()
@@ -95,58 +107,105 @@ export class PlainRecordSyntax {
 
   fields(literal: ts.ObjectLiteralExpression): readonly Field[] | undefined {
     if (this.#cache.has(literal)) return this.#cache.get(literal) ?? undefined
-    const result = this.#inspect(literal)
-    this.#cache.set(literal, result ?? null)
-    return result
+    const root = literalTreeRoot(literal)
+    const records: RecordShape[] = []
+    const tree = root && this.#shape(root, records, 0)
+    if (!tree || !this.#confined(tree)) {
+      this.#cache.set(literal, null)
+      return
+    }
+    for (const record of records) this.#cache.set(record.literal, record.fields)
+    return this.#cache.get(literal) ?? undefined
   }
 
-  #inspect(literal: ts.ObjectLiteralExpression): readonly Field[] | undefined {
-    const result: Field[] = []
-    const keys = new Set<string>()
+  #shape(
+    literal: ts.ObjectLiteralExpression,
+    records: RecordShape[],
+    depth: number,
+  ): RecordShape | undefined {
+    if (depth > 128) return
+    const fields: Field[] = []
+    const children = new Map<string, RecordShape | undefined>()
     for (const item of literal.properties) {
       if (--this.#budget < 0) return
       if (
         !(ts.isPropertyAssignment(item) || ts.isShorthandPropertyAssignment(item)) ||
         !(ts.isIdentifier(item.name) || ts.isStringLiteral(item.name))
-      ) {
+      )
         return
-      }
       const key = item.name.text
-      if (key === '__proto__' || keys.has(key)) return
-      keys.add(key)
+      if (key === '__proto__' || children.has(key)) return
       if (ts.isShorthandPropertyAssignment(item) && item.objectAssignmentInitializer) return
-      result.push({ key, input: ts.isPropertyAssignment(item) ? item.initializer : item.name })
+      const input = ts.isPropertyAssignment(item) ? item.initializer : item.name
+      const value = unwrap(input)
+      const child = ts.isObjectLiteralExpression(value)
+        ? this.#shape(value, records, depth + 1)
+        : undefined
+      if (ts.isObjectLiteralExpression(value) && !child) return
+      fields.push({ key, input })
+      children.set(key, child)
     }
-    const reference = outerExpression(literal)
-    const declaration = constDeclaration(reference)
-    if (!declaration || !ts.isIdentifier(declaration.name)) {
-      return projectedOnly(reference, keys) ? result : undefined
-    }
-    let region: ts.Node | undefined = declaration.parent
-    while (region && !ts.isFunctionLike(region)) region = region.parent
-    if (!region) return
-    const references = this.#referencesIn(region)
-    if (!references) return
+    const record = { literal, fields, children }
+    records.push(record)
+    return record
+  }
 
-    // A const alias preserves the record's identity. Every reachable alias
-    // must itself be confined to own-field reads or simple destructuring.
-    const pending: ts.VariableDeclaration[] = [declaration]
-    const inspected = new Set<ts.VariableDeclaration>()
-    for (const alias of pending) {
-      if (inspected.has(alias)) continue
-      inspected.add(alias)
-      if (!ts.isIdentifier(alias.name)) return
-      const binding = valueSymbol(alias.name, this.provenance)
-      if (!binding || binding.valueDeclaration !== alias) return
-      for (const reference of references.get(binding) ?? []) {
-        if (--this.#budget < 0) return
-        if (reference === alias.name || projectedOnly(reference, keys, region)) continue
-        const destination = constDeclaration(outerExpression(reference))
-        if (!destination || !ts.isIdentifier(destination.name)) return
-        pending.push(destination)
+  #usage(reference: ts.Expression, record: RecordShape, pending: Alias[], region?: ts.Node): boolean {
+    let expression = outerExpression(reference)
+    for (;;) {
+      if (--this.#budget < 0) return false
+      const parent = expression.parent
+      const access = parent && ts.isExpression(parent) && staticMember(parent)
+      if (!access || access.base !== expression) break
+      if (!record.children.has(access.key) || mayWrite(parent, region)) return false
+      const child = record.children.get(access.key)
+      if (!child) return true
+      record = child
+      expression = outerExpression(parent as ts.Expression)
+    }
+    const destination = constDeclaration(expression)
+    if (!destination) return false
+    if (ts.isIdentifier(destination.name)) {
+      pending.push({ name: destination.name, record })
+      return true
+    }
+    const bindings = simpleBindings(destination.name)
+    if (!bindings?.every(({ key }) => record.children.has(key))) return false
+    for (const { key, name } of bindings) {
+      const child = record.children.get(key)
+      if (child) pending.push({ name, record: child })
+    }
+    return true
+  }
+
+  #confined(root: RecordShape): boolean {
+    let region: ts.Node | undefined = root.literal.parent
+    while (region && !ts.isFunctionLike(region)) region = region.parent
+    const pending: Alias[] = []
+    if (!this.#usage(root.literal, root, pending, region)) return false
+    if (!pending.length) return true
+    const references = region && this.#referencesIn(region)
+    if (!references) return false
+
+    // Every alias of a record must itself be confined. Field reads and
+    // destructuring that produce a nested record introduce aliases of that child.
+    const inspected = new Map<ts.Symbol, RecordShape>()
+    for (const { name, record } of pending) {
+      if (--this.#budget < 0) return false
+      const symbol = valueSymbol(name, this.provenance)
+      if (!symbol || symbol.declarations?.length !== 1 || symbol.valueDeclaration !== name.parent)
+        return false
+      const prior = inspected.get(symbol)
+      if (prior) {
+        if (prior !== record) return false
+        continue
+      }
+      inspected.set(symbol, record)
+      for (const reference of references.get(symbol) ?? []) {
+        if (reference !== name && !this.#usage(reference, record, pending, region)) return false
       }
     }
-    return result
+    return true
   }
 
   #referencesIn(region: ts.Node): Map<ts.Symbol, ts.Identifier[]> | undefined {

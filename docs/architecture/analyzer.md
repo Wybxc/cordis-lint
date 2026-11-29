@@ -86,6 +86,19 @@ retains invocation authority at synchronous exit. The native-scheduler evidence 
 standard-intrinsics assumption. Opaque helpers, uncertain completion and obligations about
 host resource release retain their existing evidence boundaries.
 
+The file-work analysis uses the same inspected callback and helper identities.
+It recognizes the exact Node file-opening import and follows a completion
+through simple local aliases, certified own fields, and an inspected async
+helper that first awaits the corresponding parameter. Only previously
+initialized, supported argument reads justify entering that helper. A
+preceding managed call or opaque computation can leave ownership open
+even if the later source appears to discard the job. Returning a separate
+Promise that resolves an ordinary record field drops the exact job under
+the reported intrinsic assumption. The result concerns the submitted
+acquisition and the source completion path. Physical close and a complete
+host ownership contract require their own evidence.
+[Primary regression and runtime controls](../../benchmarks/corpora/native-file-work)
+
 For a direct activation, the analyzer also joins the ordered structural words of normally
 returning paths. Two branches can share one word even when they call the API at different
 locations. They must preserve the same constructor occurrences and effect order. The

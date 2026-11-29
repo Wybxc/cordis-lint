@@ -62,6 +62,17 @@ A CL6008 refusal identifies the raw scheduling site and the expression that capt
 invocation authority beyond synchronous exit. Host callback completion and physical resource release have
 their own obligations.
 
+CL6009 identifies a supported callback path that submits a genuine
+`node:fs/promises.open` task and drops the corresponding completion. A
+`native-file-work` obligation includes the exact open site, helper path,
+and the source completion boundary. Verified says that completion is joined
+on the covered path. An opaque handoff remains Unknown. These checks assume
+the standard Node file builtin and, where reported, the standard Promise
+intrinsics. Awaiting allocation establishes that allocation boundary.
+Closing the file, handling failure, and releasing a managed driver still have
+separate contracts.
+[Native file ownership examples and measurements](../../benchmarks/corpora/native-file-work)
+
 The static checker follows genuine Cordis imports, immutable method and service aliases,
 plain literal data, branches and acyclic helpers whose bodies it can inspect. The closed
 callback fragment covers scope-owned registry calls, registry provisions, and spawns with

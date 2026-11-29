@@ -1192,6 +1192,17 @@ terminal outcome records release or leak according to the driver. The runtime
 closure and the operating system supply the facts relating those receipts to an
 actual file and a successful close. [Agent Harness file receipts](../benchmarks/corpora/application-lifetime)
 
+The [native file work cohort](../benchmarks/corpora/native-file-work) exercises
+a different boundary. A selected callback can acknowledge without joining a
+native task that has no managed reservation. Its oracle holds a real file
+open across the selected acknowledgment and owner retirement, then reads and
+closes the same handle. Returning the exact native completion and using an
+authentic managed driver both delay acknowledgment through their held
+cleanup. A separate case joins the allocation and detaches close. Those
+physical observations supplement the tracked-work theorem. The source
+analysis reports which completion was joined and where a host transfer
+remains unresolved.
+
 The source-aware replay uses the same owned-child fact as the async ownership diagnostic.
 The authority path starts at the invocation parameter of the authenticated registration.
 Local aliases, fresh record fields, destructuring and known helper parameters can carry

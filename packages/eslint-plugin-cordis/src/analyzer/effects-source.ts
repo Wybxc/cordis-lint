@@ -2452,8 +2452,9 @@ function inspectComponent(
     }
     const hostBorrows: Extract<DirectEffectObligation['evidence'], { kind: 'host-contract' }>[] = []
     if (
-      (parameter || activationConfig) &&
-      (phase === 'handler' || phase === 'local-scope' || (phase === 'operation' && providerScope))
+      phase === 'handler' ||
+      phase === 'local-scope' ||
+      (phase === 'operation' && providerScope && (parameter || activationConfig))
     ) {
       const typedFrameworkWork = (call: ts.CallExpression) => {
         const method = officialMethod(call, provenance, 'CallScope')
@@ -2470,8 +2471,46 @@ function inspectComponent(
         typedFrameworkWork,
         providerScope,
         activationConfig,
+        nativeFiles: true,
       })) {
         const location = range(fact.helpers[0] ?? fact.node)
+        if ('nativeFile' in fact) {
+          obligations.push({
+            kind: 'direct-effects',
+            phase,
+            check: 'async-work-ownership',
+            verdict: fact.verdict,
+            ...(fact.verdict !== 'unknown' && { conditionalOn: 'native-file-start' }),
+            evidence: {
+              kind: 'native-file-work',
+              operation: 'node:fs/promises.open',
+              completion: fact.nativeFile.completion,
+              site: range(fact.node),
+              boundary: range(fact.nativeFile.at),
+              helpers: fact.helpers.map(range),
+              assumption: 'standard-node-file-intrinsics',
+              ...(fact.nativeFile.promiseIntrinsic && {
+                promiseAssumption: 'standard-promise-intrinsics',
+              }),
+            },
+            ...location,
+          })
+          if (fact.verdict === 'refuted') {
+            diagnostics.push(
+              sourceIssue(
+                {
+                  code: 'EFFECTS_DETACHED_FILE_WORK',
+                  path: [],
+                  message:
+                    'The invocation completion does not join this native file task. Wait for the work or acquire it through a managed resource driver.',
+                },
+                'refusal',
+                location,
+              ),
+            )
+          }
+          continue
+        }
         const host: Extract<DirectEffectObligation['evidence'], { kind: 'host-contract' }> | undefined =
           fact.verdict === 'unknown' && fact.host
             ? {

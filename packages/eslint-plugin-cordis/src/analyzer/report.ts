@@ -26,6 +26,7 @@ const sourceCodes = {
   EFFECTS_MODULE_INITIALIZATION: 'CL6006',
   EFFECTS_CONTINUATION_REUSE: 'CL6007',
   EFFECTS_DETACHED_INVOCATION: 'CL6008',
+  EFFECTS_DETACHED_FILE_WORK: 'CL6009',
 } as const
 
 export const sourceDiagnosticCatalog: Readonly<Record<string, { title: string; description: string }>> =
@@ -130,6 +131,11 @@ export const sourceDiagnosticCatalog: Readonly<Record<string, { title: string; d
       title: 'Invocation capability retained by a detached callback',
       description:
         'Join the work in the handler or start it with the invocation’s managed withScope capability.',
+    },
+    CL6009: {
+      title: 'Native file acquisition detached from invocation completion',
+      description:
+        'Join the native file task from the handler or use a managed resource driver with an awaited release.',
     },
   }
 
@@ -265,6 +271,17 @@ type AsyncOwnershipEvidence = {
   readonly assumption?: 'standard-scheduler-intrinsics'
 }
 
+type NativeFileWorkEvidence = {
+  readonly kind: 'native-file-work'
+  readonly operation: 'node:fs/promises.open'
+  readonly completion: 'joined' | 'detached' | 'unresolved'
+  readonly site: AnalysisLocation
+  readonly boundary: AnalysisLocation
+  readonly helpers: readonly AnalysisLocation[]
+  readonly assumption: 'standard-node-file-intrinsics'
+  readonly promiseAssumption?: 'standard-promise-intrinsics'
+}
+
 type ManagedStagedRollbackEvidence = {
   readonly kind: 'managed-staged-rollback'
   readonly activation: AnalysisLocation
@@ -355,9 +372,13 @@ export interface DirectEffectObligation extends AnalysisLocation {
     | 'async-work-ownership'
     | 'staged-rollback'
   readonly verdict: 'verified' | 'refuted' | 'unknown'
-  readonly conditionalOn?: 'admitted-invocation' | 'activation-driver-failure'
+  readonly conditionalOn?: 'admitted-invocation' | 'activation-driver-failure' | 'native-file-start'
   readonly evidence:
-    DirectEffectEvidence | AsyncOwnershipEvidence | ManagedStagedRollbackEvidence | HostContractEvidence
+    | DirectEffectEvidence
+    | AsyncOwnershipEvidence
+    | NativeFileWorkEvidence
+    | ManagedStagedRollbackEvidence
+    | HostContractEvidence
 }
 
 export interface ModuleInitializationObligation extends AnalysisLocation {
@@ -535,6 +556,17 @@ function freezeObligation(item: AnalysisObligation): AnalysisObligation {
         evidence: Object.freeze({
           ...evidence,
           site: Object.freeze(evidence.site),
+          helpers: Object.freeze(evidence.helpers.map((site) => Object.freeze(site))),
+        }),
+      })
+    }
+    if (evidence.kind === 'native-file-work') {
+      return Object.freeze({
+        ...item,
+        evidence: Object.freeze({
+          ...evidence,
+          site: Object.freeze(evidence.site),
+          boundary: Object.freeze(evidence.boundary),
           helpers: Object.freeze(evidence.helpers.map((site) => Object.freeze(site))),
         }),
       })

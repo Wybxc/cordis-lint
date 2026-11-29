@@ -11,6 +11,13 @@ import {
 } from './lifecycle-value-flow.js'
 import { PlainRecordSyntax, type PlainRecord } from './plain-record.js'
 import { joinsCallback } from './joined-callback.js'
+import {
+  firstAwaitedFormal,
+  localFileWorkCompletion,
+  nativeFileOpen,
+  type FileCompletionValue,
+  type LocalCompletion,
+} from './native-file-work.js'
 
 export interface AsyncForkAuthority {
   readonly root: ts.ParameterDeclaration
@@ -36,6 +43,17 @@ export type ResolvedAsyncValue = {
         | 'literal'
     }
 )
+
+export type NativeFileWork = {
+  readonly verdict: 'verified' | 'refuted' | 'unknown'
+  readonly node: ts.CallExpression
+  readonly helpers: readonly ts.CallExpression[]
+  readonly nativeFile: {
+    readonly completion: 'joined' | 'detached' | 'unresolved'
+    readonly at: ts.Node
+    readonly promiseIntrinsic?: true
+  }
+}
 
 export type AsyncOwnership =
   | {
@@ -65,6 +83,7 @@ export type AsyncOwnership =
       readonly borrow: ts.Node
       readonly helpers: readonly ts.CallExpression[]
     }
+  | NativeFileWork
   | {
       readonly verdict: 'unknown'
       readonly node: ts.CallExpression
@@ -88,12 +107,19 @@ type Authority =
   | { readonly kind: 'scope' | 'withScope'; readonly authority: AsyncForkAuthority }
   | { readonly kind: 'withPublication' | 'acquire' | 'invocation-method' }
   | { readonly kind: 'facade' }
-type RecordField = Exclude<Authority, { readonly kind: 'facade' }> | { readonly kind: 'literal' }
+type ResourceOrigin = { readonly kind: 'node-file-open' }
+type RecordField =
+  | Exclude<Authority, { readonly kind: 'facade' }>
+  | ResourceOrigin
+  | { readonly kind: 'literal' }
+  | InvocationRecord
+interface InvocationRecord extends PlainRecord<RecordField> {}
 type HostOrigin = { readonly kind: 'host-config'; readonly path: readonly string[] }
 type Value =
   | Authority
+  | ResourceOrigin
   | HostOrigin
-  | PlainRecord<RecordField>
+  | InvocationRecord
   | { readonly kind: 'closure'; readonly callback: Closure; readonly environment: Environment }
 type Environment = ReadonlyMap<ts.Symbol, Value>
 type Consumption = 'awaited' | 'returned' | 'discarded' | 'opaque'
@@ -103,6 +129,7 @@ interface Syntax {
   readonly provenance: NativeProvenance
   readonly typedFrameworkWork: (call: ts.CallExpression) => boolean
   readonly providerScope?: boolean
+  readonly nativeFiles?: true
   readonly activationConfig?: ActivationConfig
   /** Observe resolved reads or creations; surrounding control and effects remain separate. */
   readonly onResolvedValue?: (fact: ResolvedAsyncValue) => void
@@ -248,9 +275,9 @@ function step(
   return { root: authority.root, steps: [...authority.steps, { kind, at }] }
 }
 
-function carriesInvocation(value: Value | undefined): boolean {
+function carriesInvocation(value: Value | RecordField | undefined): boolean {
   if (value?.kind === 'record') {
-    return [...value.fields.values()].some(({ kind }) => kind !== 'literal')
+    return [...value.fields.values()].some(carriesInvocation)
   }
   return (
     value?.kind === 'scope' ||
@@ -270,6 +297,14 @@ class OwnershipSites {
   #fuel = 4096
   readonly #records: PlainRecordSyntax
   readonly #functions: FixedSourceFunctions
+  #fileBoundary:
+    | {
+        readonly kind: 'detached' | 'unresolved'
+        readonly at: ts.Node
+        readonly promiseIntrinsic?: true
+      }
+    | undefined
+  #fileFuel = 768
 
   constructor(
     readonly syntax: Syntax,
@@ -286,6 +321,7 @@ class OwnershipSites {
     const symbol = valueSymbol(node, provenance)
     const local = symbol && (environment.get(symbol) ?? this.#capturedHostOrigin(node))
     if (local) return local
+    if (this.syntax.nativeFiles && nativeFileOpen(node, provenance)) return { kind: 'node-file-open' }
     if (!nativeEsm(node)) return
     const binding = namedValueBinding(node, provenance.checker, new Set())
     const declaration = binding?.valueDeclaration
@@ -350,7 +386,7 @@ class OwnershipSites {
   #literalRecord(
     node: ts.ObjectLiteralExpression,
     environment: Environment,
-  ): PlainRecord<RecordField> | undefined {
+  ): InvocationRecord | undefined {
     const properties = this.#records.fields(node)
     if (!properties) return
     const fields = new Map<string, RecordField>()
@@ -368,6 +404,8 @@ class OwnershipSites {
         initializer.text !== 'arguments'
       ) {
         authority = this.#identifier(initializer, environment)
+      } else if (ts.isObjectLiteralExpression(initializer)) {
+        authority = this.#literalRecord(initializer, environment)
       } else {
         const access = staticMember(initializer)
         const receiver = access && unwrap(access.base)
@@ -376,7 +414,7 @@ class OwnershipSites {
       }
       if (
         !authority ||
-        authority.kind === 'record' ||
+        (authority.kind === 'record' && !ts.isObjectLiteralExpression(initializer)) ||
         authority.kind === 'closure' ||
         authority.kind === 'host-config' ||
         authority.kind === 'facade'
@@ -416,7 +454,12 @@ class OwnershipSites {
     if (!this.syntax.onResolvedValue) return
     if (value?.kind === 'record') {
       this.syntax.onResolvedValue({ node, kind: 'record', fields: [...value.fields.keys()], helpers })
-    } else if (value && value.kind !== 'facade' && value.kind !== 'host-config') {
+    } else if (
+      value &&
+      value.kind !== 'facade' &&
+      value.kind !== 'host-config' &&
+      value.kind !== 'node-file-open'
+    ) {
       this.syntax.onResolvedValue({ node, kind: value.kind, helpers })
     } else if (literalTruth(node) !== undefined) {
       this.syntax.onResolvedValue({ node, kind: 'literal', helpers })
@@ -583,14 +626,154 @@ class OwnershipSites {
   }
 
   #record(fact: AsyncOwnership): void {
+    if (this.#fileBoundary && !('nativeFile' in fact)) return
     const key = JSON.stringify(
       [...fact.helpers, fact.node].map((site) => [site.getSourceFile().fileName, site.pos]),
     )
     const current = this.#facts.get(key)
     if (current?.verdict === 'refuted') return
     if (current && current.verdict !== fact.verdict && fact.verdict !== 'refuted') {
-      this.#facts.set(key, { verdict: 'unknown', node: fact.node, helpers: fact.helpers })
+      this.#facts.set(
+        key,
+        'nativeFile' in fact
+          ? {
+              ...fact,
+              verdict: 'unknown',
+              nativeFile: { ...fact.nativeFile, completion: 'unresolved' },
+            }
+          : { verdict: 'unknown', node: fact.node, helpers: fact.helpers },
+      )
     } else this.#facts.set(key, fact)
+  }
+
+  #nativeFileWork(
+    node: ts.CallExpression,
+    consumption: Consumption,
+    helpers: readonly ts.CallExpression[],
+    detachedAt: ts.Node | undefined,
+    use: LocalCompletion | undefined,
+  ): void {
+    const inherited = this.#fileBoundary
+    const joined = consumption === 'awaited' || consumption === 'returned'
+    const completion =
+      inherited?.kind === 'unresolved'
+        ? 'unresolved'
+        : detachedAt || (inherited?.kind === 'detached' && joined)
+          ? 'detached'
+          : joined
+            ? 'joined'
+            : 'unresolved'
+    this.#record({
+      verdict: completion === 'joined' ? 'verified' : completion === 'detached' ? 'refuted' : 'unknown',
+      node,
+      helpers,
+      nativeFile: {
+        completion,
+        at: inherited?.at ?? detachedAt ?? use?.at ?? node,
+        ...((inherited?.promiseIntrinsic || use?.promiseIntrinsic) && { promiseIntrinsic: true }),
+      },
+    })
+  }
+
+  #inspectFileBoundary(
+    kind: 'detached' | 'unresolved',
+    at: ts.Node,
+    inspect: () => void,
+    promiseIntrinsic?: true,
+  ): void {
+    const prior = this.#fileBoundary
+    const remaining = this.#fuel
+    const allowance = Math.min(this.#fileFuel, remaining)
+    if (allowance < 1) return
+    if (!prior || kind === 'unresolved') this.#fileBoundary = { kind, at, promiseIntrinsic }
+    this.#fuel = allowance
+    try {
+      inspect()
+    } catch (error) {
+      if (!(error instanceof AnalysisLimit)) throw error
+    } finally {
+      this.#fileFuel -= allowance - this.#fuel
+      this.#fuel = remaining
+      this.#fileBoundary = prior
+    }
+  }
+
+  #fileInitializer(
+    input: ts.Expression,
+  ): { readonly task: ts.CallExpression; readonly abstractValue: FileCompletionValue } | undefined {
+    let task: ts.CallExpression | undefined
+    const visit = (expression: ts.Expression, depth: number): FileCompletionValue | undefined => {
+      if (depth > 16 || --this.#fuel < 0) return
+      const node = unwrap(expression)
+      if (literalTruth(node) !== undefined) return 'literal'
+      if (ts.isCallExpression(node) && !ts.isOptionalChain(node) && !task) {
+        task = node
+        return 'job'
+      }
+      const fields = ts.isObjectLiteralExpression(node) && this.#records.fields(node)
+      if (!fields) return
+      const result = new Map<string, FileCompletionValue>()
+      for (const { key, input } of fields) {
+        const value = visit(input, depth + 1)
+        if (!value) return
+        result.set(key, value)
+      }
+      return result
+    }
+    const abstractValue = visit(input, 0)
+    if (task && abstractValue) return { task, abstractValue }
+  }
+
+  #joinsFormal(
+    call: ts.CallExpression,
+    isJob: (expression: ts.Expression) => boolean,
+    environment: Environment,
+  ): boolean {
+    const target = this.#value(call.expression, environment)
+    if (target?.kind !== 'closure') return false
+    const formal = firstAwaitedFormal(target.callback, this.syntax.provenance)
+    return (
+      formal !== undefined &&
+      !!call.arguments[formal] &&
+      isJob(call.arguments[formal]) &&
+      call.arguments.every((argument) => {
+        if (isJob(argument) || literalTruth(argument) !== undefined) return true
+        const input = unwrap(argument)
+        if (!ts.isIdentifier(input)) return false
+        const symbol = valueSymbol(input, this.syntax.provenance)
+        const declaration = symbol?.valueDeclaration
+        return (
+          !!symbol &&
+          (environment.has(symbol) ||
+            (!!declaration && ts.isParameter(declaration) && within(call, declaration.parent)))
+        )
+      })
+    )
+  }
+
+  #standardResolve(call: ts.CallExpression): boolean {
+    if (ts.isOptionalChain(call)) return false
+    const access = member(call.expression)
+    const declaration = this.syntax.provenance.checker.getResolvedSignature(call)?.declaration
+    return (
+      access?.key === 'resolve' &&
+      !!declaration &&
+      this.#global('Promise', access.base) &&
+      this.syntax.program.isSourceFileDefaultLibrary(declaration.getSourceFile())
+    )
+  }
+
+  #unresolvedFileArguments(
+    call: ts.CallExpression,
+    environment: Environment,
+    helpers: readonly ts.CallExpression[],
+  ): void {
+    if (!this.syntax.nativeFiles || ts.isOptionalChain(call)) return
+    this.#inspectFileBoundary('unresolved', call, () => {
+      for (const argument of call.arguments) {
+        if (!ts.isSpreadElement(argument)) this.#expr(argument, environment, 'opaque', helpers, false)
+      }
+    })
   }
 
   #expr(
@@ -599,6 +782,7 @@ class OwnershipSites {
     consumption: Consumption,
     helpers: readonly ts.CallExpression[],
     detachedExit: boolean,
+    use?: LocalCompletion,
   ): void {
     if (--this.#fuel < 0) throw new AnalysisLimit()
     const node = unwrap(input)
@@ -610,6 +794,7 @@ class OwnershipSites {
         ts.isAwaitExpression(node) ? 'awaited' : 'discarded',
         helpers,
         detachedExit,
+        use,
       )
       return
     }
@@ -625,6 +810,16 @@ class OwnershipSites {
     if (ts.isCallExpression(node)) {
       const target = this.#value(node.expression, environment)
       if (!ts.isOptionalChain(node)) this.#observeResolution(node.expression, target, helpers)
+      if (target?.kind === 'node-file-open') {
+        if (!ts.isOptionalChain(node) && !node.arguments.some(ts.isSpreadElement)) {
+          const detachedAt =
+            consumption === 'discarded' && (detachedExit || use?.kind === 'discarded')
+              ? (use?.at ?? node)
+              : undefined
+          this.#nativeFileWork(node, consumption, helpers, detachedAt, use)
+        }
+        return
+      }
       if (target?.kind === 'host-config') {
         const borrowed = node.arguments.filter((input) => {
           const argument = this.#value(input, environment)
@@ -643,6 +838,7 @@ class OwnershipSites {
           helpers,
           host: { configurationPath: target.path, completion: consumption, borrowed },
         })
+        this.#unresolvedFileArguments(node, environment, helpers)
         return
       }
       if (ts.isOptionalChain(node)) return
@@ -739,6 +935,19 @@ class OwnershipSites {
             ) {
               if (args.some(carriesInvocation) || this.#capture(target, environment)) {
                 this.#record({ verdict: 'unknown', node, helpers })
+              } else if (this.syntax.nativeFiles) {
+                const detached =
+                  consumption === 'discarded' && (detachedExit || use?.kind === 'discarded')
+                this.#inspectFileBoundary(
+                  detached ? 'detached' : 'unresolved',
+                  use?.at ?? node,
+                  () =>
+                    this.#body(target.callback, args, target.environment, 'returned', [
+                      ...helpers,
+                      node,
+                    ]),
+                  use?.promiseIntrinsic,
+                )
               }
             } else {
               this.#body(
@@ -751,6 +960,7 @@ class OwnershipSites {
             }
           }
         }
+        if (!target) this.#unresolvedFileArguments(node, environment, helpers)
         if (
           this.hasInvocationParameter &&
           target?.kind !== 'closure' &&
@@ -768,16 +978,57 @@ class OwnershipSites {
     result: Consumption,
     helpers: readonly ts.CallExpression[],
     knownSyncExit: boolean,
+    closedFileEntry = false,
   ): void {
     let environment = new Map(incoming)
     let simplePrefix = knownSyncExit
+    let closedFilePrefix = closedFileEntry
+    const expression = (
+      input: ts.Expression,
+      use: Consumption,
+      detachedExit: boolean,
+      local?: LocalCompletion,
+    ) => {
+      const inspect = () => this.#expr(input, environment, use, helpers, detachedExit, local)
+      if (!closedFilePrefix && this.#fileBoundary?.kind === 'detached') {
+        this.#inspectFileBoundary('unresolved', this.#fileBoundary.at, inspect)
+      } else inspect()
+    }
     for (const [index, statement] of block.statements.entries()) {
       if (--this.#fuel < 0) throw new AnalysisLimit()
       if (ts.isVariableStatement(statement) && isConst(statement.declarationList)) {
         for (const item of statement.declarationList.declarations) {
           if (!item.initializer) continue
-          this.#expr(item.initializer, environment, 'opaque', helpers, false)
+          const initialized =
+            this.syntax.nativeFiles && statement.declarationList.declarations.length === 1
+              ? this.#fileInitializer(item.initializer)
+              : undefined
+          const use =
+            initialized &&
+            localFileWorkCompletion(
+              item,
+              initialized.abstractValue,
+              block.statements.slice(index + 1),
+              this.syntax.provenance,
+              (call, isJob) => this.#joinsFormal(call, isJob, environment),
+              (call) => this.#standardResolve(call),
+            )
+          const definite = use?.kind === 'discarded' && !closedFilePrefix ? undefined : use
+          expression(
+            initialized?.task ?? item.initializer,
+            definite?.kind === 'returned' ? result : (definite?.kind ?? 'opaque'),
+            false,
+            definite,
+          )
           const value = this.#value(item.initializer, environment)
+          const input = unwrap(item.initializer)
+          if (
+            !closedBindingName(item.name, value) ||
+            (literalTruth(input) === undefined &&
+              (!value || value.kind === 'host-config' || ts.isCallExpression(input)))
+          ) {
+            closedFilePrefix = false
+          }
           this.#observeResolution(item.initializer, value, helpers)
           if (
             !closedBindingName(item.name, value) ||
@@ -792,10 +1043,10 @@ class OwnershipSites {
           environment = next
         }
       } else if (ts.isReturnStatement(statement)) {
-        if (statement.expression) this.#expr(statement.expression, environment, result, helpers, false)
+        if (statement.expression) expression(statement.expression, result, false)
         break
       } else if (ts.isThrowStatement(statement)) {
-        this.#expr(statement.expression, environment, 'opaque', helpers, false)
+        expression(statement.expression, 'opaque', false)
         break
       } else if (ts.isExpressionStatement(statement)) {
         const tail = block.statements.slice(index + 1)
@@ -804,11 +1055,19 @@ class OwnershipSites {
           (tail.length === 1 &&
             ts.isReturnStatement(tail[0]) &&
             (!tail[0].expression || literalTruth(tail[0].expression) !== undefined))
-        this.#expr(statement.expression, environment, 'discarded', helpers, simplePrefix && closes)
+        expression(
+          statement.expression,
+          'discarded',
+          simplePrefix && closes,
+          this.syntax.nativeFiles && closedFilePrefix && closes
+            ? { kind: 'discarded', at: tail[0] ?? statement }
+            : undefined,
+        )
         simplePrefix = false
+        closedFilePrefix = false
       } else if (ts.isIfStatement(statement)) {
         const known = literalTruth(statement.expression)
-        this.#expr(statement.expression, environment, 'opaque', helpers, false)
+        expression(statement.expression, 'opaque', false)
         if (known !== false && ts.isBlock(statement.thenStatement)) {
           this.#block(statement.thenStatement, environment, result, helpers, false)
         }
@@ -816,10 +1075,15 @@ class OwnershipSites {
           this.#block(statement.elseStatement, environment, result, helpers, false)
         }
         simplePrefix = false
+        closedFilePrefix = false
       } else if (ts.isBlock(statement)) {
         this.#block(statement, environment, result, helpers, false)
         simplePrefix = false
-      } else simplePrefix = false
+        closedFilePrefix = false
+      } else {
+        simplePrefix = false
+        closedFilePrefix = false
+      }
     }
   }
 
@@ -876,6 +1140,10 @@ class OwnershipSites {
           arrow &&
             helpers.length === 0 &&
             !asyncFunction(callback) &&
+            callback.parameters.every((parameter, index) =>
+              closedParameterEntry(parameter, args[index]),
+            ),
+          (arrow || !!named || !!ordinary) &&
             callback.parameters.every((parameter, index) =>
               closedParameterEntry(parameter, args[index]),
             ),

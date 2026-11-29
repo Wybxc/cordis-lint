@@ -154,6 +154,17 @@ export function makeReport(reports: readonly AnalysisReport[], strict: boolean, 
             },
           }
         }
+        if (obligation.kind === 'direct-effects' && obligation.evidence.kind === 'native-file-work') {
+          return {
+            ...relativeLocation(obligation),
+            evidence: {
+              ...obligation.evidence,
+              site: relativeLocation(obligation.evidence.site),
+              boundary: relativeLocation(obligation.evidence.boundary),
+              helpers: obligation.evidence.helpers.map(relativeLocation),
+            },
+          }
+        }
         if (
           obligation.kind === 'direct-effects' &&
           obligation.evidence.kind === 'async-work-ownership'

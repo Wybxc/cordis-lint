@@ -76,8 +76,8 @@ type Constraint = {
 }
 type Frames = ReadonlyMap<Callable, object>
 type Closure = { readonly kind: 'closure'; readonly body: Callable; readonly frames: Frames }
-type RecordField = Atom | Closure
-type Value = RecordField | PlainRecord<RecordField>
+interface RecordValue extends PlainRecord<Value> {}
+type Value = Atom | Closure | RecordValue
 
 type LexicalScope = {
   readonly frames: Frames
@@ -331,7 +331,7 @@ class AffineAnalysis {
     }
     return (
       value.kind === 'record' &&
-      [...value.fields.values()].some((field) => this.#carries(field, scope, scanned, depth))
+      [...value.fields.values()].some((field) => this.#carries(field, scope, scanned, depth + 1))
     )
   }
 
@@ -423,15 +423,19 @@ class AffineAnalysis {
     return outcomes
   }
 
-  #literalRecord(node: ts.ObjectLiteralExpression, state: State): PlainRecord<RecordField> | undefined {
+  #literalRecord(node: ts.ObjectLiteralExpression, state: State): RecordValue | undefined {
     const properties = this.#records.fields(node)
     if (!properties) return
-    const fields = new Map<string, RecordField>()
+    const fields = new Map<string, Value>()
     for (const { key, input } of properties) {
       const initializer = this.unwrap(input)
       this.#tick(initializer)
       this.#guard(initializer)
-      if (ts.isIdentifier(initializer)) {
+      if (ts.isObjectLiteralExpression(initializer)) {
+        const record = this.#literalRecord(initializer, state)
+        if (!record) return
+        fields.set(key, record)
+      } else if (ts.isIdentifier(initializer)) {
         const symbol = this.#symbol(initializer)
         const value = symbol && this.#lookup(symbol, state)
         if (value?.kind !== 'next' && !(value?.kind === 'closure' && ts.isArrowFunction(value.body)))
@@ -469,16 +473,19 @@ class AffineAnalysis {
     )
   }
 
-  #recordProjection(node: ts.Expression, state: State): RecordField | undefined {
+  #recordProjection(node: ts.Expression, state: State, depth = 0): Value | undefined {
     const access = staticMember(node)
-    if (!access) return
+    if (!access || depth > 128) return
     const receiver = this.unwrap(access.base)
+    let value: Value | undefined
     if (ts.isObjectLiteralExpression(receiver)) {
-      return this.#literalRecord(receiver, state)?.fields.get(access.key)
+      value = this.#literalRecord(receiver, state)
+    } else if (ts.isIdentifier(receiver)) {
+      const symbol = this.#symbol(receiver)
+      value = symbol && this.#lookup(symbol, state)
+    } else {
+      value = this.#recordProjection(receiver, state, depth + 1)
     }
-    if (!ts.isIdentifier(receiver)) return
-    const symbol = this.#symbol(receiver)
-    const value = symbol && this.#lookup(symbol, state)
     if (value?.kind === 'record') return value.fields.get(access.key)
   }
 

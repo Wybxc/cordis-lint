@@ -1,0 +1,197 @@
+{
+  "schema": 1,
+  "cases": [
+    {
+      "id": "native-file/direct-drop",
+      "split": "holdout",
+      "group": "native-work",
+      "project": "benchmarks/corpora/native-file-work/tsconfig.json",
+      "file": "benchmarks/corpora/native-file-work/programs.ts",
+      "property": "async-work-ownership",
+      "phase": "handler",
+      "anchor": {
+        "text": "openFile(directWork.path, 'r')"
+      },
+      "enclosing": "(directWork) => {",
+      "truth": "violates",
+      "rationale": "The direct genuine allocation and authored reader/closer outlive acknowledgment because the whole native job is discarded.",
+      "oracle": {
+        "kind": "native-filehandle-cordis",
+        "detail": "Actual selected Cordis callback, FileHandle and independent read/release barriers with exact acknowledgment/finish."
+      },
+      "component": "DirectDiscard",
+      "profile": "native-detached"
+    },
+    {
+      "id": "native-file/forward-return",
+      "split": "holdout",
+      "group": "native-work",
+      "project": "benchmarks/corpora/native-file-work/tsconfig.json",
+      "file": "benchmarks/corpora/native-file-work/programs.ts",
+      "property": "async-work-ownership",
+      "phase": "handler",
+      "anchor": {
+        "text": "nativeArchive(returnedWork)"
+      },
+      "enclosing": "(returnedWork) => {",
+      "truth": "satisfies",
+      "rationale": "The exact promise of the named native job is returned to the selected invocation owner, including its finally cleanup.",
+      "oracle": {
+        "kind": "native-filehandle-cordis",
+        "detail": "Actual selected Cordis callback, FileHandle and independent read/release barriers with exact acknowledgment/finish."
+      },
+      "component": "ReturnJob",
+      "profile": "native-joined"
+    },
+    {
+      "id": "native-file/record-return",
+      "split": "holdout",
+      "group": "native-work",
+      "project": "benchmarks/corpora/native-file-work/tsconfig.json",
+      "file": "benchmarks/corpora/native-file-work/programs.ts",
+      "property": "async-work-ownership",
+      "phase": "handler",
+      "anchor": {
+        "text": "nativeArchive(relatedWork)"
+      },
+      "enclosing": "(relatedWork) => {",
+      "truth": "satisfies",
+      "rationale": "A pure own field holds the actual native job promise, which is destructured and returned unchanged.",
+      "oracle": {
+        "kind": "native-filehandle-cordis",
+        "detail": "Actual selected Cordis callback, FileHandle and independent read/release barriers with exact acknowledgment/finish."
+      },
+      "component": "RecordReturn",
+      "profile": "native-joined",
+      "variantOf": "native-file/forward-return"
+    },
+    {
+      "id": "native-file/record-unrelated",
+      "split": "holdout",
+      "group": "native-work",
+      "project": "benchmarks/corpora/native-file-work/tsconfig.json",
+      "file": "benchmarks/corpora/native-file-work/programs.ts",
+      "property": "async-work-ownership",
+      "phase": "handler",
+      "anchor": {
+        "text": "nativeArchive(unrelatedWork)"
+      },
+      "enclosing": "(unrelatedWork) => {",
+      "truth": "violates",
+      "rationale": "The selected callback fulfills a different promise from the record summary, independently of the actual native job.",
+      "oracle": {
+        "kind": "native-filehandle-cordis",
+        "detail": "Actual selected Cordis callback, FileHandle and independent read/release barriers with exact acknowledgment/finish."
+      },
+      "component": "RecordDecoy",
+      "profile": "native-detached",
+      "variantOf": "native-file/direct-drop"
+    },
+    {
+      "id": "native-file/reexport-drop",
+      "split": "holdout",
+      "group": "native-work",
+      "project": "benchmarks/corpora/native-file-work/tsconfig.json",
+      "file": "benchmarks/corpora/native-file-work/programs.ts",
+      "property": "async-work-ownership",
+      "phase": "handler",
+      "anchor": {
+        "text": "launch(aliasWork)"
+      },
+      "enclosing": "(aliasWork) => {",
+      "truth": "violates",
+      "rationale": "The local callable alias reaches the genuine named native job through the ESM barrel. Dropping it leaves physical resource work outstanding.",
+      "oracle": {
+        "kind": "native-filehandle-cordis",
+        "detail": "Actual selected Cordis callback, FileHandle and independent read/release barriers with exact acknowledgment/finish."
+      },
+      "component": "ReexportDiscard",
+      "profile": "native-detached",
+      "variantOf": "native-file/direct-drop"
+    },
+    {
+      "id": "native-file/same-name-decoy",
+      "split": "holdout",
+      "group": "native-work",
+      "project": "benchmarks/corpora/native-file-work/tsconfig.json",
+      "file": "benchmarks/corpora/native-file-work/programs.ts",
+      "property": "async-work-ownership",
+      "phase": "handler",
+      "anchor": {
+        "text": "open(decoyWork.path, 'r')"
+      },
+      "enclosing": "(decoyWork) => {",
+      "truth": "satisfies",
+      "rationale": "This lookalike resolves an inert preview during the callback. No native allocation or file work is performed.",
+      "oracle": {
+        "kind": "native-filehandle-cordis",
+        "detail": "Actual selected Cordis callback, FileHandle and independent read/release barriers with exact acknowledgment/finish."
+      },
+      "component": "IgnoredDecoy",
+      "profile": "decoy"
+    },
+    {
+      "id": "native-file/managed-drop",
+      "split": "holdout",
+      "group": "native-work",
+      "project": "benchmarks/corpora/native-file-work/tsconfig.json",
+      "file": "benchmarks/corpora/native-file-work/programs.ts",
+      "property": "async-work-ownership",
+      "phase": "handler",
+      "anchor": {
+        "text": "scope.acquire(File, managedArchive(managedWork))"
+      },
+      "enclosing": "(managedWork, scope) => {",
+      "truth": "satisfies",
+      "rationale": "The dropped application promise starts a genuine framework-owned acquisition. Its actual file work and release settle before the owner acknowledges.",
+      "oracle": {
+        "kind": "native-filehandle-cordis",
+        "detail": "Actual selected Cordis callback, FileHandle and independent read/release barriers with exact acknowledgment/finish."
+      },
+      "component": "ManagedDiscard",
+      "profile": "managed"
+    },
+    {
+      "id": "native-file/external-handoff",
+      "split": "holdout",
+      "group": "native-work",
+      "project": "benchmarks/corpora/native-file-work/tsconfig.json",
+      "file": "benchmarks/corpora/native-file-work/programs.ts",
+      "property": "async-work-ownership",
+      "phase": "handler",
+      "anchor": {
+        "text": "nativeArchive(externalWork)"
+      },
+      "enclosing": "(externalWork) => {",
+      "truth": "contract-dependent",
+      "rationale": "Two live host policies either return the actual job promise or fulfill an unrelated value. Without an external contract the scope depends on supplied policy.",
+      "oracle": {
+        "kind": "native-filehandle-cordis",
+        "detail": "Actual selected Cordis callback, FileHandle and independent read/release barriers with exact acknowledgment/finish."
+      },
+      "component": "ExternalHandoff",
+      "profile": "contract"
+    },
+    {
+      "id": "native-file/split-release",
+      "split": "holdout",
+      "group": "release-boundary",
+      "project": "benchmarks/corpora/native-file-work/tsconfig.json",
+      "file": "benchmarks/corpora/native-file-work/programs.ts",
+      "property": "driver-acquisition-exactness",
+      "phase": "handler",
+      "anchor": {
+        "text": "joinedAllocation(splitWork)"
+      },
+      "enclosing": "async (splitWork) => {",
+      "truth": "out-of-scope",
+      "rationale": "The genuine allocation and read are awaited. A separately detached close crosses acknowledgment. This tests the release boundary separately from native acquisition completion.",
+      "oracle": {
+        "kind": "native-filehandle-cordis",
+        "detail": "Actual selected Cordis callback, FileHandle and independent read/release barriers with exact acknowledgment/finish."
+      },
+      "component": "SplitRelease",
+      "profile": "release-only"
+    }
+  ]
+}

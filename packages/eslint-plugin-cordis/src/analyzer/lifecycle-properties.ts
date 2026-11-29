@@ -312,6 +312,10 @@ function claimOf(obligation: AnalysisObligation): ClassifiedLifecycleObligation[
       }
     case 'managed-staged-rollback':
       return 'staged-ownership-at-site'
+    case 'native-file-work':
+      return obligation.evidence.completion === 'joined'
+        ? 'source-joined-work-at-site'
+        : 'admitted-handler-witness'
     case 'async-work-ownership':
       return obligation.evidence.ownership === 'source-joined'
         ? 'source-joined-work-at-site'
