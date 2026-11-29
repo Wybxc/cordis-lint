@@ -184,3 +184,32 @@ wall time and peak RSS per TypeScript project. The development project measured
 387 → 389 MiB. Notebook measured 427 → 382 ms and 310 → 344 MiB.
 Process peak RSS includes loading TypeScript. These samples describe the
 comparison run. Estimating a performance change requires repeated samples.
+
+## Independently witnessed application failures
+
+Three additional subjects were selected from working applications and replayed
+without running the analyzer. They belong to a separate validation cohort.
+They leave the first comparison's frozen labels and denominators intact.
+
+- **Plugin recovery.** The published `dsh-free-search@0.9.82` settings route
+  initially responds with HTTP 200. After a real system-prompt dependency
+  restart, the DSH loader reports Active and the authenticated route returns 404. The earlier competing route is already removed. The shipped package
+  contains an `appliedContexts` guard in `lib/index.js` at line 1546. The
+  pinned JavaScript digest is
+  `fd3d010a13131ffe5700a5fcb97e5a84cf4ac350281364563a26cad76eb66083`.
+  Score this as a recovery bug under the restored-dependency contract.
+  [Pinned migration fixture](../../examples/dsh-free-search-settings) ·
+  [Native HTTP oracle](../../examples/dsh-free-search-settings/fixture/compare.mjs#L121)
+- **Invocation borrow.** An injected Notebook hook waits until a real HTTP
+  cancellation and then calls its borrowed database facade. The attempt throws
+  `AbortError`. The old SQLite handle remains open until work drains, and its
+  replacement serves requests. The negative subject is the hook's late read.
+  The call to an arbitrary user-supplied hook has an external contract.
+  [HTTP and SQLite oracle](../../tests/integration/lifecycle-effects.test.mjs#L298)
+- **Realm admission.** Agent Harness deliberately includes a component with an
+  ungranted but structurally identical service projection in an admission batch.
+  The runtime refuses the entire batch. The permitted sibling can mount after
+  a separate, authorized request. The tested property is exact capability
+  identity and atomic admission.
+  [Component and batch](../../examples/agent-harness/app.ts#L324) ·
+  [Realm oracle](../../examples/agent-harness/realm-evidence.ts#L157)

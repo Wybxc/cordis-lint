@@ -329,6 +329,7 @@ try {
 `,
     )
     assert.equal(item.obligations[0].verdict, verdict, name)
+    assert.equal(item.obligations[0].conditionalOn, 'admitted-invocation', name)
     assert.equal(
       item.report.diagnostics.some(({ stableCode }) => stableCode === 'CL6007'),
       verdict === 'refuted',

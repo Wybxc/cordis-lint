@@ -24,6 +24,15 @@ Approximate interpretation produced the same observed edges on the small TS prob
 
 In the ordinary Cordis analyzer with the exact installed package identity, the named fixture produced 3 Verified and 8 Unknown. The arrow variant has identical concrete dispatch/local-scope receipts and adds one Verified `async-work-ownership` result for the handler. The other checks retain their original verdicts. This is a concrete coverage and composition target for shared source/contract abstractions.
 
+### Follow-up on the callback transformation
+
+The Cordis analyzer now evaluates directly registered ordinary function expressions
+at an authenticated framework entry. The named and arrow probes each report 4
+Verified and 8 Unknown, including the same conditional framework-child obligation.
+The entry analysis checks parameter positions and preserves its uncertainty around
+recursive self use, dynamic lexical access and unsupported aliases.
+[Regression with runtime invocation receipts](../../packages/eslint-plugin-cordis/test/async-ownership.test.mjs)
+
 ## TAJS
 
 TAJS 0.25 is archived in favor of Jelly. The authors document partial language and native models and an optional Babel transform. [Pinned TAJS source](https://github.com/cs-au-dk/TAJS/tree/3bdf55a411d6fc278fce9a6b4198b104a07a7852)
@@ -53,9 +62,14 @@ cd /tmp/cordis-analyzer-fit
 mkdir -p results
 ```
 
-Place the analysis tools and the probe directory under a disposable parent directory. Build the exact Cordis checkout locally before copying its public package manifest and generated `lib`.
+Place the analysis tools and the probe directory under a disposable parent directory.
+Build the pinned Cordis checkout and set `CORDIS_REPO` to its absolute path.
+Use a physical package copy for the external analyzer so it stays inside the probe project.
 
 ```sh
+mkdir -p probes/node_modules/cordis-safe
+cp "$CORDIS_REPO/packages/cordis-safe/package.json" probes/node_modules/cordis-safe/
+cp -R "$CORDIS_REPO/packages/cordis-safe/lib" probes/node_modules/cordis-safe/
 node probes/value-flow.ts
 node probes/cordis.ts
 node probes/cordis-arrow.ts
@@ -73,9 +87,14 @@ python3 probes/score-jelly.py results/value-flow.default.json
 python3 probes/score-jelly.py results/cordis.whole.json
 ```
 
-Use the exact original installed Cordis package path as the symlink destination in `probes-baseline/node_modules/cordis-safe`; the analyzer authenticates this identity. Keep both source variants byte-identical to their Jelly probe versions. Run the project's CLI in effects mode for each matching tsconfig. The baseline JSON records all obligations and source spans.
+The Cordis analyzer authenticates the installed package identity. Use a second
+probe directory with the same source and a link to the runtime in the pinned checkout.
+The baseline JSON records all obligations and source spans.
 
 ```sh
+mkdir -p probes-baseline/node_modules
+cp probes/cordis.ts probes/cordis-arrow.ts probes/tsconfig*.json probes-baseline/
+ln -s "$CORDIS_REPO/packages/cordis-safe" probes-baseline/node_modules/cordis-safe
 node "$CORDIS_REPO/packages/eslint-plugin-cordis/bin/cordis-lint.mjs" check --effects --project probes-baseline/tsconfig.json --format json
 node "$CORDIS_REPO/packages/eslint-plugin-cordis/bin/cordis-lint.mjs" check --effects --project probes-baseline/tsconfig-arrow.json --format json
 ```

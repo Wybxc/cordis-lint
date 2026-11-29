@@ -218,3 +218,132 @@ try {
   assert.equal(completed.status, 0, completed.stderr)
   assert.match(completed.stdout, /unowned callback revoked; managed child drained/)
 })
+
+test('inline function expressions and arrows own the same genuine fork', (context) => {
+  const cases = [
+    ['arrows', ' (input, scope) =>', '() => input'],
+    ['named handler', 'function registered(input, scope)', '() => input'],
+    ['named child', '(input, scope) =>', 'function child() { return input }'],
+    [
+      'named handler and child',
+      'function registered(input, scope)',
+      'function child() { return input }',
+    ],
+  ]
+  const registrations = cases
+    .map(
+      ([key, callback, child]) =>
+        `routes.run(${JSON.stringify(key)}, ${callback} { return scope.withScope(${child}) })`,
+    )
+    .join('\n')
+  const item = fixture(
+    context,
+    preamble +
+      `
+const Layer = defineComponent({ name: 'layer', requires: [Routes] }, function activate(ctx) {
+  const routes = ctx.use(Routes)
+  ${registrations}
+})
+const runtime = createLifecycleRuntime({ roots:[Host, Layer], traceLifecycle: true })
+const host = runtime.install(Host, undefined)
+const layer = runtime.install(Layer, undefined)
+try {
+  for (const key of ${JSON.stringify(cases.map(([key]) => key))}) {
+    assert.deepEqual(await runtime.bind(Routes).run(key, 'same result'), {
+      kind: 'value', value:'same result',
+    })
+  }
+  const tape = runtime.takeLifecycleTrace()
+  const calls = tape.filter(entry => entry.kind === 'call')
+  const children = tape.filter(entry => entry.kind === 'local-scope')
+  assert.equal(calls.length, 4)
+  assert.deepEqual(children.map(({ parent }) => parent), calls.map(({ call }) => call))
+  console.log('four equivalent invocation-to-child receipts')
+} finally {
+  await runtime.dispose(layer)
+  await runtime.dispose(host)
+}
+`,
+  )
+  assert.deepEqual(
+    item.facts.map(({ verdict, evidence }) => [verdict, evidence.ownership, evidence.admission]),
+    cases.map(() => ['verified', 'framework-child', 'conditional-on-success']),
+  )
+  const completed = spawnSync(process.execPath, [item.file], {
+    cwd: item.root,
+    encoding: 'utf8',
+    timeout: 5_000,
+  })
+  assert.ifError(completed.error)
+  assert.equal(completed.status, 0, completed.stderr)
+  assert.match(completed.stdout, /four equivalent invocation-to-child receipts/)
+})
+
+test('an ordinary callback must have the exact scoped entry and unobserved self identity', (context) => {
+  const item = fixture(
+    context,
+    preamble +
+      `
+import type { CallScope } from 'cordis-safe'
+type Scope = CallScope<typeof Routes, never>
+type Request = Pick<Scope, 'withScope'>
+const Alias = function addressable(_input: string, scope: Scope) {
+  return scope.withScope(() => 'external')
+}
+const Custom = defineService('custom', { run: callback<[], Request, string>() })
+const Layer = defineComponent({ name: 'layer', requires: [Routes] }, ctx => {
+  const routes = ctx.use(Routes)
+  routes.run('self-recursion', function self(input, scope): Promise<string> {
+    if (input) return self('', { withScope: async () => 'recursive unmanaged' } as unknown as Scope)
+    return scope.withScope(() => 'self-recursion')
+  })
+  routes.run('self-shorthand', function self(_input, scope) {
+    void { self }
+    return scope.withScope(() => 'self identity')
+  })
+  routes.run('arguments', function identity(_input, scope) {
+    void arguments[1]
+    return scope.withScope(() => 'dynamic argument access')
+  })
+  routes.run('named alias', Alias)
+})
+const HostOfCustom = defineComponent({ name: 'custom', exports: [Custom] }, ctx => {
+  ctx.provide(Custom)
+  ctx.use(Custom).run(function wrong(this: void, request, _scope) {
+    return request.withScope(() => 'unmanaged')
+  })
+})
+const runtime = createLifecycleRuntime({ roots: [Host, Layer, HostOfCustom], traceLifecycle: true })
+const host = runtime.install(Host, undefined)
+const handle = runtime.install(Layer, undefined)
+const custom = runtime.install(HostOfCustom, undefined)
+try {
+  assert.deepEqual(await runtime.bind(Routes).run('self-recursion','reentry'), {
+    kind: 'value', value: 'recursive unmanaged',
+  })
+  assert.deepEqual(await runtime.bind(Custom).run({
+    withScope: async body => body({} as Scope),
+  }), { kind: 'value', value: 'unmanaged' })
+  assert.equal(runtime.takeLifecycleTrace().filter(({kind}) => kind === 'local-scope').length, 0)
+  console.log('a TypeScript this parameter does not receive a runtime scope')
+} finally {
+  await runtime.dispose(custom)
+  await runtime.dispose(handle)
+  await runtime.dispose(host)
+}
+`,
+  )
+  assert.deepEqual(
+    item.facts.map(({ verdict }) => verdict),
+    ['unknown', 'unknown', 'unknown', 'unknown', 'unknown'],
+  )
+  assert.ok(!item.report.diagnostics.some(({ stableCode }) => stableCode === 'CL6008'))
+  const completed = spawnSync(process.execPath, [item.file], {
+    cwd: item.root,
+    encoding: 'utf8',
+    timeout: 5_000,
+  })
+  assert.ifError(completed.error)
+  assert.equal(completed.status, 0, completed.stderr)
+  assert.match(completed.stdout, /does not receive a runtime scope/)
+})

@@ -95,10 +95,14 @@ effect when it can inspect a closed tuple key, admissible order descriptor, and
 local handler declaration. The `ordered-continuation` obligation checks direct
 uses of an authentic handler's `next` parameter, including immutable local
 aliases. For the supported callback fragment it reports
-`continuationUpperBound: 0` or `1`. Opaque forwarding, repeated or deferred
-references, and reflective evaluation remain Unknown. The checker reports
-definite authority escape or host facade calls from managed code. Middleware
-business behavior and completion have separate obligations.
+`continuationUpperBound: 0` or `1`. A repeated attempt with a feasible source
+path emits CL6007 and records the call sites. The JSON field
+`conditionalOn: "admitted-invocation"` scopes the obligation to an admitted
+handler body. For example, a registration rolled back during activation
+has no runtime invocation. An unresolved path, opaque forwarding, deferred
+references and reflective evaluation can leave the obligation Unknown.
+Middleware completion and external I/O have separate obligations.
+[Measured continuation cases](../research/lifecycle-analysis-design.md#first-measured-comparison)
 
 Recognized literal capability projections retain separate activation, invocation and startup masks.
 Source assembly ranks their single physical dependency and includes the distinct grants in

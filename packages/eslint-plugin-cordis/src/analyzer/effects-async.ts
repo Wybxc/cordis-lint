@@ -90,12 +90,28 @@ function member(input: ts.Expression): { base: ts.Expression; key: string } | un
   }
 }
 
+function inlineOrdinaryCallback(callback: Callback): callback is ts.FunctionExpression {
+  if (!ts.isFunctionExpression(callback) || callback.asteriskToken) return false
+  let expression: ts.Expression = callback
+  while (ts.isExpression(expression.parent) && unwrap(expression.parent) === callback) {
+    expression = expression.parent
+  }
+  return (
+    ts.isCallExpression(expression.parent) &&
+    expression.parent.arguments.some((argument) => argument === expression)
+  )
+}
+
 /** Reject writes to the tracked bindings and dynamic lexical access in a bounded region. */
 export function bindingsAreStable(
   region: ts.Node,
   symbols: ReadonlySet<ts.Symbol>,
   provenance: NativeProvenance,
+  ordinary?: ts.FunctionExpression,
 ): boolean {
+  const name = ordinary?.name
+  const self = name && provenance.symbol(name)
+  if (name && !self) return false
   function writes(node: ts.Node): boolean {
     if (ts.isIdentifier(node) && symbols.has(provenance.symbol(node)!)) return true
     if (ts.isShorthandPropertyAssignment(node)) {
@@ -109,6 +125,17 @@ export function bindingsAreStable(
     if (--budget < 0) return true
     if (ts.isTypeNode(node)) {
       return ts.isExpressionWithTypeArguments(node) ? visit(node.expression) : undefined
+    }
+    if (ordinary) {
+      if (node.kind === ts.SyntaxKind.ThisKeyword || ts.isMetaProperty(node)) return true
+      if (
+        self &&
+        ((ts.isIdentifier(node) && node !== name && provenance.symbol(node) === self) ||
+          (ts.isShorthandPropertyAssignment(node) &&
+            provenance.checker.getShorthandAssignmentValueSymbol(node) === self))
+      ) {
+        return true
+      }
     }
     if (
       ts.isWithStatement(node) ||
@@ -420,6 +447,14 @@ class OwnershipSites {
     }
   }
 
+  #unknownFrameworkSites(body: ts.ConciseBody, helpers: readonly ts.CallExpression[]): void {
+    immediateNodes(body, (node) => {
+      if (ts.isCallExpression(node) && this.syntax.typedWithScope(node)) {
+        this.#record({ verdict: 'unknown', node, helpers })
+      }
+    })
+  }
+
   #body(
     callback: Callback,
     args: readonly (Value | undefined)[],
@@ -427,23 +462,28 @@ class OwnershipSites {
     result: Consumption,
     helpers: readonly ts.CallExpression[],
   ): void {
-    if (
-      !callback.body ||
-      this.#active.has(callback) ||
-      !ts.isArrowFunction(callback) ||
-      callback.parameters.some(({ initializer, dotDotDotToken }) => initializer || dotDotDotToken)
-    )
+    if (!callback.body || this.#active.has(callback)) return
+    const arrow = ts.isArrowFunction(callback)
+    const ordinary = helpers.length === 0 && inlineOrdinaryCallback(callback) ? callback : undefined
+    if (!arrow && !ordinary) {
+      if (helpers.length === 0) this.#unknownFrameworkSites(callback.body, helpers)
       return
+    }
+    if (
+      callback.parameters.some(
+        ({ name, initializer, dotDotDotToken }) =>
+          initializer || dotDotDotToken || (ts.isIdentifier(name) && name.text === 'this'),
+      )
+    ) {
+      if (ordinary) this.#unknownFrameworkSites(callback.body, helpers)
+      return
+    }
     const environment = new Map(initial)
     for (const [index, parameter] of callback.parameters.entries()) {
       this.#bind(parameter.name, args[index], environment)
     }
-    if (!bindingsAreStable(callback, new Set(environment.keys()), this.syntax.provenance)) {
-      immediateNodes(callback.body, (node) => {
-        if (ts.isCallExpression(node) && this.syntax.typedWithScope(node)) {
-          this.#record({ verdict: 'unknown', node, helpers })
-        }
-      })
+    if (!bindingsAreStable(callback, new Set(environment.keys()), this.syntax.provenance, ordinary)) {
+      this.#unknownFrameworkSites(callback.body, helpers)
       return
     }
     this.#active.add(callback)
@@ -454,7 +494,8 @@ class OwnershipSites {
           environment,
           result,
           helpers,
-          helpers.length === 0 &&
+          arrow &&
+            helpers.length === 0 &&
             !asyncFunction(callback) &&
             callback.parameters.every((parameter, index) =>
               closedParameterEntry(parameter, args[index]),
