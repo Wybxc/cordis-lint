@@ -233,6 +233,11 @@ await withRocqReference(
     verifyGroupedManagedUpdates(managedUpdateReplay, grouped.dynamic, grouped.staticAssembly)
     verifyGroupedSettlementCompletion(chronologicalReplay, await runGroupedSettlementEvidence())
     verifyPublicationLeaseEvidence(chronologicalReplay, await runPublicationLeaseEvidence(api))
+    if (process.env.CORDIS_VERIFY_DSH === '1') {
+      const { verifyCoupledChronology } =
+        await import('../examples/dsh-free-search-settings/fixture/verify-coupled.mjs')
+      verifyCoupledChronology(chronologicalReplay)
+    }
     verifyReactiveProgress(chronologicalReplay, await runReactiveProgressEvidence(api))
     verifyCausalGenerationEvidence(
       chronologicalReplay,

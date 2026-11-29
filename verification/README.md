@@ -14,6 +14,11 @@ checked-out revision. For reproduction, `CORDIS_ROCQ` can point at another check
 locked commit. Extraction always reads an archive of that commit. Each invocation builds in its
 own temporary directory.
 
+The coupled DSH migration can reuse the chronological checker built by this gate.
+Install its pinned fixture dependencies first and run `CORDIS_VERIFY_DSH=1 pnpm verify`.
+The run checks actual HTTP and tool publication receipts plus three altered receipts.
+[DSH fixture setup and scope](../examples/dsh-free-search-settings/README.md#replay-the-coupled-lifecycle)
+
 | Directory      | Contents                                                                       |
 | -------------- | ------------------------------------------------------------------------------ |
 | `rocq/`        | Contribution-service proofs and typed adapters for the pinned calculi          |
@@ -310,6 +315,19 @@ and the list of attempt revisions for each watch. With the existing ranked catal
 checked completion premises, the publication checker therefore inherits the same bounds
 on generations and grouped derivation attempts.
 
+[DirectInitializationBudget.v](rocq/DirectInitializationBudget.v) gives a fresh episode
+seven units of initialization work per declared effect slot. Effect frames and queued
+startup jobs account for the receipts that use those slots. [DirectLifecycleWorkBudget.v](rocq/DirectLifecycleWorkBudget.v)
+gives each actual ownership receipt credit for its claim and undo. [DirectPhaseWorkBudget.v](rocq/DirectPhaseWorkBudget.v)
+charges startup entry, publication, a close batch, cleanup entry, and final removal of
+an episode to the advancing phase of a physical generation. The resulting checked
+structural receipt bound is `(21E + 5) × B`, where `E` is the catalog's maximum effect
+budget and `B` is its physical-generation bound. [PublicationLifecycleWorkBudget.v](rocq/PublicationLifecycleWorkBudget.v)
+carries this count through the publication replay and proves accessibility of chronological
+continuations that spend structural work, start a generation, or begin a listed watcher after
+the last root installation or restart. Host work, calls, and other uncounted receipts have
+separate obligations.
+
 `joint-complete` checks a full replay endpoint. [ReactiveFinalQuiet.v](rocq/ReactiveFinalQuiet.v)
 checks current active captures and rejects pending starts, sweeps and removals. A dormant root
 with no viable required view or a saved failure in the same view can stay dormant. The grouped
@@ -456,6 +474,19 @@ retiring episode has at least one structurally ready frontier with its needed ho
 reports, the model constructs a finite accepted suffix with no draining or cleaning
 episode. The suffix spends at most the initial retirement measure. Host fairness
 and mixed lifecycle and invocation work remain separate.
+
+[ConditionalSchedulerProgress.v](rocq/ConditionalSchedulerProgress.v) combines a finite
+major-work budget with a decreasing minor rank. A finite readiness witness supplies an offer,
+and weak fairness gives a finite witness that the offer is delivered or disabled.
+[FairSweptRetirement.v](rocq/FairSweptRetirement.v) applies the result to a schedule of
+accepted direct retirement commands and idle polls. If a structural frontier stays unchanged,
+the host must supply the matching readiness by a finite deadline. A ready report stays
+available through polls, and an offered command receives weak fairness. Every schedule
+satisfying those premises eventually stays free of retiring episodes. The emitted prefix
+replays exactly and its command count is bounded by the initial retirement potential.
+There is no bound on idle ticks. Invocation completions and new application inputs are
+outside this schedule, and the actual TypeScript scheduler and host contracts still
+require separate evidence.
 
 The rank recurrence divides actual starts by placement. Roots at a given rank charge each
 installation and restart once overall. Each lower-rank generation contributes at most two

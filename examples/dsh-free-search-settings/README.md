@@ -94,3 +94,36 @@ This run uses the two supported languages and the upstream process-global SQLite
 cache. The operating system isolation and test coverage are the same as above.
 [Coupled comparison](fixture/coupled.mjs)
 · [Publication lease](fixture/managed-tools.ts)
+
+## Replay the coupled lifecycle
+
+Install Rocq and OCaml and initialize the pinned submodule. After building
+Cordis Safe and installing the fixture dependencies above, run the verifier from the repository root.
+
+```sh
+git submodule update --init formal/cordis-rocq
+npm --prefix examples/dsh-free-search-settings/fixture run verify:coupled
+```
+
+The verification command extracts the checker from the pinned local sources and
+runs the coupled HTTP and SQLite case in the same loopback isolation. The suite
+runs offline once the dependencies and submodule are present. You can also pass
+the absolute path to a `direct_lifecycle_replay` executable extracted from the
+same checkout as an argument after `--`.
+
+To include the fixture in the rest of the workspace's verification suite,
+run `CORDIS_VERIFY_DSH=1 pnpm verify` from the repository root. It uses the
+same chronological checker as the other lifecycle tests.
+
+The verifier replays the managed runtime's real chronology after complete
+teardown. It checks each receipt and `joint-complete`, including the published
+draft held by each English and Chinese turn. It also requires the checker to
+reject three changes inserted separately into that same recorded trace. They
+attempt to open a future draft, redirect an admitted operation to the new draft,
+and close the old lease early. All unmodified receipts still have to be accepted.
+The verifier prints counts and deletes its temporary receipt file.
+
+The replay covers managed lifecycle transitions, scope work, and publication
+leases. The running fixture supplies the evidence for DSH authentication, the
+profile edit, and the SQLite query. [Replay implementation](fixture/verify-coupled.mjs)
+· [Reference checker](../../verification/README.md)

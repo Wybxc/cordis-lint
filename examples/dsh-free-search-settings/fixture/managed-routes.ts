@@ -114,9 +114,11 @@ export async function managedBridge(
   ports: Ports,
   factory: BridgeFactory,
   additionalRoots: LifecycleOptions['roots'] = [],
+  { traceChronological = false } = {},
 ) {
   const runtime = createLifecycleRuntime({
     roots: [Ingress, Profile, Editor, Competitor, ...additionalRoots],
+    traceChronological,
   })
   const ingress = runtime.install(Ingress, undefined)
   const profile = runtime.install(Profile, ports)

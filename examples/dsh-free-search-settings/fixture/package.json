@@ -32,6 +32,7 @@
   },
   "scripts": {
     "test": "node run.mjs",
-    "test:coupled": "node run.mjs coupled"
+    "test:coupled": "node run.mjs coupled",
+    "verify:coupled": "node verify-coupled.mjs"
   }
 }

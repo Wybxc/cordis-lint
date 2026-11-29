@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { EventEmitter, once } from 'node:events'
-import { readFile } from 'node:fs/promises'
+import { readFile, writeFile } from 'node:fs/promises'
 import { createRequire } from 'node:module'
 import { pathToFileURL } from 'node:url'
 import { executeToolBatch, ToolExecutionPipeline } from '@deepseek-ai/dsh-tools/pipeline'
@@ -9,6 +9,7 @@ import { managedBridge, namespace } from './managed-routes.ts'
 import { Client, LocalizedTool, ProfileFeed, ProfileUpdate, ToolClient } from './managed-tools.ts'
 
 const work = process.env.DSH_HOME
+const chronologyFile = process.env.CORDIS_DSH_CHRONOLOGY
 assert.ok(work && process.env.RESEARCH_CACHE_DIR, 'Start the test with the fixture launcher.')
 const require = createRequire(import.meta.url)
 const upstream = pathToFileURL(require.resolve('dsh-free-search/package.json'))
@@ -203,6 +204,7 @@ async function managedCase(reference) {
     },
     makeRoutes,
     [ProfileFeed, ProfileUpdate, LocalizedTool, ToolClient],
+    { traceChronological: chronologyFile !== undefined },
   )
   const runtime = managed.runtime
   const handles = [runtime.install(ProfileFeed, undefined)]
@@ -323,6 +325,12 @@ async function managedCase(reference) {
     for (const handle of handles.reverse()) await runtime.dispose(handle)
     await managed.close()
     await host.close()
+  }
+
+  if (chronologyFile) {
+    await runtime.drainRetired()
+    assert.deepEqual(runtime.inspect(), { instances: [], cleanupFailures: [] })
+    await writeFile(chronologyFile, JSON.stringify(runtime.takeChronologicalTrace()))
   }
 }
 

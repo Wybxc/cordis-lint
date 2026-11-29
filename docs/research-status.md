@@ -91,14 +91,22 @@ names and notification sets.
 [Report acceptance](guarantees/limitations.md#practical-acceptance-from-the-dsh-report) ·
 [Prompt-section regression](../tests/integration/report-prompt-ownership.test.mjs)
 
+The coupled settings-and-tool experiment now records actual managed lifecycle receipts.
+The extracted chronological checker accepts the complete run through teardown and
+refuses independent attempts to open a future draft, replace the old draft under
+a held operation, or close its lease early. The authenticated edit, persistent settings
+and real cache query are verified by the fixture's native comparison.
+[Coupled replay command](../examples/dsh-free-search-settings/README.md#replay-the-coupled-lifecycle)
+
 ### Source analysis on the applications
 
 Run `cordis-lint check --effects --project examples/agent-harness/tsconfig.json --format json`
-to reproduce analyzer coverage. After discovery and execution moved to a shared registry, the
-audit found 29 declarations and 184 obligations. It verified 60, left 124 Unknown, and refused
-none. Declaration authority at startup read sites is verified. Unknowns include middleware
-order and callbacks, asynchronous work in child scopes, and opaque host resources. Strict
-certification refuses the remaining Unknowns.
+to reproduce analyzer coverage. The audit covers 29 declarations and 184 obligations.
+It verifies 66, leaves 118 Unknown, and reports zero refusals. Each of the three ordered
+middleware registrations adds evidence for a managed activation effect and its bound of one.
+Startup read authority is also verified. Middleware invocation and continuation behavior,
+asynchronous work in child scopes, and opaque host resources can still be Unknown.
+Strict certification requires evidence for the remaining obligations.
 
 The analyzer follows genuine ESM imports and immutable aliases to inspectable synchronous
 functions that return their argument unchanged. Returning a scope or facade through such a
@@ -293,6 +301,14 @@ scheduler fairness, eventual host completion, and refinement of arbitrary TypeSc
 executions remain separate obligations.
 [Conservative retirement drain](../verification/rocq/SweptRetirementDrain.v)
 
+An explicit weak-fairness contract now gives a schedule theorem for swept retirement.
+If a fixed frontier receives its required host report by a finite deadline, the report
+persists through idle polling, and an offered command is eventually serviced or disabled,
+every accepted retirement-only schedule eventually stays drained. The proof also
+constructs its exact physical prefix after erasing polls. Host invocation completion
+and mixed TypeScript scheduling remain independent obligations.
+[Fair swept retirement](../verification/rocq/FairSweptRetirement.v)
+
 ### Bounds for configuration and scheduler work
 
 An accepted compound publication receipt expands to chronological receipts with the same checked
@@ -301,6 +317,12 @@ watch attempt counts. The existing ranked bounds therefore apply to this checked
 layer under the same premises.
 [Receipt projection](../verification/rocq/PublicationProjection.v) ·
 [Transported bounds](../verification/rocq/PublicationProjectionBounds.v)
+
+Each accepted physical begin now also funds a finite budget for managed initialization,
+journal cleanup and phase changes. The publication replay preserves those receipt counts.
+A checked continuation that spends any of those receipts, begins a generation, or starts a
+listed watcher is well-founded after the final admitted root installation or restart.
+[Ranked structural work](../verification/rocq/PublicationLifecycleWorkBudget.v)
 
 In accepted joint replay, the number of build attempts for each watcher is bounded by
 the number of visibility cuts. At an accepted quiet endpoint, physical publication and

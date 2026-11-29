@@ -113,6 +113,11 @@ expands an entire checked publication trace to the same chronological endpoint.
 keeps the accepted physical starts, visibility cuts, and each watch's attempted revisions
 under that expansion. The fixed-ranked-catalog bounds apply to the expanded model
 even when the runtime uses publication leases.
+[PublicationLifecycleWorkBudget.v](../../verification/rocq/PublicationLifecycleWorkBudget.v)
+counts initialization, ownership journal receipts and one-way lifecycle phase receipts
+under the same ranked envelope. It also bounds continuation segments that start a listed
+watcher, begin a physical generation, or spend one of these structural receipts after
+the final root installation or restart.
 [ChronologicalBucketCut.v](../../verification/rocq/ChronologicalBucketCut.v)
 derives each slot's exact membership from its captured physical provider, canonical
 position and active ownership at one checked cut. A grouped watch advances one revision for
@@ -158,6 +163,10 @@ The relation restricted to these retirement steps is well-founded.
 shows the checked retirement actions preserve the swept boundary. If at least one
 frontier is ready whenever a reachable draining state still needs work, a
 bounded suffix reaches a state without retiring episodes.
+[FairSweptRetirement.v](../../verification/rocq/FairSweptRetirement.v) extends this to
+every swept retirement-only schedule with idle polls, explicit finite host readiness,
+and weak delivery fairness. It shows that the schedule eventually stays drained and
+that the counted physical retirement commands replay within the initial potential.
 [ProgressStutter.v](../../verification/rocq/ProgressStutter.v)
 exhibits authorized repeated startup reads and proves that they can be erased from an
 accepted trace while preserving the exact endpoint.
