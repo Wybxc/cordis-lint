@@ -544,6 +544,14 @@ against the managed state at that point. A further progress result needs a measu
 managed work and a readiness premise that includes the chronological cleanup guard.
 [Interleaved receipt projection](rocq/MixedDrainInterleaving.v)
 
+The SQLite publication fixture holds an old read lease while the publisher closes with a
+replacement acquisition in flight. Once the reader acknowledges and its generation finishes,
+the physical replay permits the publisher's `Clean`. Chronology refuses that same command
+while acquisition is pending, while compensating release is pending, and after release until
+the obsolete draft finishes. The runtime's late SQLite handle is closed once without being
+given to the obsolete builder. Both complete traces replay successfully.
+[Managed cleanup conformance](conformance/managed-clean-evidence.mjs)
+
 The HTTP and SQLite export fixture records nested acknowledgments during provider restart
 and disposal. It checks release of a live file and compensation of a late acquisition.
 Replaying one execution in the direct and chronological interpreters checks the closed local

@@ -308,6 +308,7 @@ export async function withRocqReference(
               'FairAcknowledgedRetirement.v',
               'SweptQuiescentRows.v',
               'FairDrainCompletion.v',
+              'ChronologicalPhysicalClean.v',
               'ActualSweepBoundary.v',
               'MixedScheduleProgress.v',
               'MixedDrainProgress.v',

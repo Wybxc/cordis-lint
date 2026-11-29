@@ -74,7 +74,7 @@ function components(api) {
 
   const Publisher = defineComponent(
     { name: 'publisher', requires: [DocumentRead, PolicyRead], exports: [Published] },
-    (ctx, { directory, actions, initial }) => {
+    (ctx, { directory, actions, initial, late }) => {
       ctx.derive(
         [
           { service: DocumentRead, member: 'part', keys: ['current'] },
@@ -88,10 +88,25 @@ function components(api) {
           }
           assert.equal(document.kind, 'value')
           assert.equal(policy.kind, 'value')
+          const open = () => openPublication(directory, revision, document.value, policy.value, actions)
+          const delay = revision === 1 && late
           const db = await attempt.acquire({
-            acquire: () => openPublication(directory, revision, document.value, policy.value, actions),
-            release: (lease) => lease.close(),
+            acquire: delay
+              ? async (signal) => {
+                  delay.acquire.entered.resolve(signal)
+                  await delay.acquire.resume.promise
+                  return open()
+                }
+              : open,
+            release: delay
+              ? async (lease) => {
+                  delay.release.entered.resolve()
+                  await delay.release.resume.promise
+                  lease.close()
+                }
+              : (lease) => lease.close(),
           })
+          if (delay) delay.prepared = true
           return {
             async summary(gate) {
               if (gate) {
@@ -148,7 +163,10 @@ function components(api) {
   return { Source, Publisher, Reader, Update, Client, Plain, Published, Visible, Lookalike, NoInvoke }
 }
 
-export function createPublicationFixture(api, { holdInitial = false } = {}) {
+export function createPublicationFixture(
+  api,
+  { holdInitial = false, holdNextAcquisition = false } = {},
+) {
   const references = components(api)
   const { Source, Publisher, Reader, Update, Client } = references
   const runtime = api.createLifecycleRuntime({
@@ -166,18 +184,22 @@ export function createPublicationFixture(api, { holdInitial = false } = {}) {
     return gate
   }
   const initial = holdInitial ? pause() : undefined
+  const late = holdNextAcquisition ? { acquire: pause(), release: pause(), prepared: false } : undefined
   const handles = [runtime.install(Source, undefined)]
-  const publisher = runtime.install(Publisher, { directory, actions, initial })
-  handles.push(publisher, runtime.install(Reader, undefined))
+  const publisher = runtime.install(Publisher, { directory, actions, initial, late })
+  const reader = runtime.install(Reader, undefined)
+  handles.push(publisher, reader)
   return {
     runtime,
     actions,
     pause,
     initial,
+    late,
     references,
     run: runtime.bind(Client).run,
     update: () => handles.push(runtime.install(Update, undefined)),
     retirePublisher: () => runtime.dispose(publisher),
+    retireReader: () => runtime.dispose(reader),
     async close() {
       for (const gate of pauses) gate.resume.resolve()
       try {

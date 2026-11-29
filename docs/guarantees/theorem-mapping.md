@@ -198,6 +198,13 @@ Strict completion still requires the residual endpoint checks in `FairDrainCompl
 [MixedDrainInterleaving.v](../../verification/rocq/MixedDrainInterleaving.v) projects an
 accepted interleaving of managed and physical receipts to its exact Joint subsequence.
 The chronological checker applies the managed cleanup guard at each original position.
+The exact `Clean` rule requires an idle timeline, a successful Joint transition, and every
+opened watch of that owner to be closed with all its drafts finished. In the SQLite
+publication regression, the Joint prefix stays fixed while the chronological checker
+refuses cleanup through pending acquisition, compensation, and draft finish. The same
+physical cleanup becomes admissible after the checked settlement receipts.
+[Exact Clean rule](../../verification/rocq/ChronologicalPhysicalClean.v) ·
+[SQLite publication regression](../../verification/conformance/managed-clean-evidence.mjs)
 Fair progress for that wider profile needs managed-work accounting and readiness for the
 actual cleanup guard. General TypeScript scheduling and host termination remain open.
 [HTTP and SQLite conformance](../../verification/conformance/local-scope-evidence.mjs)

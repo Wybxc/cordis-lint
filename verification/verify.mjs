@@ -85,6 +85,10 @@ import {
   verifyGroupedSettlementCompletion,
   verifyLifecycleCompletion,
 } from './conformance/lifecycle-completion.mjs'
+import {
+  runManagedCleanEvidence,
+  verifyManagedCleanEvidence,
+} from './conformance/managed-clean-evidence.mjs'
 import { verifyGroupedManagedUpdates, verifyManagedUpdates } from './conformance/managed-update.mjs'
 import {
   runLocalScopeEvidence,
@@ -187,6 +191,16 @@ await withRocqReference(
     const localScope = await runLocalScopeEvidence(api, { chronological: true })
     verifyLocalScopeProbes(directReplay, localScope)
     verifyLocalScopeChronology(chronologicalReplay, localScope)
+    const managedClean = await runManagedCleanEvidence(api)
+    const managedCleanChecks = verifyManagedCleanEvidence(
+      directReplay,
+      chronologicalReplay,
+      managedClean,
+    )
+    console.log(
+      `Rocq managed cleanup: ${managedCleanChecks.receipts} chronological and ${managedCleanChecks.physicalReceipts} physical receipts, ${managedCleanChecks.blocked} premature Clean checks refused.`,
+    )
+
     const sourceFork = await runAsyncSourceEvidence(api, inspectAsyncSourceWitness)
     const sourceForkChecks = verifyAsyncSourceEvidence(directReplay, sourceFork)
     console.log(
