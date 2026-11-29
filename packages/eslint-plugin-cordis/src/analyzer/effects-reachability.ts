@@ -31,8 +31,66 @@ export function literalTruth(expression: ts.Expression): boolean | undefined {
 }
 
 export function immediateNodes(root: ts.Node, visit: (node: ts.Node) => void): void {
+  function computedName(node: ts.NamedDeclaration): void {
+    if (node.name && ts.isComputedPropertyName(node.name)) walk(node.name.expression)
+  }
+
+  function walkDecorators(node: ts.Node): void {
+    if (ts.canHaveDecorators(node)) {
+      for (const decorator of ts.getDecorators(node) ?? []) walk(decorator)
+    }
+  }
+
+  function walkClass(node: ts.ClassLikeDeclaration): void {
+    if (ts.getModifiers(node)?.some(({ kind }) => kind === ts.SyntaxKind.DeclareKeyword)) return
+    walkDecorators(node)
+    for (const clause of node.heritageClauses ?? []) {
+      if (clause.token === ts.SyntaxKind.ExtendsKeyword) {
+        for (const base of clause.types) walk(base.expression)
+      }
+    }
+    const members = node.members.filter(
+      (member) =>
+        !ts.canHaveModifiers(member) ||
+        !ts
+          .getModifiers(member)
+          ?.some(
+            ({ kind }) =>
+              kind === ts.SyntaxKind.DeclareKeyword || kind === ts.SyntaxKind.AbstractKeyword,
+          ),
+    )
+    // Computed names are evaluated with the class, even when the member is an instance method.
+    for (const member of members) {
+      walkDecorators(member)
+      computedName(member)
+    }
+    for (const member of members) {
+      if (ts.isClassStaticBlockDeclaration(member)) walk(member.body)
+      else if (
+        ts.isPropertyDeclaration(member) &&
+        member.initializer &&
+        ts.getModifiers(member)?.some(({ kind }) => kind === ts.SyntaxKind.StaticKeyword)
+      ) {
+        walk(member.initializer)
+      }
+    }
+  }
+
   function walk(node: ts.Node): void {
-    if (ts.isFunctionLike(node) || ts.isClassLike(node)) return
+    if (ts.isClassLike(node)) {
+      walkClass(node)
+      return
+    }
+    if (ts.isFunctionLike(node)) {
+      if (
+        ts.isMethodDeclaration(node) ||
+        ts.isGetAccessorDeclaration(node) ||
+        ts.isSetAccessorDeclaration(node)
+      ) {
+        computedName(node)
+      }
+      return
+    }
     visit(node)
     if (ts.isBlock(node)) {
       for (const statement of node.statements) {

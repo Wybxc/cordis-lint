@@ -2324,6 +2324,76 @@ function inspectComponent(
   return structuralReceipt(call, proof)
 }
 
+function moduleInitializationSites(
+  program: ts.Program,
+  source: ts.SourceFile,
+  provenance: NativeProvenance,
+): ReadonlyMap<ts.Node, string> {
+  const sites = new Map<ts.Node, string>()
+  const helpers = new LifecycleCalls(provenance)
+  const active = new Set<Callback>()
+  const scanned = new Set<Callback>()
+  const projectSource = (node: ts.Node | undefined): boolean => {
+    const file = node?.getSourceFile()
+    return !!file && !file.isDeclarationFile && !program.isSourceFileFromExternalLibrary(file)
+  }
+
+  function targetsProject(call: ts.CallExpression | ts.NewExpression): boolean {
+    const target = constAliasValue(call.expression, provenance)
+    const declaration = target && provenSymbol(target, provenance)?.valueDeclaration
+    const signature = provenance.checker.getResolvedSignature(call)?.declaration
+    // A declaration-only package or host method remains outside this source audit.
+    return (
+      (target !== undefined && ts.isClassExpression(target) && projectSource(target)) ||
+      projectSource(declaration) ||
+      projectSource(signature)
+    )
+  }
+
+  function calledHelper(call: ts.CallExpression): void {
+    const callback = helpers.callback(call.expression)
+    if (!callback?.body || !projectSource(callback)) {
+      if (targetsProject(call)) sites.set(call, 'an unresolved project helper call')
+      return
+    }
+    // Calling a generator creates an iterator and leaves its body dormant.
+    if ('asteriskToken' in callback && callback.asteriskToken) return
+    if (active.has(callback)) {
+      sites.set(call, 'a recursive project helper call')
+      return
+    }
+    if (scanned.has(callback)) return
+    if (active.size >= 12 || scanned.size >= 128) {
+      sites.set(call, 'a project helper call beyond the module analysis limit')
+      return
+    }
+    scanned.add(callback)
+    active.add(callback)
+    for (const parameter of callback.parameters) {
+      if (parameter.initializer) immediateNodes(parameter.initializer, visit)
+    }
+    immediateNodes(callback.body, visit)
+    active.delete(callback)
+  }
+
+  function visit(node: ts.Node): void {
+    const written = writeTarget(node)
+    if (written && globalTarget(written, provenance)) sites.set(written, 'globalThis write')
+    if (ts.isDecorator(node)) sites.set(node, 'a class decorator application')
+    if (ts.isNewExpression(node) && targetsProject(node)) {
+      sites.set(node, 'an unresolved project constructor call')
+    }
+    if (ts.isCallExpression(node)) {
+      const ambient = ambientCall(node, 'module-initialization', program, provenance)
+      if (ambient) sites.set(node, ambient)
+      else calledHelper(node)
+    }
+  }
+
+  immediateNodes(source, visit)
+  return sites
+}
+
 /** Audit direct execution callbacks without running the application or generating lifecycle IR. */
 export function analyzeEffectsSource(program: ts.Program, source: ts.SourceFile): AnalysisReport {
   if (program.getSourceFile(source.fileName) !== source) {
@@ -2393,15 +2463,8 @@ export function analyzeEffectsSource(program: ts.Program, source: ts.SourceFile)
   }
   visit(source)
   const moduleInitialization: ModuleInitializationObligation[] = []
-  immediateNodes(source, (node) => {
-    const written = writeTarget(node)
-    const ambient = ts.isCallExpression(node)
-      ? ambientCall(node, 'module-initialization', program, provenance)
-      : undefined
-    const target = written && globalTarget(written, provenance) ? written : undefined
-    if (!ambient && !target) return
-    const operation = ambient ?? 'globalThis write'
-    const location = range(target ?? node)
+  for (const [node, operation] of moduleInitializationSites(program, source, provenance)) {
+    const location = range(node)
     diagnostics.push(
       sourceIssue(
         {
@@ -2422,7 +2485,7 @@ export function analyzeEffectsSource(program: ts.Program, source: ts.SourceFile)
       evidence: { kind: 'module-initialization-effect', operation },
       ...location,
     })
-  })
+  }
   const result = report(
     components,
     diagnostics,

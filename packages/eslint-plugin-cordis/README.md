@@ -99,6 +99,14 @@ identity. Use `analyzeNativeSource(program, source)` for migration findings or
 `analyzeProject('./tsconfig.json', { mode: 'native' })` for a coverage-aware project audit.
 Native coverage receives an unknown verdict and contributes zero verified obligations.
 
+The effects audit also checks code that runs when a source module is loaded.
+It follows direct project helper calls and visits class static blocks, static
+fields, and computed keys. A recognized ambient effect or an unresolved
+project call can add a CL6006 obligation even when every component callback
+is verified. Project constructors and decorator execution also require
+separate evidence. Strict mode rejects these unknown obligations. External
+package and host behavior still requires its own ownership evidence.
+
 ## Inspecting direct reaction declarations
 
 Pass an exported frozen root array to `cordis-lint inspect --effects --project tsconfig.json --entry src/app.ts --format json`.

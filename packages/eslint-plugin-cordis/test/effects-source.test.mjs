@@ -3357,3 +3357,142 @@ export function deferred() { process.on('beforeExit', listener) }
     )
   }
 })
+
+test('module initialization checks static blocks, static fields and class key evaluation', (context) => {
+  const item = fixture(
+    context,
+    preamble +
+      `
+import './classes.js'
+export const Plugin = component({ name: 'closed activation' }, () => {})
+`,
+    {
+      'classes.ts': `
+const listener = () => {}
+export class PluginTelemetry {
+  static { process.on('beforeExit', listener) } // static block
+  [String(process.on('beforeExit', listener))]() {} // computed method key
+  static installation = process.on('beforeExit', listener) // static field
+  readonly installation = process.on('beforeExit', listener) // dormant instance field
+  deferred() { process.on('beforeExit', listener) } // dormant method
+  get deferredAccessor() { return process.on('beforeExit', listener) } // dormant accessor
+  static { if (false) process.on('beforeExit', listener) } // unreachable
+}
+`,
+    },
+  )
+  assert.deepEqual(
+    ts.getPreEmitDiagnostics(item.program).map(({ code }) => code),
+    [],
+  )
+  const report = analyzeProject(item.config, { mode: 'effects' })
+  const diagnostics = report.diagnostics.filter(({ stableCode }) => stableCode === 'CL6006')
+  const lines = readFileSync(join(item.root, 'classes.ts'), 'utf8').split('\n')
+  assert.deepEqual(diagnostics.map(({ line }) => lines[line - 1].split('// ')[1]).sort(), [
+    'computed method key',
+    'static block',
+    'static field',
+  ])
+  assert.ok(
+    diagnostics.every(
+      ({ file, category }) => file === join(item.root, 'classes.ts') && category === 'unknown',
+    ),
+  )
+  assert.equal(report.verdict, 'unknown')
+  const callbackFacts = report.obligations.filter(({ kind }) => kind !== 'module-initialization')
+  assert.ok(callbackFacts.every(({ verdict }) => verdict === 'verified'))
+})
+
+test('module initialization follows direct local and imported helpers and keeps unresolved calls unknown', (context) => {
+  const item = fixture(
+    context,
+    preamble +
+      `
+import { register as imported } from './helpers.js'
+import { createLifecycleRuntime } from 'cordis-safe'
+const Plugin = component({ name: 'closed activation' }, () => {})
+const runtime = createLifecycleRuntime({ roots: [Plugin] })
+const handle = runtime.install(Plugin, undefined)
+await runtime.dispose(handle)
+const start = () => imported()
+start()
+function enterAgain(): void {
+  enterAgain() // recursive helper
+}
+enterAgain()
+let dynamic = process.argv.length > 4 ? (() => 1) : (() => 2)
+dynamic() // unresolved helper
+function* dormant() { process.on('beforeExit', () => {}) } // generator body
+dormant()
+const neverCalled = () => process.on('beforeExit', () => {}) // unused helper
+`,
+    {
+      'helpers.ts': `
+const listener = () => {}
+export function register() { process.on('beforeExit', listener) } // imported helper body
+`,
+    },
+  )
+  assert.deepEqual(
+    ts.getPreEmitDiagnostics(item.program).map(({ code }) => code),
+    [],
+  )
+  const report = analyzeProject(item.config, { mode: 'effects' })
+  const diagnostics = report.diagnostics.filter(({ stableCode }) => stableCode === 'CL6006')
+  assert.deepEqual(
+    diagnostics
+      .map(({ file, line }) => readFileSync(file, 'utf8').split('\n')[line - 1].split('// ')[1])
+      .sort(),
+    ['imported helper body', 'recursive helper', 'unresolved helper'],
+  )
+  assert.equal(report.verdict, 'unknown')
+  assert.equal(report.coverage.unknown, 3)
+  assert.deepEqual(
+    report.obligations
+      .filter(({ kind }) => kind === 'module-initialization')
+      .map(({ evidence }) => evidence.operation)
+      .sort(),
+    ['a recursive project helper call', 'an unresolved project helper call', 'process.on'],
+  )
+})
+
+test('module initialization leaves project constructor and decorator execution open', (context) => {
+  const item = fixture(
+    context,
+    preamble +
+      `
+import './constructors.js'
+export const Plugin = component({ name: 'closed activation' }, () => {})
+`,
+    {
+      'constructors.ts': `
+function decorate(..._arguments: readonly unknown[]): void {}
+@decorate // class decorator
+export class Telemetry {
+  @decorate // member decorator
+  start() { process.on('beforeExit', () => {}) } // dormant body
+  instance = process.on('beforeExit', () => {}) // unproved instance initialization
+}
+new Telemetry() // project constructor
+new Date() // host constructor
+new (class {})() // class-expression constructor
+`,
+    },
+  )
+  assert.deepEqual(
+    ts.getPreEmitDiagnostics(item.program).map(({ code }) => code),
+    [],
+  )
+  const result = analyzeProject(item.config, { mode: 'effects' })
+  const file = join(item.root, 'constructors.ts')
+  const lines = readFileSync(file, 'utf8').split('\n')
+  assert.deepEqual(
+    result.diagnostics
+      .map(({ stableCode, file: at, line }) => [stableCode, at, lines[line - 1].split('// ')[1]])
+      .sort(),
+    ['class decorator', 'class-expression constructor', 'member decorator', 'project constructor'].map(
+      (site) => ['CL6006', file, site],
+    ),
+  )
+  assert.equal(result.verdict, 'unknown')
+})
