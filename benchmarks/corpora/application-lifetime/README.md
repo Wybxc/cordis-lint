@@ -21,6 +21,12 @@ node benchmarks/corpora/application-lifetime/compare.mjs \
 
 The comparator executes the oracle first. It matches the static obligation and runtime result to the same case ID, property, exact source line and digest. Async ownership is scored at the predeclared originating work operation. The enclosing registration is retained in the oracle report. A reported conditional verification is also listed in `verifiedConditional`. Worker times and peak memory cover full TypeScript program and analyzer execution, independent of runtime fixture and baseline build time.
 
+### Application source profiles
+
+Current runs report `runtime.sourceProfile.name` in the comparison and `sourceProfile.name` in the standalone oracle. The profile is `agent-file-pre-handoff-cleanup`. Its `sourceSha256` map records the actual checked bytes for every pinned file. The only override is `examples/agent-harness/domain.ts`, where the workspace lease now closes the acquired FileHandle if the opening audit write throws before the lease is handed to the runtime. The original manifest preserves its source digests, case anchors, and truth labels. Both analyzer workers use the repaired application sources from the same checkout.
+
+To reproduce measurements with the original pinned sources, run the commands above in a separate checkout of commit `36cd256f6267aa2806db5146c81d11897960cb58`. That commit includes the pre-repair oracle and comparator. Selecting an older analyzer with `--baseline` in the current checkout compares analyzer versions on the current source profile.
+
 ## What was observed
 
 - The real Agent Harness runs the selected SQLite turn in a child scope. The child acknowledges before the parent work and parent call finish. An admitted workspace read retains its original FileHandle while the replacement's newer generation serves and releases its own file. The old file then releases exactly once before the old callback acknowledges and the owner finishes. The ordered audit's entered frames each use their continuation once. The matched native harness returns the same file and session results.
@@ -32,7 +38,7 @@ The runtime witnesses support these concrete executions. The source labels addit
 
 ## Reference results
 
-Frozen manifest SHA-256 `26b892d71a92a302d1ad3c80032fb54a803d9cf38336522d6c08bb5c55f40771`. The current measurement used analyzer digest `fbea58ab2fd3e9e37e2e8bf472be89324606637ca3737522d7675d68383a8326` with Node 24.22.3 and TypeScript 5.9.3.
+Frozen manifest SHA-256 `26b892d71a92a302d1ad3c80032fb54a803d9cf38336522d6c08bb5c55f40771`. This pre-repair comparison used analyzer digest `fbea58ab2fd3e9e37e2e8bf472be89324606637ca3737522d7675d68383a8326` with Node 24.22.3 and TypeScript 5.9.3.
 
 | Truth     | Analyzer                    | Verified | Refuted | Unknown | Unrecognized |
 | --------- | --------------------------- | -------: | ------: | ------: | -----------: |
@@ -52,7 +58,7 @@ The oracle runs the frozen prompt fixture in a fresh Node process with a local I
 
 ## FileHandle work and attached reaction identity
 
-For this stage, repeat the comparison commands using Git baseline `4bc0481`. The manifest and all authored application hashes are the same. `agent-file-tool` matches the reported helper at `app.ts:160:11`, the nested resource operation at `app.ts:162:32`, and the enclosing authored registration at `app.ts:159:17`. The ordinary effects comparison scores the successful admitted resource case. It also retains the analyzer's `conditional-on-success` and `admitted-invocation` fields. The application fixture supplies the actual handler result and the physical file-open/file-close observations. The static ownership result relies on the framework contract and leaves filesystem close success and eventual completion as driver premises.
+This pre-repair comparison used Git baseline `4bc0481` and the original application hashes in the manifest. `agent-file-tool` matches the reported helper at `app.ts:160:11`, the nested resource operation at `app.ts:162:32`, and the enclosing authored registration at `app.ts:159:17`. The ordinary effects comparison scores the successful admitted resource case. It also retains the analyzer's `conditional-on-success` and `admitted-invocation` fields. The application fixture supplies the actual handler result and the physical file-open/file-close observations. The static ownership result relies on the framework contract and leaves filesystem close success and eventual completion as driver premises.
 
 The two selected workspace handler calls use different registrations and generations on the same registry and declared resource. The old workspace file is acquired before old owner retirement. The green invocation reads, releases, closes its scope, and acknowledges before the held blue invocation resumes its read. The blue lease then releases exactly once before its scope acknowledges and its owner finishes. The native comparator produces the same business outputs and physical I/O log.
 
@@ -62,7 +68,7 @@ The Node 22 and Node 24 comparisons agreed on this stage. The `4bc0481` effects 
 
 ## Managed staged rollback
 
-Repeat the comparison against baseline `f4533c0` for the managed prompt collision. The same frozen fixture runs both the native and managed paths. The passive observer verifies the exact loaded Cordis Safe runtime bytes, then associates the source registration at line 68 with the emitted managed ownership tuple. It observes the acquisition at line 71 and the actual driver at line 72 entering the occupied host registration. That driver gets no resource token. The same generation's second effect ends unsuccessfully, faults, and never publishes. Cleanup claims and undoes its exact staged registration before the failed instance is removed.
+This pre-repair comparison used baseline `f4533c0` for the managed prompt collision. The same frozen fixture runs both the native and managed paths. The passive observer verifies the exact loaded Cordis Safe runtime bytes, then associates the source registration at line 68 with the emitted managed ownership tuple. It observes the acquisition at line 71 and the actual driver at line 72 entering the occupied host registration. That driver gets no resource token. The same generation's second effect ends unsuccessfully, faults, and never publishes. Cleanup claims and undoes its exact staged registration before the failed instance is removed.
 
 The later broadcast selects two live registrations from different successful generations in the same provider. Both execute and acknowledge. At their own retirement, each reverses its resource before its registry token. The benchmark reruns its receipt checks with two separate alterations. Selecting the failed token is rejected. Substituting a surviving owner's token for the failed token's undo is also rejected. These controls alter in-memory receipt copies only.
 

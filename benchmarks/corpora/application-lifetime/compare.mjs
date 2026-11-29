@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
+import { createHash } from 'node:crypto'
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
@@ -33,7 +34,18 @@ const runtime = JSON.parse(
     ...(values['agent-only'] ? ['--agent-only'] : []),
   ]),
 )
-const manifest = JSON.parse(readFileSync(new URL('manifest.json', import.meta.url), 'utf8'))
+const digest = (bytes) => createHash('sha256').update(bytes).digest('hex')
+const manifestBytes = readFileSync(new URL('manifest.json', import.meta.url))
+assert.equal(digest(manifestBytes), runtime.manifestDigest)
+const manifest = JSON.parse(manifestBytes)
+const { sourceSha256 } = runtime.sourceProfile
+assert.deepEqual(Object.keys(sourceSha256).sort(), Object.keys(manifest.sourceSha256).sort())
+function assertProfileSources() {
+  for (const [file, expected] of Object.entries(sourceSha256)) {
+    const actual = digest(readFileSync(resolve(root, file)))
+    assert.equal(actual, expected, 'Comparison source changed since runtime observation: ' + file)
+  }
+}
 const observed = new Map(runtime.observations.map((row) => [row.id, row]))
 const cases = manifest.cases
   .filter(({ id }) => observed.has(id))
@@ -49,7 +61,8 @@ assert.equal(cases.length, observed.size)
 const scratch = mkdtempSync(join(tmpdir(), 'cordis-application-lifetime-'))
 try {
   const path = join(scratch, 'evaluation.json')
-  writeFileSync(path, JSON.stringify({ ...manifest, cases }))
+  assertProfileSources()
+  writeFileSync(path, JSON.stringify({ ...manifest, sourceSha256, cases }))
   const report = JSON.parse(
     node([
       'benchmarks/lifecycle-accuracy.mjs',
@@ -125,6 +138,7 @@ try {
     ...(values.baseline && { baseline: await evaluateReaction(values.baseline) }),
     candidate: await evaluateReaction(candidate),
   }
+  assertProfileSources()
   process.stdout.write(
     JSON.stringify(
       {

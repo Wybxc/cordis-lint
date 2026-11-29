@@ -5,7 +5,6 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { runAgentHarnessEvidence } from '../../../examples/agent-harness/acceptance.ts'
 import { captureDshAttachments } from './reaction-receipts.mjs'
 import {
   captureManagedPromptRollback,
@@ -33,9 +32,20 @@ if (option === '--coupled-worker') {
   assert.ok((option === '--agent-only' || option === undefined) && filename === undefined)
   const includeDsh = option !== '--agent-only'
   const observations = []
-  for (const [file, sha256] of Object.entries(manifest.sourceSha256)) {
-    assert.equal(digest(read(file)), sha256, 'Frozen application evidence changed: ' + file)
+  const profileName = 'agent-file-pre-handoff-cleanup'
+  const repairedSource = 'examples/agent-harness/domain.ts'
+  assert.ok(Object.hasOwn(manifest.sourceSha256, repairedSource))
+  const expectedSourceSha256 = {
+    ...manifest.sourceSha256,
+    [repairedSource]: '285484d24adcba3ac9ebfc9ebbbc2e59aadf5116b6f37821828e932d10627178',
   }
+  const sourceSha256 = Object.fromEntries(
+    Object.entries(expectedSourceSha256).map(([file, expected]) => {
+      const actual = digest(read(file))
+      assert.equal(actual, expected, 'Application evidence changed for ' + profileName + ': ' + file)
+      return [file, actual]
+    }),
+  )
   const locate = (file, text) => {
     const source = read(file).toString()
     const offset = source.indexOf(text)
@@ -81,6 +91,7 @@ if (option === '--coupled-worker') {
         (ticket === undefined || e.action.ticket === ticket),
       `${kind} for ${call}:${ticket}`,
     )
+  const { runAgentHarnessEvidence } = await import('../../../examples/agent-harness/acceptance.ts')
   const { trace, managedActions, nativeActions, checkpoints } = await runAgentHarnessEvidence()
   const fresh = trace.slice(...checkpoints.fresh)
   assert.deepEqual(managedActions, nativeActions)
@@ -460,7 +471,13 @@ if (option === '--coupled-worker') {
   )
   process.stdout.write(
     JSON.stringify(
-      { schema: 1, node: process.version, manifestDigest: digest(bytes), observations },
+      {
+        schema: 1,
+        node: process.version,
+        manifestDigest: digest(bytes),
+        sourceProfile: { name: profileName, sourceSha256 },
+        observations,
+      },
       null,
       2,
     ) + '\n',

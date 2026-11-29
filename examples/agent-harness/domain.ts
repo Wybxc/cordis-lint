@@ -151,10 +151,21 @@ export async function fileLease(
   if (!insideWorkspace(config.filesystem, candidate)) {
     throw new WorkspaceRefusal('tool path escapes workspace')
   }
+  const id = job.session + ':' + tool.module
   signal.throwIfAborted()
   const file: FileHandle = await open(candidate, 'r')
-  const id = job.session + ':' + tool.module
-  config.actions.push('open:' + id)
+  try {
+    config.actions.push('open:' + id)
+  } catch (cause) {
+    try {
+      await file.close()
+    } catch (cleanup) {
+      throw new AggregateError([cause, cleanup], 'Workspace file lease setup and cleanup failed.', {
+        cause,
+      })
+    }
+    throw cause
+  }
   return {
     async read(limit) {
       if (!Number.isSafeInteger(limit) || limit < 0 || limit > 16 * 1024 * 1024)
