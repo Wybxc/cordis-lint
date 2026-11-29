@@ -8,7 +8,13 @@ import {
   type StructuralStep,
   type StructuralWord,
 } from './effects-structural.js'
-import { immediateNodes, literalTruth } from './effects-reachability.js'
+import { immediateNodes } from './effects-reachability.js'
+import {
+  comparePrimitives,
+  literalPrimitive,
+  type KnownPrimitive,
+  type Primitive,
+} from './effects-primitives.js'
 import {
   joinEffects,
   noEffects,
@@ -85,9 +91,16 @@ interface ProviderProof extends CallbackProof, DeferredCallback {
 type Data = 'undefined' | 'scalar' | 'string' | 'number' | 'plain' | 'tuple'
 type Environment = ReadonlyMap<ts.Symbol, Value>
 
+interface LexicalFrame {
+  readonly body: ts.ConciseBody
+  readonly parent: LexicalFrame | undefined
+  readonly initialized: Map<ts.Symbol, Value>
+}
+
 interface DataValue {
   readonly kind: 'data'
   readonly shape: Data
+  readonly primitive?: KnownPrimitive
   readonly allocationOwner?: object
   readonly json: boolean
   readonly safePriority?: boolean
@@ -125,6 +138,7 @@ type Value =
       readonly kind: 'callback'
       readonly node: Callback
       readonly environment: Environment
+      readonly frame?: LexicalFrame
       readonly scoped?: true
     }
 
@@ -135,7 +149,41 @@ const data = (shape: Data, allocationOwner?: object): DataValue => ({
   shape,
   allocationOwner,
   json: shape === 'string' || shape === 'scalar',
+  ...(shape === 'undefined' && { primitive: { value: undefined } }),
 })
+
+function primitiveData(value: Primitive): DataValue {
+  if (value === undefined) return data('undefined')
+  if (typeof value === 'string') {
+    return { ...data('string'), primitive: { value }, nonemptyString: value.length > 0 }
+  }
+  if (typeof value === 'number') {
+    return {
+      ...data('number'),
+      primitive: { value },
+      json: Number.isFinite(value),
+      safePriority: Number.isSafeInteger(value) && value >= 0,
+    }
+  }
+  return { ...data('scalar'), primitive: { value } }
+}
+
+function knownPrimitive(value: Value): KnownPrimitive | undefined {
+  return value.kind === 'data' ? value.primitive : undefined
+}
+
+function knownTruth(value: Value): boolean | undefined {
+  const primitive = knownPrimitive(value)
+  if (primitive) return !!primitive.value
+}
+
+function within(node: ts.Node, ancestor: ts.Node | undefined): boolean {
+  for (let current: ts.Node | undefined = node; current; current = current.parent) {
+    if (current === ancestor) return true
+  }
+  return false
+}
+
 const activationFields = new Set([
   'implement',
   'use',
@@ -190,11 +238,15 @@ function tupleKey(value: Value): boolean {
 
 function capturedAuthorities(closure: Closure, previous?: ReadonlySet<ts.Symbol>): Set<ts.Symbol> {
   const result = new Set(previous)
-  for (const [symbol, value] of closure.environment) {
-    if (value.kind === 'scope' || value.kind === 'registration' || value.kind === 'method') {
-      result.add(symbol)
+  function add(environment: Environment): void {
+    for (const [symbol, value] of environment) {
+      if (value.kind === 'scope' || value.kind === 'registration' || value.kind === 'method') {
+        result.add(symbol)
+      }
     }
   }
+  add(closure.environment)
+  for (let frame = closure.frame; frame; frame = frame.parent) add(frame.initialized)
   return result
 }
 
@@ -204,6 +256,13 @@ function outside(node: ts.Node, reason: string): never {
 
 function propertyName(node: ts.PropertyName | ts.BindingName): string | undefined {
   if (ts.isIdentifier(node) || ts.isStringLiteral(node) || ts.isNumericLiteral(node)) return node.text
+}
+
+function runtimeParameters(callback: Callback): readonly ts.ParameterDeclaration[] {
+  const [first] = callback.parameters
+  return first && ts.isIdentifier(first.name) && first.name.text === 'this'
+    ? callback.parameters.slice(1)
+    : callback.parameters
 }
 
 function explicitAsync(callback: Callback): boolean {
@@ -279,6 +338,9 @@ function same(left: Value, right: Value): boolean {
   if (left.kind === 'data' && right.kind === 'data') {
     return (
       left.shape === right.shape &&
+      (left.primitive
+        ? !!right.primitive && Object.is(left.primitive.value, right.primitive.value)
+        : !right.primitive) &&
       left.allocationOwner === right.allocationOwner &&
       left.json === right.json &&
       left.safePriority === right.safePriority &&
@@ -308,6 +370,7 @@ class Fragment {
   readonly #checkedCleanups = new Set<ts.Symbol>()
   #fuel = 4096
   #effects = noEffects
+  #frame: LexicalFrame | undefined
 
   constructor(syntax: Syntax, activation: boolean) {
     this.#syntax = syntax
@@ -315,7 +378,7 @@ class Fragment {
   }
 
   check(closure: Closure, scopeIndex: number | undefined): CallbackProof {
-    const args = closure.node.parameters.map((_, index): Value =>
+    const args = runtimeParameters(closure.node).map((_, index): Value =>
       index === scopeIndex ? { kind: 'scope', owner: this.#owner } : opaque,
     )
     try {
@@ -369,6 +432,10 @@ class Fragment {
     if (--this.#fuel < 0) outside(node, 'The static callback traversal limit was reached.')
   }
 
+  #closure(node: Callback, environment: Environment): Closure {
+    return { kind: 'callback', node, environment: new Map(environment), frame: this.#frame }
+  }
+
   #body(closure: Closure, args: readonly Value[], allowAsync = false): Value {
     const { node } = closure
     this.#work(node)
@@ -382,14 +449,16 @@ class Fragment {
       outside(node, 'The callback or helper has no supported acyclic body.')
     }
     const environment = new Map(closure.environment)
-    for (const [index, parameter] of node.parameters.entries()) {
-      if (parameter.dotDotDotToken || parameter.initializer) {
-        outside(parameter, 'Rest and default parameters are outside the proof fragment.')
-      }
-      this.#bind(parameter.name, args[index] ?? data('undefined'), environment)
-    }
+    const caller = this.#frame
+    this.#frame = { body: node.body, parent: closure.frame, initialized: new Map() }
     this.#active.add(node)
     try {
+      for (const [index, parameter] of runtimeParameters(node).entries()) {
+        if (parameter.dotDotDotToken || parameter.initializer) {
+          outside(parameter, 'Rest and default parameters are outside the proof fragment.')
+        }
+        this.#bind(parameter.name, args[index] ?? data('undefined'), environment)
+      }
       if (!ts.isBlock(node.body)) return this.#expression(node.body, environment)
       const returns: Value[] = []
       const flow = this.#statements(node.body.statements, environment, returns)
@@ -403,6 +472,7 @@ class Fragment {
       return outside(node, 'Helper return paths do not have a common supported value.')
     } finally {
       this.#active.delete(node)
+      this.#frame = caller
     }
   }
 
@@ -431,6 +501,7 @@ class Fragment {
       const symbol = this.#syntax.provenance.symbol(name)
       if (!symbol) outside(name, 'The analyzer could not resolve a lexical binding.')
       environment.set(symbol, value)
+      this.#frame?.initialized.set(symbol, value)
       return
     }
     if (!ts.isObjectBindingPattern(name))
@@ -485,8 +556,8 @@ class Fragment {
       return { returning: effects }
     }
     if (ts.isIfStatement(node)) {
-      const { effects } = this.#capture(() => this.#expression(node.expression, environment))
-      const truth = literalTruth(node.expression)
+      const { value, effects } = this.#capture(() => this.#expression(node.expression, environment))
+      const truth = knownTruth(value)
       if (truth !== undefined) {
         const branch = truth ? node.thenStatement : node.elseStatement
         return prefixEffects(
@@ -535,7 +606,14 @@ class Fragment {
 
   #evaluateIdentifier(node: ts.Identifier, environment: Environment): Value {
     const symbol = this.#valueSymbol(node)
-    const local = symbol && environment.get(symbol)
+    const declaration = symbol?.valueDeclaration
+    let local = symbol && environment.get(symbol)
+    for (let frame = this.#frame; symbol && !local && frame; frame = frame.parent) {
+      local = frame.initialized.get(symbol)
+      if (!local && declaration && within(declaration, frame.body)) {
+        outside(node, 'The lexical constant has not been initialized in this defining invocation.')
+      }
+    }
     if (local) {
       const authority = local.kind === 'method' ? local.target : local
       if (
@@ -579,24 +657,9 @@ class Fragment {
     return outside(node, 'The referenced constant is outside the closed data fragment.')
   }
 
-  #literal(node: ts.Expression): Value | undefined {
-    if (ts.isStringLiteralLike(node)) {
-      return { ...data('string'), nonemptyString: node.text.length > 0 }
-    }
-    if (ts.isNumericLiteral(node)) {
-      const value = Number(node.text)
-      return {
-        ...data('number'),
-        json: Number.isFinite(value),
-        safePriority: Number.isSafeInteger(value) && value >= 0,
-      }
-    }
-    if (
-      node.kind === ts.SyntaxKind.TrueKeyword ||
-      node.kind === ts.SyntaxKind.FalseKeyword ||
-      node.kind === ts.SyntaxKind.NullKeyword
-    )
-      return data('scalar')
+  #literal(node: ts.Expression): DataValue | undefined {
+    const literal = literalPrimitive(node)
+    if (literal) return primitiveData(literal.value)
   }
 
   #plain(node: ts.Expression, environment: Environment): DataValue {
@@ -668,7 +731,7 @@ class Fragment {
       }
       this.#checkedCleanups.add(symbol)
     }
-    return { kind: 'callback', node: declaration, environment: new Map(environment) }
+    return this.#closure(declaration, environment)
   }
 
   #directEval(call: ts.CallExpression): boolean {
@@ -717,32 +780,72 @@ class Fragment {
     if (literal) return literal
     if (ts.isIdentifier(node)) return this.#evaluateIdentifier(node, environment)
     if (ts.isArrowFunction(node) || ts.isFunctionExpression(node)) {
-      return { kind: 'callback', node, environment: new Map(environment) }
+      return this.#closure(node, environment)
     }
-    if (ts.isVoidExpression(node) || ts.isTypeOfExpression(node)) {
+    if (ts.isVoidExpression(node)) {
       this.#expression(node.expression, environment)
-      return data(ts.isVoidExpression(node) ? 'undefined' : 'string')
+      return data('undefined')
+    }
+    if (ts.isTypeOfExpression(node)) {
+      const value = knownPrimitive(this.#expression(node.expression, environment))
+      return value ? primitiveData(typeof value.value) : data('string')
     }
     if (ts.isPrefixUnaryExpression(node) && node.operator === ts.SyntaxKind.ExclamationToken) {
-      this.#expression(node.operand, environment)
-      return data('scalar')
+      const truth = knownTruth(this.#expression(node.operand, environment))
+      return truth === undefined ? data('scalar') : primitiveData(!truth)
+    }
+    if (ts.isConditionalExpression(node)) {
+      const truth = knownTruth(this.#expression(node.condition, environment))
+      if (truth !== undefined)
+        return this.#expression(truth ? node.whenTrue : node.whenFalse, environment)
+      const left = this.#capture(() => this.#expression(node.whenTrue, environment))
+      const right = this.#capture(() => this.#expression(node.whenFalse, environment))
+      this.#appendEffects(joinEffects(left.effects, right.effects, node)!)
+      return same(left.value, right.value) ? left.value : opaque
     }
     if (ts.isBinaryExpression(node)) {
+      const operator = node.operatorToken.kind
       if (
-        node.operatorToken.kind === ts.SyntaxKind.EqualsEqualsEqualsToken ||
-        node.operatorToken.kind === ts.SyntaxKind.ExclamationEqualsEqualsToken
+        operator === ts.SyntaxKind.AmpersandAmpersandToken ||
+        operator === ts.SyntaxKind.BarBarToken ||
+        operator === ts.SyntaxKind.QuestionQuestionToken
       ) {
-        this.#expression(node.left, environment)
-        this.#expression(node.right, environment)
-        return data('scalar')
+        const left = this.#expression(node.left, environment)
+        const primitive = knownPrimitive(left)
+        const takeRight =
+          primitive &&
+          (operator === ts.SyntaxKind.QuestionQuestionToken
+            ? primitive.value === null || primitive.value === undefined
+            : !!primitive.value === (operator === ts.SyntaxKind.AmpersandAmpersandToken))
+        if (takeRight !== undefined) return takeRight ? this.#expression(node.right, environment) : left
+        const right = this.#capture(() => this.#expression(node.right, environment))
+        this.#appendEffects(joinEffects(noEffects, right.effects, node)!)
+        return same(left, right.value) ? left : opaque
       }
-      if (node.operatorToken.kind === ts.SyntaxKind.PlusToken) {
-        const left = this.#plain(node.left, environment)
-        const right = this.#plain(node.right, environment)
-        if (left.kind === 'data' && right.kind === 'data') {
-          if (left.shape === 'string' && right.shape === 'string') return data('string')
-          if (left.shape === 'number' && right.shape === 'number') return data('number')
-        }
+      const strict =
+        operator === ts.SyntaxKind.EqualsEqualsEqualsToken ||
+        operator === ts.SyntaxKind.ExclamationEqualsEqualsToken
+      if (
+        !strict &&
+        operator !== ts.SyntaxKind.PlusToken &&
+        operator !== ts.SyntaxKind.LessThanToken &&
+        operator !== ts.SyntaxKind.LessThanEqualsToken &&
+        operator !== ts.SyntaxKind.GreaterThanToken &&
+        operator !== ts.SyntaxKind.GreaterThanEqualsToken
+      )
+        return outside(node, 'This operator would require an unsupported value conversion.')
+      const left = this.#expression(node.left, environment)
+      const right = this.#expression(node.right, environment)
+      const a = knownPrimitive(left)
+      const b = knownPrimitive(right)
+      if (a && b) {
+        const compared = comparePrimitives(operator, a.value, b.value)
+        if (compared !== undefined) return primitiveData(compared)
+      }
+      if (strict) return data('scalar')
+      if (operator === ts.SyntaxKind.PlusToken && left.kind === 'data' && right.kind === 'data') {
+        if (left.shape === 'string' && right.shape === 'string') return data('string')
+        if (left.shape === 'number' && right.shape === 'number') return data('number')
       }
       return outside(node, 'This operator would require an unsupported value conversion.')
     }
@@ -776,7 +879,7 @@ class Fragment {
             ? property.name
             : undefined
         const value = ts.isMethodDeclaration(property)
-          ? { kind: 'callback' as const, node: property, environment: new Map(environment) }
+          ? this.#closure(property, environment)
           : initial &&
             ((possibleDriver && name === 'release' && this.#localCleanup(initial, environment)) ||
               this.#expression(initial, environment))

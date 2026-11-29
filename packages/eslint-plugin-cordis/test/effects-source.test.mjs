@@ -3599,3 +3599,106 @@ new (class {})() // class-expression constructor
   )
   assert.equal(result.verdict, 'unknown')
 })
+
+test('closed activation evaluates branch effects and resolves initialized defining frames', (context) => {
+  const item = fixture(
+    context,
+    `
+import assert from 'node:assert/strict'
+import { callback, createLifecycleRuntime, defineComponent, defineService } from 'cordis-safe'
+
+const Routes = defineService('guarded routes', {
+  route: callback<[key: string], string, string>(),
+})
+const Provider = defineComponent({ name: 'routes', exports: [Routes], maxEffects: 1 }, (ctx) => {
+  ctx.provide(Routes)
+})
+const Closed = defineComponent({ name: 'closed branches', requires: [Routes], maxEffects: 1 }, (ctx) => {
+  const routes = ctx.use(Routes)
+  const beforeInitialization = () => threshold
+  const threshold: number = 3
+  const register = () => {
+    routes.route('ready', (input) => input)
+    return false
+  }
+  const choice = beforeInitialization() > 2 ? register : () => true
+  if (choice() && true) routes.route('dead', (input) => input)
+  const empty: string | undefined = ''
+  empty ?? routes.route('also dead', (input) => input)
+})
+const Either = defineComponent({ name: 'either branch', requires: [Routes], maxEffects: 1 }, (ctx, configured: boolean) => {
+  const routes = ctx.use(Routes)
+  configured ? routes.route('yes', (input) => input) : routes.route('no', (input) => input)
+})
+const Annotated = defineComponent({ name: 'erased receiver annotation', requires: [Routes], maxEffects: 1 }, (ctx) => {
+  const routes = ctx.use(Routes)
+  const register = function (this: void, useRoute: boolean) {
+    if (useRoute) routes.route('annotated', (input) => input)
+  }
+  register(true)
+})
+const Early = defineComponent({ name: 'read before initialization', requires: [Routes], maxEffects: 1 }, (ctx) => {
+  const read = () => enabled
+  if (read()) ctx.use(Routes).route('early', (input) => input)
+  const enabled = true
+})
+const Sibling = defineComponent({ name: 'another factory frame', requires: [Routes], maxEffects: 1 }, (ctx) => {
+  const create = (stop: boolean, prior?: () => boolean) => {
+    const read = () => enabled
+    if (stop) return read
+    const enabled = true
+    if (prior && prior()) ctx.use(Routes).route('wrong frame', (input) => input)
+    return read
+  }
+  const earlier = create(true)
+  create(false, earlier)
+})
+const runtime = createLifecycleRuntime({ roots: [Provider, Closed, Either, Annotated, Early, Sibling] })
+const handles = [
+  runtime.install(Provider, undefined),
+  runtime.install(Closed, undefined),
+  runtime.install(Either, false),
+  runtime.install(Annotated, undefined),
+  runtime.install(Early, undefined),
+  runtime.install(Sibling, undefined),
+]
+try {
+  await runtime.settle()
+  assert.equal(runtime.inspect().instances.filter(({ phase }) => phase === 'failed').length, 2)
+  assert.deepEqual(await runtime.bind(Routes).route('ready', 'one'), { kind: 'value', value: 'one' })
+  assert.deepEqual(await runtime.bind(Routes).route('no', 'two'), { kind: 'value', value: 'two' })
+  assert.deepEqual(await runtime.bind(Routes).route('annotated', 'three'), { kind: 'value', value: 'three' })
+  for (const key of ['dead', 'also dead', 'yes', 'early', 'wrong frame']) {
+    assert.deepEqual(await runtime.bind(Routes).route(key, key), { kind: 'absent' })
+  }
+} finally {
+  for (const handle of handles.reverse()) await runtime.dispose(handle)
+}
+`,
+  )
+  assert.deepEqual(item.program.getSemanticDiagnostics(item.source), [])
+  const report = analyzeEffectsSource(item.program, item.source)
+  const limits = report.obligations
+    .filter(({ phase, check }) => phase === 'activation' && check === 'bounded-effects')
+    .map(({ verdict, evidence }) => [verdict, evidence.effectUpperBound])
+  assert.deepEqual(limits, [
+    ['verified', 1],
+    ['verified', 1],
+    ['verified', 1],
+    ['verified', 1],
+    ['unknown', undefined],
+    ['unknown', undefined],
+  ])
+  assert.ok(
+    report.diagnostics.some(({ message }) =>
+      /not been initialized in this defining invocation/.test(message),
+    ),
+  )
+  const run = spawnSync(process.execPath, [item.file], {
+    cwd: item.root,
+    encoding: 'utf8',
+    timeout: 10_000,
+  })
+  assert.ifError(run.error)
+  assert.equal(run.status, 0, run.stderr)
+})

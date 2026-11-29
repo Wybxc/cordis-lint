@@ -98,7 +98,17 @@ aliases. The checker evaluates closed primitive comparisons and follows
 `&&` and `||` in JavaScript evaluation order. A runtime `typeof value === 'number'`
 guard allows it to relate subsequent comparisons of the same immutable value
 against the same numeric threshold. It accounts for `NaN` as unordered.
-A TypeScript annotation alone leaves relational coercion open.
+A TypeScript annotation alone leaves relational coercion open. Calls through
+known closures read the defining invocation's bindings. A later initializer
+can supply a binding from that same invocation. A read before initialization
+leaves the result Unknown.
+
+Closed activation callbacks use the same primitive comparisons for
+conditionals and short-circuit operators, including nullish coalescing.
+The effect bound includes effects of evaluating the condition and takes the
+maximum across open branches. A fixed structural word requires agreement
+between those branches.
+
 For the supported callback fragment it reports `continuationUpperBound: 0`
 or `1`. A repeated attempt with a feasible source
 path emits CL6007 and records the call sites. The JSON field
