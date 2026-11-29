@@ -61,7 +61,7 @@ jobs:
       - run: pnpm build
       - run: npm --prefix .jelly-engine ci --ignore-scripts
       - run: npm --prefix .jelly-engine run build
-      - run: node --test evaluation/jelly-lifecycle/engine.test.mjs
+      - run: node --test evaluation/jelly-lifecycle/*.test.mjs
         env:
           CORDIS_JELLY_ROOT: .jelly-engine
       - run: node evaluation/jelly-lifecycle/compare.mjs --jelly .jelly-engine --with-agent --output /tmp/jelly-cordis.json

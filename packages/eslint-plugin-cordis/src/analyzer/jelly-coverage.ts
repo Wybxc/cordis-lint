@@ -1,0 +1,185 @@
+import { createHash } from 'node:crypto'
+import { realpathSync } from 'node:fs'
+import ts from 'typescript'
+import type { JellyEngineResult, JellySourceSpan } from './jelly-engine.js'
+
+export type JellyCoverageRelation =
+  'javascript' | 'callback-dispatch' | 'provider-operation' | 'resource-acquire' | 'with-scope'
+
+export interface JellyCoverageSlot {
+  readonly site: JellySourceSpan
+  readonly callers: readonly JellySourceSpan[]
+  readonly relation: JellyCoverageRelation
+}
+
+export type JellyCoverageEvidence =
+  | { readonly kind: 'known'; readonly target: JellySourceSpan }
+  | { readonly kind: 'open'; readonly reason: string }
+
+export interface JellyCoverageDemand extends JellyCoverageSlot {
+  readonly evidence: JellyCoverageEvidence
+}
+
+interface CoverageIssue {
+  readonly kind:
+    | 'missing-target'
+    | 'missing-open'
+    | 'open-source'
+    | 'unexpected-target'
+    | 'no-target'
+    | 'unbound-source'
+  readonly evidence?: JellyCoverageEvidence
+}
+
+export interface JellyCoverageAudit {
+  readonly status: 'covered' | 'unknown'
+  readonly engineIncomplete: boolean
+  readonly slots: readonly (JellyCoverageSlot & {
+    readonly status: 'covered' | 'unknown'
+    readonly required: readonly JellyCoverageEvidence[]
+    readonly retained: readonly JellyCoverageEvidence[]
+    readonly issues: readonly CoverageIssue[]
+  })[]
+}
+
+const sourceIdentities = new WeakMap<ts.SourceFile, { file: string; sha256: string }>()
+
+/** Babel places export wrappers outside the function node. Match the callable itself. */
+export function jellySourceSpan(node: ts.Node): JellySourceSpan {
+  const source = node.getSourceFile()
+  let identity = sourceIdentities.get(source)
+  if (!identity) {
+    identity = {
+      file: realpathSync(source.fileName),
+      sha256: createHash('sha256').update(source.text).digest('hex'),
+    }
+    sourceIdentities.set(source, identity)
+  }
+  const first =
+    ts.isFunctionDeclaration(node) &&
+    (ts.getModifiers(node)?.find(({ kind }) => kind === ts.SyntaxKind.AsyncKeyword) ||
+      node.getChildren(source).find(({ kind }) => kind === ts.SyntaxKind.FunctionKeyword))
+  return {
+    ...identity,
+    start: first ? first.getStart(source) : node.getStart(source),
+    end: node.end,
+  }
+}
+
+function hasSourceIdentity({ start, end, sha256 }: JellySourceSpan): boolean {
+  return (
+    Number.isSafeInteger(start) &&
+    Number.isSafeInteger(end) &&
+    start >= 0 &&
+    end > start &&
+    /^[0-9a-f]{64}$/.test(sha256 ?? '')
+  )
+}
+
+function spanKey(span: JellySourceSpan): string {
+  return JSON.stringify([span.file, span.start, span.end, span.sha256])
+}
+
+function slotKey({ site, callers, relation }: JellyCoverageSlot): string {
+  return JSON.stringify([spanKey(site), callers.map(spanKey), relation])
+}
+
+function group(facts: readonly JellyCoverageDemand[]) {
+  const slots = new Map<
+    string,
+    { slot: JellyCoverageSlot; facts: Map<string, JellyCoverageEvidence> }
+  >()
+  for (const { site, callers, relation, evidence } of facts) {
+    const key = slotKey({ site, callers, relation })
+    let row = slots.get(key)
+    if (!row) {
+      row = { slot: { site, callers, relation }, facts: new Map() }
+      slots.set(key, row)
+    }
+    row.facts.set(evidence.kind === 'known' ? spanKey(evidence.target) : 'open', evidence)
+  }
+  return slots
+}
+
+/** Lift context-insensitive evidence into each independently demanded source context. */
+export function projectJellyCoverage(
+  demands: readonly JellyCoverageDemand[],
+  engine: JellyEngineResult,
+): readonly JellyCoverageDemand[] {
+  const locations = new Map(engine.augmented.map((entry) => [spanKey(entry.site), entry]))
+  const result: JellyCoverageDemand[] = []
+  for (const { slot, facts } of group(demands).values()) {
+    const open = facts.get('open')
+    if (open) result.push({ ...slot, evidence: open })
+    const location = locations.get(spanKey(slot.site))
+    if (!location || location.status !== 'mapped') continue
+    const targets =
+      slot.relation === 'javascript'
+        ? location.targets
+        : engine.modeledCalls.flatMap((candidate) =>
+            candidate.kind === slot.relation &&
+            spanKey(candidate.site) === spanKey(slot.site) &&
+            location.targets.some((target) => spanKey(target) === spanKey(candidate.entry))
+              ? [candidate.entry]
+              : [],
+          )
+    for (const target of targets) result.push({ ...slot, evidence: { kind: 'known', target } })
+  }
+  return result
+}
+
+/** Audit the finite ground rules and require independent evidence for every retained target. */
+export function auditJellyCoverageFacts(
+  demands: readonly JellyCoverageDemand[],
+  proposed: readonly JellyCoverageDemand[],
+  engineIncomplete = false,
+): JellyCoverageAudit {
+  const observations = group(proposed)
+  const slots: JellyCoverageAudit['slots'][number][] = []
+  for (const [key, { slot, facts }] of group(demands)) {
+    const retained = observations.get(key)?.facts
+    const issues: CoverageIssue[] = []
+    if (![slot.site, ...slot.callers].every(hasSourceIdentity)) issues.push({ kind: 'unbound-source' })
+    for (const [id, evidence] of facts) {
+      if (evidence.kind === 'known' && !hasSourceIdentity(evidence.target)) {
+        issues.push({ kind: 'unbound-source', evidence })
+      }
+      if (!retained?.has(id)) {
+        issues.push({ kind: evidence.kind === 'open' ? 'missing-open' : 'missing-target', evidence })
+      }
+      if (evidence.kind === 'open') issues.push({ kind: 'open-source', evidence })
+    }
+    for (const [id, evidence] of retained ?? []) {
+      if (evidence.kind === 'known' && !facts.has(id))
+        issues.push({ kind: 'unexpected-target', evidence })
+      if (evidence.kind === 'open' && !facts.has(id)) issues.push({ kind: 'open-source', evidence })
+    }
+    if (!retained || [...retained.values()].every(({ kind }) => kind === 'open')) {
+      issues.push({ kind: 'no-target' })
+    }
+    slots.push({
+      ...slot,
+      status: issues.length || engineIncomplete ? 'unknown' : 'covered',
+      required: [...facts.values()],
+      retained: [...(retained?.values() ?? [])],
+      issues,
+    })
+  }
+  return {
+    status: slots.length && slots.every(({ status }) => status === 'covered') ? 'covered' : 'unknown',
+    engineIncomplete,
+    slots,
+  }
+}
+
+/** Coverage is bounded by the supplied source demands, including their Open entries. */
+export function auditJellyCoverage(
+  demands: readonly JellyCoverageDemand[],
+  engine: JellyEngineResult,
+): JellyCoverageAudit {
+  return auditJellyCoverageFacts(
+    demands,
+    projectJellyCoverage(demands, engine),
+    engine.diagnostics.incomplete,
+  )
+}

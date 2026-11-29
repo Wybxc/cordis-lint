@@ -19,6 +19,7 @@ type HandoffOrigin = {
   readonly acquisition: ts.CallExpression
   readonly acquireCall: ts.CallExpression
   readonly releaseCall: ts.CallExpression
+  readonly factory: Callback
 }
 
 export type FileHandoff = HandoffOrigin &
@@ -30,6 +31,7 @@ export type FileHandoff = HandoffOrigin &
         readonly compensation: ts.CallExpression
         readonly transfer: ts.ReturnStatement
         readonly release: ts.CallExpression
+        readonly releaseEntry: Callback
       }
   )
 
@@ -188,12 +190,12 @@ function returnedLease(
   sameFile: (expression: ts.Expression) => boolean,
   file: ts.Symbol,
   provenance: NativeProvenance,
-): ts.CallExpression | undefined {
+): { close: ts.CallExpression; entry: Callback } | undefined {
   if (!transfer.expression) return
   const value = unwrap(transfer.expression)
   if (!ts.isObjectLiteralExpression(value) || value.properties.length > 32) return
   const members = new Set<string>()
-  let release: ts.CallExpression | undefined
+  let release: { close: ts.CallExpression; entry: Callback } | undefined
   for (const member of value.properties) {
     if (!member.name || !(ts.isIdentifier(member.name) || ts.isStringLiteral(member.name))) return
     const name = member.name.text
@@ -214,8 +216,9 @@ function returnedLease(
     if (name === releaseMember) {
       if (method.parameters.length || !ts.isBlock(method.body)) return
       const [closing, ...after] = method.body.statements
-      release = awaitClose(closing, sameFile, provenance)
-      if (!release || !after.every((item) => isolatedFile(item, file, provenance, false))) return
+      const close = awaitClose(closing, sameFile, provenance)
+      if (!close || !after.every((item) => isolatedFile(item, file, provenance, false))) return
+      release = { close, entry: method }
     } else if (!isolatedFile(method.body, file, provenance, true)) return
   }
   return release
@@ -273,7 +276,7 @@ export function protectedFileHandoff(
     if (!ts.isAwaitExpression(initializer)) continue
     const acquisition = syntax.nativeOpen(initializer.expression)
     if (!acquisition) continue
-    const origin = { acquisition, acquireCall, releaseCall }
+    const origin = { acquisition, acquireCall, releaseCall, factory }
     const file = valueSymbol(binding.name, provenance)
     if (
       !file ||
@@ -308,7 +311,8 @@ export function protectedFileHandoff(
       protectedSetup: setup,
       compensation,
       transfer,
-      release,
+      release: release.close,
+      releaseEntry: release.entry,
     }
   }
 }

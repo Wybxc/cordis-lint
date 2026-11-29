@@ -2516,6 +2516,7 @@ function inspectComponent(
               acquisition: range(source.acquisition),
               acquireCall: range(source.acquireCall),
               releaseCall: range(source.releaseCall),
+              factory: range(source.factory),
               scopeCall: range(fact.node),
               assumptions: ['standard-node-file-intrinsics', 'standard-js-intrinsics'],
               ...(source.disposition === 'protected-transfer'
@@ -2525,6 +2526,7 @@ function inspectComponent(
                     compensation: range(source.compensation),
                     transfer: range(source.transfer),
                     release: range(source.release),
+                    releaseEntry: range(source.releaseEntry),
                   }
                 : { disposition: source.disposition, boundary: range(source.boundary) }),
             },

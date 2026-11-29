@@ -308,6 +308,7 @@ type NativeFileHandoffEvidence = {
   readonly acquireCall: AnalysisLocation
   readonly releaseCall: AnalysisLocation
   readonly scopeCall: AnalysisLocation
+  readonly factory: AnalysisLocation
   readonly assumptions: readonly ['standard-node-file-intrinsics', 'standard-js-intrinsics']
 } & (
   | {
@@ -316,6 +317,7 @@ type NativeFileHandoffEvidence = {
       readonly compensation: AnalysisLocation
       readonly transfer: AnalysisLocation
       readonly release: AnalysisLocation
+      readonly releaseEntry: AnalysisLocation
     }
   | {
       readonly disposition: 'unresolved'
@@ -630,6 +632,7 @@ function freezeObligation(item: AnalysisObligation): AnalysisObligation {
           acquireCall: Object.freeze(evidence.acquireCall),
           releaseCall: Object.freeze(evidence.releaseCall),
           scopeCall: Object.freeze(evidence.scopeCall),
+          factory: Object.freeze(evidence.factory),
           assumptions: Object.freeze(evidence.assumptions),
           ...(evidence.disposition === 'protected-transfer'
             ? {
@@ -637,6 +640,7 @@ function freezeObligation(item: AnalysisObligation): AnalysisObligation {
                 compensation: Object.freeze(evidence.compensation),
                 transfer: Object.freeze(evidence.transfer),
                 release: Object.freeze(evidence.release),
+                releaseEntry: Object.freeze(evidence.releaseEntry),
               }
             : { boundary: Object.freeze(evidence.boundary) }),
         }),

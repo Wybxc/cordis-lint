@@ -101,3 +101,16 @@ export {
   type FrameworkSourceSpan,
 } from './framework-model.js'
 export { inspectJellyProject, type JellyProjectOptions, type JellyRefinement } from './jelly-project.js'
+
+export {
+  auditJellyCoverage,
+  auditJellyCoverageFacts,
+  projectJellyCoverage,
+  type JellyCoverageAudit,
+  type JellyCoverageDemand,
+  type JellyCoverageEvidence,
+  type JellyCoverageRelation,
+  type JellyCoverageSlot,
+} from './jelly-coverage.js'
+export { nativeHandoffCoverageEnvelope } from './jelly-native-coverage.js'
+export { providerCoverageEnvelope } from './jelly-provider-coverage.js'

@@ -1,0 +1,268 @@
+import assert from 'node:assert/strict'
+import { execFileSync } from 'node:child_process'
+import { createHash } from 'node:crypto'
+import { copyFileSync, mkdtempSync, readFileSync, realpathSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join, resolve } from 'node:path'
+import { parseArgs } from 'node:util'
+import { fileURLToPath, pathToFileURL } from 'node:url'
+import {
+  auditJellyCoverageFacts,
+  projectJellyCoverage,
+} from '../../packages/eslint-plugin-cordis/lib/analyzer/index.js'
+import { agentSubjects } from '../../evaluation/jelly-lifecycle/agent-control.mjs'
+import {
+  providerEntry,
+  providerSource,
+  providerSubjects,
+} from '../../evaluation/jelly-lifecycle/provider-oracle.mjs'
+
+const root = realpathSync(fileURLToPath(new URL('../../', import.meta.url)))
+
+function run(command, args, cwd) {
+  return execFileSync(command, args, {
+    cwd,
+    encoding: 'utf8',
+    stdio: ['ignore', 'pipe', 'pipe'],
+  }).trim()
+}
+
+function buildReference(scratch) {
+  const proofs = [
+    'AffineEffectSummary.v',
+    'AffineOpaqueBusiness.v',
+    'JellyCoverageCertificate.v',
+    'JellyCoverageExtract.v',
+  ]
+  for (const proof of proofs) {
+    copyFileSync(join(root, 'verification', 'rocq', proof), join(scratch, proof))
+    run('rocq', ['compile', proof], scratch)
+  }
+  run('rocq', ['check', '-silent', 'JellyCoverageCertificate'], scratch)
+  const driver = 'jelly-coverage-replay.ml'
+  copyFileSync(join(root, 'verification', 'conformance', driver), join(scratch, driver))
+  const executable = join(scratch, process.platform === 'win32' ? 'coverage.exe' : 'coverage')
+  run(
+    'ocamlc',
+    ['-o', executable, 'jelly_coverage_reference.mli', 'jelly_coverage_reference.ml', driver],
+    scratch,
+  )
+  return executable
+}
+
+const spanIdentity = ({ file, start, end, sha256 }) => [file, start, end, sha256]
+const targetKey = (span) => JSON.stringify(spanIdentity(span))
+const slotKey = ({ site, callers, relation }) =>
+  JSON.stringify([spanIdentity(site), callers.map(spanIdentity), relation])
+
+function compareCase(executable, { name, demands, proposed, expected, diagnostic }) {
+  const slots = new Map()
+  const targets = new Map()
+  const allowed = new Map()
+  const intern = (ids, key) => {
+    if (!ids.has(key)) ids.set(key, ids.size)
+    return ids.get(key)
+  }
+  function encode(fact, isDemand) {
+    const slot = intern(slots, slotKey(fact))
+    if (isDemand && !allowed.has(slot)) allowed.set(slot, new Set())
+    const { evidence } = fact
+    if (evidence.kind === 'open') return slot + ':o'
+    const target = intern(targets, targetKey(evidence.target))
+    if (isDemand) allowed.get(slot).add(target)
+    return slot + ':' + target
+  }
+
+  const grounds = demands.map((demand) => encode(demand, true))
+  const proposal = proposed.map((fact) => encode(fact, false))
+  const csv = (rows) => [...rows].join(',') || '-'
+  const native = [...allowed].map(([slot, proved]) =>
+    run(executable, [csv(grounds), csv(proposal), String(slot), csv(proved)]),
+  )
+  const reference = native.length && native.every((row) => row === 'Certified') ? 'covered' : 'unknown'
+  const typescript = auditJellyCoverageFacts(demands, proposed).status
+  assert.equal(reference, expected, name + ' Rocq')
+  assert.equal(typescript, expected, name + ' TypeScript')
+  if (diagnostic)
+    assert.ok(
+      native.some((row) => diagnostic.test(row)),
+      name + ' diagnostic',
+    )
+  return { name, status: typescript, native }
+}
+
+function fixtures(capture) {
+  // Authored spans come from the TypeScript AST, including two caller paths
+  // that arrive at the same withScope expression and child definition.
+  const provider = providerSubjects(root)
+  const agent = agentSubjects(root)
+  const hashes = new Map()
+  if (capture) {
+    assert.equal(capture.schema, 1, 'Use a compare.mjs capture with --with-agent.')
+    assert.equal(capture.C?.stats?.incomplete, false, 'The Provider graph is incomplete.')
+    assert.equal(capture.agent?.C?.stats?.incomplete, false, 'The Agent graph is incomplete.')
+  }
+  const captureHashes = capture
+    ? new Map([
+        [providerSource, capture.inputDigests.provider],
+        [providerEntry, capture.inputDigests.entry],
+        ...Object.entries(capture.agent.oracle.sourceDigests),
+      ])
+    : undefined
+  if (captureHashes) {
+    for (const { file } of [
+      provider.fork,
+      provider.hostRoute,
+      agent.acquireCall,
+      agent.nativeFactory,
+    ]) {
+      assert.match(captureHashes.get(file) ?? '', /^[a-f0-9]{64}$/, 'Missing capture hash for ' + file)
+    }
+  }
+  function authentic(span) {
+    const file = realpathSync(resolve(root, span.file))
+    if (!hashes.has(file)) {
+      const bytes = readFileSync(file)
+      const digest = createHash('sha256').update(bytes).digest('hex')
+      hashes.set(file, digest)
+      if (captureHashes?.has(span.file)) {
+        assert.equal(digest, captureHashes.get(span.file), 'Capture source changed for ' + span.file)
+      }
+    }
+    return { ...span, file, sha256: hashes.get(file) }
+  }
+  const known = (relation, site, callers, target) => ({
+    relation,
+    site: authentic(site),
+    callers: callers.map(authentic),
+    evidence: { kind: 'known', target: authentic(target) },
+  })
+
+  const [heldHelper, freshHelper] = provider.helpers
+  const providerDemands = [
+    known('javascript', heldHelper, [], provider.relay),
+    known('javascript', freshHelper, [], provider.relay),
+    known('with-scope', provider.fork, [heldHelper], provider.child),
+    known('with-scope', provider.fork, [freshHelper], provider.child),
+  ]
+  const factory = known('javascript', agent.acquireCall, [], agent.nativeFactory)
+  // This selected profile leaves the native close receiver Open. The
+  // existence of a separate inspected native-handoff profile changes no row.
+  const release = {
+    relation: 'javascript',
+    site: authentic(agent.releaseCall),
+    callers: [],
+    evidence: { kind: 'open', reason: 'The native close receiver is opaque in this profile.' },
+  }
+  const agentDemands = [factory, release]
+  const graph = (demands, rows) => {
+    if (rows) {
+      return {
+        augmented: rows.map(({ site, mapping, targets }) => ({
+          site: authentic(site),
+          status: mapping,
+          targets: targets.map(authentic),
+        })),
+        modeledCalls: rows
+          .filter(({ modeled }) => modeled)
+          .map(({ relation, site, target }) => ({
+            kind: relation,
+            site: authentic(site),
+            entry: authentic(target),
+          })),
+      }
+    }
+    const augmented = new Map()
+    const modeledCalls = []
+    for (const { site, relation, evidence } of demands) {
+      if (evidence.kind === 'open') continue
+      augmented.set(targetKey(site), { site, status: 'mapped', targets: [evidence.target] })
+      if (
+        relation !== 'javascript' &&
+        !modeledCalls.some(({ site: modeled }) => targetKey(modeled) === targetKey(site))
+      ) {
+        modeledCalls.push({ kind: relation, site, entry: evidence.target })
+      }
+    }
+    return { augmented: [...augmented.values()], modeledCalls }
+  }
+  const providerGraph = graph(providerDemands, capture?.C.graph)
+  const providerProposal = projectJellyCoverage(providerDemands, providerGraph)
+  const agentProposal = projectJellyCoverage(agentDemands, graph(agentDemands, capture?.agent.C.graph))
+  const heldFork = providerDemands[2]
+  return [
+    {
+      name: 'provider exact',
+      demands: providerDemands,
+      proposed: providerProposal,
+      expected: 'covered',
+    },
+    {
+      name: 'provider same-span fork missing in one caller context',
+      demands: providerDemands,
+      proposed: providerProposal.filter((fact) => slotKey(fact) !== slotKey(heldFork)),
+      expected: 'unknown',
+      diagnostic: /^MissingFact 2 \d+$/,
+    },
+    {
+      name: 'provider raw graph without typed delivery',
+      demands: providerDemands,
+      proposed: projectJellyCoverage(providerDemands, {
+        ...providerGraph,
+        modeledCalls: providerGraph.modeledCalls.filter(({ kind }) => kind !== 'with-scope'),
+      }),
+      expected: 'unknown',
+      diagnostic: /^MissingFact 2 \d+$/,
+    },
+    {
+      name: 'provider body substituted as extra child target',
+      demands: providerDemands,
+      proposed: [
+        ...providerProposal,
+        { ...heldFork, evidence: { kind: 'known', target: authentic(provider.providerHandler) } },
+      ],
+      expected: 'unknown',
+      diagnostic: /^UnprovedTarget \d+$/,
+    },
+    { name: 'agent file factory', demands: [factory], proposed: agentProposal, expected: 'covered' },
+    {
+      name: 'agent retained Open release',
+      demands: agentDemands,
+      proposed: agentProposal,
+      expected: 'unknown',
+      diagnostic: /^OpenSite$/,
+    },
+    {
+      name: 'agent omitted Open release',
+      demands: agentDemands,
+      proposed: agentProposal.filter(({ evidence }) => evidence.kind !== 'open'),
+      expected: 'unknown',
+      diagnostic: /^MissingFact 1 Open$/,
+    },
+  ]
+}
+
+/**
+ * Compare finite ground audits on complete, bound source projections.
+ * Build the packages first with pnpm build. No Rocq submodule is required.
+ * With no capture, the graphs contain only the authored reference targets.
+ * To use a measured candidate graph, regenerate it with
+ * node evaluation/jelly-lifecycle/compare.mjs --jelly /path/to/pinned/jelly --with-agent > capture.json
+ * and pass --capture capture.json to this command.
+ */
+export function runJellyCoverageAudit({ capture } = {}) {
+  const observed = capture === undefined ? undefined : JSON.parse(readFileSync(capture, 'utf8'))
+  const cases = fixtures(observed)
+  const scratch = mkdtempSync(join(tmpdir(), 'cordis-jelly-coverage-'))
+  try {
+    const executable = buildReference(scratch)
+    return cases.map((testCase) => compareCase(executable, testCase))
+  } finally {
+    rmSync(scratch, { recursive: true, force: true })
+  }
+}
+
+if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {
+  const { values } = parseArgs({ options: { capture: { type: 'string' } } })
+  for (const { name, status } of runJellyCoverageAudit(values)) console.log(status + ' · ' + name)
+}

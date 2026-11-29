@@ -221,8 +221,17 @@ selected provider generation and transfer of an acquired lease require
 independent evidence. Missing or unmapped calls can leave coverage open.
 Callback options may share a namespace across members. The report keeps
 those lookups open until it can establish the namespace identity.
-The command returns an inspection report and does not change
-`check --strict` or ESLint verdicts.
+The JSON report includes a `coverage` result for a finite set of source call
+requirements. It currently recognizes private FileHandle lease handoffs.
+The analyzer API also accepts explicitly selected Provider entry paths.
+Missing exact targets, unknown source operations, incomplete solver results,
+and additional targets without source evidence produce Unknown. A target at
+the same source position cannot satisfy a different authored caller slot.
+
+Add `--strict` to exit 1 when this coverage is Unknown, including when the
+program supplies no supported requirements. A covered report accounts for
+the selected call routes. Source properties, physical release, and
+`check --strict` and ESLint verdicts keep their separate evidence.
 [Build and compare the pinned engine](../../evaluation/jelly-lifecycle/README.md)
 
 ## Inspect a direct-effects assembly

@@ -39,3 +39,30 @@ Both Jelly phases run on the same disposable, byte-identical copies of the appli
 Add `--with-agent` to run the same comparison with the existing Agent Harness and a real temporary workspace file. The independent [Agent file-lifetime observer](../../verification/conformance/agent-file-lifetime.mjs) authenticates the scenario’s source, exact JavaScript handles and managed lease objects, and await boundaries. It covers native compensation before handoff, normal transfers across provider replacement, and cancellation between source return and the framework acquiring the returned file. The benchmark records the exact owner, selected registration, resource ticket, and physical outcome for each role.
 
 Raw Jelly recovers the import call to `fileLease`. Neither graph resolves the returned `lease.close()` receiver. The typed framework model identifies both authored callbacks at `scope.acquire`, including the joined callback through `withWorkspaceOutcome`. The solver receives the acquisition driver's candidate edge. The release entry remains a boundary associated with the driver. D independently matches the protected-transfer source claim, conditional on a native file being opened. Native close fulfillment and the cancellation order are observed separately. General lifetime remains Unknown.
+
+## Audit source call coverage
+
+```sh
+CORDIS_JELLY_ROOT=/absolute/path/to/jelly node --test evaluation/jelly-lifecycle/*.test.mjs
+```
+
+The coverage tests build demands before running Jelly. The SQLite Provider
+has two caller paths and a child delivery under each path. All four slots
+are covered. Removing either helper target, dropping the typed child edge
+while preserving the raw code target, or adding a wrong-phase target leaves
+the affected path Unknown. The overlay from Jelly still comes from a
+context-insensitive graph. The authored demands distinguish the contexts.
+
+The Agent has exact targets for driver acquisition, the file factory, and
+the returned lease's close method. The first two slots are covered and the
+close slot is Unknown. The tests add the exact close target to a copy of the
+proposal to check the audit. Real runs independently validate cleanup before
+transfer and on cancellation. They supply no graph target.
+
+```sh
+node packages/eslint-plugin-cordis/bin/cordis-lint.mjs candidates \
+  --jelly /absolute/path/to/jelly --project examples/agent-harness/tsconfig.json \
+  --base-dir . --entry evaluation/jelly-lifecycle/agent-entry.mjs --strict --format json
+```
+
+This command exits 1 and reports the unresolved close site.

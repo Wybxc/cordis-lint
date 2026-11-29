@@ -1803,3 +1803,28 @@ The current `8a88372` pin includes upstream's frozen contributions, tokenized co
 refinement, conservative Core catalogs, and lexical Scoped rank. The verification build
 compiles these modules through the upstream manifests.
 [Upstream `8a88372`](https://github.com/alpha-beta-eta/cordis-rocq/commit/8a88372292083dd047953a3c746b0ac990178577)
+
+### Finite Jelly coverage
+
+`JellyCoverageCertificate.v` checks a finite set of source requirements
+against proposed targets. Its adapter also accepts forwarding between
+contextual slots and proves the adapter derives exactly the compiled rules.
+A diagnostic reports the first missing fact. An open slot, empty target list,
+or target without a property check cannot be certified. Matching another
+slot cannot discharge a missing source requirement. The TypeScript audit
+currently uses ground rules and exposes all issues per slot. The proof
+assumes the inputs cover the selected source semantics. The Jelly engine's
+incomplete runs and authenticated source spans are handled by the adapter.
+
+Run the extracted audit alongside the production TypeScript checker.
+
+```sh
+pnpm build
+node verification/conformance/jelly-coverage-audit.mjs
+```
+
+Pass `--capture` with a JSON file produced by the Jelly comparison's
+`--with-agent` option to use the actual Provider and Agent candidate graphs.
+The comparison checks source identity before interning the location and
+caller path of each authored demand.
+[Generate a Jelly capture](../evaluation/jelly-lifecycle/README.md)

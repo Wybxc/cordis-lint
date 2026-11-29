@@ -1,9 +1,13 @@
-import { realpathSync } from 'node:fs'
-import { dirname, resolve } from 'node:path'
+import { createHash } from 'node:crypto'
+import { readFileSync, realpathSync } from 'node:fs'
+import { dirname, isAbsolute, relative, resolve, sep } from 'node:path'
 import ts from 'typescript'
 import { analyzeEffectsSource } from './effects-source.js'
 import { inspectFrameworkModel, type FrameworkSourceSpan } from './framework-model.js'
+import { auditJellyCoverage } from './jelly-coverage.js'
 import { analyzeJelly, type JellySourceSpan } from './jelly-engine.js'
+import { nativeHandoffCoverageEnvelope } from './jelly-native-coverage.js'
+import { providerCoverageEnvelope } from './jelly-provider-coverage.js'
 import { parseProject } from './project.js'
 import type { AnalysisLocation, DirectEffectObligation } from './report.js'
 
@@ -12,6 +16,12 @@ export interface JellyProjectOptions {
   readonly entry: string
   readonly baseDir?: string
   readonly timeoutSeconds?: number
+  readonly providers?: readonly {
+    readonly source: string
+    readonly component: string
+    readonly provision: number
+    readonly member: string
+  }[]
 }
 
 export interface JellyRefinement {
@@ -63,7 +73,7 @@ function reportForEntry(
 /** Run Jelly and keep framework candidates separate from source property evidence. */
 export async function inspectJellyProject(config: string, options: JellyProjectOptions) {
   const file = resolve(config)
-  const baseDir = options.baseDir ?? dirname(file)
+  const baseDir = realpathSync(options.baseDir ?? dirname(file))
   const entry = realpathSync(resolve(baseDir, options.entry))
   const parsed = parseProject(file)
   const program = ts.createProgram({
@@ -72,17 +82,51 @@ export async function inspectJellyProject(config: string, options: JellyProjectO
     projectReferences: parsed.projectReferences,
   })
   const model = inspectFrameworkModel(program)
+  const sources = new Map(
+    program
+      .getSourceFiles()
+      .filter((source) => !source.isDeclarationFile && !program.isSourceFileFromExternalLibrary(source))
+      .map((source) => [realpathSync(source.fileName), source]),
+  )
   const authenticate = (span: FrameworkSourceSpan): JellySourceSpan => {
     const sha256 = model.sources[span.file]
     if (!sha256) throw new Error('Framework source span has no source identity.')
     return { ...span, sha256 }
   }
+  const diskHashes = new Map<string, string | undefined>()
+  const queryable = (span: JellySourceSpan): boolean => {
+    const path = relative(baseDir, span.file)
+    if (path === '..' || path.startsWith('..' + sep) || isAbsolute(path) || !span.sha256) return false
+    if (!diskHashes.has(span.file)) {
+      let hash: string | undefined
+      try {
+        hash = createHash('sha256').update(readFileSync(span.file)).digest('hex')
+      } catch {
+        // The source must still match the bytes used for its compiler coordinates.
+      }
+      diskHashes.set(span.file, hash)
+    }
+    return diskHashes.get(span.file) === span.sha256
+  }
   const targets = new Map<string, FrameworkSourceSpan>()
-  const candidates = model.calls.map((call) => {
-    targets.set(spanKey(call.entry), call.entry)
-    return { ...call, site: authenticate(call.site), entry: authenticate(call.entry) }
+  const candidates = model.calls.flatMap((call) => {
+    const site = authenticate(call.site)
+    const entry = authenticate(call.entry)
+    if (!queryable(site) || !queryable(entry)) return []
+    targets.set(spanKey(entry), call.entry)
+    return [{ ...call, site, entry }]
   })
-  const queries = [...new Map(candidates.map(({ site }) => [spanKey(site), site])).values()]
+  const demands = nativeHandoffCoverageEnvelope(program, model)
+  const providers =
+    options.providers?.flatMap(({ source, ...selector }) => {
+      const path = realpathSync(resolve(baseDir, source))
+      const authored = sources.get(path)
+      if (!authored) throw new Error('Provider source is outside the TypeScript program: ' + source)
+      return providerCoverageEnvelope(program, authored, selector)
+    }) ?? []
+  const selected = [...demands, ...providers]
+  const sites = [...candidates.map(({ site }) => site), ...selected.map(({ site }) => site)]
+  const queries = [...new Map(sites.filter(queryable).map((site) => [spanKey(site), site])).values()]
   const engine = await analyzeJelly({
     engineDir: options.engineDir,
     baseDir,
@@ -92,12 +136,6 @@ export async function inspectJellyProject(config: string, options: JellyProjectO
     frameworkCalls: candidates,
     ...(options.timeoutSeconds !== undefined && { timeoutSeconds: options.timeoutSeconds }),
   })
-  const sources = new Map(
-    program
-      .getSourceFiles()
-      .filter((source) => !source.isDeclarationFile && !program.isSourceFileFromExternalLibrary(source))
-      .map((source) => [realpathSync(source.fileName), source]),
-  )
   const refined = new Set<string>()
   const refinements: JellyRefinement[] = []
   for (const { entry: endpoint } of engine.modeledCalls) {
@@ -108,5 +146,11 @@ export async function inspectJellyProject(config: string, options: JellyProjectO
     refined.add(key)
     refinements.push(reportForEntry(program, source, target))
   }
-  return { kind: 'jelly-candidates' as const, model, engine, refinements }
+  return {
+    kind: 'jelly-candidates' as const,
+    model,
+    engine,
+    refinements,
+    coverage: auditJellyCoverage(selected, engine),
+  }
 }

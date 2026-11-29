@@ -58,14 +58,14 @@ const version = (
   }
 ).version
 const defaultPlan = 'cordis.plan.json'
-const help = `Usage\n  cordis-lint check [<plan.json> ... | --project <tsconfig>] [--effects | --native | --scoped] [--strict] [--format terminal|json|sarif]\n  cordis-lint compile --project <tsconfig> --entry <source.ts> [--export <name>] [--config <settings.json>] [--output <plan.json>] [--format json|terminal]\n  cordis-lint explain [<CL code>] [--format terminal|json]\n  cordis-lint inspect [<plan.json>] [--scoped] [--format terminal|json]\n  cordis-lint inspect --effects [--lexical] --project <tsconfig> --entry <project-relative source.ts> [--export <name>] [--format terminal|json]\n  cordis-lint candidates --jelly <engine> --project <tsconfig> --entry <source> [--base-dir <dir>] [--format terminal|json]\n  cordis-lint init [<new-plan.json>]\n  cordis-lint --version\n\nWithout an explicit input, check uses tsconfig.json first, then cordis.plan.json.\nRefused checks and native findings exit 1. Unknown checks exit 1 under --strict. Incomplete or refused compilation exits 1. Usage and I/O errors exit 2.\n`
+const help = `Usage\n  cordis-lint check [<plan.json> ... | --project <tsconfig>] [--effects | --native | --scoped] [--strict] [--format terminal|json|sarif]\n  cordis-lint compile --project <tsconfig> --entry <source.ts> [--export <name>] [--config <settings.json>] [--output <plan.json>] [--format json|terminal]\n  cordis-lint explain [<CL code>] [--format terminal|json]\n  cordis-lint inspect [<plan.json>] [--scoped] [--format terminal|json]\n  cordis-lint inspect --effects [--lexical] --project <tsconfig> --entry <project-relative source.ts> [--export <name>] [--format terminal|json]\n  cordis-lint candidates --jelly <engine> --project <tsconfig> --entry <source> [--base-dir <dir>] [--strict] [--format terminal|json]\n  cordis-lint init [<new-plan.json>]\n  cordis-lint --version\n\nWithout an explicit input, check uses tsconfig.json first, then cordis.plan.json.\nRefused checks and native findings exit 1. Unknown checks exit 1 under --strict. Incomplete or refused compilation exits 1. Usage and I/O errors exit 2.\n`
 
 class UsageError extends Error {}
 
 const supportedFlags = {
   check: ['project', 'native', 'scoped', 'effects', 'strict', 'format'],
   compile: ['project', 'entry', 'export', 'config', 'output', 'format'],
-  candidates: ['jelly', 'project', 'entry', 'base-dir', 'format'],
+  candidates: ['jelly', 'project', 'entry', 'base-dir', 'strict', 'format'],
   explain: ['format'],
   inspect: ['format', 'scoped', 'effects', 'lexical', 'project', 'entry', 'export'],
   init: [],
@@ -469,8 +469,18 @@ export async function main(
               (report.model.unresolved.length + report.engine.unresolved.length) +
               '.\n',
           )
+          const covered = report.coverage.slots.filter(({ status }) => status === 'covered').length
+          io.out(
+            'Source call coverage is ' +
+              report.coverage.status +
+              ' (' +
+              covered +
+              '/' +
+              report.coverage.slots.length +
+              ').\n',
+          )
         }
-        return 0
+        return values.strict && report.coverage.status === 'unknown' ? 1 : 0
       }
       case 'explain':
         return explain(inputs[0], format, io)
