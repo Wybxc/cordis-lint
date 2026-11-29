@@ -477,6 +477,48 @@ function visibleObservation(runtime) {
 function fixtures() {
   const scenarios = [
     {
+      name: 'report C2 managed route recovery after provider replacement',
+      plan: {
+        components: {
+          web: {
+            requires: [],
+            provides: ['reportWeb'],
+            program: [{ op: 'provide', key: 'reportWeb' }],
+          },
+          settings: {
+            requires: ['reportWeb'],
+            provides: [],
+            program: [{ op: 'put', key: 'reportWeb', slot: '/api/settings', value: 'settings' }],
+          },
+        },
+      },
+      script({ install, restart, settle, runtime, dispose }) {
+        const web = install('web')
+        const settings = install('settings')
+        const verifyRoute = (expected) => {
+          const { bindings, fibers } = runtime.inspect()
+          const binding = bindings.find(({ key }) => key === 'reportWeb')
+          assert.equal(binding.entries.length, 1)
+          assert.deepEqual([binding.provision, binding.entries[0].token], expected)
+          const owner = fibers.find(({ id }) => id === settings)
+          assert.equal(owner.status, 'active')
+          assert.deepEqual(owner.view, [{ key: 'reportWeb', provision: binding.provision }])
+          assert.deepEqual(runtime.read('reportWeb', '/api/settings'), {
+            kind: 'value',
+            value: 'settings',
+          })
+        }
+        settle()
+        verifyRoute([2, 3])
+        restart(web)
+        settle()
+        verifyRoute([4, 5])
+        dispose(settings)
+        settle()
+        assert.deepEqual(runtime.read('reportWeb', '/api/settings'), { kind: 'absent' })
+      },
+    },
+    {
       name: 'admission, strict LIFO, repeated reactions, equal withdrawal, failure/reset',
       plan: workingPlan,
       script: ({ install, restart, dispose, reset, react, advance, settle }) => {

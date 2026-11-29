@@ -312,6 +312,16 @@ receipt supplies evidence that the JavaScript guard was reached in the owning
 async context. Source analysis and host execution are separate premises.
 [Actual attempts and controls](../../benchmarks/corpora/lifecycle/deployment-oracle.mjs)
 
+[ReportRouteRecoveryBoundary.v](../../verification/rocq/ReportRouteRecoveryBoundary.v)
+illustrates the fixed-program premise on a real native Cordis recovery defect.
+Both recorded activations satisfy provision totality for the readiness marker.
+Their required route contributions differ. A managed run keeps one fixed
+consumer body and records the route against the fresh provider and operation
+token. Identifying the two native activation words uses the observed host
+schedule and a source projection. Generation-independent JavaScript
+registration behavior remains a separate application obligation.
+[Recovery cohort and analyzer comparison](../../benchmarks/recovery-accuracy.md)
+
 For scoped async provider operations, the joint checker proves actual invocation admission under
 the provider's own committed bindings and resources. It derives the child pins and ties the
 child to one live caller work ticket. That ticket cannot finish before the child acknowledges.

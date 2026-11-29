@@ -279,6 +279,16 @@ evidence. The checked corpus runs include an actual reuse after Ack.
 [Controlled application trace runner](../benchmarks/corpora/lifecycle/deployment-oracle.mjs) ·
 [HTTP and SQLite refusal probes](conformance/ordered-continuation-evidence.mjs)
 
+[ReportRouteRecoveryBoundary.v](rocq/ReportRouteRecoveryBoundary.v) applies
+the existing checked effect-word compiler to the two completed source projections
+from report C2. Both provide the declared readiness marker. The first records
+the route contribution and the second omits it. Exact `OpAt` correspondence
+prevents one fixed checked Core body from representing both. The paired managed
+schedule runs the same contribution on a fresh provider identity and withdraws
+it on disposal. The [Core differential scenario](conformance/runtime.mjs)
+compares that managed run with the extracted model.
+[Independent native and managed observations](../benchmarks/corpora/recovery)
+
 The [constructed-effect scenarios](conformance/constructed-effects.mjs) replay a plan
 from trusted public authoring and the checked IR produced by compiling the shipped TypeScript
 example. They exercise optional presence changes, child teardown, and failure rollback. The
