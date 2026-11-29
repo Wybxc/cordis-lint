@@ -169,6 +169,7 @@ function outcome(item, report) {
     line,
     ...(column === undefined ? {} : { column }),
     verdict: observed?.verdict ?? 'unrecognized',
+    ...(observed?.conditionalOn ? { conditionalOn: observed.conditionalOn } : {}),
     evidence: evidence?.sites
       ? {
           ...evidence,

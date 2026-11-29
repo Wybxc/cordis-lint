@@ -1,0 +1,451 @@
+{
+  "schema": 1,
+  "baselineRevision": "f79a1c0e343cbbb45adf5b6855a52ae731161cbd",
+  "manifestDigest": "3fcc6f8e0bf146c8ffbd1bc272d298ef2799a088d0316d61a5f34b1a9a142cd6",
+  "node": "v24.22.3",
+  "platform": "darwin-arm64",
+  "baseline": {
+    "analyzerDigest": "a97e22e6320d02c98793c42a2895ecb850ffcdc998787e830a088ac505654065",
+    "bySplit": {
+      "development": {
+        "cases": 25,
+        "matrix": {
+          "satisfies": {
+            "verified": 8,
+            "refuted": 0,
+            "unknown": 3,
+            "unrecognized": 0
+          },
+          "violates": {
+            "verified": 2,
+            "refuted": 0,
+            "unknown": 8,
+            "unrecognized": 0
+          },
+          "contract-dependent": {
+            "verified": 0,
+            "refuted": 0,
+            "unknown": 2,
+            "unrecognized": 0
+          },
+          "out-of-scope": {
+            "verified": 0,
+            "refuted": 0,
+            "unknown": 1,
+            "unrecognized": 1
+          }
+        },
+        "falseCertifications": 2,
+        "falseRefutations": 0,
+        "detectionRecall": 0,
+        "certificationCoverage": 0.7272727272727273,
+        "recognitionCoverage": 0.96
+      },
+      "holdout": {
+        "cases": 6,
+        "matrix": {
+          "satisfies": {
+            "verified": 4,
+            "refuted": 0,
+            "unknown": 0,
+            "unrecognized": 0
+          },
+          "violates": {
+            "verified": 0,
+            "refuted": 0,
+            "unknown": 0,
+            "unrecognized": 0
+          },
+          "contract-dependent": {
+            "verified": 0,
+            "refuted": 0,
+            "unknown": 1,
+            "unrecognized": 1
+          },
+          "out-of-scope": {
+            "verified": 0,
+            "refuted": 0,
+            "unknown": 0,
+            "unrecognized": 0
+          }
+        },
+        "falseCertifications": 0,
+        "falseRefutations": 0,
+        "detectionRecall": null,
+        "certificationCoverage": 1,
+        "recognitionCoverage": 0.8333333333333334
+      }
+    },
+    "projects": [
+      {
+        "project": "benchmarks/corpora/lifecycle/tsconfig.json",
+        "ms": 351.61004099999997,
+        "peakRssKb": 287440,
+        "typescript": "5.9.3"
+      },
+      {
+        "project": "examples/agent-harness/tsconfig.json",
+        "ms": 813.5776659999999,
+        "peakRssKb": 396288,
+        "typescript": "5.9.3"
+      },
+      {
+        "project": "examples/lifecycle-effects/tsconfig.json",
+        "ms": 427.255417,
+        "peakRssKb": 317280,
+        "typescript": "5.9.3"
+      }
+    ]
+  },
+  "candidate": {
+    "analyzerDigest": "dc99997c74a226f5672a28f37cdbafe9a967dd59787606a64f0a1296ae44b880",
+    "bySplit": {
+      "development": {
+        "cases": 25,
+        "matrix": {
+          "satisfies": {
+            "verified": 8,
+            "refuted": 0,
+            "unknown": 3,
+            "unrecognized": 0
+          },
+          "violates": {
+            "verified": 0,
+            "refuted": 0,
+            "unknown": 10,
+            "unrecognized": 0
+          },
+          "contract-dependent": {
+            "verified": 0,
+            "refuted": 0,
+            "unknown": 2,
+            "unrecognized": 0
+          },
+          "out-of-scope": {
+            "verified": 0,
+            "refuted": 0,
+            "unknown": 1,
+            "unrecognized": 1
+          }
+        },
+        "falseCertifications": 0,
+        "falseRefutations": 0,
+        "detectionRecall": 0,
+        "certificationCoverage": 0.7272727272727273,
+        "recognitionCoverage": 0.96
+      },
+      "holdout": {
+        "cases": 6,
+        "matrix": {
+          "satisfies": {
+            "verified": 4,
+            "refuted": 0,
+            "unknown": 0,
+            "unrecognized": 0
+          },
+          "violates": {
+            "verified": 0,
+            "refuted": 0,
+            "unknown": 0,
+            "unrecognized": 0
+          },
+          "contract-dependent": {
+            "verified": 0,
+            "refuted": 0,
+            "unknown": 1,
+            "unrecognized": 1
+          },
+          "out-of-scope": {
+            "verified": 0,
+            "refuted": 0,
+            "unknown": 0,
+            "unrecognized": 0
+          }
+        },
+        "falseCertifications": 0,
+        "falseRefutations": 0,
+        "detectionRecall": null,
+        "certificationCoverage": 1,
+        "recognitionCoverage": 0.8333333333333334
+      }
+    },
+    "projects": [
+      {
+        "project": "benchmarks/corpora/lifecycle/tsconfig.json",
+        "ms": 323.31624999999997,
+        "peakRssKb": 287040,
+        "typescript": "5.9.3"
+      },
+      {
+        "project": "examples/agent-harness/tsconfig.json",
+        "ms": 688.2497089999999,
+        "peakRssKb": 398768,
+        "typescript": "5.9.3"
+      },
+      {
+        "project": "examples/lifecycle-effects/tsconfig.json",
+        "ms": 382.22991700000006,
+        "peakRssKb": 352544,
+        "typescript": "5.9.3"
+      }
+    ]
+  },
+  "cases": [
+    {
+      "id": "direct-once",
+      "truth": "satisfies",
+      "sourceDigest": "11ec36b31f8fb386e7462611e52e13ff6cfcd6fbe48d97575f70308eba27dd5f",
+      "baseline": "verified",
+      "candidate": "verified",
+      "conditionalOn": "admitted-invocation"
+    },
+    {
+      "id": "direct-twice",
+      "truth": "violates",
+      "sourceDigest": "11ec36b31f8fb386e7462611e52e13ff6cfcd6fbe48d97575f70308eba27dd5f",
+      "baseline": "unknown",
+      "candidate": "unknown",
+      "conditionalOn": "admitted-invocation"
+    },
+    {
+      "id": "alias-once",
+      "truth": "satisfies",
+      "sourceDigest": "11ec36b31f8fb386e7462611e52e13ff6cfcd6fbe48d97575f70308eba27dd5f",
+      "baseline": "verified",
+      "candidate": "verified",
+      "conditionalOn": "admitted-invocation"
+    },
+    {
+      "id": "alias-twice",
+      "truth": "violates",
+      "sourceDigest": "11ec36b31f8fb386e7462611e52e13ff6cfcd6fbe48d97575f70308eba27dd5f",
+      "baseline": "unknown",
+      "candidate": "unknown",
+      "conditionalOn": "admitted-invocation"
+    },
+    {
+      "id": "object-once",
+      "truth": "satisfies",
+      "sourceDigest": "11ec36b31f8fb386e7462611e52e13ff6cfcd6fbe48d97575f70308eba27dd5f",
+      "baseline": "unknown",
+      "candidate": "unknown",
+      "conditionalOn": "admitted-invocation"
+    },
+    {
+      "id": "object-twice",
+      "truth": "violates",
+      "sourceDigest": "11ec36b31f8fb386e7462611e52e13ff6cfcd6fbe48d97575f70308eba27dd5f",
+      "baseline": "unknown",
+      "candidate": "unknown",
+      "conditionalOn": "admitted-invocation"
+    },
+    {
+      "id": "destructure-once",
+      "truth": "satisfies",
+      "sourceDigest": "11ec36b31f8fb386e7462611e52e13ff6cfcd6fbe48d97575f70308eba27dd5f",
+      "baseline": "unknown",
+      "candidate": "unknown",
+      "conditionalOn": "admitted-invocation"
+    },
+    {
+      "id": "destructure-twice",
+      "truth": "violates",
+      "sourceDigest": "11ec36b31f8fb386e7462611e52e13ff6cfcd6fbe48d97575f70308eba27dd5f",
+      "baseline": "unknown",
+      "candidate": "unknown",
+      "conditionalOn": "admitted-invocation"
+    },
+    {
+      "id": "closure-once",
+      "truth": "satisfies",
+      "sourceDigest": "11ec36b31f8fb386e7462611e52e13ff6cfcd6fbe48d97575f70308eba27dd5f",
+      "baseline": "verified",
+      "candidate": "verified",
+      "conditionalOn": "admitted-invocation"
+    },
+    {
+      "id": "closure-twice",
+      "truth": "violates",
+      "sourceDigest": "11ec36b31f8fb386e7462611e52e13ff6cfcd6fbe48d97575f70308eba27dd5f",
+      "baseline": "unknown",
+      "candidate": "unknown",
+      "conditionalOn": "admitted-invocation"
+    },
+    {
+      "id": "generic-once",
+      "truth": "satisfies",
+      "sourceDigest": "11ec36b31f8fb386e7462611e52e13ff6cfcd6fbe48d97575f70308eba27dd5f",
+      "baseline": "verified",
+      "candidate": "verified",
+      "conditionalOn": "admitted-invocation"
+    },
+    {
+      "id": "generic-twice",
+      "truth": "violates",
+      "sourceDigest": "11ec36b31f8fb386e7462611e52e13ff6cfcd6fbe48d97575f70308eba27dd5f",
+      "baseline": "unknown",
+      "candidate": "unknown",
+      "conditionalOn": "admitted-invocation"
+    },
+    {
+      "id": "cross-module-once",
+      "truth": "satisfies",
+      "sourceDigest": "11ec36b31f8fb386e7462611e52e13ff6cfcd6fbe48d97575f70308eba27dd5f",
+      "baseline": "verified",
+      "candidate": "verified",
+      "conditionalOn": "admitted-invocation"
+    },
+    {
+      "id": "cross-module-twice",
+      "truth": "violates",
+      "sourceDigest": "11ec36b31f8fb386e7462611e52e13ff6cfcd6fbe48d97575f70308eba27dd5f",
+      "baseline": "unknown",
+      "candidate": "unknown",
+      "conditionalOn": "admitted-invocation"
+    },
+    {
+      "id": "async-wrapper-once",
+      "truth": "satisfies",
+      "sourceDigest": "11ec36b31f8fb386e7462611e52e13ff6cfcd6fbe48d97575f70308eba27dd5f",
+      "baseline": "verified",
+      "candidate": "verified",
+      "conditionalOn": "admitted-invocation"
+    },
+    {
+      "id": "async-wrapper-twice",
+      "truth": "violates",
+      "sourceDigest": "11ec36b31f8fb386e7462611e52e13ff6cfcd6fbe48d97575f70308eba27dd5f",
+      "baseline": "unknown",
+      "candidate": "unknown",
+      "conditionalOn": "admitted-invocation"
+    },
+    {
+      "id": "exclusive-branches",
+      "truth": "satisfies",
+      "sourceDigest": "11ec36b31f8fb386e7462611e52e13ff6cfcd6fbe48d97575f70308eba27dd5f",
+      "baseline": "unknown",
+      "candidate": "unknown",
+      "conditionalOn": "admitted-invocation"
+    },
+    {
+      "id": "opaque-business-once",
+      "truth": "satisfies",
+      "sourceDigest": "11ec36b31f8fb386e7462611e52e13ff6cfcd6fbe48d97575f70308eba27dd5f",
+      "baseline": "verified",
+      "candidate": "verified",
+      "conditionalOn": "admitted-invocation"
+    },
+    {
+      "id": "config-forwarder",
+      "truth": "contract-dependent",
+      "sourceDigest": "11ec36b31f8fb386e7462611e52e13ff6cfcd6fbe48d97575f70308eba27dd5f",
+      "baseline": "unknown",
+      "candidate": "unknown",
+      "conditionalOn": "admitted-invocation"
+    },
+    {
+      "id": "config-shared-object",
+      "truth": "contract-dependent",
+      "sourceDigest": "11ec36b31f8fb386e7462611e52e13ff6cfcd6fbe48d97575f70308eba27dd5f",
+      "baseline": "unknown",
+      "candidate": "unknown",
+      "conditionalOn": "admitted-invocation"
+    },
+    {
+      "id": "ordinary-same-name",
+      "truth": "satisfies",
+      "sourceDigest": "11ec36b31f8fb386e7462611e52e13ff6cfcd6fbe48d97575f70308eba27dd5f",
+      "baseline": "verified",
+      "candidate": "verified",
+      "conditionalOn": "admitted-invocation"
+    },
+    {
+      "id": "target-finally-masks-throw",
+      "truth": "violates",
+      "sourceDigest": "11ec36b31f8fb386e7462611e52e13ff6cfcd6fbe48d97575f70308eba27dd5f",
+      "baseline": "verified",
+      "candidate": "unknown",
+      "conditionalOn": "admitted-invocation"
+    },
+    {
+      "id": "target-loop-returns",
+      "truth": "violates",
+      "sourceDigest": "11ec36b31f8fb386e7462611e52e13ff6cfcd6fbe48d97575f70308eba27dd5f",
+      "baseline": "verified",
+      "candidate": "unknown",
+      "conditionalOn": "admitted-invocation"
+    },
+    {
+      "id": "target-registration-rolls-back",
+      "truth": "out-of-scope",
+      "sourceDigest": "11ec36b31f8fb386e7462611e52e13ff6cfcd6fbe48d97575f70308eba27dd5f",
+      "baseline": "unknown",
+      "candidate": "unknown",
+      "conditionalOn": "admitted-invocation"
+    },
+    {
+      "id": "ordinary-host-same-name",
+      "truth": "out-of-scope",
+      "sourceDigest": "11ec36b31f8fb386e7462611e52e13ff6cfcd6fbe48d97575f70308eba27dd5f",
+      "baseline": "unrecognized",
+      "candidate": "unrecognized"
+    },
+    {
+      "id": "agent-authorize",
+      "truth": "satisfies",
+      "sourceDigest": "0652afebad7893ed07d6fb8b632658d4ed71ea59834238702b3d86ea2ced480f",
+      "baseline": "verified",
+      "candidate": "verified",
+      "conditionalOn": "admitted-invocation"
+    },
+    {
+      "id": "agent-audit",
+      "truth": "satisfies",
+      "sourceDigest": "0652afebad7893ed07d6fb8b632658d4ed71ea59834238702b3d86ea2ced480f",
+      "baseline": "verified",
+      "candidate": "verified",
+      "conditionalOn": "admitted-invocation"
+    },
+    {
+      "id": "agent-tool-terminal",
+      "truth": "satisfies",
+      "sourceDigest": "0652afebad7893ed07d6fb8b632658d4ed71ea59834238702b3d86ea2ced480f",
+      "baseline": "verified",
+      "candidate": "verified",
+      "conditionalOn": "admitted-invocation"
+    },
+    {
+      "id": "agent-session-local-scope",
+      "truth": "satisfies",
+      "sourceDigest": "0652afebad7893ed07d6fb8b632658d4ed71ea59834238702b3d86ea2ced480f",
+      "baseline": "verified",
+      "candidate": "verified"
+    },
+    {
+      "id": "notebook-host-flush",
+      "truth": "contract-dependent",
+      "sourceDigest": "674c4a9f15aa5f8a2d1f42a4ed0a147538871c73b30aa5767e89be88fd3ea32e",
+      "baseline": "unrecognized",
+      "candidate": "unrecognized"
+    },
+    {
+      "id": "notebook-audit-borrow",
+      "truth": "contract-dependent",
+      "sourceDigest": "674c4a9f15aa5f8a2d1f42a4ed0a147538871c73b30aa5767e89be88fd3ea32e",
+      "baseline": "unknown",
+      "candidate": "unknown"
+    }
+  ],
+  "changes": [
+    {
+      "id": "target-finally-masks-throw",
+      "baseline": "verified",
+      "candidate": "unknown"
+    },
+    {
+      "id": "target-loop-returns",
+      "baseline": "verified",
+      "candidate": "unknown"
+    }
+  ]
+}

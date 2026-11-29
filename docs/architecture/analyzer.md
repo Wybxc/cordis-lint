@@ -100,6 +100,14 @@ built-ins delegate to the same service, capability and plan construction code as
 runtime API. The interpreter ties writes to the current invocation and bounds computation.
 The emitted artifact is the ordinary admitted lifecycle IR.
 
+## Independently labeled properties
+
+The [lifecycle accuracy study](../research/lifecycle-analysis-design.md) compares
+source verdicts against independently labeled subjects and a separate Node oracle.
+It measures false certifications, defect recall and recognition coverage, even
+when no obligation is emitted at a labeled source location. The first property
+is the number of attempts to use an admitted ordered continuation.
+
 ## Matched corpus recheck
 
 The [baseline study](../research/linter-status.md) freezes the original reports. To compare

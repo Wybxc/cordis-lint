@@ -2253,7 +2253,8 @@ function inspectComponent(
             {
               code: 'EFFECTS_CONTINUATION_REUSE',
               path: [],
-              message: 'This invocation path attempts to use the same continuation twice.',
+              message:
+                'If this handler is invoked, this path attempts to use the same continuation twice.',
             },
             'refusal',
             location,
@@ -2277,6 +2278,7 @@ function inspectComponent(
         kind: 'direct-effects',
         phase,
         check: 'ordered-continuation',
+        conditionalOn: 'admitted-invocation',
         verdict: result.verdict,
         evidence,
         ...range(callback),

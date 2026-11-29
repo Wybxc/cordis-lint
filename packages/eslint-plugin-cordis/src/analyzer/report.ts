@@ -289,6 +289,7 @@ export interface DirectEffectObligation extends AnalysisLocation {
     | 'ordered-continuation'
     | 'async-work-ownership'
   readonly verdict: 'verified' | 'refuted' | 'unknown'
+  readonly conditionalOn?: 'admitted-invocation'
   readonly evidence: DirectEffectEvidence | AsyncOwnershipEvidence
 }
 

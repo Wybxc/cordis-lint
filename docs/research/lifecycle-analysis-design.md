@@ -114,3 +114,48 @@ source-to-model correspondence and the relevant framework entry.
   [Outcome Separation Logic](https://www.cs.cornell.edu/~noamz/files/pubs/osl.pdf) ·
   [JaVerT 2.0](https://web.ist.utl.pt/jose.fragoso/papers/javert2.0.pdf) ·
   [Gillian](https://drops.dagstuhl.de/entities/document/10.4230/LIPIcs.ECOOP.2024.25)
+
+## First measured comparison
+
+The dataset was labeled independently of the analyzer and split before the baseline
+ran. The first comparison uses the analyzer at
+[`f79a1c0`](https://github.com/Wybxc/cordis-lint/commit/f79a1c0e343cbbb45adf5b6855a52ae731161cbd)
+and the completion-aware analyzer, with the same runtime, sources and TypeScript
+5.9.3. The application oracle checks representative inputs separately from analysis.
+[Corpus and oracle](../../benchmarks/corpora/lifecycle) ·
+[Recorded comparison](../../benchmarks/corpora/lifecycle/completion-comparison.json)
+
+| Independently labeled subjects  | Count | Verified before → after | Refuted before → after | Unknown before → after | Unrecognized before → after |
+| ------------------------------- | ----: | ----------------------: | ---------------------: | ---------------------: | --------------------------: |
+| Development, satisfies          |    11 |                   8 → 8 |                  0 → 0 |                  3 → 3 |                       0 → 0 |
+| Development, violates           |    10 |                   2 → 0 |                  0 → 0 |                 8 → 10 |                       0 → 0 |
+| Development, contract-dependent |     2 |                   0 → 0 |                  0 → 0 |                  2 → 2 |                       0 → 0 |
+| Development, outside property   |     2 |                   0 → 0 |                  0 → 0 |                  1 → 1 |                       1 → 1 |
+| Holdout, satisfies              |     4 |                   4 → 4 |                  0 → 0 |                  0 → 0 |                       0 → 0 |
+| Holdout, contract-dependent     |     2 |                   0 → 0 |                  0 → 0 |                  1 → 1 |                       1 → 1 |
+
+Both changed labels describe an admitted callback that attempts a second use.
+The runtime oracle executes both failures. In the `finally` case, the opaque
+error construction prevents a source witness. In the early-return case, the
+loop is conservatively abstracted and its return lacks a feasible source
+witness. Unit regressions also cover a closed, concretely witnessed `finally`
+variant and a finalizer that throws before the second attempt can occur.
+The corpus has no observed false refutations. Defect recall on the ten
+development violations is 0/10 and the holdout has no violation labels.
+[Targeted input](../../benchmarks/corpora/lifecycle/continuations.ts) ·
+[Closed regressions](../../packages/eslint-plugin-cordis/test/affine-continuation.test.mjs)
+
+The semantic-preserving pairs identify where value flow needs to be shared.
+The direct safe callback and a local alias are both Verified. The safe
+object-field and destructuring variants remain Unknown. The inspected cross-module
+helper retains its Verified result.
+Some variants contain a directly observable second use at runtime, yet their
+source analysis cannot witness it through aliasing or a downstream await.
+[Paired inputs and labels](../../benchmarks/corpora/lifecycle/manifest.json)
+
+One measurement with Node 24.22.3 on macOS ARM64 recorded separate worker
+wall time and peak RSS per TypeScript project. The development project measured
+352 → 323 ms and 281 → 280 MiB. Agent Harness measured 814 → 688 ms and
+387 → 389 MiB. Notebook measured 427 → 382 ms and 310 → 344 MiB.
+Process peak RSS includes loading TypeScript. These samples describe the
+comparison run. Estimating a performance change requires repeated samples.

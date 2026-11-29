@@ -25,8 +25,15 @@ type State = {
   readonly calls: readonly ts.Node[]
   readonly witnessed: boolean
 }
-type Result = { readonly state: State; readonly value: Value }
-type Exit = Result & { readonly exit: 'continue' | 'return' | 'throw' }
+type Completion<K extends 'continue' | 'return' | 'throw'> = {
+  readonly state: State
+  readonly value: Value
+  readonly exit: K
+}
+type Evaluated = Completion<'continue'>
+type Threw = Completion<'throw'>
+type Result = Evaluated | Threw
+type Exit = Result | Completion<'return'>
 
 const ordinary: Value = { kind: 'ordinary' }
 const next: Value = { kind: 'next' }
@@ -282,22 +289,52 @@ class AffineAnalysis {
       : ordinary
   }
 
-  #opaque(node: ts.Node, state: State): Result[] {
+  #normal(state: State, value = ordinary): Evaluated {
+    return { exit: 'continue', state, value }
+  }
+
+  #throw(state: State): Threw {
+    return { exit: 'throw', state, value: ordinary }
+  }
+
+  #opaqueState(node: ts.Node, state: State): State {
     if (this.#containsAuthority(node, state.environment)) throw new Unknown(node)
-    return [{ state: this.#uncertain(state), value: ordinary }]
+    return this.#uncertain(state)
+  }
+
+  #mayReturnToCaller(node: ts.Node): boolean {
+    if (ts.isReturnStatement(node)) return true
+    if (ts.isFunctionLike(node) || ts.isClassLike(node) || ts.isTypeNode(node)) return false
+    return ts.forEachChild(node, (child) => this.#mayReturnToCaller(child) || undefined) ?? false
+  }
+
+  #opaqueExpression(node: ts.Expression, state: State): Result[] {
+    const abstract = this.#opaqueState(node, state)
+    return [this.#normal(abstract), this.#throw(abstract)]
+  }
+
+  #opaqueStatement(node: ts.Statement, state: State): Exit[] {
+    const abstract = this.#opaqueState(node, state)
+    const outcomes: Exit[] = [this.#normal(abstract), this.#throw(abstract)]
+    // A return statement inside an unsupported block, loop or switch can
+    // resume the caller of this function without reaching later statements.
+    if (this.#mayReturnToCaller(node))
+      outcomes.push({ exit: 'return', state: abstract, value: ordinary })
+    return outcomes
   }
 
   #expression(input: ts.Expression, state: State, joined = false): Result[] {
     const node = this.unwrap(input)
     this.#tick(node)
     this.#guard(node)
-    const result = (value: Value, current = state): Result[] => [{ state: current, value }]
+    const result = (value: Value, current = state): Result[] => [this.#normal(current, value)]
     if (ts.isIdentifier(node)) {
       const symbol = this.#symbol(node)
       const value = symbol && state.environment.get(symbol)
       if (value) return result(value)
       const identified = this.#callee(node, state)
-      return result(identified, this.#uncertain(state))
+      const abstract = this.#uncertain(state)
+      return [this.#normal(abstract, identified), this.#throw(abstract)]
     }
     if (ts.isArrowFunction(node) || ts.isFunctionExpression(node)) {
       return result({ kind: 'closure', body: node, environment: state.environment })
@@ -309,41 +346,49 @@ class AffineAnalysis {
     if (ts.isStringLiteralLike(node)) return result({ kind: 'ordinary', truth: !!node.text })
     if (ts.isNumericLiteral(node)) return result({ kind: 'ordinary', truth: !!Number(node.text) })
     if (ts.isVoidExpression(node)) {
-      return this.#expression(node.expression, state).map(({ state }) => ({
-        state,
-        value: { kind: 'ordinary', truth: false },
-      }))
+      return this.#expression(node.expression, state).map((entry) =>
+        entry.exit === 'throw' ? entry : this.#normal(entry.state, { kind: 'ordinary', truth: false }),
+      )
     }
     if (ts.isAwaitExpression(node)) {
-      return this.#expression(node.expression, state, true).map(({ state, value }) => {
-        if (this.#carries(value, state)) throw new Unknown(node)
-        return { state: this.#uncertain(state), value: ordinary }
+      return this.#expression(node.expression, state, true).flatMap((entry): Result[] => {
+        if (entry.exit === 'throw') return [entry]
+        if (this.#carries(entry.value, entry.state)) throw new Unknown(node)
+        const settled = this.#uncertain(entry.state)
+        return [this.#normal(settled), this.#throw(settled)]
       })
     }
     if (ts.isConditionalExpression(node)) {
-      return this.#branch(node.condition, state, (yes, branch) =>
-        this.#expression(yes ? node.whenTrue : node.whenFalse, branch, joined),
+      return this.#branch<Result>(
+        node.condition,
+        state,
+        (yes, branch) => this.#expression(yes ? node.whenTrue : node.whenFalse, branch, joined),
+        (thrown) => thrown,
       )
     }
     if (ts.isPrefixUnaryExpression(node) && node.operator === ts.SyntaxKind.ExclamationToken) {
-      return this.#expression(node.operand, state).map(({ state, value }) => ({
-        state,
-        value: {
+      return this.#expression(node.operand, state).map((entry) => {
+        if (entry.exit === 'throw') return entry
+        const { state, value } = entry
+        return this.#normal(state, {
           kind: 'ordinary',
           truth: value.kind === 'ordinary' && value.truth !== undefined ? !value.truth : undefined,
-        },
-      }))
+        })
+      })
     }
     if (ts.isCallExpression(node) && !ts.isOptionalChain(node)) return this.#call(node, state, joined)
-    return this.#opaque(node, state)
+    return this.#opaqueExpression(node, state)
   }
 
   #branch<T>(
     condition: ts.Expression,
     state: State,
     execute: (yes: boolean, state: State) => readonly T[],
+    onThrow: (completion: Threw) => T,
   ): T[] {
-    return this.#expression(condition, state).flatMap(({ state, value }) => {
+    return this.#expression(condition, state).flatMap((entry) => {
+      if (entry.exit === 'throw') return [onThrow(entry)]
+      const { state, value } = entry
       if (this.#carries(value, state)) throw new Unknown(condition)
       if (value.kind === 'ordinary' && value.truth !== undefined) return execute(value.truth, state)
       const branch = this.#uncertain(state)
@@ -363,51 +408,61 @@ class AffineAnalysis {
       (ts.isArrowFunction(callee) ||
         ts.isFunctionExpression(callee) ||
         (name !== undefined && state.environment.has(name)))
-    let paths: { state: State; args: readonly Value[] }[] = [
-      { state: initialized ? state : this.#uncertain(state), args: [] },
-    ]
+    type Arguments = { exit: 'continue'; state: State; args: readonly Value[] }
+    const resolved = initialized ? state : this.#uncertain(state)
+    let paths: (Arguments | Threw)[] = [{ exit: 'continue', state: resolved, args: [] }]
+    if (!initialized) paths.push(this.#throw(resolved))
     for (const argument of node.arguments) {
-      paths = paths.flatMap(({ state, args }) =>
-        this.#expression(argument, state).map(({ state, value }) => ({
-          state,
-          args: [...args, value],
-        })),
+      paths = paths.flatMap((path): (Arguments | Threw)[] =>
+        path.exit === 'throw'
+          ? [path]
+          : this.#expression(argument, path.state).map((entry) =>
+              entry.exit === 'throw'
+                ? entry
+                : { exit: 'continue', state: entry.state, args: [...path.args, entry.value] },
+            ),
       )
     }
-    return paths.flatMap(({ state, args }) => {
+    return paths.flatMap((path): Result[] => {
+      if (path.exit === 'throw') return [path]
+      const { state, args } = path
       if (args.some((value) => value.kind === 'closure' && this.#carries(value, state)))
         throw new Unknown(node)
       const borrowed = args.some((value) => value.kind === 'next')
       if (target.kind === 'next') {
         if (borrowed) throw new Unknown(node)
-        return [{ state: this.#rememberCall(state, node), value: ordinary }]
+        const attempted = this.#rememberCall(state, node)
+        return [this.#normal(attempted), this.#throw(this.#uncertain(attempted))]
       }
       if (target.kind === 'closure' && (borrowed || this.#carries(target, state))) {
-        if (asyncFunction(target.body) && !joined) throw new Unknown(node)
+        const asynchronous = asyncFunction(target.body)
+        if (asynchronous && !joined) throw new Unknown(node)
         this.#helpers.add(node)
         const entering = {
           ...state,
           environment: new Map([...target.environment, ...state.environment]),
         }
-        return this.#body(target.body, args, entering, joined).flatMap((exit) => {
-          if (exit.exit === 'throw') return []
-          if (asyncFunction(target.body) && this.#carries(exit.value, exit.state))
-            throw new Unknown(node)
-          return [
-            {
-              state: { ...exit.state, environment: state.environment },
-              value: exit.exit === 'return' ? exit.value : ordinary,
-            },
-          ]
+        return this.#body(target.body, args, entering, joined).flatMap((exit): Result[] => {
+          const restored = { ...exit.state, environment: state.environment }
+          if (exit.exit === 'throw') {
+            if (!asynchronous) return [this.#throw(restored)]
+            // A rejected async helper returns a promise. At a joined call
+            // site it may be returned or awaited by the surrounding code.
+            const pending = this.#uncertain(restored)
+            return [this.#normal(pending), this.#throw(pending)]
+          }
+          if (asynchronous && this.#carries(exit.value, exit.state)) throw new Unknown(node)
+          return [this.#normal(restored, exit.exit === 'return' ? exit.value : ordinary)]
         })
       }
       if (borrowed) throw new Unknown(node)
-      return [{ state: this.#uncertain(state), value: ordinary }]
+      const abstract = this.#uncertain(state)
+      return [this.#normal(abstract), this.#throw(abstract)]
     })
   }
 
   #block(statements: readonly ts.Statement[], state: State, joined: boolean): Exit[] {
-    let paths: Exit[] = [{ exit: 'continue', state, value: ordinary }]
+    let paths: Exit[] = [this.#normal(state)]
     for (const statement of statements) {
       paths = paths.flatMap((path) =>
         path.exit === 'continue' ? this.#statement(statement, path.state, joined) : [path],
@@ -420,50 +475,62 @@ class AffineAnalysis {
   #statement(node: ts.Statement, state: State, joined: boolean): Exit[] {
     this.#tick(node)
     this.#guard(node)
-    const continued = (state: State, value = ordinary): Exit => ({ exit: 'continue', state, value })
     if (ts.isBlock(node)) return this.#block(node.statements, state, joined)
     if (ts.isIfStatement(node)) {
-      return this.#branch(node.expression, state, (yes, branch) => {
-        const selected = yes ? node.thenStatement : node.elseStatement
-        return selected ? this.#statement(selected, branch, joined) : [continued(branch)]
-      })
+      return this.#branch<Exit>(
+        node.expression,
+        state,
+        (yes, branch) => {
+          const selected = yes ? node.thenStatement : node.elseStatement
+          return selected ? this.#statement(selected, branch, joined) : [this.#normal(branch)]
+        },
+        (thrown) => thrown,
+      )
     }
     if (ts.isReturnStatement(node) || ts.isThrowStatement(node)) {
       const exit = ts.isReturnStatement(node) ? 'return' : 'throw'
       if (!node.expression) return [{ exit, state, value: ordinary }]
-      return this.#expression(node.expression, state, exit === 'return' && joined).map(
-        ({ state, value }) => {
-          if ((exit === 'throw' || value.kind === 'closure') && this.#carries(value, state))
-            throw new Unknown(node)
-          return { exit, state, value }
-        },
-      )
+      return this.#expression(node.expression, state, exit === 'return' && joined).map((entry) => {
+        if (entry.exit === 'throw') return entry
+        const { state, value } = entry
+        if ((exit === 'throw' || value.kind === 'closure') && this.#carries(value, state))
+          throw new Unknown(node)
+        return { exit, state, value }
+      })
     }
     if (ts.isExpressionStatement(node)) {
-      return this.#expression(node.expression, state).map(({ state }) => continued(state))
+      return this.#expression(node.expression, state).map((entry) =>
+        entry.exit === 'throw' ? entry : this.#normal(entry.state),
+      )
     }
     if (
       ts.isVariableStatement(node) &&
       (node.declarationList.flags & ts.NodeFlags.BlockScoped) === ts.NodeFlags.Const
     ) {
-      let paths = [state]
+      let paths: Result[] = [this.#normal(state)]
       for (const declaration of node.declarationList.declarations) {
         const { name, initializer } = declaration
         if (!ts.isIdentifier(name) || !initializer) throw new Unknown(declaration)
         paths = paths.flatMap((path) =>
-          this.#expression(initializer, path).map(({ state, value }) => this.#bind(state, name, value)),
+          path.exit === 'throw'
+            ? [path]
+            : this.#expression(initializer, path.state).map((entry) =>
+                entry.exit === 'throw'
+                  ? entry
+                  : this.#normal(this.#bind(entry.state, name, entry.value)),
+              ),
         )
       }
-      return paths.map((path) => continued(path))
+      return paths
     }
     if (ts.isTryStatement(node) && !node.catchClause && node.finallyBlock) {
-      // A finally observing the token would also need implicit exceptional edges from opaque I/O.
-      if (this.#containsAuthority(node.finallyBlock, state.environment))
-        throw new Unknown(node.finallyBlock)
-      return this.#block(node.tryBlock.statements, state, joined).map((exit) => ({
-        ...exit,
-        state: this.#uncertain(exit.state),
-      }))
+      const finallyBlock = node.finallyBlock
+      if (this.#containsAuthority(finallyBlock, state.environment)) throw new Unknown(finallyBlock)
+      return this.#block(node.tryBlock.statements, state, joined).flatMap((incoming) =>
+        this.#block(finallyBlock.statements, incoming.state, joined).map((finalizer) =>
+          finalizer.exit === 'continue' ? { ...incoming, state: finalizer.state } : finalizer,
+        ),
+      )
     }
     if (
       ts.isEmptyStatement(node) ||
@@ -471,10 +538,8 @@ class AffineAnalysis {
       ts.isInterfaceDeclaration(node) ||
       ts.isFunctionDeclaration(node)
     )
-      return [continued(state)]
-    // Loops, switches, and exception handlers may alter control flow. A token-free
-    // statement cannot use the token, but only a possible continuation is carried.
-    return this.#opaque(node, state).map(({ state }) => continued(state))
+      return [this.#normal(state)]
+    return this.#opaqueStatement(node, state)
   }
 
   #body(body: Callable, args: readonly Value[], state: State, joined: boolean): Exit[] {
@@ -506,7 +571,9 @@ class AffineAnalysis {
         state = this.#bind(state, parameter.name as ts.Identifier, args[index] ?? ordinary)
       }
       if (ts.isBlock(body.body)) return this.#block(body.body.statements, state, joined)
-      return this.#expression(body.body, state, joined).map(({ state, value }) => {
+      return this.#expression(body.body, state, joined).map((entry) => {
+        if (entry.exit === 'throw') return entry
+        const { state, value } = entry
         if (value.kind === 'closure' && this.#carries(value, state)) throw new Unknown(body)
         return { exit: 'return', state, value }
       })

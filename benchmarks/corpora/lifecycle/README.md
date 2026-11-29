@@ -53,3 +53,34 @@ holdout labels and source loci fixed across analyzer rounds. Report per-property
 coverage and errors separately for both partitions. The oracle checks
 representative native executions and concrete counterexamples. The label
 rationales supply the separate source argument for correct cases.
+
+## Evaluate the analyzer
+
+From the workspace root, run the following commands. Each TypeScript project is
+loaded in a separate process. The evaluator emits machine-readable JSON with
+denominators, verdicts, source anchors, transformation pairs and timing.
+
+```sh
+pnpm build
+node benchmarks/lifecycle-accuracy.mjs > /tmp/cordis-lifecycle-development.json
+node benchmarks/lifecycle-accuracy.mjs --split holdout > /tmp/cordis-lifecycle-holdout.json
+```
+
+For a two-engine comparison, build the older revision separately. Copy its
+complete `packages/eslint-plugin-cordis/lib` directory into
+`packages/eslint-plugin-cordis/node_modules/.lifecycle-eval-baseline` in the
+current checkout. Place a `package.json` with `{"type":"module"}` in the
+copied directory so Node loads the compiled JavaScript as ESM. This location
+lets both analyzers resolve the same TypeScript and runtime packages. The evaluator
+checks the shared runtime package identity.
+
+```sh
+node benchmarks/lifecycle-accuracy.mjs --split all \
+  --baseline packages/eslint-plugin-cordis/node_modules/.lifecycle-eval-baseline/analyzer/index.js \
+  > /tmp/cordis-lifecycle-comparison.json
+```
+
+The [first comparison](completion-comparison.json) records the baseline
+`f79a1c0`, the two analyzer digests, per-case transitions and the worker samples.
+The [analysis design](../../../docs/research/lifecycle-analysis-design.md) explains
+what each verdict and accuracy measure can establish.

@@ -267,3 +267,80 @@ try {
     ['main.ts', 'main.ts'],
   )
 })
+
+test('propagates helper completions through finally before certifying affine use', (context) => {
+  const cases = [
+    {
+      name: 'a return in finally masks the helper throw',
+      helper: "try { void next(); throw 'original' } finally { return }",
+      verdict: 'refuted',
+      result: /Continuation has already been used/,
+    },
+    {
+      name: 'a throw in a called helper still runs the enclosing finally',
+      helper: `
+        const attempt = (call: typeof next) => {
+          void call()
+          throw 'original'
+        }
+        try { attempt(next) } finally { return }
+      `,
+      verdict: 'refuted',
+      result: /Continuation has already been used/,
+    },
+    {
+      name: 'an unsupported loop may return to the caller',
+      helper: "void next(); for (;;) { return }; throw 'unreachable'",
+      verdict: 'unknown',
+      result: /Continuation has already been used/,
+    },
+    {
+      name: 'a throwing finally leaves the second attempt unreachable',
+      helper: "try { void next(); throw 'original' } finally { throw 'replacement' }",
+      verdict: 'verified',
+      result: /replacement/,
+    },
+  ]
+  for (const { name, helper, verdict, result: expected } of cases) {
+    const item = fixture(
+      context,
+      setup +
+        `
+const Host = defineComponent({ name: 'host', exports: [Pipeline] }, ctx => ctx.provide(Pipeline))
+const Layer = defineComponent({ name: 'layer', requires: [Register] }, ctx => {
+  ctx.use(Register).route({ key: 'control' }, (_job, next) => {
+    const attempt = () => { ${helper} }
+    attempt()
+    return next()
+  })
+})
+const runtime = createLifecycleRuntime({ roots: [Host, Layer] })
+const host = runtime.install(Host, undefined)
+const layer = runtime.install(Layer, undefined)
+try {
+  await runtime.settle()
+  await runtime.bind(Pipeline).route('job')
+} catch (error) {
+  console.log(String(error))
+} finally {
+  await runtime.dispose(layer)
+  await runtime.dispose(host)
+}
+`,
+    )
+    assert.equal(item.obligations[0].verdict, verdict, name)
+    assert.equal(
+      item.report.diagnostics.some(({ stableCode }) => stableCode === 'CL6007'),
+      verdict === 'refuted',
+      name,
+    )
+    const result = spawnSync(process.execPath, [item.file], {
+      cwd: item.root,
+      encoding: 'utf8',
+      timeout: 5000,
+    })
+    assert.ifError(result.error)
+    assert.equal(result.status, 0, result.stderr)
+    assert.match(result.stdout, expected, name)
+  }
+})
