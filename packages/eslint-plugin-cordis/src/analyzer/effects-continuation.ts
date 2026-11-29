@@ -1,4 +1,10 @@
 import ts from 'typescript'
+import {
+  certificateValue,
+  opaqueValue,
+  type CertificateValue,
+  type EffectCertificateRecorder,
+} from './effects-certificate.js'
 import type { Callback } from './effects-fragment.js'
 import { constInitializer, type NativeProvenance } from './native-provenance.js'
 import { bindingsAreStable, literalTruth } from './effects-reachability.js'
@@ -191,6 +197,7 @@ class AffineAnalysis {
   constructor(
     readonly provenance: NativeProvenance,
     readonly unwrap: (node: ts.Expression) => ts.Expression,
+    readonly certificate?: EffectCertificateRecorder,
   ) {
     this.#records = new PlainRecordSyntax(provenance)
   }
@@ -206,10 +213,12 @@ class AffineAnalysis {
   #bind(state: State, name: ts.Identifier, value: Value): State {
     const target = this.#symbol(name)
     if (!target) throw new Unknown(name)
+    if (this.certificate) this.certificate.initialize(target, this.#certificateValue(value), name)
     return { ...state, environment: new Map(state.environment).set(target, value) }
   }
 
   #uncertain(state: State, premise: ContinuationOpenPremise): State {
+    this.certificate?.reject()
     if (state.openPremises.includes(premise)) return state
     return { ...state, openPremises: [...state.openPremises, premise] }
   }
@@ -246,7 +255,25 @@ class AffineAnalysis {
       const owner = this.#bindingOwner(symbol)
       if (owner && frames.has(owner)) environment.set(symbol, value)
     }
-    return { kind: 'closure', body, scope: { environment, frames } }
+    const value: Closure = { kind: 'closure', body, scope: { environment, frames } }
+    if (this.certificate) {
+      const owner = lexicalParent(body)
+      this.certificate.capture(value, owner && frames.get(owner), body)
+    }
+    return value
+  }
+
+  #certificateValue(value: Value): CertificateValue {
+    if (value.kind === 'closure') return this.certificate!.closureValue(value)
+    if (value.kind === 'ordinary' && value.knowledge?.kind === 'literal')
+      return certificateValue(value.knowledge.value)
+    return opaqueValue
+  }
+
+  #recordRead(symbol: ts.Symbol, node: ts.Identifier, state: State, value: Value): void {
+    if (!this.certificate) return
+    const owner = this.#bindingOwner(symbol)
+    this.certificate.read(symbol, owner && state.frames.get(owner), this.#certificateValue(value), node)
   }
 
   #capturedScope({ scope }: Closure, caller: LexicalScope): LexicalScope {
@@ -491,6 +518,27 @@ class AffineAnalysis {
     return { kind: 'record', fields }
   }
 
+  #closedLiteralRecord(node: ts.ObjectLiteralExpression): boolean {
+    return node.properties.every((property) => {
+      this.#tick(property)
+      return (
+        ts.isPropertyAssignment(property) &&
+        (ts.isIdentifier(property.name) || ts.isStringLiteral(property.name)) &&
+        property.name.text !== '__proto__' &&
+        literalValue(this.unwrap(property.initializer)) !== undefined
+      )
+    })
+  }
+
+  #closedLeaf(body: Callable): boolean {
+    if (!body.body || ts.isBlock(body.body) || asyncFunction(body)) return false
+    const expression = this.unwrap(body.body)
+    return (
+      literalValue(expression) !== undefined ||
+      (ts.isObjectLiteralExpression(expression) && this.#closedLiteralRecord(expression))
+    )
+  }
+
   #recordProjection(node: ts.Expression, state: State): RecordField | undefined {
     const access = staticMember(node)
     if (!access) return
@@ -526,17 +574,27 @@ class AffineAnalysis {
     if (ts.isIdentifier(node)) {
       const symbol = this.#symbol(node)
       const value = symbol && state.environment.get(symbol)
-      if (value) return result(value)
+      if (symbol && value) {
+        this.#recordRead(symbol, node, state, value)
+        return result(value)
+      }
       const identified = this.#callee(node, state)
       const abstract = this.#uncertain(state, 'opaque-evaluation')
       return [this.#normal(abstract, identified), this.#throw(abstract)]
     }
     if (ts.isObjectLiteralExpression(node)) {
       const record = this.#literalRecord(node, state)
-      if (record) return result(record)
+      if (record) {
+        this.certificate?.reject()
+        return result(record)
+      }
     }
+    if (ts.isObjectLiteralExpression(node) && this.#closedLiteralRecord(node)) return result(ordinary)
     const projected = this.#recordProjection(node, state)
-    if (projected) return result(projected)
+    if (projected) {
+      this.certificate?.reject()
+      return result(projected)
+    }
     if (ts.isArrowFunction(node) || ts.isFunctionExpression(node)) {
       return result(this.#closure(node, state))
     }
@@ -634,7 +692,12 @@ class AffineAnalysis {
   ): T[] {
     if (this.#carries(value, state)) throw new Unknown(at)
     const knowledge = value.kind === 'ordinary' ? value.knowledge : undefined
-    if (knowledge?.kind === 'literal') return [...execute(!!knowledge.value, state)]
+    if (knowledge?.kind === 'literal') {
+      this.certificate?.guard(at, !!knowledge.value)
+      return [...execute(!!knowledge.value, state)]
+    }
+    // A finite certificate describes just the deterministic closed primitive profile.
+    this.certificate?.reject()
     if (knowledge?.kind === 'type-query') return [...execute(true, state)]
     if (knowledge?.kind === 'probe') {
       const yes = this.#refine(state, knowledge.probe, !knowledge.negated)
@@ -729,6 +792,11 @@ class AffineAnalysis {
       throw new Unknown(node.expression)
     }
     const name = ts.isIdentifier(callee) ? this.#symbol(callee) : undefined
+    if (name && ts.isIdentifier(callee) && state.environment.get(name) === target) {
+      this.#recordRead(name, callee, state, target)
+    } else if (projected) {
+      this.certificate?.reject()
+    }
     const initialized =
       target.kind !== 'ordinary' &&
       (projected !== undefined ||
@@ -761,7 +829,10 @@ class AffineAnalysis {
         const attempted = this.#rememberCall(state, node)
         return [this.#normal(attempted), this.#throw(this.#uncertain(attempted, 'forward-completion'))]
       }
-      if (target.kind === 'closure' && (borrowed || this.#carries(target, state))) {
+      if (
+        target.kind === 'closure' &&
+        (borrowed || this.#carries(target, state) || this.#closedLeaf(target.body))
+      ) {
         const asynchronous = asyncFunction(target.body)
         if (asynchronous && !joined) throw new Unknown(node)
         this.#helpers.add(node)
@@ -770,23 +841,25 @@ class AffineAnalysis {
           ...this.#capturedScope(target, state),
           via: [...state.via, node],
         }
-        return this.#body(target.body, args, entering, joined).flatMap((exit): Result[] => {
-          const restored = {
-            ...exit.state,
-            environment: state.environment,
-            frames: state.frames,
-            via: state.via,
-          }
-          if (exit.exit === 'throw') {
-            if (!asynchronous) return [this.#throw(restored)]
-            // A rejected async helper returns a promise. At a joined call
-            // site it may be returned or awaited by the surrounding code.
-            const pending = this.#uncertain(restored, 'helper-rejection')
-            return [this.#normal(pending), this.#throw(pending)]
-          }
-          if (asynchronous && this.#carries(exit.value, exit.state)) throw new Unknown(node)
-          return [this.#normal(restored, exit.exit === 'return' ? exit.value : ordinary)]
-        })
+        return this.#body(target.body, args, entering, joined, { target, site: node }).flatMap(
+          (exit): Result[] => {
+            const restored = {
+              ...exit.state,
+              environment: state.environment,
+              frames: state.frames,
+              via: state.via,
+            }
+            if (exit.exit === 'throw') {
+              if (!asynchronous) return [this.#throw(restored)]
+              // A rejected async helper returns a promise. At a joined call
+              // site it may be returned or awaited by the surrounding code.
+              const pending = this.#uncertain(restored, 'helper-rejection')
+              return [this.#normal(pending), this.#throw(pending)]
+            }
+            if (asynchronous && this.#carries(exit.value, exit.state)) throw new Unknown(node)
+            return [this.#normal(restored, exit.exit === 'return' ? exit.value : ordinary)]
+          },
+        )
       }
       if (borrowed) throw new Unknown(node)
       const abstract = this.#uncertain(state, 'opaque-evaluation')
@@ -840,6 +913,7 @@ class AffineAnalysis {
     this.#guard(node)
     if (ts.isBlock(node)) return this.#block(node.statements, state, joined)
     if (ts.isForStatement(node) || ts.isWhileStatement(node) || ts.isDoStatement(node)) {
+      this.certificate?.reject()
       return this.#loop(node, state, joined)
     }
     if (ts.isIfStatement(node)) {
@@ -890,6 +964,7 @@ class AffineAnalysis {
       return paths
     }
     if (ts.isTryStatement(node) && !node.catchClause && node.finallyBlock) {
+      this.certificate?.reject()
       const finallyBlock = node.finallyBlock
       if (this.#containsAuthority(finallyBlock, state)) throw new Unknown(finallyBlock)
       return this.#block(node.tryBlock.statements, state, joined).flatMap((incoming) =>
@@ -928,7 +1003,13 @@ class AffineAnalysis {
     return parameters
   }
 
-  #body(body: Callable, args: readonly Value[], state: State, joined: boolean): Exit[] {
+  #body(
+    body: Callable,
+    args: readonly Value[],
+    state: State,
+    joined: boolean,
+    invocation?: { readonly target: Closure; readonly site: ts.CallExpression },
+  ): Exit[] {
     if (
       !body.body ||
       this.#active.has(body) ||
@@ -941,8 +1022,11 @@ class AffineAnalysis {
     const parameters = this.#runtimeParameters(body)
     if (args.slice(parameters.length).some((value) => value.kind === 'next')) throw new Unknown(body)
     this.#active.add(body)
+    if (this.certificate && asyncFunction(body)) this.certificate.reject()
+    const frame = {}
+    this.certificate?.enter(frame, invocation?.site ?? body, invocation?.target)
     try {
-      state = { ...state, frames: new Map(state.frames).set(body, {}) }
+      state = { ...state, frames: new Map(state.frames).set(body, frame) }
       if (ts.isFunctionExpression(body) && body.name) {
         // The inner name refers to the same closure even when its outer alias is different.
         state = this.#bind(state, body.name, this.#closure(body, state))
@@ -958,6 +1042,7 @@ class AffineAnalysis {
         return { exit: 'return', state, value }
       })
     } finally {
+      this.certificate?.leave(frame, body)
       this.#active.delete(body)
     }
   }
@@ -1006,6 +1091,8 @@ export function analyzeOrderedContinuation(
   callback: Callback,
   provenance: NativeProvenance,
   unwrap: (node: ts.Expression) => ts.Expression,
+  certificate?: EffectCertificateRecorder,
 ): ContinuationAnalysis {
-  return new AffineAnalysis(provenance, unwrap).analyze(callback)
+  if (certificate && (!ts.isArrowFunction(callback) || asyncFunction(callback))) certificate.reject()
+  return new AffineAnalysis(provenance, unwrap, certificate).analyze(callback)
 }

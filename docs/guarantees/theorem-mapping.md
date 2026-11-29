@@ -329,6 +329,16 @@ lowers guarded evaluation to the affine effect term with the same completion
 and event order. It establishes the affine bound for accepted summaries
 under a correspondence for immutable bindings and operand effects.
 
+[LexicalBindingFrames.v](../../verification/rocq/LexicalBindingFrames.v)
+proves that a checked slot read has the claimed value and resolves through the
+closure's defining frame. The frame and initialized slots remain available after
+the call returns. A separately checked projection gives the guarded affine
+theorem a valuation from these slots. The scope is the finite immutable model.
+Layout, effect lowering and the association with TypeScript source remain
+premises. The conformance gate checks representative source certificates and
+observed values against the extracted checker.
+[Lexical source evidence](../../verification/conformance/lexical-binding-evidence.mjs)
+
 [ReportRouteRecoveryBoundary.v](../../verification/rocq/ReportRouteRecoveryBoundary.v)
 illustrates the fixed-program premise on a real native Cordis recovery defect.
 Both recorded activations satisfy provision totality for the readiness marker.

@@ -276,6 +276,24 @@ borrowed continuation and excludes escape and borrowed return for an accepted
 guarded term. An application must supply the correspondence from its
 initialized slots and operand effects to this model.
 
+[LexicalBindingFrames.v](rocq/LexicalBindingFrames.v) checks the initialized
+slots used by a finite lexical trace. Closure invocation follows the frame at
+definition, and an uninitialized declaration stops lookup. The checked
+projection supplies an immutable valuation to the guarded affine theorem.
+The executable gate checks source digests, authored spans, binding symbols,
+selected closure targets and supported guards on two exercised callbacks.
+
+A weather widget supplies a private service, spawns its child and registers a
+route. A cached middleware body reads a Boolean from a completed factory call.
+An independent Node process checks the actual captured values. The runtime trace
+also covers exact rollback after a read before initialization and a duplicate
+continuation attempt on the same work ticket. These checks exercise the
+source adapter and the runtime on fixed inputs. The proof operates on supplied
+lexical layouts and lowered operands, and a complete TypeScript source translation
+remains open.
+[Source adapter](conformance/lexical-binding-evidence.mjs) ·
+[Runtime fixture](conformance/fixtures/lexical-guarded-program.ts)
+
 [OrderedContinuationHistory.v](rocq/OrderedContinuationHistory.v) proves that a
 sealed request retains the exact work ticket of a successful continuation use
 through all accepted later steps, including acknowledgment. Every further

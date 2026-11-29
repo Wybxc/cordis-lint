@@ -74,6 +74,27 @@ fragment can establish a proof in its stated scope. A permissive analysis can di
 the search to interesting paths. Application-side witnesses must also establish the
 source-to-model correspondence and the relevant framework entry.
 
+## Evidence for a captured continuation guard
+
+A middleware factory returns a helper when called with `refresh = false`.
+The next factory call has `refresh = true` and invokes the returned helper.
+The admission question concerns one borrowed continuation. Resolving the
+Boolean requires the lexical frame of the first call, even after it returns.
+With those inputs the middleware returns its cached response without attempting
+to forward the request. Reversing the two inputs in the error variant exercises
+two attempts on the same continuation.
+
+The analysis can expose the finite sequence of binding reads and guard decisions
+behind a zero-use result. An independent checker looks up each claimed read by
+its defining frame. The experiment checks the watched values in a fresh Node
+process and matches the effects against actual Cordis receipts. A separate
+activation covers a numeric threshold, private provision, spawning and route
+registration. These fixed examples test source correspondence. The analyzer
+still needs a general justification for its lowering and its treatment of
+opaque work.
+[Authored programs](../../verification/conformance/fixtures/lexical-guarded-program.ts) ·
+[Checked evidence](../../verification/conformance/lexical-binding-evidence.mjs)
+
 ## Prior research and the adoption boundary
 
 - **Authority and closures.** Defensive Capability Analysis makes its guarantee for a

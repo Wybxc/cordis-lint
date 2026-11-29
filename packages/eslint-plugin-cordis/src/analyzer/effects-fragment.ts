@@ -1,5 +1,11 @@
 import { DEFAULT_ACTIVATION_EFFECT_LIMIT } from 'cordis-safe'
 import ts from 'typescript'
+import {
+  certificateValue,
+  opaqueValue,
+  type CertificateValue,
+  type EffectCertificateRecorder,
+} from './effects-certificate.js'
 import { constInitializer, type NativeProvenance } from './native-provenance.js'
 
 import {
@@ -372,7 +378,11 @@ class Fragment {
   #effects = noEffects
   #frame: LexicalFrame | undefined
 
-  constructor(syntax: Syntax, activation: boolean) {
+  constructor(
+    syntax: Syntax,
+    activation: boolean,
+    readonly certificate?: EffectCertificateRecorder,
+  ) {
     this.#syntax = syntax
     this.#activation = activation
   }
@@ -433,10 +443,23 @@ class Fragment {
   }
 
   #closure(node: Callback, environment: Environment): Closure {
-    return { kind: 'callback', node, environment: new Map(environment), frame: this.#frame }
+    const value: Closure = {
+      kind: 'callback',
+      node,
+      environment: new Map(environment),
+      frame: this.#frame,
+    }
+    this.certificate?.capture(value, this.#frame, node)
+    return value
   }
 
-  #body(closure: Closure, args: readonly Value[], allowAsync = false): Value {
+  #certificateValue(value: Value): CertificateValue {
+    if (value.kind === 'callback') return this.certificate!.closureValue(value)
+    const primitive = knownPrimitive(value)
+    return primitive ? certificateValue(primitive.value) : opaqueValue
+  }
+
+  #body(closure: Closure, args: readonly Value[], allowAsync = false, call?: ts.CallExpression): Value {
     const { node } = closure
     this.#work(node)
     if (
@@ -450,7 +473,9 @@ class Fragment {
     }
     const environment = new Map(closure.environment)
     const caller = this.#frame
-    this.#frame = { body: node.body, parent: closure.frame, initialized: new Map() }
+    const frame = { body: node.body, parent: closure.frame, initialized: new Map<ts.Symbol, Value>() }
+    this.#frame = frame
+    this.certificate?.enter(frame, call ?? node, call && closure)
     this.#active.add(node)
     try {
       for (const [index, parameter] of runtimeParameters(node).entries()) {
@@ -471,6 +496,7 @@ class Fragment {
       if (returns.every((value) => value.kind === 'data')) return data('plain', this.#owner)
       return outside(node, 'Helper return paths do not have a common supported value.')
     } finally {
+      this.certificate?.leave(frame, node)
       this.#active.delete(node)
       this.#frame = caller
     }
@@ -502,6 +528,7 @@ class Fragment {
       if (!symbol) outside(name, 'The analyzer could not resolve a lexical binding.')
       environment.set(symbol, value)
       this.#frame?.initialized.set(symbol, value)
+      if (this.certificate) this.certificate.initialize(symbol, this.#certificateValue(value), name)
       return
     }
     if (!ts.isObjectBindingPattern(name))
@@ -558,6 +585,7 @@ class Fragment {
     if (ts.isIfStatement(node)) {
       const { value, effects } = this.#capture(() => this.#expression(node.expression, environment))
       const truth = knownTruth(value)
+      this.certificate?.guard(node.expression, truth)
       if (truth !== undefined) {
         const branch = truth ? node.thenStatement : node.elseStatement
         return prefixEffects(
@@ -625,6 +653,11 @@ class Fragment {
       if (local.kind === 'data' && local.allocationOwner && local.allocationOwner !== this.#owner) {
         outside(node, 'Mutable data allocated by a different callback needs separate evidence.')
       }
+      if (this.certificate && symbol) {
+        let owner = this.#frame
+        while (owner && owner.initialized.get(symbol) !== local) owner = owner.parent
+        this.certificate.read(symbol, owner, this.#certificateValue(local), node)
+      }
       return local
     }
     if (undefinedValue(node, this.#syntax)) return data('undefined')
@@ -637,6 +670,8 @@ class Fragment {
     }
     const callback = immutableCallback(expression, this.#syntax)
     if (callback) return { kind: 'callback', node: callback, environment: new Map() }
+    // Module literals/aliases require their own initialized-module certificate.
+    this.certificate?.reject()
     const literal = this.#literal(expression)
     if (literal) return literal
     if (
@@ -771,6 +806,7 @@ class Fragment {
     const node = this.#syntax.unwrap(input)
     this.#work(node)
     if (this.#activation && ts.isOptionalChain(node)) {
+      this.certificate?.reject()
       this.#appendEffects({
         upperBound: 0,
         structural: unknownWord(node, 'Optional chaining can skip structural effects.'),
@@ -796,6 +832,7 @@ class Fragment {
     }
     if (ts.isConditionalExpression(node)) {
       const truth = knownTruth(this.#expression(node.condition, environment))
+      this.certificate?.guard(node.condition, truth)
       if (truth !== undefined)
         return this.#expression(truth ? node.whenTrue : node.whenFalse, environment)
       const left = this.#capture(() => this.#expression(node.whenTrue, environment))
@@ -817,6 +854,14 @@ class Fragment {
           (operator === ts.SyntaxKind.QuestionQuestionToken
             ? primitive.value === null || primitive.value === undefined
             : !!primitive.value === (operator === ts.SyntaxKind.AmpersandAmpersandToken))
+        this.certificate?.guard(
+          node.left,
+          primitive &&
+            (operator === ts.SyntaxKind.QuestionQuestionToken
+              ? primitive.value === null || primitive.value === undefined
+              : !!primitive.value),
+          operator === ts.SyntaxKind.QuestionQuestionToken ? 'nullish' : 'truth',
+        )
         if (takeRight !== undefined) return takeRight ? this.#expression(node.right, environment) : left
         const right = this.#capture(() => this.#expression(node.right, environment))
         this.#appendEffects(joinEffects(noEffects, right.effects, node)!)
@@ -916,7 +961,7 @@ class Fragment {
     if (ts.isCallExpression(node)) {
       const target = this.#expression(node.expression, environment)
       const args = node.arguments.map((argument) => this.#expression(argument, environment))
-      if (target.kind === 'callback' && !target.scoped) return this.#body(target, args)
+      if (target.kind === 'callback' && !target.scoped) return this.#body(target, args, false, node)
       if (target.kind === 'method') return this.#call(node, target, args)
     }
     return outside(node, 'This expression requires separate interprocedural or effect evidence.')
@@ -942,6 +987,22 @@ class Fragment {
         node,
         'A call lacks a proven managed activation target or invokes an opaque service.',
       )
+    }
+    if (this.certificate) {
+      const reference = args[0]?.kind === 'reference' ? args[0].identity : undefined
+      if (
+        protocol &&
+        (registration === 'executable' || registration === 'callback' || registration === 'multicast')
+      ) {
+        this.certificate.managed(node, 'register')
+      } else if (
+        reference &&
+        (method.name === 'use' || method.name === 'provide' || method.name === 'spawn')
+      ) {
+        this.certificate.managed(node, method.name, reference)
+      } else {
+        this.certificate.reject()
+      }
     }
     if (protocol) {
       if (registration === 'executable') {
@@ -1131,6 +1192,7 @@ export function proveActivation(
   declaration: ts.Expression | undefined,
   input: ts.Expression | undefined,
   syntax: Syntax,
+  certificate?: EffectCertificateRecorder,
 ): ActivationProof {
   const callback = immutableCallback(input, syntax)
   const handlers = new Map<Callback, CallbackProof>()
@@ -1147,7 +1209,7 @@ export function proveActivation(
       startup: [],
       providers,
     }
-  const fragment = new Fragment(syntax, true)
+  const fragment = new Fragment(syntax, true, certificate)
   const activation = fragment.check({ kind: 'callback', node: callback, environment: new Map() }, 0)
   for (const closure of fragment.handlers) {
     const proof = new Fragment(syntax, false).check(closure, 1)

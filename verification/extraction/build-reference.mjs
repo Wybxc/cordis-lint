@@ -82,6 +82,7 @@ export async function withRocqReference(
     managedUpdate = false,
     chronological = false,
     direct = false,
+    lexicalBinding = false,
   } = {},
 ) {
   const checkoutRoot = resolve(checkout)
@@ -203,6 +204,15 @@ export async function withRocqReference(
       )
       return (input, args = []) => run(binary, args, { input })
     }
+    const lexicalBindingReplay = lexicalBinding
+      ? extensionReplay(
+          ['LexicalBindingFrames.v', 'LexicalBindingExtract.v'],
+          'lexical-binding-replay.ml',
+          'lexical_reference',
+          'lexical_binding_replay',
+          'ocamlc',
+        )
+      : undefined
     const queueReplay = queue
       ? extensionReplay(['QueueExtract.v'], 'queue-replay.ml', 'queue_reference', 'queue_replay')
       : undefined
@@ -433,6 +443,7 @@ export async function withRocqReference(
     return await verify((input) => run(executable, [], { input }), {
       executable,
       queueReplay,
+      lexicalBindingReplay,
       scopedReplay,
       invocationReplay,
       timerReplay,

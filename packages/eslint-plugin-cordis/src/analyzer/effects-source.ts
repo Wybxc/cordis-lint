@@ -1,5 +1,6 @@
 import ts from 'typescript'
 import { activationHostConfig, asyncOwnershipSites } from './effects-async.js'
+import { EffectCertificateRecorder, type EffectsCertificate } from './effects-certificate.js'
 import { analyzeOrderedContinuation } from './effects-continuation.js'
 import {
   proveActivation,
@@ -1525,16 +1526,62 @@ function promiseLike(expression: ts.Expression, checker: ts.TypeChecker): boolea
   return awaited !== undefined && awaited !== type && !!checker.getPropertyOfType(type, 'then')
 }
 
-function activationProof(call: ts.CallExpression, provenance: NativeProvenance) {
-  return proveActivation(call.arguments[0], call.arguments[1], {
-    provenance,
-    unwrap,
-    reference: (expression) => constructionReference(expression, provenance),
-    singleton: (expression) => singletonReference(expression, provenance),
-    protocolRegistration: (operation) =>
-      protocolRegistrationSignature(provenance.checker.getResolvedSignature(operation)?.declaration),
-    method: (operation) => officialMethod(operation, provenance),
-  })
+function activationProof(
+  call: ts.CallExpression,
+  provenance: NativeProvenance,
+  certificate?: EffectCertificateRecorder,
+) {
+  return proveActivation(
+    call.arguments[0],
+    call.arguments[1],
+    {
+      provenance,
+      unwrap,
+      reference: (expression) => constructionReference(expression, provenance),
+      singleton: (expression) => singletonReference(expression, provenance),
+      protocolRegistration: (operation) =>
+        protocolRegistrationSignature(provenance.checker.getResolvedSignature(operation)?.declaration),
+      method: (operation) => officialMethod(operation, provenance),
+    },
+    certificate,
+  )
+}
+
+/** Collect guarded lexical words from the existing source analysis on its finite supported subset. */
+export function inspectEffectsCertificates(
+  program: ts.Program,
+  source: ts.SourceFile,
+): readonly EffectsCertificate[] {
+  const results: EffectsCertificate[] = []
+  if (program.getSourceFile(source.fileName) !== source) return Object.freeze(results)
+  const provenance = new NativeProvenance(program.getTypeChecker())
+  function visit(node: ts.Node): void {
+    if (ts.isCallExpression(node) && isComponentFactory(node.expression, provenance)) {
+      const activation = callbackOf(node.arguments[1], provenance)
+      const recorder = new EffectCertificateRecorder()
+      const proof = activationProof(node, provenance, recorder)
+      if (
+        activation &&
+        proof.complete &&
+        proof.effectUpperBound !== undefined &&
+        proof.effectLimit !== undefined &&
+        proof.effectUpperBound <= proof.effectLimit
+      ) {
+        const candidate = recorder.finish('activation', node, activation)
+        if (candidate) results.push(candidate)
+        for (const handler of proof.orderedHandlers.keys()) {
+          const handlerRecorder = new EffectCertificateRecorder()
+          const result = analyzeOrderedContinuation(handler, provenance, unwrap, handlerRecorder)
+          if (result.verdict !== 'verified' || result.upperBound !== 0) continue
+          const word = handlerRecorder.finish('ordered-continuation', node, handler)
+          if (word) results.push(word)
+        }
+      }
+    }
+    ts.forEachChild(node, visit)
+  }
+  visit(source)
+  return Object.freeze(results)
 }
 
 export function effectDeclarations(program: ts.Program) {

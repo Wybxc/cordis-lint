@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { verifyGuardedSourceBindings } from './conformance/lexical-binding-evidence.mjs'
 import { verifyOrderedSourceEvidence } from './conformance/ordered-source-evidence.mjs'
 import { runAgentHarnessEvidence } from '../examples/agent-harness/acceptance.ts'
 import {
@@ -190,6 +191,7 @@ await withRocqReference(
     run,
     {
       queueReplay,
+      lexicalBindingReplay,
       scopedReplay,
       invocationReplay,
       timerReplay,
@@ -402,6 +404,7 @@ await withRocqReference(
     const ordered = await runOrderedContinuationEvidence(api)
     const observedContinuations = await runCorpusContinuationEvidence(api)
     verifyOrderedSourceEvidence(directReplay)
+    const guardedSource = await verifyGuardedSourceBindings(lexicalBindingReplay)
     const agentHarness = await runAgentHarnessEvidence()
     const startupPolicy = await runAgentStartupPolicyEvidence()
     const realmEvidence = await runAgentRealmEvidence()
@@ -506,6 +509,15 @@ await withRocqReference(
       })),
     )
     await verifyDirectLifecycle(api, directReplay, [
+      {
+        trace: guardedSource.activation.trace,
+        note: 'guarded widget activation and exact TDZ rollback',
+      },
+      { trace: guardedSource.cached.trace, note: 'cached closure retains the earlier defining frame' },
+      {
+        trace: guardedSource.duplicate.trace,
+        note: 'an older closure attempts the same continuation twice',
+      },
       ...observedContinuations.observations.map(({ id, input, trace }) => ({
         note: `corpus ordered continuation ${id} at input ${input}`,
         trace,
@@ -605,6 +617,7 @@ await withRocqReference(
   },
   {
     queue: true,
+    lexicalBinding: true,
     scoped: true,
     invocation: true,
     data: true,
