@@ -1,0 +1,254 @@
+{
+  "schema": 1,
+  "baselineRevision": "f79a1c0e343cbbb45adf5b6855a52ae731161cbd",
+  "previousRevision": "ad25c25366a8d06f08effbc57aea1aae780f21cf",
+  "manifestDigest": "3fcc6f8e0bf146c8ffbd1bc272d298ef2799a088d0316d61a5f34b1a9a142cd6",
+  "node": "v24.22.3",
+  "platform": "darwin-arm64",
+  "baseline": {
+    "analyzerDigest": "a97e22e6320d02c98793c42a2895ecb850ffcdc998787e830a088ac505654065",
+    "bySplit": {
+      "development": {
+        "cases": 25,
+        "matrix": {
+          "satisfies": {
+            "verified": 8,
+            "refuted": 0,
+            "unknown": 3,
+            "unrecognized": 0
+          },
+          "violates": {
+            "verified": 2,
+            "refuted": 0,
+            "unknown": 8,
+            "unrecognized": 0
+          },
+          "contract-dependent": {
+            "verified": 0,
+            "refuted": 0,
+            "unknown": 2,
+            "unrecognized": 0
+          },
+          "out-of-scope": {
+            "verified": 0,
+            "refuted": 0,
+            "unknown": 1,
+            "unrecognized": 1
+          }
+        },
+        "falseCertifications": 2,
+        "falseRefutations": 0,
+        "detectionRecall": 0,
+        "certificationCoverage": 0.7272727272727273,
+        "recognitionCoverage": 0.96
+      },
+      "holdout": {
+        "cases": 6,
+        "matrix": {
+          "satisfies": {
+            "verified": 4,
+            "refuted": 0,
+            "unknown": 0,
+            "unrecognized": 0
+          },
+          "violates": {
+            "verified": 0,
+            "refuted": 0,
+            "unknown": 0,
+            "unrecognized": 0
+          },
+          "contract-dependent": {
+            "verified": 0,
+            "refuted": 0,
+            "unknown": 1,
+            "unrecognized": 1
+          },
+          "out-of-scope": {
+            "verified": 0,
+            "refuted": 0,
+            "unknown": 0,
+            "unrecognized": 0
+          }
+        },
+        "falseCertifications": 0,
+        "falseRefutations": 0,
+        "detectionRecall": null,
+        "certificationCoverage": 1,
+        "recognitionCoverage": 0.8333333333333334
+      }
+    },
+    "projects": [
+      {
+        "project": "benchmarks/corpora/lifecycle/tsconfig.json",
+        "ms": 325.58745799999997,
+        "peakRssKb": 304288,
+        "typescript": "5.9.3"
+      },
+      {
+        "project": "examples/agent-harness/tsconfig.json",
+        "ms": 715.3374170000001,
+        "peakRssKb": 398448,
+        "typescript": "5.9.3"
+      },
+      {
+        "project": "examples/lifecycle-effects/tsconfig.json",
+        "ms": 384.17395799999997,
+        "peakRssKb": 316928,
+        "typescript": "5.9.3"
+      }
+    ]
+  },
+  "candidate": {
+    "analyzerDigest": "455453b9fd72c0251f3cb266c403ce5a15686479792f0ea6cb9eaf6ac233aae4",
+    "bySplit": {
+      "development": {
+        "cases": 25,
+        "matrix": {
+          "satisfies": {
+            "verified": 10,
+            "refuted": 0,
+            "unknown": 1,
+            "unrecognized": 0
+          },
+          "violates": {
+            "verified": 0,
+            "refuted": 1,
+            "unknown": 9,
+            "unrecognized": 0
+          },
+          "contract-dependent": {
+            "verified": 0,
+            "refuted": 0,
+            "unknown": 2,
+            "unrecognized": 0
+          },
+          "out-of-scope": {
+            "verified": 0,
+            "refuted": 0,
+            "unknown": 1,
+            "unrecognized": 1
+          }
+        },
+        "falseCertifications": 0,
+        "falseRefutations": 0,
+        "detectionRecall": 0.1,
+        "certificationCoverage": 0.9090909090909091,
+        "recognitionCoverage": 0.96
+      },
+      "holdout": {
+        "cases": 6,
+        "matrix": {
+          "satisfies": {
+            "verified": 4,
+            "refuted": 0,
+            "unknown": 0,
+            "unrecognized": 0
+          },
+          "violates": {
+            "verified": 0,
+            "refuted": 0,
+            "unknown": 0,
+            "unrecognized": 0
+          },
+          "contract-dependent": {
+            "verified": 0,
+            "refuted": 0,
+            "unknown": 1,
+            "unrecognized": 1
+          },
+          "out-of-scope": {
+            "verified": 0,
+            "refuted": 0,
+            "unknown": 0,
+            "unrecognized": 0
+          }
+        },
+        "falseCertifications": 0,
+        "falseRefutations": 0,
+        "detectionRecall": null,
+        "certificationCoverage": 1,
+        "recognitionCoverage": 0.8333333333333334
+      }
+    },
+    "projects": [
+      {
+        "project": "benchmarks/corpora/lifecycle/tsconfig.json",
+        "ms": 346.27108300000003,
+        "peakRssKb": 287552,
+        "typescript": "5.9.3"
+      },
+      {
+        "project": "examples/agent-harness/tsconfig.json",
+        "ms": 718.217625,
+        "peakRssKb": 398448,
+        "typescript": "5.9.3"
+      },
+      {
+        "project": "examples/lifecycle-effects/tsconfig.json",
+        "ms": 395.333708,
+        "peakRssKb": 318368,
+        "typescript": "5.9.3"
+      }
+    ]
+  },
+  "changes": [
+    {
+      "id": "object-once",
+      "baseline": "unknown",
+      "candidate": "verified"
+    },
+    {
+      "id": "destructure-once",
+      "baseline": "unknown",
+      "candidate": "verified"
+    },
+    {
+      "id": "target-finally-masks-throw",
+      "baseline": "verified",
+      "candidate": "unknown"
+    },
+    {
+      "id": "target-loop-returns",
+      "baseline": "verified",
+      "candidate": "refuted"
+    }
+  ],
+  "loop": {
+    "id": "target-loop-returns",
+    "split": "development",
+    "group": "targeted-control-flow",
+    "property": "ordered-continuation",
+    "layer": "admission-safety",
+    "truth": "violates",
+    "oracle": {
+      "kind": "native-execution-and-source-review",
+      "detail": "The actual pipeline at input 1 executes one terminal call and rejects the next attempt."
+    },
+    "rationale": "The syntactically unbounded loop immediately returns from the helper. The dead throw does not prevent use at the caller, and the second call is reached.",
+    "sourceDigest": "8d3f656ddef9f23fada892fbbfec7256e9e7c13d023c3d8fd6b3295404fe3d62",
+    "file": "benchmarks/corpora/lifecycle/continuations.ts",
+    "line": 232,
+    "verdict": "refuted",
+    "conditionalOn": "admitted-invocation",
+    "evidence": {
+      "kind": "direct-effect-witness",
+      "property": "one-shot-continuation",
+      "sites": [
+        {
+          "file": "benchmarks/corpora/lifecycle/continuations.ts",
+          "line": 234,
+          "column": 12,
+          "endLine": 234,
+          "endColumn": 24
+        },
+        {
+          "file": "benchmarks/corpora/lifecycle/continuations.ts",
+          "line": 242,
+          "column": 12,
+          "endLine": 242,
+          "endColumn": 24
+        }
+      ]
+    }
+  }
+}

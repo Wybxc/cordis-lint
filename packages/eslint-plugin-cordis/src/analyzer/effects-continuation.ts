@@ -1,7 +1,7 @@
 import ts from 'typescript'
 import type { Callback } from './effects-fragment.js'
 import { constInitializer, type NativeProvenance } from './native-provenance.js'
-import { literalTruth } from './effects-reachability.js'
+import { bindingsAreStable, literalTruth } from './effects-reachability.js'
 import {
   PlainRecordSyntax,
   simpleBindings,
@@ -106,6 +106,7 @@ class AffineAnalysis {
   readonly #active = new Set<Callable>()
   readonly #helpers = new Set<ts.CallExpression>()
   readonly #functionBindings = new Map<ts.Symbol, boolean>()
+  readonly #formals = new WeakMap<Callable, readonly ts.Identifier[]>()
   #budget = 8192
   #possibleRepeat?: ts.Node
   readonly #records: PlainRecordSyntax
@@ -318,10 +319,17 @@ class AffineAnalysis {
     return this.#uncertain(state)
   }
 
-  #mayReturnToCaller(node: ts.Node): boolean {
-    if (ts.isReturnStatement(node)) return true
+  #hasLocalStatement(node: ts.Node, matches: (node: ts.Node) => boolean, depth = 0): boolean {
+    this.#tick(node)
+    if (depth > 128) throw new Unknown(node)
+    if (matches(node)) return true
     if (ts.isFunctionLike(node) || ts.isClassLike(node) || ts.isTypeNode(node)) return false
-    return ts.forEachChild(node, (child) => this.#mayReturnToCaller(child) || undefined) ?? false
+    return (
+      ts.forEachChild(
+        node,
+        (child) => this.#hasLocalStatement(child, matches, depth + 1) || undefined,
+      ) ?? false
+    )
   }
 
   #opaqueExpression(node: ts.Expression, state: State): Result[] {
@@ -334,7 +342,7 @@ class AffineAnalysis {
     const outcomes: Exit[] = [this.#normal(abstract), this.#throw(abstract)]
     // A return statement inside an unsupported block, loop or switch can
     // resume the caller of this function without reaching later statements.
-    if (this.#mayReturnToCaller(node))
+    if (this.#hasLocalStatement(node, ts.isReturnStatement))
       outcomes.push({ exit: 'return', state: abstract, value: ordinary })
     return outcomes
   }
@@ -466,6 +474,8 @@ class AffineAnalysis {
   }
 
   #call(node: ts.CallExpression, state: State, joined: boolean): Result[] {
+    // A spread expression can occupy any number of runtime argument slots.
+    if (node.arguments.some(ts.isSpreadElement)) return this.#opaqueExpression(node, state)
     const callee = this.unwrap(node.expression)
     const projected = this.#recordProjection(callee, state)
     const target = projected ?? this.#callee(node.expression, state)
@@ -543,10 +553,43 @@ class AffineAnalysis {
     return paths
   }
 
+  #loop(
+    node: ts.ForStatement | ts.WhileStatement | ts.DoStatement,
+    state: State,
+    joined: boolean,
+  ): Exit[] {
+    let condition: boolean | undefined
+    if (ts.isForStatement(node)) {
+      if (node.initializer || node.incrementor) return this.#opaqueStatement(node, state)
+      condition = node.condition ? literalTruth(node.condition) : true
+    } else {
+      condition = literalTruth(node.expression)
+    }
+    const postTest = ts.isDoStatement(node)
+    if (!postTest && condition === false) return [this.#normal(state)]
+    if (
+      (!postTest && condition === undefined) ||
+      this.#hasLocalStatement(
+        node.statement,
+        (child) => ts.isBreakStatement(child) || ts.isContinueStatement(child),
+      )
+    ) {
+      return this.#opaqueStatement(node, state)
+    }
+    const first = this.#statement(node.statement, state, joined)
+    // When the first iteration always exits abruptly, the loop test and the
+    // remaining iterations cannot affect the caller's continuation.
+    if (condition === false || first.every(({ exit }) => exit !== 'continue')) return first
+    return this.#opaqueStatement(node, state)
+  }
+
   #statement(node: ts.Statement, state: State, joined: boolean): Exit[] {
     this.#tick(node)
     this.#guard(node)
     if (ts.isBlock(node)) return this.#block(node.statements, state, joined)
+    if (ts.isForStatement(node) || ts.isWhileStatement(node) || ts.isDoStatement(node)) {
+      return this.#loop(node, state, joined)
+    }
     if (ts.isIfStatement(node)) {
       return this.#branch<Exit>(
         node.expression,
@@ -613,21 +656,38 @@ class AffineAnalysis {
     return this.#opaqueStatement(node, state)
   }
 
+  #runtimeParameters(body: Callable): readonly ts.Identifier[] {
+    const cached = this.#formals.get(body)
+    if (cached) return cached
+    const parameters: ts.Identifier[] = []
+    const symbols = new Set<ts.Symbol>()
+    for (const parameter of body.parameters) {
+      const { name, initializer, dotDotDotToken } = parameter
+      if (!ts.isIdentifier(name) || initializer || dotDotDotToken) throw new Unknown(parameter)
+      // TypeScript erases the explicit receiver annotation.
+      if (name.text === 'this' && parameter === body.parameters[0]) continue
+      const symbol = this.#symbol(name)
+      if (!symbol) throw new Unknown(parameter)
+      parameters.push(name)
+      symbols.add(symbol)
+    }
+    if (symbols.size && !bindingsAreStable(body, symbols, this.provenance)) throw new Unknown(body)
+    this.#formals.set(body, parameters)
+    return parameters
+  }
+
   #body(body: Callable, args: readonly Value[], state: State, joined: boolean): Exit[] {
     if (
       !body.body ||
       this.#active.has(body) ||
       this.#active.size >= 24 ||
       (!ts.isArrowFunction(body) && !esModule(body)) ||
-      ('asteriskToken' in body && body.asteriskToken) ||
-      body.parameters.some(
-        ({ name, initializer, dotDotDotToken }) =>
-          !ts.isIdentifier(name) || initializer !== undefined || dotDotDotToken !== undefined,
-      ) ||
-      args.slice(body.parameters.length).some((value) => value.kind === 'next')
+      ('asteriskToken' in body && body.asteriskToken)
     ) {
       throw new Unknown(body)
     }
+    const parameters = this.#runtimeParameters(body)
+    if (args.slice(parameters.length).some((value) => value.kind === 'next')) throw new Unknown(body)
     this.#active.add(body)
     try {
       if (ts.isFunctionExpression(body) && body.name) {
@@ -638,8 +698,8 @@ class AffineAnalysis {
           environment: state.environment,
         })
       }
-      for (const [index, parameter] of body.parameters.entries()) {
-        state = this.#bind(state, parameter.name as ts.Identifier, args[index] ?? ordinary)
+      for (const [index, parameter] of parameters.entries()) {
+        state = this.#bind(state, parameter, args[index] ?? ordinary)
       }
       if (ts.isBlock(body.body)) return this.#block(body.body.statements, state, joined)
       return this.#expression(body.body, state, joined).map((entry) => {

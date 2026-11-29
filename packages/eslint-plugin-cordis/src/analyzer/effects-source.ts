@@ -1,5 +1,5 @@
 import ts from 'typescript'
-import { asyncOwnershipSites, bindingsAreStable } from './effects-async.js'
+import { asyncOwnershipSites } from './effects-async.js'
 import { analyzeOrderedContinuation } from './effects-continuation.js'
 import {
   proveActivation,
@@ -10,7 +10,7 @@ import {
   type ProtocolShape,
   type ProtocolSignature,
 } from './effects-fragment.js'
-import { immediateNodes, unwrap } from './effects-reachability.js'
+import { bindingsAreStable, immediateNodes, unwrap } from './effects-reachability.js'
 import { inInstalledPackage } from './model-origin.js'
 import { constInitializer, NativeProvenance } from './native-provenance.js'
 import {

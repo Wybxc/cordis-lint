@@ -289,8 +289,26 @@ test('propagates helper completions through finally before certifying affine use
       result: /Continuation has already been used/,
     },
     {
-      name: 'an unsupported loop may return to the caller',
+      name: 'a first-iteration return resumes the caller',
       helper: "void next(); for (;;) { return }; throw 'unreachable'",
+      verdict: 'refuted',
+      result: /Continuation has already been used/,
+    },
+    {
+      name: 'a post-test loop can produce a single first-iteration attempt',
+      helper: 'do { void next() } while (false)',
+      verdict: 'refuted',
+      result: /Continuation has already been used/,
+    },
+    {
+      name: 'a false pre-test skips unreachable continuation use',
+      helper: 'while (false) { void next(); void next() }',
+      verdict: 'verified',
+      result: /^$/,
+    },
+    {
+      name: 'unmodeled loop jumps cannot hide the caller path',
+      helper: "void next(); for (;;) { break; throw 'dead' }",
       verdict: 'unknown',
       result: /Continuation has already been used/,
     },
@@ -344,6 +362,79 @@ try {
     assert.equal(result.status, 0, result.stderr)
     assert.match(result.stdout, expected, name)
   }
+})
+
+test('helper parameters enter with the actual bindings and argument positions', (context) => {
+  const item = fixture(
+    context,
+    setup +
+      `
+const Host = defineComponent({ name: 'host', exports: [Pipeline] }, ctx => ctx.provide(Pipeline))
+const Mutation = defineComponent({ name: 'mutation', requires: [Register] }, ctx => {
+  ctx.use(Register).route({ key: 'mutation' }, (_job, next) => {
+    const invoke = (enabled: boolean) => {
+      enabled = true
+      if (enabled) { void next(); return next() }
+      return empty
+    }
+    return invoke(false)
+  })
+})
+const Receiver = defineComponent({ name: 'receiver', requires: [Register] }, ctx => {
+  ctx.use(Register).route({ key: 'receiver' }, (_job, next) => {
+    const invoke = function(this: void, call: typeof next) {
+      void call()
+      return call()
+    }
+    return invoke(next)
+  })
+})
+const Spread = defineComponent({ name: 'spread', requires: [Register] }, ctx => {
+  ctx.use(Register).route({ key: 'spread' }, (_job, next) => {
+    const invoke = (call: typeof next, _other?: typeof next) => {
+      void call()
+      return call()
+    }
+    return invoke(...([] as unknown as [typeof next]), next)
+  })
+})
+const subjects = [Mutation, Receiver, Spread]
+const runtime = createLifecycleRuntime({ roots: [Host, ...subjects] })
+const host = runtime.install(Host, undefined)
+try {
+  await runtime.settle()
+  for (const subject of subjects) {
+    const layer = runtime.install(subject, undefined)
+    try {
+      await runtime.settle()
+      await runtime.bind(Pipeline).route('job')
+      console.log('unexpected duplicate continuation success')
+    } catch (error) {
+      console.log(String(error))
+    } finally {
+      await runtime.dispose(layer)
+    }
+  }
+} finally {
+  await runtime.dispose(host)
+}
+`,
+  )
+  const run = spawnSync(process.execPath, [item.file], {
+    cwd: item.root,
+    encoding: 'utf8',
+    timeout: 5000,
+  })
+  assert.ifError(run.error)
+  assert.equal(run.status, 0, run.stderr)
+  assert.deepEqual(
+    run.stdout.trim().split('\n'),
+    Array(3).fill('TypeError: Continuation has already been used.'),
+  )
+  assert.deepEqual(
+    item.obligations.map(({ verdict }) => verdict),
+    ['unknown', 'refuted', 'unknown'],
+  )
 })
 
 test('fresh record fields preserve affine identity without treating const as deep immutability', (context) => {

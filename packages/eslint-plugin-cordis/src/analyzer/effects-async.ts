@@ -1,6 +1,6 @@
 import ts from 'typescript'
 import type { Callback } from './effects-fragment.js'
-import { immediateNodes, literalTruth, unwrap } from './effects-reachability.js'
+import { bindingsAreStable, immediateNodes, literalTruth, unwrap } from './effects-reachability.js'
 import type { NativeProvenance } from './native-provenance.js'
 import { PlainRecordSyntax, staticMember, valueSymbol, type PlainRecord } from './plain-record.js'
 
@@ -94,68 +94,6 @@ function inlineOrdinaryCallback(callback: Callback): callback is ts.FunctionExpr
     ts.isCallExpression(expression.parent) &&
     expression.parent.arguments.some((argument) => argument === expression)
   )
-}
-
-/** Reject writes to the tracked bindings and dynamic lexical access in a bounded region. */
-export function bindingsAreStable(
-  region: ts.Node,
-  symbols: ReadonlySet<ts.Symbol>,
-  provenance: NativeProvenance,
-  ordinary?: ts.FunctionExpression,
-): boolean {
-  const name = ordinary?.name
-  const self = name && provenance.symbol(name)
-  if (name && !self) return false
-  function writes(node: ts.Node): boolean {
-    if (ts.isIdentifier(node) && symbols.has(provenance.symbol(node)!)) return true
-    if (ts.isShorthandPropertyAssignment(node)) {
-      const symbol = provenance.checker.getShorthandAssignmentValueSymbol(node)
-      if (symbol && symbols.has(symbol)) return true
-    }
-    return ts.forEachChild(node, (child) => (writes(child) ? true : undefined)) === true
-  }
-  let budget = 32768
-  function visit(node: ts.Node): true | undefined {
-    if (--budget < 0) return true
-    if (ts.isTypeNode(node)) {
-      return ts.isExpressionWithTypeArguments(node) ? visit(node.expression) : undefined
-    }
-    if (ordinary) {
-      if (node.kind === ts.SyntaxKind.ThisKeyword || ts.isMetaProperty(node)) return true
-      if (
-        self &&
-        ((ts.isIdentifier(node) && node !== name && provenance.symbol(node) === self) ||
-          (ts.isShorthandPropertyAssignment(node) &&
-            provenance.checker.getShorthandAssignmentValueSymbol(node) === self))
-      ) {
-        return true
-      }
-    }
-    if (
-      ts.isWithStatement(node) ||
-      (ts.isIdentifier(node) && (node.text === 'eval' || node.text === 'arguments'))
-    ) {
-      return true
-    }
-    if (
-      ts.isBinaryExpression(node) &&
-      node.operatorToken.kind >= ts.SyntaxKind.FirstAssignment &&
-      node.operatorToken.kind <= ts.SyntaxKind.LastAssignment &&
-      writes(node.left)
-    )
-      return true
-    if ((ts.isForInStatement(node) || ts.isForOfStatement(node)) && writes(node.initializer))
-      return true
-    if (
-      (ts.isPrefixUnaryExpression(node) || ts.isPostfixUnaryExpression(node)) &&
-      (node.operator === ts.SyntaxKind.PlusPlusToken ||
-        node.operator === ts.SyntaxKind.MinusMinusToken) &&
-      writes(node.operand)
-    )
-      return true
-    return ts.forEachChild(node, visit)
-  }
-  return !visit(region)
 }
 
 function asyncFunction(callback: Callback): boolean {
