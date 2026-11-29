@@ -38,6 +38,12 @@ Core, keys, and errors built with Rocq 9.3.0. `TokenContrib` passed an independe
 
 Upstream abstract confluence remains a theorem about `Contrib`. The upstream refinement relates accepted individual operations and inverses for unique, live token ownership. The downstream proofs relate actual Core and Scoped lifecycle steps and runs for their particular service interpretations under the stated representation and reachability premises. [Core erasure](../verification/rocq/TokenErasure.v) · [Core trace erasure](../verification/rocq/TokenErasureTrace.v) · [Scoped trace erasure](../verification/rocq/ScopedTokenErasureTrace.v)
 
+The downstream service bridge now separates initializer entries from upstream
+dynamic token ownership. It reuses upstream withdrawal erasure under exact live-token
+and uniqueness premises, and connects the upstream read to the downstream initializer
+fallback. The existing reachable-trace proof establishes its own runtime obligations.
+[Downstream token contribution bridge](../verification/rocq/TokenContribBridge.v)
+
 ## #3 Lexical dependency rank
 
 The maintainer confirmed that same-name rank edges can introduce spurious cycles. The original renaming split a dual-visibility provider into two keys. Its body created the private binding alone, which removed a public candidate and could violate total provisioning. The reviewed original revision built against Core and keys and had 17 closed assumption audits. Those checks apply to the original statements and did not address dual visibility. [Maintainer review](https://github.com/alpha-beta-eta/cordis-rocq/pull/3#issuecomment-7250054378)

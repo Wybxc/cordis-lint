@@ -132,6 +132,7 @@ export async function withRocqReference(
     for (const proof of [
       'Extract.v',
       'TokenErasure.v',
+      'TokenContribBridge.v',
       'TokenErasureTrace.v',
       'FailureConfluence.v',
       'EffectElaboration.v',
