@@ -56,6 +56,8 @@ export async function runPendingSameSlotEvidence(api) {
   const slot = 21
   const plugin = runtime.install(Owner, undefined)
   const subject = runtime.install(Provider, undefined, { instance: slot })
+  const standbySlot = 22
+  const standby = runtime.install(Provider, undefined, { instance: standbySlot })
   const trigger = runtime.install(Trigger, undefined)
   const root = () =>
     runtime.inspect().instances.find(({ scope }) => scope.length === 1 && scope[0][1] === slot)
@@ -73,6 +75,7 @@ export async function runPendingSameSlotEvidence(api) {
     pending,
     restart,
     priorLive,
+    overlap,
     newLive
   const hook = createHook({
     init(_id, kind) {
@@ -108,10 +111,14 @@ export async function runPendingSameSlotEvidence(api) {
     assert.deepEqual(await runtime.bind(Routes).read(undefined), {
       kind: 'absent',
     })
+    overlap = runtime.react(plugin, Effect, standby, 'overlap')
+    assert.deepEqual(await runtime.bind(Routes).read(undefined), { kind: 'value', value: [2, 2] })
     await turn()
     assert.deepEqual(audit, [
       ['open', 1],
+      ['open', 2],
       ['begin', 'live'],
+      ['begin', 'overlap'],
     ])
     assert.ok(!runtime.inspect().instances.some(({ instance }) => instance === waiting.instance))
     assert.equal(root().generation, first.generation)
@@ -122,30 +129,39 @@ export async function runPendingSameSlotEvidence(api) {
     assert.notEqual(root().generation, first.generation)
     assert.deepEqual(audit, [
       ['open', 1],
-      ['begin', 'live'],
-      ['close', 1],
       ['open', 2],
+      ['begin', 'live'],
+      ['begin', 'overlap'],
+      ['close', 1],
+      ['open', 3],
     ])
+    await runtime.dispose(overlap)
     newLive = runtime.react(plugin, Effect, subject, 'new')
     assert.deepEqual(await runtime.bind(Routes).read(undefined), {
       kind: 'value',
-      value: [2, 2],
+      value: [3, 3],
     })
   } finally {
     hook.disable()
     gate.resume.resolve()
     await Promise.allSettled([onHold, restart])
     await Promise.all(
-      [newLive, pending, live, trigger, subject, plugin].filter(Boolean).map((h) => runtime.dispose(h)),
+      [newLive, overlap, pending, live, trigger, subject, plugin]
+        .filter(Boolean)
+        .map((h) => runtime.dispose(h)),
     )
+    await runtime.dispose(standby)
   }
   assert.deepEqual(runtime.inspect(), { instances: [], cleanupFailures: [] })
   assert.deepEqual(audit, [
     ['open', 1],
-    ['begin', 'live'],
-    ['close', 1],
     ['open', 2],
+    ['begin', 'live'],
+    ['begin', 'overlap'],
+    ['close', 1],
+    ['open', 3],
     ['begin', 'new'],
+    ['close', 3],
     ['close', 2],
   ])
   const trace = runtime.takeLifecycleTrace()
@@ -157,7 +173,8 @@ export async function runPendingSameSlotEvidence(api) {
     ({ kind, generations }) => kind === 'close' && generations.includes(old.subject),
   )
   const remove = trace.findIndex(({ kind, instance }) => kind === 'remove' && instance === old.instance)
-  const ack = trace.findIndex(({ kind }) => kind === 'ack')
+  const oldCall = trace.find(({ kind }) => kind === 'call')
+  const ack = trace.findIndex(({ kind, call }) => kind === 'ack' && call === oldCall.call)
   const clean = trace.findIndex(
     ({ kind, generation }) => kind === 'clean' && generation === old.subject,
   )
@@ -176,17 +193,24 @@ export async function runPendingSameSlotEvidence(api) {
       finish < rebegin,
   )
   assert.ok(!trace.some(({ kind, instance }) => kind === 'begin' && instance === old.instance))
-  assert.equal(attaches.length, 3)
+  assert.equal(attaches.length, 4)
   assert.equal(attaches[0].subject, old.subject)
-  assert.equal(attaches[2].subject, trace[rebegin].generation)
+  assert.equal(attaches[3].subject, trace[rebegin].generation)
+  assert.notEqual(attaches[2].subject, old.subject)
+  const overlapBegin = trace.findIndex(
+    ({ kind, instance }) => kind === 'begin' && instance === attaches[2].instance,
+  )
+  assert.ok(close < overlapBegin && overlapBegin < ack)
   const pendingRemove = chronology.findIndex(
     ({ event }) => event?.kind === 'remove' && event.instance === old.instance,
   )
-  const acknowledgement = chronology.findIndex(({ event }) => event?.kind === 'ack')
+  const acknowledgement = chronology.findIndex(
+    ({ event }) => event?.kind === 'ack' && event.call === oldCall.call,
+  )
   const begunRemove = chronology.findIndex(
     ({ event }) => event?.kind === 'remove' && event.instance === attaches[0].instance,
   )
-  const newAttach = trace.indexOf(attaches[2])
+  const newAttach = trace.indexOf(attaches[3])
   const fresh =
     Math.max(
       ...trace
@@ -198,6 +222,8 @@ export async function runPendingSameSlotEvidence(api) {
   return {
     trace,
     chronology,
+    attaches,
+    checkpoints: { attach, close, remove, overlapBegin, ack, clean, finish, rebegin },
     probes: [
       {
         index: remove,
@@ -216,7 +242,7 @@ export async function runPendingSameSlotEvidence(api) {
       },
       {
         index: newAttach,
-        event: { ...attaches[2], subject: old.subject },
+        event: { ...attaches[3], subject: old.subject },
         reason: 'attach a fresh child to the old generation of the same handle',
       },
     ],

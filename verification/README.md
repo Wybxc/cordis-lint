@@ -152,6 +152,21 @@ is a separate proof obligation.
 [Native cancellation and removal](rocq/UnbegunNativeRemove.v) ·
 [Direct removal simulation](rocq/UnbegunDirectProjection.v)
 
+A native Attach can be constructed from an accepted native history, an open
+owner and subject, the selected handler declaration, and the upstream conflict
+check. The fresh child gets its exact physical subject key and provision ID.
+If accepted intervening receipts keep that child unbegun, the exact row remains
+available. A later accepted direct removal yields a native run ending in
+Cancel and Remove with the original subject binding still present. Given a
+matching qualified dependency view at a later direct Begin, the other
+continuation constructs a native Begin and establishes the subject hold. These
+results use an explicit correspondence from direct generations to native
+fibers and the nominated subject key.
+[Native allocation](rocq/PendingNativeAttach.v) ·
+[Pending prefix](rocq/PendingNativePrefix.v) ·
+[Removal after a prefix](rocq/UnbegunAttachmentTrajectory.v) ·
+[Begin after a prefix](rocq/UnbegunNativeBegin.v)
+
 A same-slot restart keeps an admitted SQLite reader on its original
 generation while the old provider drains. During that drain, a waiting
 sibling never begins and is physically removed. The reader finishes before
@@ -161,6 +176,18 @@ both a completion before the unbegun child is removed and a completion
 between the begun child's Finish and Remove.
 [Retirement boundary proof](rocq/ReactionRetirement.v) ·
 [Same-slot SQLite regression](conformance/reaction-restart-evidence.mjs)
+
+The same actual trace starts a standby provider's reaction while the old
+generation still serves its admitted SQLite reader. Once the old reader
+finishes, the original root slot opens a third generation. A single extracted
+native session replays the structural receipts for all three generations.
+Its adapter uses Root, Begin, Provide, and Publish to associate logical slots
+and generation numbers with native fibers. Native queries check the physical
+fiber, provision ID, and attachment capture separately. The session refuses
+mixed generation coordinates and stale targets, premature cleanup or Begin,
+and reuse of an occupied logical slot. Invocation acknowledgments and SQLite
+results are checked in the direct and chronological replays of that tape.
+[Qualified native schedule](conformance/qualified-intersect-evidence.mjs)
 
 The startup checker reuses the joint reservation and release transitions. It
 checks the attached actor's current view against its exact subject and restores
@@ -1452,6 +1479,12 @@ Review any changed theorem statements, premises and executable rules. Compile th
 proofs, carry the applicable changes through model admission, runtime, static checks and
 conformance fixtures, and update the guarantee matrix with the evidence for each change.
 Advance the gitlink and lock together after the engineering, package and Rocq gates pass.
+
+Upstream revision 0b1a097 adds an inventory of external resource patterns in
+audited plugins. Its proof sources and reference executors are identical to
+the preceding pin. The inventory distinguishes resources with an isolated
+inverse from overwrites that can erase another owner's contribution.
+[Upstream resource inventory](https://github.com/alpha-beta-eta/cordis-rocq/blob/0b1a097899b6af679d668d61d857bce61a30dde4/docs/PRIMITIVES.md)
 
 The first comparison found
 [upstream `003066a`](https://github.com/alpha-beta-eta/cordis-rocq/commit/003066a393b666154855f7b101f4223e067fc6d3)

@@ -577,6 +577,21 @@ exercises both pending removal and removal after a begun child's Finish.
 [Pump completion](../../verification/rocq/ReactionRetirement.v) ·
 [Same-slot restart](../../verification/conformance/reaction-restart-evidence.mjs)
 
+The constructive native Attach derives a fresh child from a reachable native
+state, an exact open subject binding, the selected handler, and native
+conflict freedom. An accepted prefix that leaves the child unbegun preserves
+the qualified row. A later direct Remove then produces accepted native
+cancellation and physical removal. A direct Begin instead produces a native
+Begin and a subject hold when the current reported view matches the qualified
+native dependency table. The engine evidence pairs these local results with
+one stateful native replay of the SQLite handover. The full refinement still
+requires proving that arbitrary admitted TypeScript transitions maintain the
+generation correspondence, handler mapping, and dependency-view relation.
+[Constructive allocation](../../verification/rocq/PendingNativeAttach.v) ·
+[Removal trajectory](../../verification/rocq/UnbegunAttachmentTrajectory.v) ·
+[Pending Begin](../../verification/rocq/UnbegunNativeBegin.v) ·
+[Stateful native replay](../../verification/conformance/qualified-intersect-evidence.mjs)
+
 The pre-Begin SQLite regression exercises reentrant retirement from a Node
 async hook while the scheduler enqueues cleanup. A queued attachment waits
 for a fresh sweep. If an owner ancestor or the subject's optional view is

@@ -141,6 +141,7 @@ import { verifyQueuedRuntime } from './conformance/queue.mjs'
 import {
   verifyQualifiedIntersectEvidence,
   verifyQualifiedPendingAttachments,
+  verifyQualifiedReactionSchedule,
 } from './conformance/qualified-intersect-evidence.mjs'
 import {
   runSealedPendingReactionEvidence,
@@ -314,6 +315,10 @@ await withRocqReference(
     )
     console.log(
       `Rocq same-slot reaction restart: ${restarted.direct} direct and ${restarted.chronological} chronological receipts. Refused both premature pump completions and the premature drain.`,
+    )
+    const nativeRestart = verifyQualifiedReactionSchedule(qualifiedIntersectReplay, restartedReaction)
+    console.log(
+      `Rocq native reaction restart: ${nativeRestart.commands} checked steps and observations in one native state, ${nativeRestart.refusals} refused changes during overlapping retirement and slot reuse.`,
     )
     for (const endpoint of ['owner', 'subject']) {
       const removed = await runSealedPendingReactionEvidence(endpoint)

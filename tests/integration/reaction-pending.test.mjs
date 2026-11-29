@@ -19,5 +19,8 @@ test('the active pump can remove an unbegun reaction or begin it after an earlie
   assert.notEqual(started.peerGeneration, subject)
 })
 
-test('same-slot restart drains the admitted SQLite reader and removes a waiting sibling', () =>
-  runPendingSameSlotEvidence(cordisSafe))
+test('a same-slot restart fences the old subject while a live peer serves SQLite reads', async () => {
+  const { checkpoints } = await runPendingSameSlotEvidence(cordisSafe)
+  assert.ok(checkpoints.close < checkpoints.overlapBegin && checkpoints.overlapBegin < checkpoints.ack)
+  assert.ok(checkpoints.finish < checkpoints.rebegin)
+})
