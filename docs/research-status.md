@@ -173,6 +173,9 @@ Agent Harness 中的目录与执行现在直接观察同一份回调登记。真
 固定严格秩目录且根安装、重启请求结束后，有物理启动或指定有限观察集合内有派生构建的后续片段构成良基关系。
 被批准的启动读取可无限重复且状态不变，证明可从已验收轨迹擦除这些读取。在失效扫描固定点上，
 若调用持有已结束且所需宿主回执就绪，非空的退役集合有一个真实检查器可接受的下一步。
+这六类退役步骤各自严格降低一个由状态表、启动和撤销记录决定的自然数度量。
+仅由这些步骤组成的执行长度受初始度量约束。
+[退役度量](../verification/rocq/DirectRetirementPotential.v)
 其余事件的联合进展、公平性、宿主最终完成和任意 TypeScript 执行的精化仍需分别建立。
 [良基性](../verification/rocq/RankedComputationProgress.v) · [退役进展](../verification/rocq/SweptRetirementProgress.v)
 · [读取自环](../verification/rocq/ProgressStutter.v)

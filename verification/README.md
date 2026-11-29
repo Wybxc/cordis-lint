@@ -423,6 +423,12 @@ finish retirement. The host premises exclude invocation holds and supply
 startup settlement or a matching cleanup outcome when required. The theorem
 uses the actual `D.next` and establishes one-step availability at that
 boundary. Eventual drain depends on fair scheduling and host settlement.
+[DirectRetirementPotential.v](rocq/DirectRetirementPotential.v) assigns work to
+live table rows, pending startup, retirement phase, and journal entries. Each
+actual accepted retirement step decreases this measure. Any execution segment
+consisting of these steps has length at most its initial measure. To conclude
+that a mixed execution drains, the scheduler and the host must keep enabling
+retirement across successive boundaries.
 
 The rank recurrence divides actual starts by placement. Roots at a given rank charge each
 installation and restart once overall. Each lower-rank generation contributes at most two

@@ -135,7 +135,11 @@ establishes well-foundedness of productive continuation segments for physical st
 builds of finitely many named watchers under a fixed ranked catalog after the last root
 install or restart. [SweptRetirementProgress.v](../../verification/rocq/SweptRetirementProgress.v)
 constructs a direct retirement transition from a checked sweep fixed point under its idle-route,
-activation and host-readiness premises. [ProgressStutter.v](../../verification/rocq/ProgressStutter.v)
+activation and host-readiness premises.
+[DirectRetirementPotential.v](../../verification/rocq/DirectRetirementPotential.v)
+proves that every such accepted retirement step strictly lowers a physical work measure.
+The relation restricted to these retirement steps is well-founded.
+[ProgressStutter.v](../../verification/rocq/ProgressStutter.v)
 exhibits authorized repeated startup reads and proves that they can be erased from an
 accepted trace while preserving the exact endpoint.
 [Managed prompt publication fixture](../../tests/integration/prompt-publication.test.mjs) ·

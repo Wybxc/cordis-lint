@@ -285,6 +285,7 @@ export async function withRocqReference(
               'DirectRetirementFrontier.v',
               'SweptRetirementClosure.v',
               'SweptRetirementProgress.v',
+              'DirectRetirementPotential.v',
               'CatalogedCallback.v',
               'CyclicOptionalCutWitness.v',
               'RealmReplayWitness.v',
