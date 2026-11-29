@@ -90,8 +90,9 @@ function member(input: ts.Expression): { base: ts.Expression; key: string } | un
   }
 }
 
-function callbackParametersAreStable(
-  callback: Callback,
+/** Reject writes to the tracked bindings and dynamic lexical access in a bounded region. */
+export function bindingsAreStable(
+  region: ts.Node,
   symbols: ReadonlySet<ts.Symbol>,
   provenance: NativeProvenance,
 ): boolean {
@@ -103,7 +104,9 @@ function callbackParametersAreStable(
     }
     return ts.forEachChild(node, (child) => (writes(child) ? true : undefined)) === true
   }
+  let budget = 32768
   function visit(node: ts.Node): true | undefined {
+    if (--budget < 0) return true
     if (ts.isTypeNode(node)) {
       return ts.isExpressionWithTypeArguments(node) ? visit(node.expression) : undefined
     }
@@ -131,11 +134,7 @@ function callbackParametersAreStable(
       return true
     return ts.forEachChild(node, visit)
   }
-  return (
-    !!callback.body &&
-    !callback.parameters.some((parameter) => visit(parameter)) &&
-    !visit(callback.body)
-  )
+  return !visit(region)
 }
 
 function asyncFunction(callback: Callback): boolean {
@@ -439,7 +438,7 @@ class OwnershipSites {
     for (const [index, parameter] of callback.parameters.entries()) {
       this.#bind(parameter.name, args[index], environment)
     }
-    if (!callbackParametersAreStable(callback, new Set(environment.keys()), this.syntax.provenance)) {
+    if (!bindingsAreStable(callback, new Set(environment.keys()), this.syntax.provenance)) {
       immediateNodes(callback.body, (node) => {
         if (ts.isCallExpression(node) && this.syntax.typedWithScope(node)) {
           this.#record({ verdict: 'unknown', node, helpers })

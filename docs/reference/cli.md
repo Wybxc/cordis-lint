@@ -119,9 +119,11 @@ The source assembly inspector accepts placements such as
 It resolves recognized `defineRealm` declarations to their physical lanes and records
 the exact import authorities. Mutable placement records and opaque Realm identities
 remain Unknown. Typed calls to `runtime.admit` and `runtime.lifecycleTraceIdentity`
-on a recognized runtime are host operations. CL6003 also reports recognized lifecycle waits
-inside business callbacks and directly resolved resource release bodies. A business callback
-can request retirement with `runtime.requestDispose(handle)` and let the host wait for teardown.
+on a recognized runtime are host operations. `CL6003` reports recognized lifecycle waits
+inside activation, managed business, cancellation, and resource release callbacks. It traces
+supported calls through immutable local and imported helpers and retains the call sites in its
+evidence. A business callback can request retirement with `runtime.requestDispose(handle)`
+and let the host wait for teardown.
 
 A verified obligation reports the named property under runtime declaration admission and
 ordinary JavaScript semantics. Startup success, graph admission, and arbitrary captured

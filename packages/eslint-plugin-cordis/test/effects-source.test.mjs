@@ -1296,6 +1296,112 @@ const runtime = createLifecycleRuntime({ roots: [Registry, Handler] })
   assert.match(refusals[0].message, /managed release cannot wait/)
 })
 
+test('lifecycle waits carry exact helper witnesses from managed calls and releases', (context) => {
+  const item = fixture(
+    context,
+    `
+import {
+  callback, createLifecycleRuntime, defineComponent, defineService,
+  type LifecycleRuntime,
+} from 'cordis-safe'
+import * as work from './helpers.js'
+
+const Routes = defineService('routes', { get: callback<[], null, null>() })
+const Host = defineComponent({ name: 'host', exports: [Routes] }, ctx => ctx.provide(Routes))
+const wait = work.waitAtHost
+const relay = (target: LifecycleRuntime) => {
+  const alias = target
+  return wait(alias)
+}
+const Consumer = defineComponent({ name: 'consumer', requires: [Routes] }, ctx => {
+  async function release() {
+    await relay(runtime)
+  }
+  ctx.acquire({ acquire: () => 1, release })
+  ctx.start({ acquire: async () => 1, release: async () => { await relay(runtime) } })
+  ctx.use(Routes).get(async (_request, scope) => {
+    const signal = scope.signal
+    signal.addEventListener('abort', () => relay(runtime))
+    await scope.withScope(async () => { await relay(runtime) })
+    return null
+  })
+})
+const runtime = createLifecycleRuntime({ roots: [Host, Consumer] })
+`,
+    {
+      'helpers.ts': `
+import type { LifecycleRuntime } from 'cordis-safe'
+export const waitAtHost = async (runtime: LifecycleRuntime) => {
+  await runtime.settle()
+}
+`,
+    },
+  )
+  assert.deepEqual(ts.getPreEmitDiagnostics(item.program), [])
+  const result = analyzeEffectsSource(item.program, item.source)
+  const violations = refused(result).filter(({ stableCode }) => stableCode === 'CL6003')
+  assert.equal(violations.length, 4)
+  for (const violation of violations) {
+    assert.equal(violation.file, item.file)
+    assert.match(violation.message, /runtime.settle.*known helper/)
+  }
+  assert.ok(violations.some(({ message }) => /cancellation listener cannot wait/.test(message)))
+  const witnesses = result.obligations.filter(
+    ({ evidence }) =>
+      evidence.kind === 'direct-effect-witness' && evidence.property === 'host-lifecycle-wait',
+  )
+  assert.deepEqual(witnesses.map(({ phase }) => phase).sort(), ['activation', 'handler', 'local-scope'])
+  for (const { evidence } of witnesses) {
+    assert.ok(evidence.sites.length >= 3)
+    assert.match(evidence.sites.at(-1).file, /helpers\.ts$/)
+  }
+})
+
+test('opaque targets, rebound parameters and unexecuted helpers stay unknown', (context) => {
+  const item = fixture(
+    context,
+    `
+import {
+  callback, createLifecycleRuntime, defineComponent, defineService,
+  type LifecycleRuntime,
+} from 'cordis-safe'
+
+declare const different: LifecycleRuntime
+declare const choose: () => () => Promise<void>
+const Routes = defineService('routes', { get: callback<[], null, null>() })
+const Host = defineComponent({ name: 'host', exports: [Routes] }, ctx => ctx.provide(Routes))
+const switchTarget = (target: LifecycleRuntime) => {
+  target = different
+  return target.settle()
+}
+const unexecuted = () => {
+  if (false) return runtime.settle()
+  return Promise.resolve()
+  return runtime.settle()
+}
+function* deferred() { yield runtime.settle() }
+let mutable = () => runtime.settle()
+mutable = () => Promise.resolve()
+const Consumer = defineComponent({ name: 'consumer', requires: [Routes] }, ctx => {
+  ctx.acquire({ acquire: () => 1, release: mutable })
+  ctx.use(Routes).get(async () => {
+    await mutable()
+    await switchTarget(runtime)
+    await unexecuted()
+    deferred()
+    await choose()()
+    return null
+  })
+})
+const runtime = createLifecycleRuntime({ roots: [Host, Consumer] })
+`,
+  )
+  assert.deepEqual(ts.getPreEmitDiagnostics(item.program), [])
+  const result = analyzeEffectsSource(item.program, item.source)
+  assert.equal(result.verdict, 'unknown')
+  assert.deepEqual(refused(result), [])
+})
+
 test('known member projections retain distinct activation and invoked host authority', (context) => {
   const item = fixture(
     context,

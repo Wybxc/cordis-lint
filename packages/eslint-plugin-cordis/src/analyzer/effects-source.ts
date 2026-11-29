@@ -1,5 +1,5 @@
 import ts from 'typescript'
-import { asyncOwnershipSites } from './effects-async.js'
+import { asyncOwnershipSites, bindingsAreStable } from './effects-async.js'
 import { analyzeOrderedContinuation } from './effects-continuation.js'
 import {
   proveActivation,
@@ -226,11 +226,17 @@ function callbackOf(
   return callbackOf(constInitializer(symbol), provenance, seen, namedFunctions)
 }
 
+interface MethodBody {
+  readonly name: string
+  readonly callback: Callback
+  readonly reference?: ts.Expression
+}
+
 function methodsOf(
   input: ts.Expression | undefined,
   provenance: NativeProvenance,
   namedFunctions = true,
-): readonly { name: string; callback: Callback }[] {
+): readonly MethodBody[] {
   const object = input && unwrap(input)
   if (!object || !ts.isObjectLiteralExpression(object)) return []
   if (
@@ -240,7 +246,7 @@ function methodsOf(
   ) {
     return []
   }
-  const methods = new Map<string, Callback>()
+  const methods = new Map<string, MethodBody>()
   const callable = (expression: ts.Expression) =>
     callbackOf(expression, provenance, undefined, namedFunctions)
   for (const item of object.properties) {
@@ -248,17 +254,16 @@ function methodsOf(
     if (!name || !(ts.isIdentifier(name) || ts.isStringLiteral(name) || ts.isNumericLiteral(name))) {
       continue
     }
-    const body = ts.isMethodDeclaration(item)
-      ? item
-      : ts.isPropertyAssignment(item)
-        ? callable(item.initializer)
-        : ts.isShorthandPropertyAssignment(item)
-          ? callable(item.name)
-          : undefined
-    if (body?.body) methods.set(name.text, body)
+    const reference = ts.isPropertyAssignment(item)
+      ? item.initializer
+      : ts.isShorthandPropertyAssignment(item)
+        ? item.name
+        : undefined
+    const body = ts.isMethodDeclaration(item) ? item : reference && callable(reference)
+    if (body?.body) methods.set(name.text, { name: name.text, callback: body, reference })
     else methods.delete(name.text)
   }
-  return [...methods].map(([name, callback]) => ({ name, callback }))
+  return [...methods.values()]
 }
 
 function scopeSymbols(
@@ -437,7 +442,11 @@ function nativeModule(node: ts.Node | undefined): boolean {
 }
 
 function forwarderSymbol(expression: ts.Expression, checker: ts.TypeChecker): ts.Symbol | undefined {
-  if (ts.isIdentifier(expression)) return checker.getSymbolAtLocation(expression)
+  if (ts.isIdentifier(expression)) {
+    return ts.isShorthandPropertyAssignment(expression.parent) && expression.parent.name === expression
+      ? checker.getShorthandAssignmentValueSymbol(expression.parent)
+      : checker.getSymbolAtLocation(expression)
+  }
   const property = member(expression)
   const base = property && unwrap(property.base)
   if (!property || !base || !ts.isIdentifier(base)) return
@@ -450,10 +459,11 @@ function forwarderSymbol(expression: ts.Expression, checker: ts.TypeChecker): ts
   return checker.getExportsOfModule(exports).find((symbol) => symbol.name === property.name)
 }
 
-function immutableForwarder(
+function immutableCallback(
   input: ts.Expression,
   provenance: NativeProvenance,
-): ts.ArrowFunction | ts.FunctionExpression | undefined {
+  stableDeclaration?: (symbol: ts.Symbol, declaration: ts.FunctionDeclaration) => boolean,
+): ts.ArrowFunction | ts.FunctionExpression | ts.FunctionDeclaration | undefined {
   const { checker } = provenance
   const seen = new Set<ts.Symbol>()
   let next: ts.Expression | undefined = input
@@ -478,6 +488,14 @@ function immutableForwarder(
     }
     if (!symbol || seen.has(symbol) || (imported && !nativeModule(symbol.valueDeclaration))) return
     seen.add(symbol)
+    const declaration = symbol.valueDeclaration
+    if (
+      declaration &&
+      ts.isFunctionDeclaration(declaration) &&
+      declaration.body &&
+      stableDeclaration?.(symbol, declaration)
+    )
+      return declaration
     next = constInitializer(symbol)
   }
 }
@@ -489,9 +507,9 @@ function forwardedArgument(
 ): ts.Expression | undefined {
   const [argument] = call.arguments
   if (call.arguments.length !== 1 || ts.isSpreadElement(argument) || ts.isOptionalChain(call)) return
-  const callback = immutableForwarder(call.expression, provenance)
+  const callback = immutableCallback(call.expression, provenance)
   if (
-    !callback ||
+    !callback?.body ||
     (ts.isFunctionExpression(callback) && callback.asteriskToken) ||
     ts.getModifiers(callback)?.some(({ kind }) => kind === ts.SyntaxKind.AsyncKeyword) ||
     callback.parameters.length !== 1
@@ -914,23 +932,50 @@ function runtimeOrigin(node: ts.Node): boolean {
   return /(?:^|[/\\])effects[/\\]runtime\.(?:d\.)?ts$/.test(file) && inInstalledPackage(file)
 }
 
-function knownCall(input: ts.Expression, provenance: NativeProvenance): ts.CallExpression | undefined {
+function constAliasValue(
+  input: ts.Expression,
+  provenance: NativeProvenance,
+): ts.Expression | undefined {
   const visited = new Set<ts.Symbol>()
   let expression: ts.Expression | undefined = input
   while (expression) {
     const value = unwrap(expression)
-    if (ts.isCallExpression(value)) return ts.isOptionalChain(value) ? undefined : value
     const binding = provenSymbol(value, provenance)
-    if (!binding || visited.has(binding) || visited.size >= 128) return
+    const initializer = constInitializer(binding)
+    if (!binding || !initializer) return value
+    if (visited.has(binding) || visited.size >= 128) return
     visited.add(binding)
-    expression = constInitializer(binding)
+    expression = initializer
   }
+}
+
+function knownCall(input: ts.Expression, provenance: NativeProvenance): ts.CallExpression | undefined {
+  const value = constAliasValue(input, provenance)
+  if (value && ts.isCallExpression(value) && !ts.isOptionalChain(value)) return value
+}
+
+function authenticRuntime(
+  input: ts.Expression,
+  provenance: NativeProvenance,
+  parameters?: ReadonlySet<ts.Symbol>,
+): boolean {
+  const value = constAliasValue(input, provenance)
+  if (!value) return false
+  if (ts.isCallExpression(value)) {
+    return (
+      !ts.isOptionalChain(value) &&
+      directFactory(value.expression, provenance, runtimeOrigin) === 'createLifecycleRuntime'
+    )
+  }
+  const symbol = provenSymbol(value, provenance)
+  return !!symbol && parameters?.has(symbol) === true
 }
 
 function knownRuntimeCall(
   call: ts.CallExpression,
   method: string,
   provenance: NativeProvenance,
+  parameters?: ReadonlySet<ts.Symbol>,
 ): boolean {
   if (ts.isOptionalChain(call)) return false
   const callee = member(call.expression)
@@ -947,20 +992,89 @@ function knownRuntimeCall(
   ) {
     return false
   }
-  const runtime = knownCall(callee.base, provenance)
-  return (
-    !!runtime &&
-    directFactory(runtime.expression, provenance, runtimeOrigin) === 'createLifecycleRuntime'
-  )
+  return authenticRuntime(callee.base, provenance, parameters)
 }
 
 const lifecycleWaits = new Set(['dispose', 'restart', 'settle', 'drainRetired'])
+
+interface LifecycleWait {
+  readonly method: string
+  readonly path: readonly ts.CallExpression[]
+}
+
+class LifecycleWaits {
+  readonly #named = new Map<ts.Symbol, boolean>()
+
+  constructor(readonly provenance: NativeProvenance) {}
+
+  callback(input: ts.Expression): Callback | undefined {
+    return immutableCallback(input, this.provenance, (symbol, declaration) => {
+      const cached = this.#named.get(symbol)
+      if (cached !== undefined) return cached
+      const stable =
+        nativeModule(declaration) &&
+        symbol.declarations?.length === 1 &&
+        bindingsAreStable(declaration.getSourceFile(), new Set([symbol]), this.provenance)
+      this.#named.set(symbol, stable)
+      return stable
+    })
+  }
+
+  visit(entry: Callback, report: (wait: LifecycleWait) => void): void {
+    if ('asteriskToken' in entry && entry.asteriskToken) return
+    let remaining = 8192
+    const active = new Set<Callback>()
+    const scan = (
+      callback: Callback,
+      parameters: ReadonlySet<ts.Symbol>,
+      helpers: readonly ts.CallExpression[],
+    ) => {
+      if (active.has(callback) || helpers.length >= 12) return
+      active.add(callback)
+      directNodes(callback, (node) => {
+        if (--remaining < 0 || !ts.isCallExpression(node) || ts.isOptionalChain(node)) return
+        const name = member(node.expression)?.name
+        if (
+          name &&
+          lifecycleWaits.has(name) &&
+          knownRuntimeCall(node, name, this.provenance, parameters)
+        ) {
+          report({ method: name, path: [...helpers, node] })
+          return
+        }
+        const target = this.callback(node.expression)
+        if (
+          !target?.body ||
+          ('asteriskToken' in target && target.asteriskToken) ||
+          node.arguments.some(ts.isSpreadElement) ||
+          target.parameters.some(
+            (parameter) =>
+              !ts.isIdentifier(parameter.name) || parameter.initializer || parameter.dotDotDotToken,
+          )
+        )
+          return
+        const bindings = new Set(parameters)
+        for (const [index, parameter] of target.parameters.entries()) {
+          const argument = node.arguments[index]
+          if (argument && authenticRuntime(argument, this.provenance, parameters)) {
+            const symbol = this.provenance.symbol(parameter.name)
+            if (symbol) bindings.add(symbol)
+          }
+        }
+        if (bindingsAreStable(target, bindings, this.provenance)) {
+          scan(target, bindings, [...helpers, node])
+        }
+      })
+      active.delete(callback)
+    }
+    scan(entry, new Set(), [])
+  }
+}
 const hostRuntimeMembers = new Set([
   'bind',
   'admit',
   'lifecycleTraceIdentity',
   'takeChronologicalTrace',
-  ...lifecycleWaits,
 ])
 
 function hostProtocolCall(call: ts.CallExpression, provenance: NativeProvenance): string | undefined {
@@ -1360,6 +1474,7 @@ function inspectComponent(
   const activation = callbackOf(call.arguments[1], provenance)
   const proof = activationProof(call, provenance)
   const firstObligation = obligations.length
+  const lifecycle = new LifecycleWaits(provenance)
   const tested = new Map<
     Callback,
     Set<Phase | 'scoped-operation' | 'provider-local-scope' | 'continuation-handler'>
@@ -1510,6 +1625,7 @@ function inspectComponent(
     issues: ReadonlySet<Check>,
     callback?: Callback,
     deferredScope = false,
+    waitWitness?: DirectEffectObligation['evidence'],
   ): void {
     const tests: readonly Check[] =
       phase === 'activation'
@@ -1571,15 +1687,17 @@ function inspectComponent(
                   : { effectUpperBound: 0 }
                 : {}),
             }
-          : {
-              kind: 'direct-effect-source',
-              ...(runtimeGate && { runtimeGate }),
-              ...(obligation === 'bounded-effects' &&
-                phase === 'activation' && {
-                  effectUpperBound: proof.effectUpperBound,
-                  effectLimit: proof.effectLimit,
-                }),
-            }
+          : obligation === 'managed-effects' && waitWitness
+            ? waitWitness
+            : {
+                kind: 'direct-effect-source',
+                ...(runtimeGate && { runtimeGate }),
+                ...(obligation === 'bounded-effects' &&
+                  phase === 'activation' && {
+                    effectUpperBound: proof.effectUpperBound,
+                    effectLimit: proof.effectLimit,
+                  }),
+              }
       obligations.push({
         kind: 'direct-effects',
         phase,
@@ -1687,20 +1805,49 @@ function inspectComponent(
       const body = callbackOf(call.arguments[0], provenance, undefined, false)
       if (body) inspect(body, 'operation', 0, sources, true)
     }
-    function inspectReleaseWaits(driver: Callback): void {
-      if (ts.isFunctionDeclaration(driver)) return
-      directNodes(driver, (node) => {
-        if (!ts.isCallExpression(node)) return
-        const name = member(node.expression)?.name
-        if (name && lifecycleWaits.has(name) && knownRuntimeCall(node, name, provenance)) {
-          reject(
-            'managed-effects',
-            node,
-            'EFFECTS_AMBIENT',
-            `runtime.${name} belongs at the host boundary. A managed release cannot wait for lifecycle work.`,
-          )
+    let waitWitness: DirectEffectObligation['evidence'] | undefined
+    const reportedWaits = new Map<ts.CallExpression, Set<ts.CallExpression>>()
+    const checkedReleases = new Set<Callback>()
+    function inspectWaits(
+      body: Callback,
+      registration?: { kind: 'release' | 'abort'; site: ts.CallExpression },
+    ): void {
+      lifecycle.visit(body, ({ method, path }) => {
+        const location = path.find((site) => site.getSourceFile() === call.getSourceFile())
+        const anchor = location ?? registration?.site ?? call
+        const sink = path[path.length - 1]
+        const recorded = reportedWaits.get(anchor) ?? new Set()
+        if (recorded.has(sink)) return
+        recorded.add(sink)
+        reportedWaits.set(anchor, recorded)
+        waitWitness ??= {
+          kind: 'direct-effect-witness',
+          property: 'host-lifecycle-wait',
+          sites: (registration ? [registration.site, ...path] : path).map(range),
         }
+        const context =
+          registration?.kind === 'release'
+            ? 'A managed release cannot wait for lifecycle work.'
+            : registration?.kind === 'abort'
+              ? 'An invocation cancellation listener cannot wait for lifecycle work.'
+              : 'Wait from the caller outside the managed callback.'
+        const helper = path.length > 1 ? ' This call reaches the wait through a known helper.' : ''
+        reject(
+          'managed-effects',
+          anchor,
+          'EFFECTS_AMBIENT',
+          `runtime.${method} belongs at the host boundary. ${context}${helper}`,
+        )
       })
+    }
+    function inspectReleaseWaits(
+      driver: Callback,
+      at: ts.CallExpression,
+      reference?: ts.Expression,
+    ): void {
+      if (checkedReleases.has(driver) || (reference && lifecycle.callback(reference) !== driver)) return
+      checkedReleases.add(driver)
+      inspectWaits(driver, { kind: 'release', site: at })
     }
     function startupCapture(driver: Callback, sources: Owner, projection: boolean): void {
       if (projection) {
@@ -1728,6 +1875,7 @@ function inspectComponent(
       }
     }
     if (callback.body && !ts.isBlock(callback.body)) returns(callback.body)
+    inspectWaits(callback)
 
     directNodes(callback, (node) => {
       if (phase === 'activation' && ts.isAwaitExpression(node)) synchronous(node)
@@ -1789,6 +1937,26 @@ function inspectComponent(
         if (body) inspect(body, 'publication-scope', 0)
         else check('publication-scope', node, new Set())
       }
+      if (parameter && (phase === 'handler' || phase === 'local-scope' || providerScope)) {
+        const memberCall = member(node.expression)
+        const [event, listener] = node.arguments
+        if (
+          memberCall?.name === 'addEventListener' &&
+          !ts.isOptionalChain(node) &&
+          event &&
+          ts.isStringLiteral(event) &&
+          event.text === 'abort' &&
+          listener &&
+          !ts.isSpreadElement(listener)
+        ) {
+          const receiver = constAliasValue(memberCall.base, provenance)
+          const signal = receiver && member(receiver)
+          if (signal && signalMember(signal, provenance) && owned(signal.base, owner, provenance)) {
+            const body = lifecycle.callback(listener)
+            if (body) inspectWaits(body, { kind: 'abort', site: node })
+          }
+        }
+      }
       const host = hostProtocolCall(node, provenance)
       if (host) {
         const scope =
@@ -1803,9 +1971,7 @@ function inspectComponent(
           'managed-effects',
           node,
           'EFFECTS_AMBIENT',
-          host.startsWith('runtime.') && lifecycleWaits.has(host.slice('runtime.'.length))
-            ? `${host} belongs at the host boundary. Wait from the caller outside the managed callback.`
-            : `${host} belongs at the host boundary. Use the ${scope} in this callback.`,
+          `${host} belongs at the host boundary. Use the ${scope} in this callback.`,
         )
       }
       const ambient = ambientCall(node, phase, program, provenance)
@@ -1873,8 +2039,8 @@ function inspectComponent(
             // supplies the release declaration only after checking its lexical uses.
             if (method.name !== 'release' || !ts.isFunctionDeclaration(method.callback)) {
               startupCapture(method.callback, owner, method.name === 'operations')
-              if (method.name === 'release') inspectReleaseWaits(method.callback)
             }
+            if (method.name === 'release') inspectReleaseWaits(method.callback, node, method.reference)
           }
         }
       }
@@ -1883,7 +2049,7 @@ function inspectComponent(
           phase === 'activation' || phase === 'startup-scope' || phase === 'derivation-scope' ? 0 : 1
         for (const method of methodsOf(node.arguments[index], provenance)) {
           if (method.name !== 'release') continue
-          inspectReleaseWaits(method.callback)
+          inspectReleaseWaits(method.callback, node, method.reference)
           const captured = captures(method.callback, owner, provenance)
           if (captured) {
             issues.add('scope-lifetime')
@@ -1894,6 +2060,7 @@ function inspectComponent(
     })
     if (phase === 'activation') {
       for (const driver of proof.startup) {
+        if (driver.release) inspectReleaseWaits(driver.node, driver.site)
         startupCapture(
           driver.node,
           { ...owner, symbols: new Set([...owner.symbols, ...driver.authority]) },
@@ -1954,7 +2121,14 @@ function inspectComponent(
         }
       }
     }
-    check(phase, callback, issues, callback, providerScope || continuationIndex !== undefined)
+    check(
+      phase,
+      callback,
+      issues,
+      callback,
+      providerScope || continuationIndex !== undefined,
+      waitWitness,
+    )
     if (continuationIndex !== undefined) {
       const result = analyzeOrderedContinuation(callback, provenance, unwrap)
       let evidence: DirectEffectObligation['evidence']

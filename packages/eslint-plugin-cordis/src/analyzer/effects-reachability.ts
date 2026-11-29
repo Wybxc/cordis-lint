@@ -34,6 +34,13 @@ export function immediateNodes(root: ts.Node, visit: (node: ts.Node) => void): v
   function walk(node: ts.Node): void {
     if (ts.isFunctionLike(node) || ts.isClassLike(node)) return
     visit(node)
+    if (ts.isBlock(node)) {
+      for (const statement of node.statements) {
+        walk(statement)
+        if (ts.isReturnStatement(statement) || ts.isThrowStatement(statement)) break
+      }
+      return
+    }
     if (ts.isIfStatement(node) || ts.isConditionalExpression(node)) {
       const condition = ts.isIfStatement(node) ? node.expression : node.condition
       const whenTrue = ts.isIfStatement(node) ? node.thenStatement : node.whenTrue

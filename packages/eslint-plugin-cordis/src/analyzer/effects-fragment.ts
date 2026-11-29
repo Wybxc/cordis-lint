@@ -73,6 +73,8 @@ interface DeferredCallback {
 
 interface StartupCallback extends DeferredCallback {
   readonly projection: boolean
+  readonly release: boolean
+  readonly site: ts.CallExpression
 }
 
 interface ProviderProof extends CallbackProof, DeferredCallback {
@@ -687,7 +689,13 @@ class Fragment {
           authority.add(symbol)
         }
       }
-      this.startup.push({ node: callback.node, authority, projection: name === 'operations' })
+      this.startup.push({
+        node: callback.node,
+        authority,
+        projection: name === 'operations',
+        release: name === 'release',
+        site: node,
+      })
     }
     return data('undefined')
   }
