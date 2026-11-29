@@ -1,0 +1,26 @@
+{
+  "formatVersion": 1,
+  "verdict": "admitted",
+  "strict": false,
+  "plans": 1,
+  "coverage": {
+    "sources": 0,
+    "declarations": 1,
+    "checkedDeclarations": 1,
+    "verified": 1,
+    "refuted": 0,
+    "unknown": 0
+  },
+  "obligations": [
+    {
+      "kind": "plan-admission",
+      "verdict": "verified",
+      "evidence": {
+        "kind": "model-checker",
+        "checker": "checkScopedPlan"
+      },
+      "file": "examples/plugin-system/scoped.json"
+    }
+  ],
+  "diagnostics": []
+}

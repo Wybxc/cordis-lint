@@ -1,0 +1,120 @@
+[
+  {
+    "name": "basic-compile",
+    "command": [
+      "packages/eslint-plugin-cordis/bin/cordis-lint.mjs",
+      "compile",
+      "--project",
+      "examples/basic/tsconfig.certified.json",
+      "--entry",
+      "examples/basic/certified.ts",
+      "--export",
+      "sitePlan",
+      "--format",
+      "json"
+    ],
+    "ms": 263.805,
+    "exit": 0,
+    "status": "admitted",
+    "typeScriptDiagnostics": 0
+  },
+  {
+    "name": "basic-compile-production",
+    "command": [
+      "packages/eslint-plugin-cordis/bin/cordis-lint.mjs",
+      "compile",
+      "--project",
+      "examples/basic/tsconfig.certified-scoped.json",
+      "--entry",
+      "examples/basic/certified-scoped.ts",
+      "--export",
+      "sitePlan",
+      "--config",
+      "examples/basic/settings.production.json",
+      "--format",
+      "json"
+    ],
+    "ms": 274.226,
+    "exit": 0,
+    "status": "admitted",
+    "typeScriptDiagnostics": 0
+  },
+  {
+    "name": "basic-compile-staging",
+    "command": [
+      "packages/eslint-plugin-cordis/bin/cordis-lint.mjs",
+      "compile",
+      "--project",
+      "examples/basic/tsconfig.certified-scoped.json",
+      "--entry",
+      "examples/basic/certified-scoped.ts",
+      "--export",
+      "sitePlan",
+      "--config",
+      "examples/basic/settings.staging.json",
+      "--format",
+      "json"
+    ],
+    "ms": 273.309,
+    "exit": 0,
+    "status": "admitted",
+    "typeScriptDiagnostics": 0
+  },
+  {
+    "name": "inspect-notebook-tutorial",
+    "command": [
+      "packages/eslint-plugin-cordis/bin/cordis-lint.mjs",
+      "inspect",
+      "--effects",
+      "--lexical",
+      "--project",
+      "examples/notebook-tutorial/tsconfig.json",
+      "--entry",
+      "notebook.ts",
+      "--format",
+      "json"
+    ],
+    "ms": 463.401,
+    "exit": 1,
+    "status": "unknown",
+    "typeScriptDiagnostics": 0
+  },
+  {
+    "name": "inspect-lifecycle-effects",
+    "command": [
+      "packages/eslint-plugin-cordis/bin/cordis-lint.mjs",
+      "inspect",
+      "--effects",
+      "--lexical",
+      "--project",
+      "examples/lifecycle-effects/tsconfig.json",
+      "--entry",
+      "app.ts",
+      "--format",
+      "json"
+    ],
+    "ms": 484.095,
+    "exit": 1,
+    "status": "unknown",
+    "typeScriptDiagnostics": 0
+  },
+  {
+    "name": "inspect-agent-harness",
+    "command": [
+      "packages/eslint-plugin-cordis/bin/cordis-lint.mjs",
+      "inspect",
+      "--effects",
+      "--lexical",
+      "--project",
+      "examples/agent-harness/tsconfig.json",
+      "--entry",
+      "app.ts",
+      "--format",
+      "json"
+    ],
+    "ms": 746.265,
+    "exit": 1,
+    "status": "unknown",
+    "typeScriptDiagnostics": 0
+  }
+]

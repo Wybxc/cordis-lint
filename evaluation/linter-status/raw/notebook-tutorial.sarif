@@ -1,0 +1,414 @@
+{
+  "$schema": "https://raw.githubusercontent.com/oasis-tcs/sarif-spec/master/Schemata/sarif-schema-2.1.0.json",
+  "version": "2.1.0",
+  "runs": [
+    {
+      "tool": {
+        "driver": {
+          "name": "cordis-lint",
+          "semanticVersion": "0.1.0",
+          "rules": [
+            {
+              "id": "CL6000",
+              "shortDescription": {
+                "text": "Incomplete direct effect coverage"
+              },
+              "help": {
+                "text": "The source audit cannot establish every effect and lifetime of ordinary TypeScript."
+              }
+            },
+            {
+              "id": "CL6003",
+              "shortDescription": {
+                "text": "Ambient host effect"
+              },
+              "help": {
+                "text": "Route this host effect through an owned resource or an explicit service contract."
+              }
+            }
+          ]
+        }
+      },
+      "properties": {
+        "verdict": "refused",
+        "mode": "effects",
+        "plans": 0,
+        "strict": false,
+        "coverage": {
+          "sources": 13,
+          "declarations": 20,
+          "checkedDeclarations": 0,
+          "verified": 67,
+          "refuted": 1,
+          "unknown": 54
+        }
+      },
+      "results": [
+        {
+          "ruleId": "CL6000",
+          "ruleIndex": 0,
+          "level": "warning",
+          "message": {
+            "text": "This expression requires separate interprocedural or effect evidence."
+          },
+          "properties": {
+            "rule": "EFFECTS_INCOMPLETE",
+            "category": "unknown",
+            "path": []
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "examples/notebook-tutorial/04-read-in-a-handler.ts"
+                },
+                "region": {
+                  "startLine": 7,
+                  "startColumn": 5,
+                  "endLine": 7,
+                  "endColumn": 21
+                }
+              }
+            }
+          ]
+        },
+        {
+          "ruleId": "CL6000",
+          "ruleIndex": 0,
+          "level": "warning",
+          "message": {
+            "text": "A call lacks a proven managed activation target or invokes an opaque service."
+          },
+          "properties": {
+            "rule": "EFFECTS_INCOMPLETE",
+            "category": "unknown",
+            "path": []
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "examples/notebook-tutorial/07-restart-with-a-held-read.ts"
+                },
+                "region": {
+                  "startLine": 13,
+                  "startColumn": 19,
+                  "endLine": 13,
+                  "endColumn": 35
+                }
+              }
+            }
+          ]
+        },
+        {
+          "ruleId": "CL6000",
+          "ruleIndex": 0,
+          "level": "warning",
+          "message": {
+            "text": "Property reads require a genuine scope facade in this fragment."
+          },
+          "properties": {
+            "rule": "EFFECTS_INCOMPLETE",
+            "category": "unknown",
+            "path": []
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "examples/notebook-tutorial/08-combine-plugins.ts"
+                },
+                "region": {
+                  "startLine": 14,
+                  "startColumn": 11,
+                  "endLine": 14,
+                  "endColumn": 16
+                }
+              }
+            }
+          ]
+        },
+        {
+          "ruleId": "CL6000",
+          "ruleIndex": 0,
+          "level": "warning",
+          "message": {
+            "text": "This expression requires separate interprocedural or effect evidence."
+          },
+          "properties": {
+            "rule": "EFFECTS_INCOMPLETE",
+            "category": "unknown",
+            "path": []
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "examples/notebook-tutorial/08-combine-plugins.ts"
+                },
+                "region": {
+                  "startLine": 23,
+                  "startColumn": 23,
+                  "endLine": 23,
+                  "endColumn": 58
+                }
+              }
+            }
+          ]
+        },
+        {
+          "ruleId": "CL6000",
+          "ruleIndex": 0,
+          "level": "warning",
+          "message": {
+            "text": "A call lacks a proven managed activation target or invokes an opaque service."
+          },
+          "properties": {
+            "rule": "EFFECTS_INCOMPLETE",
+            "category": "unknown",
+            "path": []
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "examples/notebook-tutorial/09-publish-a-note-event.ts"
+                },
+                "region": {
+                  "startLine": 18,
+                  "startColumn": 7,
+                  "endLine": 18,
+                  "endColumn": 23
+                }
+              }
+            }
+          ]
+        },
+        {
+          "ruleId": "CL6000",
+          "ruleIndex": 0,
+          "level": "warning",
+          "message": {
+            "text": "Property reads require a genuine scope facade in this fragment."
+          },
+          "properties": {
+            "rule": "EFFECTS_INCOMPLETE",
+            "category": "unknown",
+            "path": []
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "examples/notebook-tutorial/09-publish-a-note-event.ts"
+                },
+                "region": {
+                  "startLine": 29,
+                  "startColumn": 11,
+                  "endLine": 29,
+                  "endColumn": 16
+                }
+              }
+            }
+          ]
+        },
+        {
+          "ruleId": "CL6000",
+          "ruleIndex": 0,
+          "level": "warning",
+          "message": {
+            "text": "External or mutable values require separate evidence."
+          },
+          "properties": {
+            "rule": "EFFECTS_INCOMPLETE",
+            "category": "unknown",
+            "path": []
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "examples/notebook-tutorial/lint/refused.ts"
+                },
+                "region": {
+                  "startLine": 4,
+                  "startColumn": 3,
+                  "endLine": 4,
+                  "endColumn": 10
+                }
+              }
+            }
+          ]
+        },
+        {
+          "ruleId": "CL6003",
+          "ruleIndex": 1,
+          "level": "error",
+          "message": {
+            "text": "Calling process.on directly is an ambient host effect."
+          },
+          "properties": {
+            "rule": "EFFECTS_AMBIENT",
+            "category": "refusal",
+            "path": []
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "examples/notebook-tutorial/lint/refused.ts"
+                },
+                "region": {
+                  "startLine": 4,
+                  "startColumn": 3,
+                  "endLine": 6,
+                  "endColumn": 5
+                }
+              }
+            }
+          ]
+        },
+        {
+          "ruleId": "CL6000",
+          "ruleIndex": 0,
+          "level": "warning",
+          "message": {
+            "text": "This expression requires separate interprocedural or effect evidence."
+          },
+          "properties": {
+            "rule": "EFFECTS_INCOMPLETE",
+            "category": "unknown",
+            "path": []
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "examples/notebook-tutorial/lint/unknown.ts"
+                },
+                "region": {
+                  "startLine": 9,
+                  "startColumn": 21,
+                  "endLine": 9,
+                  "endColumn": 90
+                }
+              }
+            }
+          ]
+        },
+        {
+          "ruleId": "CL6000",
+          "ruleIndex": 0,
+          "level": "warning",
+          "message": {
+            "text": "Mutable data allocated by a different callback needs separate evidence."
+          },
+          "properties": {
+            "rule": "EFFECTS_INCOMPLETE",
+            "category": "unknown",
+            "path": []
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "examples/notebook-tutorial/notebook.ts"
+                },
+                "region": {
+                  "startLine": 24,
+                  "startColumn": 7,
+                  "endLine": 24,
+                  "endColumn": 12
+                }
+              }
+            }
+          ]
+        },
+        {
+          "ruleId": "CL6000",
+          "ruleIndex": 0,
+          "level": "warning",
+          "message": {
+            "text": "A call lacks a proven managed activation target or invokes an opaque service."
+          },
+          "properties": {
+            "rule": "EFFECTS_INCOMPLETE",
+            "category": "unknown",
+            "path": []
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "examples/notebook-tutorial/notebook.ts"
+                },
+                "region": {
+                  "startLine": 37,
+                  "startColumn": 7,
+                  "endLine": 37,
+                  "endColumn": 23
+                }
+              }
+            }
+          ]
+        },
+        {
+          "ruleId": "CL6000",
+          "ruleIndex": 0,
+          "level": "warning",
+          "message": {
+            "text": "This operation needs separate resource, service or declaration evidence."
+          },
+          "properties": {
+            "rule": "EFFECTS_INCOMPLETE",
+            "category": "unknown",
+            "path": []
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "examples/notebook-tutorial/sqlite.ts"
+                },
+                "region": {
+                  "startLine": 45,
+                  "startColumn": 19,
+                  "endLine": 48,
+                  "endColumn": 7
+                }
+              }
+            }
+          ]
+        },
+        {
+          "ruleId": "CL6000",
+          "ruleIndex": 0,
+          "level": "warning",
+          "message": {
+            "text": "Startup scope termination, release contracts and detached work require independent evidence."
+          },
+          "properties": {
+            "rule": "EFFECTS_INCOMPLETE",
+            "category": "unknown",
+            "path": []
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "examples/notebook-tutorial/sqlite.ts"
+                },
+                "region": {
+                  "startLine": 56,
+                  "startColumn": 5,
+                  "endLine": 72,
+                  "endColumn": 7
+                }
+              }
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

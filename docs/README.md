@@ -56,5 +56,6 @@ Use these when you have a concrete change to make.
 - [Formal guarantees](explanation/formal-guarantees.md)
 
 Contributors can follow the [architecture](architecture/overview.md), [project goals](GOAL.md),
-[research record](research-status.md), and [verification procedure](../verification/README.md).
+[research record](research-status.md), [static analysis study](research/linter-status.md),
+and [verification procedure](../verification/README.md).
 [Contributing](../CONTRIBUTING.md)

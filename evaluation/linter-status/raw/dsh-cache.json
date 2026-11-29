@@ -1,0 +1,331 @@
+{
+  "formatVersion": 1,
+  "mode": "effects",
+  "components": 3,
+  "verdict": "unknown",
+  "strict": false,
+  "plans": 0,
+  "coverage": {
+    "sources": 5,
+    "declarations": 3,
+    "checkedDeclarations": 0,
+    "verified": 9,
+    "refuted": 0,
+    "unknown": 6
+  },
+  "obligations": [
+    {
+      "kind": "direct-effects",
+      "phase": "activation",
+      "check": "synchronous-activation",
+      "verdict": "verified",
+      "evidence": {
+        "kind": "static-effect-proof",
+        "fragment": "return-convention"
+      },
+      "file": "examples/dsh-free-search-cache/fixture/managed-tools.ts",
+      "line": 41,
+      "column": 95,
+      "endLine": 43,
+      "endColumn": 2
+    },
+    {
+      "kind": "direct-effects",
+      "phase": "activation",
+      "check": "scope-lifetime",
+      "verdict": "verified",
+      "evidence": {
+        "kind": "static-effect-proof",
+        "fragment": "closed-callback"
+      },
+      "file": "examples/dsh-free-search-cache/fixture/managed-tools.ts",
+      "line": 41,
+      "column": 95,
+      "endLine": 43,
+      "endColumn": 2
+    },
+    {
+      "kind": "direct-effects",
+      "phase": "activation",
+      "check": "managed-effects",
+      "verdict": "verified",
+      "evidence": {
+        "kind": "static-effect-proof",
+        "fragment": "closed-callback"
+      },
+      "file": "examples/dsh-free-search-cache/fixture/managed-tools.ts",
+      "line": 41,
+      "column": 95,
+      "endLine": 43,
+      "endColumn": 2
+    },
+    {
+      "kind": "direct-effects",
+      "phase": "activation",
+      "check": "bounded-effects",
+      "verdict": "verified",
+      "evidence": {
+        "kind": "static-effect-proof",
+        "fragment": "closed-callback",
+        "effectUpperBound": 1,
+        "effectLimit": 4096
+      },
+      "file": "examples/dsh-free-search-cache/fixture/managed-tools.ts",
+      "line": 41,
+      "column": 95,
+      "endLine": 43,
+      "endColumn": 2
+    },
+    {
+      "kind": "direct-effects",
+      "phase": "activation",
+      "check": "synchronous-activation",
+      "verdict": "verified",
+      "evidence": {
+        "kind": "static-effect-proof",
+        "fragment": "return-convention"
+      },
+      "file": "examples/dsh-free-search-cache/fixture/managed-tools.ts",
+      "line": 51,
+      "column": 3,
+      "endLine": 53,
+      "endColumn": 4
+    },
+    {
+      "kind": "direct-effects",
+      "phase": "activation",
+      "check": "scope-lifetime",
+      "verdict": "verified",
+      "evidence": {
+        "kind": "static-effect-proof",
+        "fragment": "closed-callback"
+      },
+      "file": "examples/dsh-free-search-cache/fixture/managed-tools.ts",
+      "line": 51,
+      "column": 3,
+      "endLine": 53,
+      "endColumn": 4
+    },
+    {
+      "kind": "direct-effects",
+      "phase": "activation",
+      "check": "managed-effects",
+      "verdict": "verified",
+      "evidence": {
+        "kind": "static-effect-proof",
+        "fragment": "closed-callback"
+      },
+      "file": "examples/dsh-free-search-cache/fixture/managed-tools.ts",
+      "line": 51,
+      "column": 3,
+      "endLine": 53,
+      "endColumn": 4
+    },
+    {
+      "kind": "direct-effects",
+      "phase": "activation",
+      "check": "bounded-effects",
+      "verdict": "verified",
+      "evidence": {
+        "kind": "static-effect-proof",
+        "fragment": "closed-callback",
+        "effectUpperBound": 1,
+        "effectLimit": 4096
+      },
+      "file": "examples/dsh-free-search-cache/fixture/managed-tools.ts",
+      "line": 51,
+      "column": 3,
+      "endLine": 53,
+      "endColumn": 4
+    },
+    {
+      "kind": "direct-effects",
+      "phase": "activation",
+      "check": "scope-lifetime",
+      "verdict": "unknown",
+      "evidence": {
+        "kind": "direct-effect-source",
+        "runtimeGate": "revoked-capability"
+      },
+      "file": "examples/dsh-free-search-cache/fixture/managed-tools.ts",
+      "line": 58,
+      "column": 3,
+      "endLine": 66,
+      "endColumn": 4
+    },
+    {
+      "kind": "direct-effects",
+      "phase": "activation",
+      "check": "managed-effects",
+      "verdict": "unknown",
+      "evidence": {
+        "kind": "direct-effect-source"
+      },
+      "file": "examples/dsh-free-search-cache/fixture/managed-tools.ts",
+      "line": 58,
+      "column": 3,
+      "endLine": 66,
+      "endColumn": 4
+    },
+    {
+      "kind": "direct-effects",
+      "phase": "activation",
+      "check": "bounded-effects",
+      "verdict": "unknown",
+      "evidence": {
+        "kind": "direct-effect-source",
+        "runtimeGate": "activation-effect-limit"
+      },
+      "file": "examples/dsh-free-search-cache/fixture/managed-tools.ts",
+      "line": 58,
+      "column": 3,
+      "endLine": 66,
+      "endColumn": 4
+    },
+    {
+      "kind": "direct-effects",
+      "phase": "activation",
+      "check": "synchronous-activation",
+      "verdict": "verified",
+      "evidence": {
+        "kind": "static-effect-proof",
+        "fragment": "return-convention"
+      },
+      "file": "examples/dsh-free-search-cache/fixture/managed-tools.ts",
+      "line": 58,
+      "column": 3,
+      "endLine": 66,
+      "endColumn": 4
+    },
+    {
+      "kind": "direct-effects",
+      "phase": "handler",
+      "check": "scope-lifetime",
+      "verdict": "unknown",
+      "evidence": {
+        "kind": "direct-effect-source",
+        "runtimeGate": "revoked-capability"
+      },
+      "file": "examples/dsh-free-search-cache/fixture/managed-tools.ts",
+      "line": 64,
+      "column": 15,
+      "endLine": 64,
+      "endColumn": 73
+    },
+    {
+      "kind": "direct-effects",
+      "phase": "handler",
+      "check": "managed-effects",
+      "verdict": "unknown",
+      "evidence": {
+        "kind": "direct-effect-source"
+      },
+      "file": "examples/dsh-free-search-cache/fixture/managed-tools.ts",
+      "line": 64,
+      "column": 15,
+      "endLine": 64,
+      "endColumn": 73
+    },
+    {
+      "kind": "direct-effects",
+      "phase": "handler",
+      "check": "bounded-effects",
+      "verdict": "unknown",
+      "evidence": {
+        "kind": "direct-effect-source"
+      },
+      "file": "examples/dsh-free-search-cache/fixture/managed-tools.ts",
+      "line": 64,
+      "column": 15,
+      "endLine": 64,
+      "endColumn": 73
+    }
+  ],
+  "structuralWords": [
+    {
+      "component": {
+        "file": "examples/dsh-free-search-cache/fixture/managed-tools.ts",
+        "offset": 1232,
+        "line": 41,
+        "column": 31
+      },
+      "scope": "normally-returning-activation",
+      "status": "exact",
+      "steps": [
+        {
+          "op": "provide",
+          "target": {
+            "file": "examples/dsh-free-search-cache/fixture/managed-tools.ts",
+            "offset": 994,
+            "line": 34,
+            "column": 16
+          },
+          "at": {
+            "file": "examples/dsh-free-search-cache/fixture/managed-tools.ts",
+            "offset": 1309,
+            "line": 42,
+            "column": 3
+          }
+        }
+      ]
+    },
+    {
+      "component": {
+        "file": "examples/dsh-free-search-cache/fixture/managed-tools.ts",
+        "offset": 1362,
+        "line": 45,
+        "column": 30
+      },
+      "scope": "normally-returning-activation",
+      "status": "exact",
+      "steps": [
+        {
+          "op": "provide",
+          "target": {
+            "file": "examples/dsh-free-search-cache/fixture/managed-tools.ts",
+            "offset": 1054,
+            "line": 35,
+            "column": 22
+          },
+          "at": {
+            "file": "examples/dsh-free-search-cache/fixture/managed-tools.ts",
+            "offset": 1479,
+            "line": 52,
+            "column": 5
+          }
+        }
+      ]
+    },
+    {
+      "component": {
+        "file": "examples/dsh-free-search-cache/fixture/managed-tools.ts",
+        "offset": 1533,
+        "line": 56,
+        "column": 28
+      },
+      "scope": "normally-returning-activation",
+      "status": "unknown",
+      "at": {
+        "file": "examples/dsh-free-search-cache/fixture/managed-tools.ts",
+        "offset": 1610,
+        "line": 58,
+        "column": 11
+      },
+      "reason": "Property reads require a genuine scope facade in this fragment."
+    }
+  ],
+  "diagnostics": [
+    {
+      "code": "CL6000",
+      "rule": "EFFECTS_INCOMPLETE",
+      "category": "unknown",
+      "message": "Property reads require a genuine scope facade in this fragment.",
+      "path": [],
+      "file": "examples/dsh-free-search-cache/fixture/managed-tools.ts",
+      "line": 58,
+      "column": 11,
+      "endLine": 58,
+      "endColumn": 21
+    }
+  ]
+}

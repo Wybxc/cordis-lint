@@ -1,0 +1,12 @@
+{
+  "extends": "../../../tsconfig.base.json",
+  "compilerOptions": {
+    "noEmit": true,
+    "declaration": false,
+    "declarationMap": false,
+    "lib": ["ES2024"],
+    "allowJs": true,
+    "checkJs": false
+  },
+  "include": ["../../../examples/agent-harness/*.ts", "../../../examples/agent-harness/*.mjs"]
+}

@@ -1,0 +1,142 @@
+{
+  "$schema": "https://raw.githubusercontent.com/oasis-tcs/sarif-spec/master/Schemata/sarif-schema-2.1.0.json",
+  "version": "2.1.0",
+  "runs": [
+    {
+      "tool": {
+        "driver": {
+          "name": "cordis-lint",
+          "semanticVersion": "0.1.0",
+          "rules": [
+            {
+              "id": "CL4000",
+              "shortDescription": {
+                "text": "Native lifecycle coverage is partial"
+              },
+              "help": {
+                "text": "This audit identifies supported migration cases in native TypeScript. Use closed plan admission for model verification."
+              }
+            },
+            {
+              "id": "CL4001",
+              "shortDescription": {
+                "text": "Service read without a declared dependency"
+              },
+              "help": {
+                "text": "A startup service lookup can miss a late provider or keep an obsolete view. Declare the dependency through Cordis injection or a managed plan."
+              }
+            },
+            {
+              "id": "CL4002",
+              "shortDescription": {
+                "text": "Process listener without established lifecycle ownership"
+              },
+              "help": {
+                "text": "Give the installing fiber an exact removal for this listener, or acquire it with a managed resource driver."
+              }
+            }
+          ]
+        }
+      },
+      "properties": {
+        "verdict": "unknown",
+        "mode": "native",
+        "plans": 0,
+        "strict": false,
+        "coverage": {
+          "sources": 3,
+          "declarations": 0,
+          "checkedDeclarations": 0,
+          "verified": 0,
+          "refuted": 0,
+          "unknown": 1
+        }
+      },
+      "results": [
+        {
+          "ruleId": "CL4001",
+          "ruleIndex": 1,
+          "level": "warning",
+          "message": {
+            "text": "Startup reads \"reportCache\" without declaring it as an injected dependency. Native Cordis does not use this snapshot read to refresh the plugin when the provider changes."
+          },
+          "properties": {
+            "rule": "native-service-snapshot",
+            "category": "finding",
+            "path": [],
+            "subject": "reportCache"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "evaluation/linter-status/generated-native-controls/legacy.ts"
+                },
+                "region": {
+                  "startLine": 11,
+                  "startColumn": 50,
+                  "endLine": 11,
+                  "endColumn": 72
+                }
+              }
+            }
+          ]
+        },
+        {
+          "ruleId": "CL4002",
+          "ruleIndex": 2,
+          "level": "warning",
+          "message": {
+            "text": "Startup registers a process \"beforeExit\" listener without recognized fiber cleanup. Own its removal in a Cordis effect."
+          },
+          "properties": {
+            "rule": "native-listener-ownership",
+            "category": "finding",
+            "path": [],
+            "subject": "beforeExit"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "evaluation/linter-status/generated-native-controls/legacy.ts"
+                },
+                "region": {
+                  "startLine": 14,
+                  "startColumn": 5,
+                  "endLine": 14,
+                  "endColumn": 41
+                }
+              }
+            }
+          ]
+        },
+        {
+          "ruleId": "CL4000",
+          "ruleIndex": 0,
+          "level": "warning",
+          "message": {
+            "text": "This audit identifies supported migration cases in native TypeScript. Use closed plan admission for model verification."
+          },
+          "properties": {
+            "rule": "native-audit-scope",
+            "category": "unknown",
+            "path": []
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "evaluation/linter-status/generated-native-controls/tsconfig.json"
+                },
+                "region": {
+                  "startLine": 1
+                }
+              }
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

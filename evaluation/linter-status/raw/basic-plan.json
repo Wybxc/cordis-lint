@@ -1,0 +1,49 @@
+{
+  "formatVersion": 1,
+  "verdict": "unknown",
+  "strict": false,
+  "plans": 1,
+  "coverage": {
+    "sources": 2,
+    "declarations": 1,
+    "checkedDeclarations": 1,
+    "verified": 1,
+    "refuted": 0,
+    "unknown": 1
+  },
+  "obligations": [
+    {
+      "kind": "plan-admission",
+      "verdict": "unknown",
+      "evidence": {
+        "kind": "unsupported-source"
+      },
+      "file": "examples/basic/main.ts",
+      "line": 1,
+      "column": 1
+    },
+    {
+      "kind": "plan-admission",
+      "verdict": "verified",
+      "evidence": {
+        "kind": "model-checker",
+        "checker": "checkPlan"
+      },
+      "file": "examples/basic/plan.ts",
+      "line": 3,
+      "column": 21
+    }
+  ],
+  "diagnostics": [
+    {
+      "code": "CL2004",
+      "rule": "ROCQ_NO_PLAN",
+      "category": "unknown",
+      "message": "This source contains no closed Cordis plan declaration.",
+      "path": [],
+      "file": "examples/basic/main.ts",
+      "line": 1,
+      "column": 1
+    }
+  ]
+}

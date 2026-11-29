@@ -1,0 +1,14 @@
+{
+  "extends": "../../../tsconfig.base.json",
+  "compilerOptions": {
+    "noEmit": true,
+    "declaration": false,
+    "declarationMap": false,
+    "allowJs": true,
+    "checkJs": false
+  },
+  "include": [
+    "../../../examples/dsh-free-search-cache/fixture/*.ts",
+    "../../../examples/dsh-free-search-cache/fixture/*.mjs"
+  ]
+}

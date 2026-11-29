@@ -1,0 +1,202 @@
+{
+  "formatVersion": 1,
+  "verdict": "admitted",
+  "diagnostics": [],
+  "mode": "scoped",
+  "plan": {
+    "roots": ["primary", "standby", "client", "monitor"],
+    "components": {
+      "primary": {
+        "requires": [],
+        "private": ["memo"],
+        "exports": {
+          "routes": 5
+        },
+        "program": [
+          {
+            "op": "provide",
+            "key": "routes",
+            "initial": {}
+          },
+          {
+            "op": "provide",
+            "key": "memo",
+            "initial": {
+              "owner": "primary"
+            }
+          },
+          {
+            "op": "put",
+            "key": "routes",
+            "slot": "/deployment",
+            "value": {
+              "status": "production primary"
+            },
+            "priority": 0
+          },
+          {
+            "op": "spawn",
+            "component": "memoWriter"
+          }
+        ],
+        "reactions": {}
+      },
+      "standby": {
+        "requires": [],
+        "private": ["memo"],
+        "exports": {
+          "routes": 5
+        },
+        "program": [
+          {
+            "op": "provide",
+            "key": "routes",
+            "initial": {}
+          },
+          {
+            "op": "provide",
+            "key": "memo",
+            "initial": {
+              "owner": "standby"
+            }
+          },
+          {
+            "op": "put",
+            "key": "routes",
+            "slot": "/deployment",
+            "value": {
+              "status": "production standby"
+            },
+            "priority": 0
+          },
+          {
+            "op": "spawn",
+            "component": "memoWriter"
+          }
+        ],
+        "reactions": {}
+      },
+      "client": {
+        "requires": [
+          {
+            "kind": "global",
+            "key": "routes"
+          }
+        ],
+        "private": [],
+        "exports": {},
+        "program": [
+          {
+            "op": "put",
+            "key": "routes",
+            "slot": "/ready",
+            "value": {
+              "status": "production ready"
+            },
+            "priority": 0
+          }
+        ],
+        "reactions": {}
+      },
+      "memoWriter": {
+        "requires": [
+          {
+            "kind": "local",
+            "key": "memo"
+          }
+        ],
+        "private": [],
+        "exports": {},
+        "program": [
+          {
+            "op": "put",
+            "key": "memo",
+            "slot": "deployment",
+            "value": "production ready",
+            "priority": 0
+          }
+        ],
+        "reactions": {}
+      },
+      "monitor": {
+        "requires": [
+          {
+            "kind": "global",
+            "key": "routes"
+          }
+        ],
+        "private": [],
+        "exports": {},
+        "program": [
+          {
+            "op": "spawn",
+            "component": "client"
+          }
+        ],
+        "reactions": {
+          "refresh": "client"
+        }
+      }
+    }
+  },
+  "liveness": {
+    "eligible": true,
+    "rankBound": 2,
+    "ranks": [
+      {
+        "component": "primary",
+        "rank": 0
+      },
+      {
+        "component": "standby",
+        "rank": 0
+      },
+      {
+        "component": "memoWriter",
+        "rank": 1
+      },
+      {
+        "component": "monitor",
+        "rank": 1
+      },
+      {
+        "component": "client",
+        "rank": 2
+      }
+    ]
+  },
+  "controlConfluence": {
+    "eligible": false,
+    "startupSpawnBlockers": [
+      {
+        "component": "primary",
+        "target": "memoWriter",
+        "path": ["components", "primary", "program", 3, "component"]
+      },
+      {
+        "component": "standby",
+        "target": "memoWriter",
+        "path": ["components", "standby", "program", 3, "component"]
+      },
+      {
+        "component": "monitor",
+        "target": "client",
+        "path": ["components", "monitor", "program", 0, "component"]
+      }
+    ]
+  },
+  "spawnConfluence": {
+    "declarationEligible": true
+  },
+  "evidence": {
+    "kind": "interpreted-elaboration",
+    "semantics": "cordis-render-v1",
+    "compiler": "5.9.3",
+    "entry": "certified-scoped.ts",
+    "exportName": "sitePlan",
+    "sourcesSha256": "572608ffb28a30862eb877e90f6a53c076cd7a4024c591078209d0d322096345",
+    "planSha256": "a7b990b22d54f9173fbbf3513ca57c68cfccead5f5ace624f7076d4b26c0e277",
+    "configSha256": "a6b58ba883f692291b85bef50de55bdd5f4d3cd11e8759e52a754fd5327bc64d",
+    "configFile": "settings.production.json"
+  }
+}

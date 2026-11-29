@@ -1,0 +1,356 @@
+{
+  "checkout": "21c67073a7ecb70422e464a9f4c82c782a04dee6",
+  "sampleCount": 5,
+  "warmQueriesPerSample": 50,
+  "workloads": {
+    "notebook-app": {
+      "project": "evaluation/linter-status/configs/notebook-app.json",
+      "file": "examples/notebook-tutorial/notebook.ts",
+      "editFunction": "show",
+      "sources": 1,
+      "components": 4,
+      "obligations": 31,
+      "reuse": {
+        "oldProgramReusedAfterEdit": [false, false, false, false, false],
+        "unchangedSourceIdentities": [0, 0, 0, 0, 0]
+      },
+      "timingMs": {
+        "typeScriptCli": {
+          "median": 268.941,
+          "min": 262.016,
+          "max": 273.756,
+          "samples": [270.19, 268.941, 262.016, 273.756, 262.575]
+        },
+        "effectsCli": {
+          "median": 416.516,
+          "min": 411.675,
+          "max": 421.281,
+          "samples": [418.008, 411.675, 416.516, 414.781, 421.281]
+        },
+        "createProgram": {
+          "median": 92.952,
+          "min": 90.263,
+          "max": 115.322,
+          "samples": [115.322, 92.952, 90.658, 94.911, 90.263]
+        },
+        "typeScriptDiagnosticsAfterBuild": {
+          "median": 45.438,
+          "min": 44.647,
+          "max": 46.331,
+          "samples": [44.647, 45.876, 46.331, 45.438, 44.981]
+        },
+        "allSourceAuditAfterDiagnostics": {
+          "median": 4.512,
+          "min": 3.963,
+          "max": 9.547,
+          "samples": [4.576, 4.512, 3.963, 9.547, 4.207]
+        },
+        "oneFileAuditAfterDiagnostics": {
+          "median": 4.057,
+          "min": 3.903,
+          "max": 4.568,
+          "samples": [4.108, 4.057, 4.568, 3.984, 3.903]
+        },
+        "unchangedAuditPerQuery": {
+          "median": 0.003,
+          "min": 0.003,
+          "max": 0.004,
+          "samples": [0.004, 0.003, 0.003, 0.003, 0.003]
+        },
+        "programAfterOneFunctionEdit": {
+          "median": 2.717,
+          "min": 2.429,
+          "max": 7.873,
+          "samples": [7.873, 2.574, 2.717, 7.357, 2.429]
+        },
+        "typeScriptDiagnosticsAfterEdit": {
+          "median": 18.277,
+          "min": 16.549,
+          "max": 21.749,
+          "samples": [18.277, 21.749, 16.549, 17.595, 21.327]
+        },
+        "allSourceAuditAfterEditAndDiagnostics": {
+          "median": 4.104,
+          "min": 4.095,
+          "max": 5.19,
+          "samples": [4.095, 4.104, 5.19, 4.279, 4.098]
+        }
+      }
+    },
+    "lifecycle-effects": {
+      "project": "examples/lifecycle-effects/tsconfig.json",
+      "file": "examples/lifecycle-effects/app.ts",
+      "editFunction": "createNotesApplication",
+      "sources": 2,
+      "components": 9,
+      "obligations": 69,
+      "reuse": {
+        "oldProgramReusedAfterEdit": [false, false, false, false, false],
+        "unchangedSourceIdentities": [1, 1, 1, 1, 1]
+      },
+      "timingMs": {
+        "typeScriptCli": {
+          "median": 360.24,
+          "min": 345.99,
+          "max": 391.739,
+          "samples": [360.24, 381.983, 356.045, 391.739, 345.99]
+        },
+        "effectsCli": {
+          "median": 517.393,
+          "min": 505.809,
+          "max": 601.556,
+          "samples": [517.393, 601.556, 505.809, 522.589, 510.72]
+        },
+        "createProgram": {
+          "median": 92.61,
+          "min": 90.119,
+          "max": 116.169,
+          "samples": [92.61, 116.169, 91.23, 95.266, 90.119]
+        },
+        "typeScriptDiagnosticsAfterBuild": {
+          "median": 92.069,
+          "min": 78.074,
+          "max": 98.466,
+          "samples": [92.069, 94.142, 85.173, 98.466, 78.074]
+        },
+        "allSourceAuditAfterDiagnostics": {
+          "median": 12.385,
+          "min": 12.1,
+          "max": 12.506,
+          "samples": [12.506, 12.385, 12.461, 12.171, 12.1]
+        },
+        "oneFileAuditAfterDiagnostics": {
+          "median": 12.179,
+          "min": 11.935,
+          "max": 12.417,
+          "samples": [12.265, 12.047, 12.179, 12.417, 11.935]
+        },
+        "unchangedAuditPerQuery": {
+          "median": 0.004,
+          "min": 0.003,
+          "max": 0.005,
+          "samples": [0.003, 0.004, 0.004, 0.005, 0.004]
+        },
+        "programAfterOneFunctionEdit": {
+          "median": 3.541,
+          "min": 3.366,
+          "max": 7.58,
+          "samples": [3.541, 7.58, 3.366, 3.58, 3.503]
+        },
+        "typeScriptDiagnosticsAfterEdit": {
+          "median": 52.443,
+          "min": 49.504,
+          "max": 56.519,
+          "samples": [56.519, 52.443, 53.452, 49.504, 49.84]
+        },
+        "allSourceAuditAfterEditAndDiagnostics": {
+          "median": 12.114,
+          "min": 11.633,
+          "max": 15.971,
+          "samples": [12.608, 15.971, 12.114, 11.633, 11.909]
+        }
+      }
+    },
+    "agent-all": {
+      "project": "evaluation/linter-status/configs/agent-all.json",
+      "file": "examples/agent-harness/app.ts",
+      "editFunction": "createManagedHarness",
+      "sources": 18,
+      "components": 38,
+      "obligations": 237,
+      "reuse": {
+        "oldProgramReusedAfterEdit": [false, false, false, false, false],
+        "unchangedSourceIdentities": [17, 17, 17, 17, 17]
+      },
+      "timingMs": {
+        "typeScriptCli": {
+          "median": 579.671,
+          "min": 574.929,
+          "max": 583.225,
+          "samples": [582.999, 583.225, 574.929, 575.913, 579.671]
+        },
+        "effectsCli": {
+          "median": 823.425,
+          "min": 820.596,
+          "max": 832.88,
+          "samples": [823.425, 823.271, 826.496, 820.596, 832.88]
+        },
+        "createProgram": {
+          "median": 124.022,
+          "min": 119.142,
+          "max": 133.121,
+          "samples": [124.022, 120.334, 133.121, 124.752, 119.142]
+        },
+        "typeScriptDiagnosticsAfterBuild": {
+          "median": 239.073,
+          "min": 234.651,
+          "max": 245.837,
+          "samples": [245.837, 243.175, 237.21, 234.651, 239.073]
+        },
+        "allSourceAuditAfterDiagnostics": {
+          "median": 68.588,
+          "min": 67.334,
+          "max": 69.213,
+          "samples": [67.993, 68.588, 69.213, 67.334, 69.02]
+        },
+        "oneFileAuditAfterDiagnostics": {
+          "median": 13.981,
+          "min": 13.414,
+          "max": 14.207,
+          "samples": [14.03, 13.583, 14.207, 13.414, 13.981]
+        },
+        "unchangedAuditPerQuery": {
+          "median": 0.019,
+          "min": 0.018,
+          "max": 0.02,
+          "samples": [0.02, 0.019, 0.019, 0.018, 0.018]
+        },
+        "programAfterOneFunctionEdit": {
+          "median": 3.835,
+          "min": 3.715,
+          "max": 3.986,
+          "samples": [3.986, 3.801, 3.715, 3.839, 3.835]
+        },
+        "typeScriptDiagnosticsAfterEdit": {
+          "median": 186.882,
+          "min": 184.139,
+          "max": 192.734,
+          "samples": [190.295, 186.882, 185.695, 184.139, 192.734]
+        },
+        "allSourceAuditAfterEditAndDiagnostics": {
+          "median": 65.652,
+          "min": 64.795,
+          "max": 67.086,
+          "samples": [65.652, 67.086, 65.385, 66.042, 64.795]
+        }
+      }
+    }
+  },
+  "editorProxy": {
+    "file": "examples/notebook-tutorial/notebook.ts",
+    "config": "examples/notebook-tutorial/tsconfig.json",
+    "firstTyped": 251.333,
+    "firstRuleWithWarmParser": 23.203,
+    "timingMs": {
+      "syntaxOnlyUnchanged": {
+        "median": 1.248,
+        "min": 1.09,
+        "max": 2.846,
+        "samples": [2.846, 1.397, 1.09, 1.248, 1.114]
+      },
+      "ruleWithOneFunctionEdit": {
+        "median": 21.479,
+        "min": 20.92,
+        "max": 26.789,
+        "samples": [26.789, 21.861, 21.359, 21.479, 20.92]
+      },
+      "typed": {
+        "median": 4.097,
+        "min": 1.071,
+        "max": 4.615,
+        "samples": [4.615, 1.271, 4.117, 1.071, 4.097]
+      },
+      "typedWithRule": {
+        "median": 23.899,
+        "min": 18.36,
+        "max": 26.098,
+        "samples": [18.36, 26.097, 23.899, 26.098, 18.444]
+      }
+    }
+  },
+  "scale": [
+    {
+      "virtualSourceFiles": 1,
+      "timingMs": {
+        "createProgram": {
+          "median": 89.435,
+          "min": 89.093,
+          "max": 95.048,
+          "samples": [94.585, 89.435, 89.164, 95.048, 89.093]
+        },
+        "typeScriptDiagnostics": {
+          "median": 41.716,
+          "min": 40.978,
+          "max": 41.779,
+          "samples": [41.753, 41.716, 41.329, 41.779, 40.978]
+        },
+        "allSourceAudit": {
+          "median": 3.589,
+          "min": 3.492,
+          "max": 3.617,
+          "samples": [3.518, 3.492, 3.589, 3.592, 3.617]
+        }
+      }
+    },
+    {
+      "virtualSourceFiles": 4,
+      "timingMs": {
+        "createProgram": {
+          "median": 90.553,
+          "min": 89.136,
+          "max": 95.37,
+          "samples": [89.136, 95.124, 95.37, 90.553, 89.872]
+        },
+        "typeScriptDiagnostics": {
+          "median": 55.529,
+          "min": 55.037,
+          "max": 61.881,
+          "samples": [55.34, 55.037, 55.529, 61.881, 59.42]
+        },
+        "allSourceAudit": {
+          "median": 12.99,
+          "min": 12.902,
+          "max": 13.151,
+          "samples": [12.967, 12.99, 13.151, 12.902, 13.013]
+        }
+      }
+    },
+    {
+      "virtualSourceFiles": 16,
+      "timingMs": {
+        "createProgram": {
+          "median": 90.554,
+          "min": 89.932,
+          "max": 98.152,
+          "samples": [90.554, 98.152, 90.167, 89.932, 92.986]
+        },
+        "typeScriptDiagnostics": {
+          "median": 113.466,
+          "min": 106.147,
+          "max": 137.774,
+          "samples": [137.774, 115.988, 106.147, 113.466, 107.9]
+        },
+        "allSourceAudit": {
+          "median": 52.578,
+          "min": 49.682,
+          "max": 54.268,
+          "samples": [50.712, 53.575, 54.268, 49.682, 52.578]
+        }
+      }
+    },
+    {
+      "virtualSourceFiles": 64,
+      "timingMs": {
+        "createProgram": {
+          "median": 92.783,
+          "min": 91.402,
+          "max": 98.95,
+          "samples": [92.056, 98.95, 92.783, 96.937, 91.402]
+        },
+        "typeScriptDiagnostics": {
+          "median": 329.767,
+          "min": 324.683,
+          "max": 353.602,
+          "samples": [353.602, 328.577, 329.767, 324.683, 336.446]
+        },
+        "allSourceAudit": {
+          "median": 198.611,
+          "min": 193.827,
+          "max": 202.726,
+          "samples": [193.827, 198.611, 195.988, 200.662, 202.726]
+        }
+      }
+    }
+  ],
+  "workerMaxRssKiB": 2169440
+}

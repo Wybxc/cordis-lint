@@ -1,0 +1,65 @@
+{
+  "formatVersion": 1,
+  "mode": "native",
+  "verdict": "refused",
+  "strict": false,
+  "plans": 0,
+  "coverage": {
+    "sources": 1,
+    "declarations": 0,
+    "checkedDeclarations": 0,
+    "verified": 0,
+    "refuted": 0,
+    "unknown": 1
+  },
+  "obligations": [
+    {
+      "kind": "native-lifecycle",
+      "verdict": "unknown",
+      "evidence": {
+        "kind": "native-audit"
+      },
+      "file": "evaluation/linter-status/configs/dsh-published-config-editor.json"
+    }
+  ],
+  "diagnostics": [
+    {
+      "code": "CL4000",
+      "rule": "native-audit-scope",
+      "category": "unknown",
+      "message": "This audit identifies supported migration cases in native TypeScript. Use closed plan admission for model verification.",
+      "path": [],
+      "file": "evaluation/linter-status/configs/dsh-published-config-editor.json"
+    },
+    {
+      "code": "CL2006",
+      "rule": "TS7016",
+      "category": "refusal",
+      "message": "Could not find a declaration file for module 'js-yaml'. 'examples/dsh-free-search-settings/fixture/node_modules/js-yaml/dist/js-yaml.mjs' implicitly has an 'any' type.\n  Try `npm i --save-dev @types/js-yaml` if it exists or add a new declaration (.d.ts) file containing `declare module 'js-yaml';`",
+      "path": [],
+      "file": "examples/dsh-free-search-settings/fixture/node_modules/@deepseek-ai/dsh-config-editor/src/index.ts",
+      "line": 7,
+      "column": 18
+    },
+    {
+      "code": "CL2006",
+      "rule": "TS2307",
+      "category": "refusal",
+      "message": "Cannot find module '@deepseek-ai/dsh-hmr' or its corresponding type declarations.",
+      "path": [],
+      "file": "examples/dsh-free-search-settings/fixture/node_modules/@deepseek-ai/dsh-config-editor/src/index.ts",
+      "line": 9,
+      "column": 21
+    },
+    {
+      "code": "CL2006",
+      "rule": "TS2748",
+      "category": "refusal",
+      "message": "Cannot access ambient const enums when 'isolatedModules' is enabled.",
+      "path": [],
+      "file": "examples/dsh-free-search-settings/fixture/node_modules/@deepseek-ai/dsh-config-editor/src/index.ts",
+      "line": 102,
+      "column": 29
+    }
+  ]
+}

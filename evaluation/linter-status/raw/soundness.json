@@ -1,0 +1,2759 @@
+[
+  {
+    "id": "closed-plan-admitted",
+    "rule": "strict",
+    "premise": "A closed plan supplies every declared service and contains no effect.",
+    "source": "import { definePlan } from 'cordis-safe'\nexport const plan = definePlan({ components: { app: { requires: [], provides: [], program: [] } } })",
+    "check": {
+      "status": 0,
+      "json": {
+        "formatVersion": 1,
+        "verdict": "admitted",
+        "strict": false,
+        "plans": 1,
+        "coverage": {
+          "sources": 1,
+          "declarations": 1,
+          "checkedDeclarations": 1,
+          "verified": 1,
+          "refuted": 0,
+          "unknown": 0
+        },
+        "obligations": [
+          {
+            "kind": "plan-admission",
+            "verdict": "verified",
+            "evidence": {
+              "kind": "model-checker",
+              "checker": "checkPlan"
+            },
+            "file": "soundness-fixtures/closed-plan-admitted/module.ts",
+            "line": 2,
+            "column": 21
+          }
+        ],
+        "diagnostics": []
+      }
+    },
+    "strict": {
+      "status": 0,
+      "json": {
+        "formatVersion": 1,
+        "verdict": "admitted",
+        "strict": true,
+        "plans": 1,
+        "coverage": {
+          "sources": 1,
+          "declarations": 1,
+          "checkedDeclarations": 1,
+          "verified": 1,
+          "refuted": 0,
+          "unknown": 0
+        },
+        "obligations": [
+          {
+            "kind": "plan-admission",
+            "verdict": "verified",
+            "evidence": {
+              "kind": "model-checker",
+              "checker": "checkPlan"
+            },
+            "file": "soundness-fixtures/closed-plan-admitted/module.ts",
+            "line": 2,
+            "column": 21
+          }
+        ],
+        "diagnostics": []
+      }
+    },
+    "lint": []
+  },
+  {
+    "id": "closed-plan-refused",
+    "rule": "strict",
+    "premise": "The finite instruction targets an undeclared service.",
+    "source": "import { definePlan } from 'cordis-safe'\nexport const plan = definePlan({ components: { app: { requires: [], provides: [], program: [{ op: 'put', key: 'web', slot: '/', value: true }] } } })",
+    "check": {
+      "status": 1,
+      "json": {
+        "formatVersion": 1,
+        "verdict": "refused",
+        "strict": false,
+        "plans": 1,
+        "coverage": {
+          "sources": 1,
+          "declarations": 1,
+          "checkedDeclarations": 1,
+          "verified": 0,
+          "refuted": 1,
+          "unknown": 0
+        },
+        "obligations": [
+          {
+            "kind": "plan-admission",
+            "verdict": "refuted",
+            "evidence": {
+              "kind": "model-checker",
+              "checker": "checkPlan"
+            },
+            "file": "soundness-fixtures/closed-plan-refused/module.ts",
+            "line": 2,
+            "column": 21
+          }
+        ],
+        "diagnostics": [
+          {
+            "code": "CL1012",
+            "rule": "undeclared-access",
+            "category": "refusal",
+            "message": "Service web must be required or provided earlier on this path.",
+            "path": ["components", "app", "program", 0, "key"],
+            "file": "soundness-fixtures/closed-plan-refused/module.ts",
+            "line": 2,
+            "column": 111
+          }
+        ]
+      }
+    },
+    "strict": {
+      "status": 1,
+      "json": {
+        "formatVersion": 1,
+        "verdict": "refused",
+        "strict": true,
+        "plans": 1,
+        "coverage": {
+          "sources": 1,
+          "declarations": 1,
+          "checkedDeclarations": 1,
+          "verified": 0,
+          "refuted": 1,
+          "unknown": 0
+        },
+        "obligations": [
+          {
+            "kind": "plan-admission",
+            "verdict": "refuted",
+            "evidence": {
+              "kind": "model-checker",
+              "checker": "checkPlan"
+            },
+            "file": "soundness-fixtures/closed-plan-refused/module.ts",
+            "line": 2,
+            "column": 21
+          }
+        ],
+        "diagnostics": [
+          {
+            "code": "CL1012",
+            "rule": "undeclared-access",
+            "category": "refusal",
+            "message": "Service web must be required or provided earlier on this path.",
+            "path": ["components", "app", "program", 0, "key"],
+            "file": "soundness-fixtures/closed-plan-refused/module.ts",
+            "line": 2,
+            "column": 111
+          }
+        ]
+      }
+    },
+    "lint": [
+      {
+        "ruleId": "cordis/closed-plan",
+        "severity": 2,
+        "message": "CL1012 $[\"components\"][\"app\"][\"program\"][0][\"key\"] Service web must be required or provided earlier on this path.",
+        "line": 2,
+        "column": 111,
+        "nodeType": null,
+        "messageId": "diagnostic"
+      }
+    ]
+  },
+  {
+    "id": "closed-plan-unknown",
+    "rule": "strict",
+    "premise": "No closed plan is supplied by this source.",
+    "source": "export const components = () => ({ app: { requires: [], provides: [], program: [] } })",
+    "check": {
+      "status": 0,
+      "json": {
+        "formatVersion": 1,
+        "verdict": "unknown",
+        "strict": false,
+        "plans": 0,
+        "coverage": {
+          "sources": 1,
+          "declarations": 0,
+          "checkedDeclarations": 0,
+          "verified": 0,
+          "refuted": 0,
+          "unknown": 1
+        },
+        "obligations": [
+          {
+            "kind": "plan-admission",
+            "verdict": "unknown",
+            "evidence": {
+              "kind": "unsupported-source"
+            },
+            "file": "soundness-fixtures/closed-plan-unknown/module.ts",
+            "line": 1,
+            "column": 1
+          }
+        ],
+        "diagnostics": [
+          {
+            "code": "CL2004",
+            "rule": "ROCQ_NO_PLAN",
+            "category": "unknown",
+            "message": "This source contains no closed Cordis plan declaration.",
+            "path": [],
+            "file": "soundness-fixtures/closed-plan-unknown/module.ts",
+            "line": 1,
+            "column": 1
+          }
+        ]
+      }
+    },
+    "strict": {
+      "status": 1,
+      "json": {
+        "formatVersion": 1,
+        "verdict": "unknown",
+        "strict": true,
+        "plans": 0,
+        "coverage": {
+          "sources": 1,
+          "declarations": 0,
+          "checkedDeclarations": 0,
+          "verified": 0,
+          "refuted": 0,
+          "unknown": 1
+        },
+        "obligations": [
+          {
+            "kind": "plan-admission",
+            "verdict": "unknown",
+            "evidence": {
+              "kind": "unsupported-source"
+            },
+            "file": "soundness-fixtures/closed-plan-unknown/module.ts",
+            "line": 1,
+            "column": 1
+          }
+        ],
+        "diagnostics": [
+          {
+            "code": "CL2004",
+            "rule": "ROCQ_NO_PLAN",
+            "category": "unknown",
+            "message": "This source contains no closed Cordis plan declaration.",
+            "path": [],
+            "file": "soundness-fixtures/closed-plan-unknown/module.ts",
+            "line": 1,
+            "column": 1
+          }
+        ]
+      }
+    },
+    "lint": [
+      {
+        "ruleId": "cordis/closed-plan",
+        "severity": 2,
+        "message": "CL2004 $ This source contains no closed Cordis plan declaration.",
+        "line": 1,
+        "column": 1,
+        "nodeType": null,
+        "messageId": "diagnostic"
+      }
+    ]
+  },
+  {
+    "id": "closed-plan-helper-refused",
+    "rule": "strict",
+    "premise": "A helper constructs a runtime-valid declaration. A closed declaration profile refuses the call in its input syntax.",
+    "source": "import { definePlan } from 'cordis-safe'\nconst components = () => ({ app: { requires: [], provides: [], program: [] } })\nexport const plan = definePlan({ components: components() })",
+    "check": {
+      "status": 1,
+      "json": {
+        "formatVersion": 1,
+        "verdict": "refused",
+        "strict": false,
+        "plans": 1,
+        "coverage": {
+          "sources": 1,
+          "declarations": 1,
+          "checkedDeclarations": 0,
+          "verified": 0,
+          "refuted": 1,
+          "unknown": 0
+        },
+        "obligations": [
+          {
+            "kind": "plan-admission",
+            "verdict": "refuted",
+            "evidence": {
+              "kind": "front-end-refusal"
+            },
+            "file": "soundness-fixtures/closed-plan-helper-refused/module.ts",
+            "line": 3,
+            "column": 21
+          }
+        ],
+        "diagnostics": [
+          {
+            "code": "CL2003",
+            "rule": "ROCQ_LITERAL",
+            "category": "refusal",
+            "message": "Use inline JSON data. References, calls, spreads, array holes, and type casts are outside the declaration grammar.",
+            "path": ["components"],
+            "file": "soundness-fixtures/closed-plan-helper-refused/module.ts",
+            "line": 3,
+            "column": 46
+          }
+        ]
+      }
+    },
+    "strict": {
+      "status": 1,
+      "json": {
+        "formatVersion": 1,
+        "verdict": "refused",
+        "strict": true,
+        "plans": 1,
+        "coverage": {
+          "sources": 1,
+          "declarations": 1,
+          "checkedDeclarations": 0,
+          "verified": 0,
+          "refuted": 1,
+          "unknown": 0
+        },
+        "obligations": [
+          {
+            "kind": "plan-admission",
+            "verdict": "refuted",
+            "evidence": {
+              "kind": "front-end-refusal"
+            },
+            "file": "soundness-fixtures/closed-plan-helper-refused/module.ts",
+            "line": 3,
+            "column": 21
+          }
+        ],
+        "diagnostics": [
+          {
+            "code": "CL2003",
+            "rule": "ROCQ_LITERAL",
+            "category": "refusal",
+            "message": "Use inline JSON data. References, calls, spreads, array holes, and type casts are outside the declaration grammar.",
+            "path": ["components"],
+            "file": "soundness-fixtures/closed-plan-helper-refused/module.ts",
+            "line": 3,
+            "column": 46
+          }
+        ]
+      }
+    },
+    "lint": [
+      {
+        "ruleId": "cordis/closed-plan",
+        "severity": 2,
+        "message": "CL2003 $[\"components\"] Use inline JSON data. References, calls, spreads, array holes, and type casts are outside the declaration grammar.",
+        "line": 3,
+        "column": 46,
+        "nodeType": null,
+        "messageId": "diagnostic"
+      }
+    ]
+  },
+  {
+    "id": "compiled-plan-admitted",
+    "rule": "compiled",
+    "premise": "A bounded authored component provides its declared service.",
+    "source": "\nimport { createComponentAuthoring, defineRenderService } from 'cordis-safe'\nconst service = defineRenderService('commands', {})\nconst build = createComponentAuthoring({ commands: service })\nconst host = build.defineComponent({ provides: ['commands'] }, (scope) => { scope.provide('commands') })\nexport const plan = build.elaboratePlan({ config: null, components: { host } }, { trust: 'execute-render-callbacks' })",
+    "check": {
+      "status": 0,
+      "json": {
+        "formatVersion": 1,
+        "verdict": "admitted",
+        "diagnostics": [],
+        "mode": "core",
+        "plan": {
+          "components": {
+            "host": {
+              "requires": [],
+              "provides": ["commands"],
+              "program": [
+                {
+                  "op": "provide",
+                  "key": "commands",
+                  "initial": {}
+                }
+              ],
+              "optional": [],
+              "variants": [],
+              "reactions": {}
+            }
+          }
+        },
+        "evidence": {
+          "kind": "interpreted-elaboration",
+          "semantics": "cordis-render-v1",
+          "compiler": "5.9.3",
+          "entry": "module.ts",
+          "exportName": "plan",
+          "sourcesSha256": "770bd3b4635bc5f988eda491b9516101bb8f8796b9860833844d4affa3bd1f2a",
+          "planSha256": "bfda51829ed24b17a313450d78bd0d9dbf4fb966191fe4d3b004459435dd0139"
+        }
+      }
+    },
+    "lint": []
+  },
+  {
+    "id": "compiled-plan-refused",
+    "rule": "compiled",
+    "premise": "The elaborated component declares a provision and emits no provide instruction.",
+    "source": "\nimport { createComponentAuthoring, defineRenderService } from 'cordis-safe'\nconst service = defineRenderService('commands', {})\nconst build = createComponentAuthoring({ commands: service })\nconst host = build.defineComponent({ provides: ['commands'] }, () => {})\nexport const plan = build.elaboratePlan({ config: null, components: { host } }, { trust: 'execute-render-callbacks' })",
+    "check": {
+      "status": 1,
+      "json": {
+        "formatVersion": 1,
+        "verdict": "refused",
+        "diagnostics": [
+          {
+            "path": ["components", "host", "program"],
+            "message": "Successful startup must provide commands.",
+            "line": 6,
+            "column": 21,
+            "category": "refusal",
+            "code": "CL1013",
+            "rule": "total-provision",
+            "file": "soundness-fixtures/compiled-plan-refused/module.ts"
+          }
+        ]
+      }
+    },
+    "lint": [
+      {
+        "ruleId": "cordis/compiled-plan",
+        "severity": 2,
+        "message": "CL1013 $[\"components\"][\"host\"][\"program\"] Successful startup must provide commands.",
+        "line": 6,
+        "column": 21,
+        "nodeType": null,
+        "messageId": "diagnostic"
+      }
+    ]
+  },
+  {
+    "id": "compiled-plan-unknown",
+    "rule": "compiled",
+    "premise": "A write to a captured mutable array falls outside the finite evaluator.",
+    "source": "\nimport { createComponentAuthoring, defineRenderService } from 'cordis-safe'\nconst service = defineRenderService('commands', {})\nconst build = createComponentAuthoring({ commands: service })\nconst shared: string[] = []\nconst host = build.defineComponent({}, () => { shared.push('side effect') })\nexport const plan = build.elaboratePlan({ config: null, components: { host } }, { trust: 'execute-render-callbacks' })",
+    "check": {
+      "status": 1,
+      "json": {
+        "formatVersion": 1,
+        "verdict": "unknown",
+        "diagnostics": [
+          {
+            "message": "Evaluation can mutate only data created during this invocation.",
+            "path": [],
+            "line": 6,
+            "column": 48,
+            "category": "unknown",
+            "code": "CL5101",
+            "rule": "ELABORATION_UNSUPPORTED",
+            "file": "soundness-fixtures/compiled-plan-unknown/module.ts"
+          }
+        ]
+      }
+    },
+    "lint": [
+      {
+        "ruleId": "cordis/compiled-plan",
+        "severity": 2,
+        "message": "CL5101 $ Evaluation can mutate only data created during this invocation.",
+        "line": 6,
+        "column": 48,
+        "nodeType": null,
+        "messageId": "diagnostic"
+      }
+    ]
+  },
+  {
+    "id": "native-own-listener",
+    "rule": "native",
+    "premise": "The exact listener is explicitly removed with a recognized dispose hook.",
+    "source": "import { Context } from 'cordis'\nconst ctx = new Context()\nconst listener = () => {}\nconst fiber = ctx.use((scope: Context) => {\n  scope.effect(() => {\n    process.on('beforeExit', listener)\n    return () => { process.off('beforeExit', listener) }\n  })\n})\nawait fiber\nawait fiber.dispose()\nconsole.log(JSON.stringify({ remaining: process.listeners('beforeExit').filter((entry) => entry === listener).length }))",
+    "check": {
+      "status": 0,
+      "json": {
+        "formatVersion": 1,
+        "mode": "native",
+        "verdict": "unknown",
+        "strict": false,
+        "plans": 0,
+        "coverage": {
+          "sources": 1,
+          "declarations": 0,
+          "checkedDeclarations": 0,
+          "verified": 0,
+          "refuted": 0,
+          "unknown": 1
+        },
+        "obligations": [
+          {
+            "kind": "native-lifecycle",
+            "verdict": "unknown",
+            "evidence": {
+              "kind": "native-audit"
+            },
+            "file": "soundness-fixtures/native-own-listener/tsconfig.json"
+          }
+        ],
+        "diagnostics": [
+          {
+            "code": "CL4000",
+            "rule": "native-audit-scope",
+            "category": "unknown",
+            "message": "This audit identifies supported migration cases in native TypeScript. Use closed plan admission for model verification.",
+            "path": [],
+            "file": "soundness-fixtures/native-own-listener/tsconfig.json"
+          }
+        ]
+      }
+    },
+    "strict": {
+      "status": 1,
+      "json": {
+        "formatVersion": 1,
+        "mode": "native",
+        "verdict": "unknown",
+        "strict": true,
+        "plans": 0,
+        "coverage": {
+          "sources": 1,
+          "declarations": 0,
+          "checkedDeclarations": 0,
+          "verified": 0,
+          "refuted": 0,
+          "unknown": 1
+        },
+        "obligations": [
+          {
+            "kind": "native-lifecycle",
+            "verdict": "unknown",
+            "evidence": {
+              "kind": "native-audit"
+            },
+            "file": "soundness-fixtures/native-own-listener/tsconfig.json"
+          }
+        ],
+        "diagnostics": [
+          {
+            "code": "CL4000",
+            "rule": "native-audit-scope",
+            "category": "unknown",
+            "message": "This audit identifies supported migration cases in native TypeScript. Use closed plan admission for model verification.",
+            "path": [],
+            "file": "soundness-fixtures/native-own-listener/tsconfig.json"
+          }
+        ]
+      }
+    },
+    "lint": [],
+    "runtime": {
+      "status": 0,
+      "stdout": "{\"remaining\":0}\n",
+      "stderr": ""
+    }
+  },
+  {
+    "id": "native-unowned-listener",
+    "rule": "native",
+    "premise": "The setup directly registers a process listener and supplies no cleanup.",
+    "source": "import { Context } from 'cordis'\nconst ctx = new Context()\nconst listener = () => {}\nctx.use((_scope: Context) => { process.on('beforeExit', listener) })",
+    "check": {
+      "status": 1,
+      "json": {
+        "formatVersion": 1,
+        "mode": "native",
+        "verdict": "unknown",
+        "strict": false,
+        "plans": 0,
+        "coverage": {
+          "sources": 1,
+          "declarations": 0,
+          "checkedDeclarations": 0,
+          "verified": 0,
+          "refuted": 0,
+          "unknown": 1
+        },
+        "obligations": [
+          {
+            "kind": "native-lifecycle",
+            "verdict": "unknown",
+            "evidence": {
+              "kind": "native-audit"
+            },
+            "file": "soundness-fixtures/native-unowned-listener/tsconfig.json"
+          }
+        ],
+        "diagnostics": [
+          {
+            "code": "CL4002",
+            "rule": "native-listener-ownership",
+            "category": "finding",
+            "message": "Startup registers a process \"beforeExit\" listener without recognized fiber cleanup. Own its removal in a Cordis effect.",
+            "path": [],
+            "file": "soundness-fixtures/native-unowned-listener/module.ts",
+            "line": 4,
+            "column": 32,
+            "endLine": 4,
+            "endColumn": 66,
+            "subject": "beforeExit"
+          },
+          {
+            "code": "CL4000",
+            "rule": "native-audit-scope",
+            "category": "unknown",
+            "message": "This audit identifies supported migration cases in native TypeScript. Use closed plan admission for model verification.",
+            "path": [],
+            "file": "soundness-fixtures/native-unowned-listener/tsconfig.json"
+          }
+        ]
+      }
+    },
+    "strict": {
+      "status": 1,
+      "json": {
+        "formatVersion": 1,
+        "mode": "native",
+        "verdict": "unknown",
+        "strict": true,
+        "plans": 0,
+        "coverage": {
+          "sources": 1,
+          "declarations": 0,
+          "checkedDeclarations": 0,
+          "verified": 0,
+          "refuted": 0,
+          "unknown": 1
+        },
+        "obligations": [
+          {
+            "kind": "native-lifecycle",
+            "verdict": "unknown",
+            "evidence": {
+              "kind": "native-audit"
+            },
+            "file": "soundness-fixtures/native-unowned-listener/tsconfig.json"
+          }
+        ],
+        "diagnostics": [
+          {
+            "code": "CL4002",
+            "rule": "native-listener-ownership",
+            "category": "finding",
+            "message": "Startup registers a process \"beforeExit\" listener without recognized fiber cleanup. Own its removal in a Cordis effect.",
+            "path": [],
+            "file": "soundness-fixtures/native-unowned-listener/module.ts",
+            "line": 4,
+            "column": 32,
+            "endLine": 4,
+            "endColumn": 66,
+            "subject": "beforeExit"
+          },
+          {
+            "code": "CL4000",
+            "rule": "native-audit-scope",
+            "category": "unknown",
+            "message": "This audit identifies supported migration cases in native TypeScript. Use closed plan admission for model verification.",
+            "path": [],
+            "file": "soundness-fixtures/native-unowned-listener/tsconfig.json"
+          }
+        ]
+      }
+    },
+    "lint": [
+      {
+        "ruleId": "cordis/native-lifecycle",
+        "severity": 1,
+        "message": "CL4002 Startup registers a process \"beforeExit\" listener without recognized fiber cleanup. Own its removal in a Cordis effect.",
+        "line": 4,
+        "column": 32,
+        "nodeType": null,
+        "messageId": "diagnostic",
+        "endLine": 4,
+        "endColumn": 66
+      }
+    ]
+  },
+  {
+    "id": "native-unrelated-cleanup",
+    "rule": "native",
+    "premise": "A dispose hook exists but never removes the listener.",
+    "source": "import { Context } from 'cordis'\nconst ctx = new Context()\nconst listener = () => {}\nconst fiber = ctx.use((scope: Context) => {\n  process.on('beforeExit', listener)\n  scope.effect(() => () => {})\n})\nawait fiber\nawait fiber.dispose()\nconsole.log(JSON.stringify({ remaining: process.listeners('beforeExit').filter((entry) => entry === listener).length }))\nprocess.off('beforeExit', listener)",
+    "check": {
+      "status": 0,
+      "json": {
+        "formatVersion": 1,
+        "mode": "native",
+        "verdict": "unknown",
+        "strict": false,
+        "plans": 0,
+        "coverage": {
+          "sources": 1,
+          "declarations": 0,
+          "checkedDeclarations": 0,
+          "verified": 0,
+          "refuted": 0,
+          "unknown": 1
+        },
+        "obligations": [
+          {
+            "kind": "native-lifecycle",
+            "verdict": "unknown",
+            "evidence": {
+              "kind": "native-audit"
+            },
+            "file": "soundness-fixtures/native-unrelated-cleanup/tsconfig.json"
+          }
+        ],
+        "diagnostics": [
+          {
+            "code": "CL4000",
+            "rule": "native-audit-scope",
+            "category": "unknown",
+            "message": "This audit identifies supported migration cases in native TypeScript. Use closed plan admission for model verification.",
+            "path": [],
+            "file": "soundness-fixtures/native-unrelated-cleanup/tsconfig.json"
+          }
+        ]
+      }
+    },
+    "strict": {
+      "status": 1,
+      "json": {
+        "formatVersion": 1,
+        "mode": "native",
+        "verdict": "unknown",
+        "strict": true,
+        "plans": 0,
+        "coverage": {
+          "sources": 1,
+          "declarations": 0,
+          "checkedDeclarations": 0,
+          "verified": 0,
+          "refuted": 0,
+          "unknown": 1
+        },
+        "obligations": [
+          {
+            "kind": "native-lifecycle",
+            "verdict": "unknown",
+            "evidence": {
+              "kind": "native-audit"
+            },
+            "file": "soundness-fixtures/native-unrelated-cleanup/tsconfig.json"
+          }
+        ],
+        "diagnostics": [
+          {
+            "code": "CL4000",
+            "rule": "native-audit-scope",
+            "category": "unknown",
+            "message": "This audit identifies supported migration cases in native TypeScript. Use closed plan admission for model verification.",
+            "path": [],
+            "file": "soundness-fixtures/native-unrelated-cleanup/tsconfig.json"
+          }
+        ]
+      }
+    },
+    "lint": [],
+    "runtime": {
+      "status": 0,
+      "stdout": "{\"remaining\":1}\n",
+      "stderr": ""
+    }
+  },
+  {
+    "id": "native-opaque-listener",
+    "rule": "native",
+    "premise": "A helper closes over the unowned listener; the migration heuristic does not follow it.",
+    "source": "import { Context } from 'cordis'\nconst ctx = new Context()\nconst listener = () => {}\nconst register = () => { process.on('beforeExit', listener) }\nctx.use((_scope: Context) => { register() })",
+    "check": {
+      "status": 0,
+      "json": {
+        "formatVersion": 1,
+        "mode": "native",
+        "verdict": "unknown",
+        "strict": false,
+        "plans": 0,
+        "coverage": {
+          "sources": 1,
+          "declarations": 0,
+          "checkedDeclarations": 0,
+          "verified": 0,
+          "refuted": 0,
+          "unknown": 1
+        },
+        "obligations": [
+          {
+            "kind": "native-lifecycle",
+            "verdict": "unknown",
+            "evidence": {
+              "kind": "native-audit"
+            },
+            "file": "soundness-fixtures/native-opaque-listener/tsconfig.json"
+          }
+        ],
+        "diagnostics": [
+          {
+            "code": "CL4000",
+            "rule": "native-audit-scope",
+            "category": "unknown",
+            "message": "This audit identifies supported migration cases in native TypeScript. Use closed plan admission for model verification.",
+            "path": [],
+            "file": "soundness-fixtures/native-opaque-listener/tsconfig.json"
+          }
+        ]
+      }
+    },
+    "strict": {
+      "status": 1,
+      "json": {
+        "formatVersion": 1,
+        "mode": "native",
+        "verdict": "unknown",
+        "strict": true,
+        "plans": 0,
+        "coverage": {
+          "sources": 1,
+          "declarations": 0,
+          "checkedDeclarations": 0,
+          "verified": 0,
+          "refuted": 0,
+          "unknown": 1
+        },
+        "obligations": [
+          {
+            "kind": "native-lifecycle",
+            "verdict": "unknown",
+            "evidence": {
+              "kind": "native-audit"
+            },
+            "file": "soundness-fixtures/native-opaque-listener/tsconfig.json"
+          }
+        ],
+        "diagnostics": [
+          {
+            "code": "CL4000",
+            "rule": "native-audit-scope",
+            "category": "unknown",
+            "message": "This audit identifies supported migration cases in native TypeScript. Use closed plan admission for model verification.",
+            "path": [],
+            "file": "soundness-fixtures/native-opaque-listener/tsconfig.json"
+          }
+        ]
+      }
+    },
+    "lint": []
+  },
+  {
+    "id": "direct-closed",
+    "rule": "effects",
+    "premise": "A managed command table provision has a direct, finite effect.",
+    "source": "import { createLifecycleRuntime, defineComponent, defineService, callback } from 'cordis-safe'\nconst Commands = defineService('commands', { run: callback() })\nexport const App = defineComponent({ name: 'closed', exports: [Commands] }, (scope) => {\n  scope.provide(Commands)\n})",
+    "check": {
+      "status": 0,
+      "json": {
+        "formatVersion": 1,
+        "mode": "effects",
+        "components": 1,
+        "verdict": "admitted",
+        "strict": false,
+        "plans": 0,
+        "coverage": {
+          "sources": 1,
+          "declarations": 1,
+          "checkedDeclarations": 0,
+          "verified": 4,
+          "refuted": 0,
+          "unknown": 0
+        },
+        "obligations": [
+          {
+            "kind": "direct-effects",
+            "phase": "activation",
+            "check": "synchronous-activation",
+            "verdict": "verified",
+            "evidence": {
+              "kind": "static-effect-proof",
+              "fragment": "return-convention"
+            },
+            "file": "soundness-fixtures/direct-closed/module.ts",
+            "line": 3,
+            "column": 77,
+            "endLine": 5,
+            "endColumn": 2
+          },
+          {
+            "kind": "direct-effects",
+            "phase": "activation",
+            "check": "scope-lifetime",
+            "verdict": "verified",
+            "evidence": {
+              "kind": "static-effect-proof",
+              "fragment": "closed-callback"
+            },
+            "file": "soundness-fixtures/direct-closed/module.ts",
+            "line": 3,
+            "column": 77,
+            "endLine": 5,
+            "endColumn": 2
+          },
+          {
+            "kind": "direct-effects",
+            "phase": "activation",
+            "check": "managed-effects",
+            "verdict": "verified",
+            "evidence": {
+              "kind": "static-effect-proof",
+              "fragment": "closed-callback"
+            },
+            "file": "soundness-fixtures/direct-closed/module.ts",
+            "line": 3,
+            "column": 77,
+            "endLine": 5,
+            "endColumn": 2
+          },
+          {
+            "kind": "direct-effects",
+            "phase": "activation",
+            "check": "bounded-effects",
+            "verdict": "verified",
+            "evidence": {
+              "kind": "static-effect-proof",
+              "fragment": "closed-callback",
+              "effectUpperBound": 1,
+              "effectLimit": 4096
+            },
+            "file": "soundness-fixtures/direct-closed/module.ts",
+            "line": 3,
+            "column": 77,
+            "endLine": 5,
+            "endColumn": 2
+          }
+        ],
+        "structuralWords": [
+          {
+            "component": {
+              "file": "soundness-fixtures/direct-closed/module.ts",
+              "offset": 178,
+              "line": 3,
+              "column": 20
+            },
+            "scope": "normally-returning-activation",
+            "status": "exact",
+            "steps": [
+              {
+                "op": "provide",
+                "target": {
+                  "file": "soundness-fixtures/direct-closed/module.ts",
+                  "offset": 112,
+                  "line": 2,
+                  "column": 18
+                },
+                "at": {
+                  "file": "soundness-fixtures/direct-closed/module.ts",
+                  "offset": 250,
+                  "line": 4,
+                  "column": 3
+                }
+              }
+            ]
+          }
+        ],
+        "diagnostics": []
+      }
+    },
+    "strict": {
+      "status": 0,
+      "json": {
+        "formatVersion": 1,
+        "mode": "effects",
+        "components": 1,
+        "verdict": "admitted",
+        "strict": true,
+        "plans": 0,
+        "coverage": {
+          "sources": 1,
+          "declarations": 1,
+          "checkedDeclarations": 0,
+          "verified": 4,
+          "refuted": 0,
+          "unknown": 0
+        },
+        "obligations": [
+          {
+            "kind": "direct-effects",
+            "phase": "activation",
+            "check": "synchronous-activation",
+            "verdict": "verified",
+            "evidence": {
+              "kind": "static-effect-proof",
+              "fragment": "return-convention"
+            },
+            "file": "soundness-fixtures/direct-closed/module.ts",
+            "line": 3,
+            "column": 77,
+            "endLine": 5,
+            "endColumn": 2
+          },
+          {
+            "kind": "direct-effects",
+            "phase": "activation",
+            "check": "scope-lifetime",
+            "verdict": "verified",
+            "evidence": {
+              "kind": "static-effect-proof",
+              "fragment": "closed-callback"
+            },
+            "file": "soundness-fixtures/direct-closed/module.ts",
+            "line": 3,
+            "column": 77,
+            "endLine": 5,
+            "endColumn": 2
+          },
+          {
+            "kind": "direct-effects",
+            "phase": "activation",
+            "check": "managed-effects",
+            "verdict": "verified",
+            "evidence": {
+              "kind": "static-effect-proof",
+              "fragment": "closed-callback"
+            },
+            "file": "soundness-fixtures/direct-closed/module.ts",
+            "line": 3,
+            "column": 77,
+            "endLine": 5,
+            "endColumn": 2
+          },
+          {
+            "kind": "direct-effects",
+            "phase": "activation",
+            "check": "bounded-effects",
+            "verdict": "verified",
+            "evidence": {
+              "kind": "static-effect-proof",
+              "fragment": "closed-callback",
+              "effectUpperBound": 1,
+              "effectLimit": 4096
+            },
+            "file": "soundness-fixtures/direct-closed/module.ts",
+            "line": 3,
+            "column": 77,
+            "endLine": 5,
+            "endColumn": 2
+          }
+        ],
+        "structuralWords": [
+          {
+            "component": {
+              "file": "soundness-fixtures/direct-closed/module.ts",
+              "offset": 178,
+              "line": 3,
+              "column": 20
+            },
+            "scope": "normally-returning-activation",
+            "status": "exact",
+            "steps": [
+              {
+                "op": "provide",
+                "target": {
+                  "file": "soundness-fixtures/direct-closed/module.ts",
+                  "offset": 112,
+                  "line": 2,
+                  "column": 18
+                },
+                "at": {
+                  "file": "soundness-fixtures/direct-closed/module.ts",
+                  "offset": 250,
+                  "line": 4,
+                  "column": 3
+                }
+              }
+            ]
+          }
+        ],
+        "diagnostics": []
+      }
+    },
+    "lint": []
+  },
+  {
+    "id": "direct-ambient-leak",
+    "rule": "effects",
+    "premise": "The real runtime executes the ambient listener registration and fails to own its removal.",
+    "source": "import { createLifecycleRuntime, defineComponent, defineService, callback } from 'cordis-safe'\nconst listener = () => {}\nexport const App = defineComponent({ name: 'leak' }, () => {\n  process.on('beforeExit', listener)\n})\n\nconst runtime = createLifecycleRuntime({ roots: [App] })\nconst handle = runtime.install(App, undefined)\nawait runtime.settle()\nawait runtime.dispose(handle)\nconsole.log(JSON.stringify({ remaining: process.listeners('beforeExit').filter((entry) => entry === listener).length }))\nprocess.off('beforeExit', listener)\n",
+    "check": {
+      "status": 1,
+      "json": {
+        "formatVersion": 1,
+        "mode": "effects",
+        "components": 1,
+        "verdict": "refused",
+        "strict": false,
+        "plans": 0,
+        "coverage": {
+          "sources": 1,
+          "declarations": 1,
+          "checkedDeclarations": 0,
+          "verified": 1,
+          "refuted": 1,
+          "unknown": 2
+        },
+        "obligations": [
+          {
+            "kind": "direct-effects",
+            "phase": "activation",
+            "check": "managed-effects",
+            "verdict": "refuted",
+            "evidence": {
+              "kind": "direct-effect-source"
+            },
+            "file": "soundness-fixtures/direct-ambient-leak/module.ts",
+            "line": 3,
+            "column": 54,
+            "endLine": 5,
+            "endColumn": 2
+          },
+          {
+            "kind": "direct-effects",
+            "phase": "activation",
+            "check": "scope-lifetime",
+            "verdict": "unknown",
+            "evidence": {
+              "kind": "direct-effect-source",
+              "runtimeGate": "revoked-capability"
+            },
+            "file": "soundness-fixtures/direct-ambient-leak/module.ts",
+            "line": 3,
+            "column": 54,
+            "endLine": 5,
+            "endColumn": 2
+          },
+          {
+            "kind": "direct-effects",
+            "phase": "activation",
+            "check": "bounded-effects",
+            "verdict": "unknown",
+            "evidence": {
+              "kind": "direct-effect-source",
+              "runtimeGate": "activation-effect-limit"
+            },
+            "file": "soundness-fixtures/direct-ambient-leak/module.ts",
+            "line": 3,
+            "column": 54,
+            "endLine": 5,
+            "endColumn": 2
+          },
+          {
+            "kind": "direct-effects",
+            "phase": "activation",
+            "check": "synchronous-activation",
+            "verdict": "verified",
+            "evidence": {
+              "kind": "static-effect-proof",
+              "fragment": "return-convention"
+            },
+            "file": "soundness-fixtures/direct-ambient-leak/module.ts",
+            "line": 3,
+            "column": 54,
+            "endLine": 5,
+            "endColumn": 2
+          }
+        ],
+        "structuralWords": [
+          {
+            "component": {
+              "file": "soundness-fixtures/direct-ambient-leak/module.ts",
+              "offset": 140,
+              "line": 3,
+              "column": 20
+            },
+            "scope": "normally-returning-activation",
+            "status": "unknown",
+            "at": {
+              "file": "soundness-fixtures/direct-ambient-leak/module.ts",
+              "offset": 184,
+              "line": 4,
+              "column": 3
+            },
+            "reason": "External or mutable values require separate evidence."
+          }
+        ],
+        "diagnostics": [
+          {
+            "code": "CL6000",
+            "rule": "EFFECTS_INCOMPLETE",
+            "category": "unknown",
+            "message": "External or mutable values require separate evidence.",
+            "path": [],
+            "file": "soundness-fixtures/direct-ambient-leak/module.ts",
+            "line": 4,
+            "column": 3,
+            "endLine": 4,
+            "endColumn": 10
+          },
+          {
+            "code": "CL6003",
+            "rule": "EFFECTS_AMBIENT",
+            "category": "refusal",
+            "message": "Calling process.on directly is an ambient host effect.",
+            "path": [],
+            "file": "soundness-fixtures/direct-ambient-leak/module.ts",
+            "line": 4,
+            "column": 3,
+            "endLine": 4,
+            "endColumn": 37
+          }
+        ]
+      }
+    },
+    "strict": {
+      "status": 1,
+      "json": {
+        "formatVersion": 1,
+        "mode": "effects",
+        "components": 1,
+        "verdict": "refused",
+        "strict": true,
+        "plans": 0,
+        "coverage": {
+          "sources": 1,
+          "declarations": 1,
+          "checkedDeclarations": 0,
+          "verified": 1,
+          "refuted": 1,
+          "unknown": 2
+        },
+        "obligations": [
+          {
+            "kind": "direct-effects",
+            "phase": "activation",
+            "check": "managed-effects",
+            "verdict": "refuted",
+            "evidence": {
+              "kind": "direct-effect-source"
+            },
+            "file": "soundness-fixtures/direct-ambient-leak/module.ts",
+            "line": 3,
+            "column": 54,
+            "endLine": 5,
+            "endColumn": 2
+          },
+          {
+            "kind": "direct-effects",
+            "phase": "activation",
+            "check": "scope-lifetime",
+            "verdict": "unknown",
+            "evidence": {
+              "kind": "direct-effect-source",
+              "runtimeGate": "revoked-capability"
+            },
+            "file": "soundness-fixtures/direct-ambient-leak/module.ts",
+            "line": 3,
+            "column": 54,
+            "endLine": 5,
+            "endColumn": 2
+          },
+          {
+            "kind": "direct-effects",
+            "phase": "activation",
+            "check": "bounded-effects",
+            "verdict": "unknown",
+            "evidence": {
+              "kind": "direct-effect-source",
+              "runtimeGate": "activation-effect-limit"
+            },
+            "file": "soundness-fixtures/direct-ambient-leak/module.ts",
+            "line": 3,
+            "column": 54,
+            "endLine": 5,
+            "endColumn": 2
+          },
+          {
+            "kind": "direct-effects",
+            "phase": "activation",
+            "check": "synchronous-activation",
+            "verdict": "verified",
+            "evidence": {
+              "kind": "static-effect-proof",
+              "fragment": "return-convention"
+            },
+            "file": "soundness-fixtures/direct-ambient-leak/module.ts",
+            "line": 3,
+            "column": 54,
+            "endLine": 5,
+            "endColumn": 2
+          }
+        ],
+        "structuralWords": [
+          {
+            "component": {
+              "file": "soundness-fixtures/direct-ambient-leak/module.ts",
+              "offset": 140,
+              "line": 3,
+              "column": 20
+            },
+            "scope": "normally-returning-activation",
+            "status": "unknown",
+            "at": {
+              "file": "soundness-fixtures/direct-ambient-leak/module.ts",
+              "offset": 184,
+              "line": 4,
+              "column": 3
+            },
+            "reason": "External or mutable values require separate evidence."
+          }
+        ],
+        "diagnostics": [
+          {
+            "code": "CL6000",
+            "rule": "EFFECTS_INCOMPLETE",
+            "category": "unknown",
+            "message": "External or mutable values require separate evidence.",
+            "path": [],
+            "file": "soundness-fixtures/direct-ambient-leak/module.ts",
+            "line": 4,
+            "column": 3,
+            "endLine": 4,
+            "endColumn": 10
+          },
+          {
+            "code": "CL6003",
+            "rule": "EFFECTS_AMBIENT",
+            "category": "refusal",
+            "message": "Calling process.on directly is an ambient host effect.",
+            "path": [],
+            "file": "soundness-fixtures/direct-ambient-leak/module.ts",
+            "line": 4,
+            "column": 3,
+            "endLine": 4,
+            "endColumn": 37
+          }
+        ]
+      }
+    },
+    "lint": [
+      {
+        "ruleId": "cordis/direct-effects",
+        "severity": 2,
+        "message": "CL6003 $ Calling process.on directly is an ambient host effect.",
+        "line": 4,
+        "column": 3,
+        "nodeType": null,
+        "messageId": "diagnostic",
+        "endLine": 4,
+        "endColumn": 37
+      }
+    ],
+    "runtime": {
+      "status": 0,
+      "stdout": "{\"remaining\":1}\n",
+      "stderr": ""
+    }
+  },
+  {
+    "id": "direct-dead-ambient",
+    "rule": "effects",
+    "premise": "The forbidden-looking call is unreachable because the condition is the literal false.",
+    "source": "import { createLifecycleRuntime, defineComponent, defineService, callback } from 'cordis-safe'\nconst listener = () => {}\nexport const App = defineComponent({ name: 'dead' }, () => {\n  if (false) process.on('beforeExit', listener)\n})\n\nconst runtime = createLifecycleRuntime({ roots: [App] })\nconst handle = runtime.install(App, undefined)\nawait runtime.settle()\nawait runtime.dispose(handle)\nconsole.log(JSON.stringify({ remaining: process.listeners('beforeExit').filter((entry) => entry === listener).length }))\nprocess.off('beforeExit', listener)\n",
+    "check": {
+      "status": 1,
+      "json": {
+        "formatVersion": 1,
+        "mode": "effects",
+        "components": 1,
+        "verdict": "refused",
+        "strict": false,
+        "plans": 0,
+        "coverage": {
+          "sources": 1,
+          "declarations": 1,
+          "checkedDeclarations": 0,
+          "verified": 1,
+          "refuted": 1,
+          "unknown": 2
+        },
+        "obligations": [
+          {
+            "kind": "direct-effects",
+            "phase": "activation",
+            "check": "managed-effects",
+            "verdict": "refuted",
+            "evidence": {
+              "kind": "direct-effect-source"
+            },
+            "file": "soundness-fixtures/direct-dead-ambient/module.ts",
+            "line": 3,
+            "column": 54,
+            "endLine": 5,
+            "endColumn": 2
+          },
+          {
+            "kind": "direct-effects",
+            "phase": "activation",
+            "check": "scope-lifetime",
+            "verdict": "unknown",
+            "evidence": {
+              "kind": "direct-effect-source",
+              "runtimeGate": "revoked-capability"
+            },
+            "file": "soundness-fixtures/direct-dead-ambient/module.ts",
+            "line": 3,
+            "column": 54,
+            "endLine": 5,
+            "endColumn": 2
+          },
+          {
+            "kind": "direct-effects",
+            "phase": "activation",
+            "check": "bounded-effects",
+            "verdict": "unknown",
+            "evidence": {
+              "kind": "direct-effect-source",
+              "runtimeGate": "activation-effect-limit"
+            },
+            "file": "soundness-fixtures/direct-dead-ambient/module.ts",
+            "line": 3,
+            "column": 54,
+            "endLine": 5,
+            "endColumn": 2
+          },
+          {
+            "kind": "direct-effects",
+            "phase": "activation",
+            "check": "synchronous-activation",
+            "verdict": "verified",
+            "evidence": {
+              "kind": "static-effect-proof",
+              "fragment": "return-convention"
+            },
+            "file": "soundness-fixtures/direct-dead-ambient/module.ts",
+            "line": 3,
+            "column": 54,
+            "endLine": 5,
+            "endColumn": 2
+          }
+        ],
+        "structuralWords": [
+          {
+            "component": {
+              "file": "soundness-fixtures/direct-dead-ambient/module.ts",
+              "offset": 140,
+              "line": 3,
+              "column": 20
+            },
+            "scope": "normally-returning-activation",
+            "status": "unknown",
+            "at": {
+              "file": "soundness-fixtures/direct-dead-ambient/module.ts",
+              "offset": 195,
+              "line": 4,
+              "column": 14
+            },
+            "reason": "External or mutable values require separate evidence."
+          }
+        ],
+        "diagnostics": [
+          {
+            "code": "CL6000",
+            "rule": "EFFECTS_INCOMPLETE",
+            "category": "unknown",
+            "message": "External or mutable values require separate evidence.",
+            "path": [],
+            "file": "soundness-fixtures/direct-dead-ambient/module.ts",
+            "line": 4,
+            "column": 14,
+            "endLine": 4,
+            "endColumn": 21
+          },
+          {
+            "code": "CL6003",
+            "rule": "EFFECTS_AMBIENT",
+            "category": "refusal",
+            "message": "Calling process.on directly is an ambient host effect.",
+            "path": [],
+            "file": "soundness-fixtures/direct-dead-ambient/module.ts",
+            "line": 4,
+            "column": 14,
+            "endLine": 4,
+            "endColumn": 48
+          }
+        ]
+      }
+    },
+    "strict": {
+      "status": 1,
+      "json": {
+        "formatVersion": 1,
+        "mode": "effects",
+        "components": 1,
+        "verdict": "refused",
+        "strict": true,
+        "plans": 0,
+        "coverage": {
+          "sources": 1,
+          "declarations": 1,
+          "checkedDeclarations": 0,
+          "verified": 1,
+          "refuted": 1,
+          "unknown": 2
+        },
+        "obligations": [
+          {
+            "kind": "direct-effects",
+            "phase": "activation",
+            "check": "managed-effects",
+            "verdict": "refuted",
+            "evidence": {
+              "kind": "direct-effect-source"
+            },
+            "file": "soundness-fixtures/direct-dead-ambient/module.ts",
+            "line": 3,
+            "column": 54,
+            "endLine": 5,
+            "endColumn": 2
+          },
+          {
+            "kind": "direct-effects",
+            "phase": "activation",
+            "check": "scope-lifetime",
+            "verdict": "unknown",
+            "evidence": {
+              "kind": "direct-effect-source",
+              "runtimeGate": "revoked-capability"
+            },
+            "file": "soundness-fixtures/direct-dead-ambient/module.ts",
+            "line": 3,
+            "column": 54,
+            "endLine": 5,
+            "endColumn": 2
+          },
+          {
+            "kind": "direct-effects",
+            "phase": "activation",
+            "check": "bounded-effects",
+            "verdict": "unknown",
+            "evidence": {
+              "kind": "direct-effect-source",
+              "runtimeGate": "activation-effect-limit"
+            },
+            "file": "soundness-fixtures/direct-dead-ambient/module.ts",
+            "line": 3,
+            "column": 54,
+            "endLine": 5,
+            "endColumn": 2
+          },
+          {
+            "kind": "direct-effects",
+            "phase": "activation",
+            "check": "synchronous-activation",
+            "verdict": "verified",
+            "evidence": {
+              "kind": "static-effect-proof",
+              "fragment": "return-convention"
+            },
+            "file": "soundness-fixtures/direct-dead-ambient/module.ts",
+            "line": 3,
+            "column": 54,
+            "endLine": 5,
+            "endColumn": 2
+          }
+        ],
+        "structuralWords": [
+          {
+            "component": {
+              "file": "soundness-fixtures/direct-dead-ambient/module.ts",
+              "offset": 140,
+              "line": 3,
+              "column": 20
+            },
+            "scope": "normally-returning-activation",
+            "status": "unknown",
+            "at": {
+              "file": "soundness-fixtures/direct-dead-ambient/module.ts",
+              "offset": 195,
+              "line": 4,
+              "column": 14
+            },
+            "reason": "External or mutable values require separate evidence."
+          }
+        ],
+        "diagnostics": [
+          {
+            "code": "CL6000",
+            "rule": "EFFECTS_INCOMPLETE",
+            "category": "unknown",
+            "message": "External or mutable values require separate evidence.",
+            "path": [],
+            "file": "soundness-fixtures/direct-dead-ambient/module.ts",
+            "line": 4,
+            "column": 14,
+            "endLine": 4,
+            "endColumn": 21
+          },
+          {
+            "code": "CL6003",
+            "rule": "EFFECTS_AMBIENT",
+            "category": "refusal",
+            "message": "Calling process.on directly is an ambient host effect.",
+            "path": [],
+            "file": "soundness-fixtures/direct-dead-ambient/module.ts",
+            "line": 4,
+            "column": 14,
+            "endLine": 4,
+            "endColumn": 48
+          }
+        ]
+      }
+    },
+    "lint": [
+      {
+        "ruleId": "cordis/direct-effects",
+        "severity": 2,
+        "message": "CL6003 $ Calling process.on directly is an ambient host effect.",
+        "line": 4,
+        "column": 14,
+        "nodeType": null,
+        "messageId": "diagnostic",
+        "endLine": 4,
+        "endColumn": 48
+      }
+    ],
+    "runtime": {
+      "status": 0,
+      "stdout": "{\"remaining\":0}\n",
+      "stderr": ""
+    }
+  },
+  {
+    "id": "direct-manual-cleanup",
+    "rule": "effects",
+    "premise": "The listener is immediately removed. Both ambient operations still execute.",
+    "source": "import { createLifecycleRuntime, defineComponent, defineService, callback } from 'cordis-safe'\nconst listener = () => {}\nexport const App = defineComponent({ name: 'manual cleanup' }, () => {\n  process.on('beforeExit', listener)\n  process.off('beforeExit', listener)\n})\n\nconst runtime = createLifecycleRuntime({ roots: [App] })\nconst handle = runtime.install(App, undefined)\nawait runtime.settle()\nawait runtime.dispose(handle)\nconsole.log(JSON.stringify({ remaining: process.listeners('beforeExit').filter((entry) => entry === listener).length }))\nprocess.off('beforeExit', listener)\n",
+    "check": {
+      "status": 1,
+      "json": {
+        "formatVersion": 1,
+        "mode": "effects",
+        "components": 1,
+        "verdict": "refused",
+        "strict": false,
+        "plans": 0,
+        "coverage": {
+          "sources": 1,
+          "declarations": 1,
+          "checkedDeclarations": 0,
+          "verified": 1,
+          "refuted": 1,
+          "unknown": 2
+        },
+        "obligations": [
+          {
+            "kind": "direct-effects",
+            "phase": "activation",
+            "check": "managed-effects",
+            "verdict": "refuted",
+            "evidence": {
+              "kind": "direct-effect-source"
+            },
+            "file": "soundness-fixtures/direct-manual-cleanup/module.ts",
+            "line": 3,
+            "column": 64,
+            "endLine": 6,
+            "endColumn": 2
+          },
+          {
+            "kind": "direct-effects",
+            "phase": "activation",
+            "check": "scope-lifetime",
+            "verdict": "unknown",
+            "evidence": {
+              "kind": "direct-effect-source",
+              "runtimeGate": "revoked-capability"
+            },
+            "file": "soundness-fixtures/direct-manual-cleanup/module.ts",
+            "line": 3,
+            "column": 64,
+            "endLine": 6,
+            "endColumn": 2
+          },
+          {
+            "kind": "direct-effects",
+            "phase": "activation",
+            "check": "bounded-effects",
+            "verdict": "unknown",
+            "evidence": {
+              "kind": "direct-effect-source",
+              "runtimeGate": "activation-effect-limit"
+            },
+            "file": "soundness-fixtures/direct-manual-cleanup/module.ts",
+            "line": 3,
+            "column": 64,
+            "endLine": 6,
+            "endColumn": 2
+          },
+          {
+            "kind": "direct-effects",
+            "phase": "activation",
+            "check": "synchronous-activation",
+            "verdict": "verified",
+            "evidence": {
+              "kind": "static-effect-proof",
+              "fragment": "return-convention"
+            },
+            "file": "soundness-fixtures/direct-manual-cleanup/module.ts",
+            "line": 3,
+            "column": 64,
+            "endLine": 6,
+            "endColumn": 2
+          }
+        ],
+        "structuralWords": [
+          {
+            "component": {
+              "file": "soundness-fixtures/direct-manual-cleanup/module.ts",
+              "offset": 140,
+              "line": 3,
+              "column": 20
+            },
+            "scope": "normally-returning-activation",
+            "status": "unknown",
+            "at": {
+              "file": "soundness-fixtures/direct-manual-cleanup/module.ts",
+              "offset": 194,
+              "line": 4,
+              "column": 3
+            },
+            "reason": "External or mutable values require separate evidence."
+          }
+        ],
+        "diagnostics": [
+          {
+            "code": "CL6000",
+            "rule": "EFFECTS_INCOMPLETE",
+            "category": "unknown",
+            "message": "External or mutable values require separate evidence.",
+            "path": [],
+            "file": "soundness-fixtures/direct-manual-cleanup/module.ts",
+            "line": 4,
+            "column": 3,
+            "endLine": 4,
+            "endColumn": 10
+          },
+          {
+            "code": "CL6003",
+            "rule": "EFFECTS_AMBIENT",
+            "category": "refusal",
+            "message": "Calling process.on directly is an ambient host effect.",
+            "path": [],
+            "file": "soundness-fixtures/direct-manual-cleanup/module.ts",
+            "line": 4,
+            "column": 3,
+            "endLine": 4,
+            "endColumn": 37
+          },
+          {
+            "code": "CL6003",
+            "rule": "EFFECTS_AMBIENT",
+            "category": "refusal",
+            "message": "Calling process.off directly is an ambient host effect.",
+            "path": [],
+            "file": "soundness-fixtures/direct-manual-cleanup/module.ts",
+            "line": 5,
+            "column": 3,
+            "endLine": 5,
+            "endColumn": 38
+          }
+        ]
+      }
+    },
+    "strict": {
+      "status": 1,
+      "json": {
+        "formatVersion": 1,
+        "mode": "effects",
+        "components": 1,
+        "verdict": "refused",
+        "strict": true,
+        "plans": 0,
+        "coverage": {
+          "sources": 1,
+          "declarations": 1,
+          "checkedDeclarations": 0,
+          "verified": 1,
+          "refuted": 1,
+          "unknown": 2
+        },
+        "obligations": [
+          {
+            "kind": "direct-effects",
+            "phase": "activation",
+            "check": "managed-effects",
+            "verdict": "refuted",
+            "evidence": {
+              "kind": "direct-effect-source"
+            },
+            "file": "soundness-fixtures/direct-manual-cleanup/module.ts",
+            "line": 3,
+            "column": 64,
+            "endLine": 6,
+            "endColumn": 2
+          },
+          {
+            "kind": "direct-effects",
+            "phase": "activation",
+            "check": "scope-lifetime",
+            "verdict": "unknown",
+            "evidence": {
+              "kind": "direct-effect-source",
+              "runtimeGate": "revoked-capability"
+            },
+            "file": "soundness-fixtures/direct-manual-cleanup/module.ts",
+            "line": 3,
+            "column": 64,
+            "endLine": 6,
+            "endColumn": 2
+          },
+          {
+            "kind": "direct-effects",
+            "phase": "activation",
+            "check": "bounded-effects",
+            "verdict": "unknown",
+            "evidence": {
+              "kind": "direct-effect-source",
+              "runtimeGate": "activation-effect-limit"
+            },
+            "file": "soundness-fixtures/direct-manual-cleanup/module.ts",
+            "line": 3,
+            "column": 64,
+            "endLine": 6,
+            "endColumn": 2
+          },
+          {
+            "kind": "direct-effects",
+            "phase": "activation",
+            "check": "synchronous-activation",
+            "verdict": "verified",
+            "evidence": {
+              "kind": "static-effect-proof",
+              "fragment": "return-convention"
+            },
+            "file": "soundness-fixtures/direct-manual-cleanup/module.ts",
+            "line": 3,
+            "column": 64,
+            "endLine": 6,
+            "endColumn": 2
+          }
+        ],
+        "structuralWords": [
+          {
+            "component": {
+              "file": "soundness-fixtures/direct-manual-cleanup/module.ts",
+              "offset": 140,
+              "line": 3,
+              "column": 20
+            },
+            "scope": "normally-returning-activation",
+            "status": "unknown",
+            "at": {
+              "file": "soundness-fixtures/direct-manual-cleanup/module.ts",
+              "offset": 194,
+              "line": 4,
+              "column": 3
+            },
+            "reason": "External or mutable values require separate evidence."
+          }
+        ],
+        "diagnostics": [
+          {
+            "code": "CL6000",
+            "rule": "EFFECTS_INCOMPLETE",
+            "category": "unknown",
+            "message": "External or mutable values require separate evidence.",
+            "path": [],
+            "file": "soundness-fixtures/direct-manual-cleanup/module.ts",
+            "line": 4,
+            "column": 3,
+            "endLine": 4,
+            "endColumn": 10
+          },
+          {
+            "code": "CL6003",
+            "rule": "EFFECTS_AMBIENT",
+            "category": "refusal",
+            "message": "Calling process.on directly is an ambient host effect.",
+            "path": [],
+            "file": "soundness-fixtures/direct-manual-cleanup/module.ts",
+            "line": 4,
+            "column": 3,
+            "endLine": 4,
+            "endColumn": 37
+          },
+          {
+            "code": "CL6003",
+            "rule": "EFFECTS_AMBIENT",
+            "category": "refusal",
+            "message": "Calling process.off directly is an ambient host effect.",
+            "path": [],
+            "file": "soundness-fixtures/direct-manual-cleanup/module.ts",
+            "line": 5,
+            "column": 3,
+            "endLine": 5,
+            "endColumn": 38
+          }
+        ]
+      }
+    },
+    "lint": [
+      {
+        "ruleId": "cordis/direct-effects",
+        "severity": 2,
+        "message": "CL6003 $ Calling process.on directly is an ambient host effect.",
+        "line": 4,
+        "column": 3,
+        "nodeType": null,
+        "messageId": "diagnostic",
+        "endLine": 4,
+        "endColumn": 37
+      },
+      {
+        "ruleId": "cordis/direct-effects",
+        "severity": 2,
+        "message": "CL6003 $ Calling process.off directly is an ambient host effect.",
+        "line": 5,
+        "column": 3,
+        "nodeType": null,
+        "messageId": "diagnostic",
+        "endLine": 5,
+        "endColumn": 38
+      }
+    ],
+    "runtime": {
+      "status": 0,
+      "stdout": "{\"remaining\":0}\n",
+      "stderr": ""
+    }
+  },
+  {
+    "id": "direct-opaque-startup",
+    "rule": "effects",
+    "premise": "The runtime manages an async startup; the analyzer lacks a separate body contract.",
+    "source": "import { createLifecycleRuntime, defineComponent, defineService, callback } from 'cordis-safe'\nexport const App = defineComponent({ name: 'opaque startup' }, (scope) => {\n  scope.start(async () => { await Promise.resolve() })\n})",
+    "check": {
+      "status": 0,
+      "json": {
+        "formatVersion": 1,
+        "mode": "effects",
+        "components": 1,
+        "verdict": "unknown",
+        "strict": false,
+        "plans": 0,
+        "coverage": {
+          "sources": 1,
+          "declarations": 1,
+          "checkedDeclarations": 0,
+          "verified": 1,
+          "refuted": 0,
+          "unknown": 6
+        },
+        "obligations": [
+          {
+            "kind": "direct-effects",
+            "phase": "activation",
+            "check": "scope-lifetime",
+            "verdict": "unknown",
+            "evidence": {
+              "kind": "direct-effect-source",
+              "runtimeGate": "revoked-capability"
+            },
+            "file": "soundness-fixtures/direct-opaque-startup/module.ts",
+            "line": 2,
+            "column": 64,
+            "endLine": 4,
+            "endColumn": 2
+          },
+          {
+            "kind": "direct-effects",
+            "phase": "activation",
+            "check": "managed-effects",
+            "verdict": "unknown",
+            "evidence": {
+              "kind": "direct-effect-source"
+            },
+            "file": "soundness-fixtures/direct-opaque-startup/module.ts",
+            "line": 2,
+            "column": 64,
+            "endLine": 4,
+            "endColumn": 2
+          },
+          {
+            "kind": "direct-effects",
+            "phase": "activation",
+            "check": "bounded-effects",
+            "verdict": "unknown",
+            "evidence": {
+              "kind": "direct-effect-source",
+              "runtimeGate": "activation-effect-limit"
+            },
+            "file": "soundness-fixtures/direct-opaque-startup/module.ts",
+            "line": 2,
+            "column": 64,
+            "endLine": 4,
+            "endColumn": 2
+          },
+          {
+            "kind": "direct-effects",
+            "phase": "activation",
+            "check": "synchronous-activation",
+            "verdict": "verified",
+            "evidence": {
+              "kind": "static-effect-proof",
+              "fragment": "return-convention"
+            },
+            "file": "soundness-fixtures/direct-opaque-startup/module.ts",
+            "line": 2,
+            "column": 64,
+            "endLine": 4,
+            "endColumn": 2
+          },
+          {
+            "kind": "direct-effects",
+            "phase": "startup-scope",
+            "check": "scope-lifetime",
+            "verdict": "unknown",
+            "evidence": {
+              "kind": "direct-effect-source",
+              "runtimeGate": "revoked-capability"
+            },
+            "file": "soundness-fixtures/direct-opaque-startup/module.ts",
+            "line": 3,
+            "column": 15,
+            "endLine": 3,
+            "endColumn": 54
+          },
+          {
+            "kind": "direct-effects",
+            "phase": "startup-scope",
+            "check": "managed-effects",
+            "verdict": "unknown",
+            "evidence": {
+              "kind": "direct-effect-source"
+            },
+            "file": "soundness-fixtures/direct-opaque-startup/module.ts",
+            "line": 3,
+            "column": 15,
+            "endLine": 3,
+            "endColumn": 54
+          },
+          {
+            "kind": "direct-effects",
+            "phase": "startup-scope",
+            "check": "bounded-effects",
+            "verdict": "unknown",
+            "evidence": {
+              "kind": "direct-effect-source"
+            },
+            "file": "soundness-fixtures/direct-opaque-startup/module.ts",
+            "line": 3,
+            "column": 15,
+            "endLine": 3,
+            "endColumn": 54
+          }
+        ],
+        "structuralWords": [
+          {
+            "component": {
+              "file": "soundness-fixtures/direct-opaque-startup/module.ts",
+              "offset": 114,
+              "line": 2,
+              "column": 20
+            },
+            "scope": "normally-returning-activation",
+            "status": "unknown",
+            "at": {
+              "file": "soundness-fixtures/direct-opaque-startup/module.ts",
+              "offset": 173,
+              "line": 3,
+              "column": 3
+            },
+            "reason": "This operation needs separate resource, service or declaration evidence."
+          }
+        ],
+        "diagnostics": [
+          {
+            "code": "CL6000",
+            "rule": "EFFECTS_INCOMPLETE",
+            "category": "unknown",
+            "message": "Startup scope termination, release contracts and detached work require independent evidence.",
+            "path": [],
+            "file": "soundness-fixtures/direct-opaque-startup/module.ts",
+            "line": 3,
+            "column": 3,
+            "endLine": 3,
+            "endColumn": 55
+          }
+        ]
+      }
+    },
+    "strict": {
+      "status": 1,
+      "json": {
+        "formatVersion": 1,
+        "mode": "effects",
+        "components": 1,
+        "verdict": "unknown",
+        "strict": true,
+        "plans": 0,
+        "coverage": {
+          "sources": 1,
+          "declarations": 1,
+          "checkedDeclarations": 0,
+          "verified": 1,
+          "refuted": 0,
+          "unknown": 6
+        },
+        "obligations": [
+          {
+            "kind": "direct-effects",
+            "phase": "activation",
+            "check": "scope-lifetime",
+            "verdict": "unknown",
+            "evidence": {
+              "kind": "direct-effect-source",
+              "runtimeGate": "revoked-capability"
+            },
+            "file": "soundness-fixtures/direct-opaque-startup/module.ts",
+            "line": 2,
+            "column": 64,
+            "endLine": 4,
+            "endColumn": 2
+          },
+          {
+            "kind": "direct-effects",
+            "phase": "activation",
+            "check": "managed-effects",
+            "verdict": "unknown",
+            "evidence": {
+              "kind": "direct-effect-source"
+            },
+            "file": "soundness-fixtures/direct-opaque-startup/module.ts",
+            "line": 2,
+            "column": 64,
+            "endLine": 4,
+            "endColumn": 2
+          },
+          {
+            "kind": "direct-effects",
+            "phase": "activation",
+            "check": "bounded-effects",
+            "verdict": "unknown",
+            "evidence": {
+              "kind": "direct-effect-source",
+              "runtimeGate": "activation-effect-limit"
+            },
+            "file": "soundness-fixtures/direct-opaque-startup/module.ts",
+            "line": 2,
+            "column": 64,
+            "endLine": 4,
+            "endColumn": 2
+          },
+          {
+            "kind": "direct-effects",
+            "phase": "activation",
+            "check": "synchronous-activation",
+            "verdict": "verified",
+            "evidence": {
+              "kind": "static-effect-proof",
+              "fragment": "return-convention"
+            },
+            "file": "soundness-fixtures/direct-opaque-startup/module.ts",
+            "line": 2,
+            "column": 64,
+            "endLine": 4,
+            "endColumn": 2
+          },
+          {
+            "kind": "direct-effects",
+            "phase": "startup-scope",
+            "check": "scope-lifetime",
+            "verdict": "unknown",
+            "evidence": {
+              "kind": "direct-effect-source",
+              "runtimeGate": "revoked-capability"
+            },
+            "file": "soundness-fixtures/direct-opaque-startup/module.ts",
+            "line": 3,
+            "column": 15,
+            "endLine": 3,
+            "endColumn": 54
+          },
+          {
+            "kind": "direct-effects",
+            "phase": "startup-scope",
+            "check": "managed-effects",
+            "verdict": "unknown",
+            "evidence": {
+              "kind": "direct-effect-source"
+            },
+            "file": "soundness-fixtures/direct-opaque-startup/module.ts",
+            "line": 3,
+            "column": 15,
+            "endLine": 3,
+            "endColumn": 54
+          },
+          {
+            "kind": "direct-effects",
+            "phase": "startup-scope",
+            "check": "bounded-effects",
+            "verdict": "unknown",
+            "evidence": {
+              "kind": "direct-effect-source"
+            },
+            "file": "soundness-fixtures/direct-opaque-startup/module.ts",
+            "line": 3,
+            "column": 15,
+            "endLine": 3,
+            "endColumn": 54
+          }
+        ],
+        "structuralWords": [
+          {
+            "component": {
+              "file": "soundness-fixtures/direct-opaque-startup/module.ts",
+              "offset": 114,
+              "line": 2,
+              "column": 20
+            },
+            "scope": "normally-returning-activation",
+            "status": "unknown",
+            "at": {
+              "file": "soundness-fixtures/direct-opaque-startup/module.ts",
+              "offset": 173,
+              "line": 3,
+              "column": 3
+            },
+            "reason": "This operation needs separate resource, service or declaration evidence."
+          }
+        ],
+        "diagnostics": [
+          {
+            "code": "CL6000",
+            "rule": "EFFECTS_INCOMPLETE",
+            "category": "unknown",
+            "message": "Startup scope termination, release contracts and detached work require independent evidence.",
+            "path": [],
+            "file": "soundness-fixtures/direct-opaque-startup/module.ts",
+            "line": 3,
+            "column": 3,
+            "endLine": 3,
+            "endColumn": 55
+          }
+        ]
+      }
+    },
+    "lint": []
+  },
+  {
+    "id": "direct-missing-provision",
+    "rule": "effects",
+    "premise": "The callback is closed but omits the service advertised by its declaration.",
+    "source": "import { createLifecycleRuntime, defineComponent, defineService, callback } from 'cordis-safe'\nconst Commands = defineService('commands', { run: callback() })\nexport const App = defineComponent({ name: 'missing', exports: [Commands] }, () => {})\nexport const roots = Object.freeze([App])\nconst runtime = createLifecycleRuntime({ roots })\nruntime.install(App, undefined)\nawait runtime.settle()\nconst rows = runtime.inspect()\nconsole.log(JSON.stringify(rows))",
+    "check": {
+      "status": 0,
+      "json": {
+        "formatVersion": 1,
+        "mode": "effects",
+        "components": 1,
+        "verdict": "admitted",
+        "strict": false,
+        "plans": 0,
+        "coverage": {
+          "sources": 1,
+          "declarations": 1,
+          "checkedDeclarations": 0,
+          "verified": 4,
+          "refuted": 0,
+          "unknown": 0
+        },
+        "obligations": [
+          {
+            "kind": "direct-effects",
+            "phase": "activation",
+            "check": "synchronous-activation",
+            "verdict": "verified",
+            "evidence": {
+              "kind": "static-effect-proof",
+              "fragment": "return-convention"
+            },
+            "file": "soundness-fixtures/direct-missing-provision/module.ts",
+            "line": 3,
+            "column": 78,
+            "endLine": 3,
+            "endColumn": 86
+          },
+          {
+            "kind": "direct-effects",
+            "phase": "activation",
+            "check": "scope-lifetime",
+            "verdict": "verified",
+            "evidence": {
+              "kind": "static-effect-proof",
+              "fragment": "closed-callback"
+            },
+            "file": "soundness-fixtures/direct-missing-provision/module.ts",
+            "line": 3,
+            "column": 78,
+            "endLine": 3,
+            "endColumn": 86
+          },
+          {
+            "kind": "direct-effects",
+            "phase": "activation",
+            "check": "managed-effects",
+            "verdict": "verified",
+            "evidence": {
+              "kind": "static-effect-proof",
+              "fragment": "closed-callback"
+            },
+            "file": "soundness-fixtures/direct-missing-provision/module.ts",
+            "line": 3,
+            "column": 78,
+            "endLine": 3,
+            "endColumn": 86
+          },
+          {
+            "kind": "direct-effects",
+            "phase": "activation",
+            "check": "bounded-effects",
+            "verdict": "verified",
+            "evidence": {
+              "kind": "static-effect-proof",
+              "fragment": "closed-callback",
+              "effectUpperBound": 0,
+              "effectLimit": 4096
+            },
+            "file": "soundness-fixtures/direct-missing-provision/module.ts",
+            "line": 3,
+            "column": 78,
+            "endLine": 3,
+            "endColumn": 86
+          }
+        ],
+        "structuralWords": [
+          {
+            "component": {
+              "file": "soundness-fixtures/direct-missing-provision/module.ts",
+              "offset": 178,
+              "line": 3,
+              "column": 20
+            },
+            "scope": "normally-returning-activation",
+            "status": "exact",
+            "steps": []
+          }
+        ],
+        "diagnostics": []
+      }
+    },
+    "strict": {
+      "status": 0,
+      "json": {
+        "formatVersion": 1,
+        "mode": "effects",
+        "components": 1,
+        "verdict": "admitted",
+        "strict": true,
+        "plans": 0,
+        "coverage": {
+          "sources": 1,
+          "declarations": 1,
+          "checkedDeclarations": 0,
+          "verified": 4,
+          "refuted": 0,
+          "unknown": 0
+        },
+        "obligations": [
+          {
+            "kind": "direct-effects",
+            "phase": "activation",
+            "check": "synchronous-activation",
+            "verdict": "verified",
+            "evidence": {
+              "kind": "static-effect-proof",
+              "fragment": "return-convention"
+            },
+            "file": "soundness-fixtures/direct-missing-provision/module.ts",
+            "line": 3,
+            "column": 78,
+            "endLine": 3,
+            "endColumn": 86
+          },
+          {
+            "kind": "direct-effects",
+            "phase": "activation",
+            "check": "scope-lifetime",
+            "verdict": "verified",
+            "evidence": {
+              "kind": "static-effect-proof",
+              "fragment": "closed-callback"
+            },
+            "file": "soundness-fixtures/direct-missing-provision/module.ts",
+            "line": 3,
+            "column": 78,
+            "endLine": 3,
+            "endColumn": 86
+          },
+          {
+            "kind": "direct-effects",
+            "phase": "activation",
+            "check": "managed-effects",
+            "verdict": "verified",
+            "evidence": {
+              "kind": "static-effect-proof",
+              "fragment": "closed-callback"
+            },
+            "file": "soundness-fixtures/direct-missing-provision/module.ts",
+            "line": 3,
+            "column": 78,
+            "endLine": 3,
+            "endColumn": 86
+          },
+          {
+            "kind": "direct-effects",
+            "phase": "activation",
+            "check": "bounded-effects",
+            "verdict": "verified",
+            "evidence": {
+              "kind": "static-effect-proof",
+              "fragment": "closed-callback",
+              "effectUpperBound": 0,
+              "effectLimit": 4096
+            },
+            "file": "soundness-fixtures/direct-missing-provision/module.ts",
+            "line": 3,
+            "column": 78,
+            "endLine": 3,
+            "endColumn": 86
+          }
+        ],
+        "structuralWords": [
+          {
+            "component": {
+              "file": "soundness-fixtures/direct-missing-provision/module.ts",
+              "offset": 178,
+              "line": 3,
+              "column": 20
+            },
+            "scope": "normally-returning-activation",
+            "status": "exact",
+            "steps": []
+          }
+        ],
+        "diagnostics": []
+      }
+    },
+    "lint": [],
+    "runtime": {
+      "status": 0,
+      "stdout": "{\"instances\":[{\"instance\":0,\"scope\":[[\"root\",0]],\"component\":\"missing\",\"phase\":\"failed\",\"callsAndDependents\":0,\"dependencies\":[],\"failure\":{}}],\"cleanupFailures\":[]}\n",
+      "stderr": ""
+    },
+    "assembly": {
+      "status": 1,
+      "json": {
+        "kind": "conditional-source-assembly",
+        "schemaVersion": 1,
+        "status": "refused",
+        "entry": "module.ts",
+        "exportName": "roots",
+        "roots": [
+          {
+            "file": "module.ts",
+            "offset": 178,
+            "line": 3,
+            "column": 20,
+            "id": "component:[\"module.ts\",178]"
+          }
+        ],
+        "rows": [
+          {
+            "component": {
+              "file": "module.ts",
+              "offset": 178,
+              "line": 3,
+              "column": 20,
+              "id": "component:[\"module.ts\",178]"
+            },
+            "name": "missing",
+            "budget": 4096,
+            "requirements": [],
+            "provisions": [
+              {
+                "service": {
+                  "file": "module.ts",
+                  "offset": 112,
+                  "line": 2,
+                  "column": 18,
+                  "id": "service:[\"module.ts\",112]"
+                },
+                "priority": 0
+              }
+            ],
+            "declaredChildren": [],
+            "resources": [],
+            "word": []
+          }
+        ],
+        "programBound": 0,
+        "ranks": [["component:[\"module.ts\",178]", 0]],
+        "checks": {
+          "source": "verified",
+          "bounds": "verified",
+          "totalProvision": "refused",
+          "kAbove": "verified",
+          "globalInheritance": "verified",
+          "localCapture": "verified",
+          "requiredOnly": "verified"
+        },
+        "issues": [
+          {
+            "check": "totalProvision",
+            "verdict": "refused",
+            "at": {
+              "file": "module.ts",
+              "offset": 178,
+              "line": 3,
+              "column": 20,
+              "id": "component:[\"module.ts\",178]"
+            },
+            "message": "No provision for declared service service:[\"module.ts\",112]."
+          }
+        ]
+      }
+    }
+  },
+  {
+    "id": "direct-uninspected-module-effect",
+    "rule": "effects",
+    "premise": "The checked callback is empty. Module initialization registers an extra listener before a runtime exists.",
+    "source": "import { createLifecycleRuntime, defineComponent, defineService, callback } from 'cordis-safe'\nconst listener = () => {}\nprocess.on('beforeExit', listener)\nexport const App = defineComponent({ name: 'closed' }, () => {})\nconst runtime = createLifecycleRuntime({ roots: [App] })\nconst handle = runtime.install(App, undefined)\nawait runtime.settle()\nawait runtime.dispose(handle)\nconsole.log(JSON.stringify({ remaining: process.listeners('beforeExit').filter((entry) => entry === listener).length }))\nprocess.off('beforeExit', listener)",
+    "check": {
+      "status": 0,
+      "json": {
+        "formatVersion": 1,
+        "mode": "effects",
+        "components": 1,
+        "verdict": "admitted",
+        "strict": false,
+        "plans": 0,
+        "coverage": {
+          "sources": 1,
+          "declarations": 1,
+          "checkedDeclarations": 0,
+          "verified": 4,
+          "refuted": 0,
+          "unknown": 0
+        },
+        "obligations": [
+          {
+            "kind": "direct-effects",
+            "phase": "activation",
+            "check": "synchronous-activation",
+            "verdict": "verified",
+            "evidence": {
+              "kind": "static-effect-proof",
+              "fragment": "return-convention"
+            },
+            "file": "soundness-fixtures/direct-uninspected-module-effect/module.ts",
+            "line": 4,
+            "column": 56,
+            "endLine": 4,
+            "endColumn": 64
+          },
+          {
+            "kind": "direct-effects",
+            "phase": "activation",
+            "check": "scope-lifetime",
+            "verdict": "verified",
+            "evidence": {
+              "kind": "static-effect-proof",
+              "fragment": "closed-callback"
+            },
+            "file": "soundness-fixtures/direct-uninspected-module-effect/module.ts",
+            "line": 4,
+            "column": 56,
+            "endLine": 4,
+            "endColumn": 64
+          },
+          {
+            "kind": "direct-effects",
+            "phase": "activation",
+            "check": "managed-effects",
+            "verdict": "verified",
+            "evidence": {
+              "kind": "static-effect-proof",
+              "fragment": "closed-callback"
+            },
+            "file": "soundness-fixtures/direct-uninspected-module-effect/module.ts",
+            "line": 4,
+            "column": 56,
+            "endLine": 4,
+            "endColumn": 64
+          },
+          {
+            "kind": "direct-effects",
+            "phase": "activation",
+            "check": "bounded-effects",
+            "verdict": "verified",
+            "evidence": {
+              "kind": "static-effect-proof",
+              "fragment": "closed-callback",
+              "effectUpperBound": 0,
+              "effectLimit": 4096
+            },
+            "file": "soundness-fixtures/direct-uninspected-module-effect/module.ts",
+            "line": 4,
+            "column": 56,
+            "endLine": 4,
+            "endColumn": 64
+          }
+        ],
+        "structuralWords": [
+          {
+            "component": {
+              "file": "soundness-fixtures/direct-uninspected-module-effect/module.ts",
+              "offset": 175,
+              "line": 4,
+              "column": 20
+            },
+            "scope": "normally-returning-activation",
+            "status": "exact",
+            "steps": []
+          }
+        ],
+        "diagnostics": []
+      }
+    },
+    "strict": {
+      "status": 0,
+      "json": {
+        "formatVersion": 1,
+        "mode": "effects",
+        "components": 1,
+        "verdict": "admitted",
+        "strict": true,
+        "plans": 0,
+        "coverage": {
+          "sources": 1,
+          "declarations": 1,
+          "checkedDeclarations": 0,
+          "verified": 4,
+          "refuted": 0,
+          "unknown": 0
+        },
+        "obligations": [
+          {
+            "kind": "direct-effects",
+            "phase": "activation",
+            "check": "synchronous-activation",
+            "verdict": "verified",
+            "evidence": {
+              "kind": "static-effect-proof",
+              "fragment": "return-convention"
+            },
+            "file": "soundness-fixtures/direct-uninspected-module-effect/module.ts",
+            "line": 4,
+            "column": 56,
+            "endLine": 4,
+            "endColumn": 64
+          },
+          {
+            "kind": "direct-effects",
+            "phase": "activation",
+            "check": "scope-lifetime",
+            "verdict": "verified",
+            "evidence": {
+              "kind": "static-effect-proof",
+              "fragment": "closed-callback"
+            },
+            "file": "soundness-fixtures/direct-uninspected-module-effect/module.ts",
+            "line": 4,
+            "column": 56,
+            "endLine": 4,
+            "endColumn": 64
+          },
+          {
+            "kind": "direct-effects",
+            "phase": "activation",
+            "check": "managed-effects",
+            "verdict": "verified",
+            "evidence": {
+              "kind": "static-effect-proof",
+              "fragment": "closed-callback"
+            },
+            "file": "soundness-fixtures/direct-uninspected-module-effect/module.ts",
+            "line": 4,
+            "column": 56,
+            "endLine": 4,
+            "endColumn": 64
+          },
+          {
+            "kind": "direct-effects",
+            "phase": "activation",
+            "check": "bounded-effects",
+            "verdict": "verified",
+            "evidence": {
+              "kind": "static-effect-proof",
+              "fragment": "closed-callback",
+              "effectUpperBound": 0,
+              "effectLimit": 4096
+            },
+            "file": "soundness-fixtures/direct-uninspected-module-effect/module.ts",
+            "line": 4,
+            "column": 56,
+            "endLine": 4,
+            "endColumn": 64
+          }
+        ],
+        "structuralWords": [
+          {
+            "component": {
+              "file": "soundness-fixtures/direct-uninspected-module-effect/module.ts",
+              "offset": 175,
+              "line": 4,
+              "column": 20
+            },
+            "scope": "normally-returning-activation",
+            "status": "exact",
+            "steps": []
+          }
+        ],
+        "diagnostics": []
+      }
+    },
+    "lint": [],
+    "runtime": {
+      "status": 0,
+      "stdout": "{\"remaining\":1}\n",
+      "stderr": ""
+    }
+  }
+]

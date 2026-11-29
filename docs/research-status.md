@@ -101,12 +101,12 @@ and real cache query are verified by the fixture's native comparison.
 ### Source analysis on the applications
 
 Run `cordis-lint check --effects --project examples/agent-harness/tsconfig.json --format json`
-to reproduce analyzer coverage. The audit covers 29 declarations and 184 obligations.
-It verifies 66, leaves 118 Unknown, and reports zero refusals. Each of the three ordered
-middleware registrations adds evidence for a managed activation effect and its bound of one.
-Startup read authority is also verified. Middleware invocation and continuation behavior,
-asynchronous work in child scopes, and opaque host resources can still be Unknown.
-Strict certification requires evidence for the remaining obligations.
+to reproduce analyzer coverage. The measured stock audit covers 29 declarations and 189 obligations. It verifies 70,
+leaves 119 Unknown, and reports zero refusals. The focused study compares these results
+with the expanded Harness, Notebook, HTTP and SQLite, two real DSH migrations, and
+native and finite plan controls. It traces unresolved obligations to their checker
+branches and tests both missed findings and false refusals.
+[Static analysis research report](research/linter-status.md)
 
 The analyzer follows genuine ESM imports and immutable aliases to inspectable synchronous
 functions that return their argument unchanged. Returning a scope or facade through such a

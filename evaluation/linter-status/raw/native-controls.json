@@ -1,0 +1,61 @@
+{
+  "formatVersion": 1,
+  "mode": "native",
+  "verdict": "unknown",
+  "strict": false,
+  "plans": 0,
+  "coverage": {
+    "sources": 3,
+    "declarations": 0,
+    "checkedDeclarations": 0,
+    "verified": 0,
+    "refuted": 0,
+    "unknown": 1
+  },
+  "obligations": [
+    {
+      "kind": "native-lifecycle",
+      "verdict": "unknown",
+      "evidence": {
+        "kind": "native-audit"
+      },
+      "file": "evaluation/linter-status/generated-native-controls/tsconfig.json"
+    }
+  ],
+  "diagnostics": [
+    {
+      "code": "CL4001",
+      "rule": "native-service-snapshot",
+      "category": "finding",
+      "message": "Startup reads \"reportCache\" without declaring it as an injected dependency. Native Cordis does not use this snapshot read to refresh the plugin when the provider changes.",
+      "path": [],
+      "file": "evaluation/linter-status/generated-native-controls/legacy.ts",
+      "line": 11,
+      "column": 50,
+      "endLine": 11,
+      "endColumn": 72,
+      "subject": "reportCache"
+    },
+    {
+      "code": "CL4002",
+      "rule": "native-listener-ownership",
+      "category": "finding",
+      "message": "Startup registers a process \"beforeExit\" listener without recognized fiber cleanup. Own its removal in a Cordis effect.",
+      "path": [],
+      "file": "evaluation/linter-status/generated-native-controls/legacy.ts",
+      "line": 14,
+      "column": 5,
+      "endLine": 14,
+      "endColumn": 41,
+      "subject": "beforeExit"
+    },
+    {
+      "code": "CL4000",
+      "rule": "native-audit-scope",
+      "category": "unknown",
+      "message": "This audit identifies supported migration cases in native TypeScript. Use closed plan admission for model verification.",
+      "path": [],
+      "file": "evaluation/linter-status/generated-native-controls/tsconfig.json"
+    }
+  ]
+}

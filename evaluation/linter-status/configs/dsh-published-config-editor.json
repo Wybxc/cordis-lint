@@ -1,0 +1,13 @@
+{
+  "extends": "../../../tsconfig.base.json",
+  "compilerOptions": {
+    "noEmit": true,
+    "declaration": false,
+    "declarationMap": false,
+    "allowJs": true,
+    "checkJs": false
+  },
+  "files": [
+    "../../../examples/dsh-free-search-settings/fixture/node_modules/@deepseek-ai/dsh-config-editor/src/index.ts"
+  ]
+}

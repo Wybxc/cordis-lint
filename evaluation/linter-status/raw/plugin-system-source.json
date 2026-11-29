@@ -1,0 +1,28 @@
+{
+  "formatVersion": 1,
+  "mode": "effects",
+  "components": 0,
+  "verdict": "unknown",
+  "strict": false,
+  "plans": 0,
+  "coverage": {
+    "sources": 2,
+    "declarations": 0,
+    "checkedDeclarations": 0,
+    "verified": 0,
+    "refuted": 0,
+    "unknown": 0
+  },
+  "obligations": [],
+  "structuralWords": [],
+  "diagnostics": [
+    {
+      "code": "CL6000",
+      "rule": "EFFECTS_INCOMPLETE",
+      "category": "unknown",
+      "message": "The project contains no direct Cordis component definition to audit.",
+      "path": [],
+      "file": "evaluation/linter-status/configs/plugin-system.json"
+    }
+  ]
+}

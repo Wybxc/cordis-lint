@@ -1,0 +1,35 @@
+{
+  "formatVersion": 1,
+  "mode": "native",
+  "verdict": "unknown",
+  "strict": false,
+  "plans": 0,
+  "coverage": {
+    "sources": 72,
+    "declarations": 0,
+    "checkedDeclarations": 0,
+    "verified": 0,
+    "refuted": 0,
+    "unknown": 1
+  },
+  "obligations": [
+    {
+      "kind": "native-lifecycle",
+      "verdict": "unknown",
+      "evidence": {
+        "kind": "native-audit"
+      },
+      "file": "evaluation/linter-status/configs/dsh-published-plugin.json"
+    }
+  ],
+  "diagnostics": [
+    {
+      "code": "CL4000",
+      "rule": "native-audit-scope",
+      "category": "unknown",
+      "message": "This audit identifies supported migration cases in native TypeScript. Use closed plan admission for model verification.",
+      "path": [],
+      "file": "evaluation/linter-status/configs/dsh-published-plugin.json"
+    }
+  ]
+}

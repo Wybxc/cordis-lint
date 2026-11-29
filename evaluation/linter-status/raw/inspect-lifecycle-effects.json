@@ -1,0 +1,21 @@
+{
+  "status": "unknown",
+  "issues": [
+    {
+      "check": "source",
+      "at": {
+        "file": "app.ts",
+        "offset": 0,
+        "line": 1,
+        "column": 1
+      },
+      "verdict": "unknown",
+      "message": "No inspectable immutable module export named roots."
+    }
+  ],
+  "kind": "conditional-lexical-source-assembly",
+  "schemaVersion": 1,
+  "entry": "app.ts",
+  "exportName": "roots",
+  "rawStatus": "unknown"
+}

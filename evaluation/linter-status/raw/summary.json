@@ -1,0 +1,4199 @@
+{
+  "analyzerAndCorpusCommit": "21c67073a7ecb70422e464a9f4c82c782a04dee6",
+  "checkoutHead": "21c67073a7ecb70422e464a9f4c82c782a04dee6",
+  "environment": {
+    "node": "v24.22.3",
+    "typeScript": "5.9.3",
+    "eslint": "9.39.5",
+    "parser": "8.73.0",
+    "platform": "darwin",
+    "release": "node",
+    "arch": "arm64",
+    "cpu": "Apple M4"
+  },
+  "results": [
+    {
+      "name": "notebook-app",
+      "mode": "effects",
+      "project": "evaluation/linter-status/configs/notebook-app.json",
+      "verdict": "unknown",
+      "coverage": {
+        "sources": 1,
+        "declarations": 4,
+        "checkedDeclarations": 0,
+        "verified": 17,
+        "refuted": 0,
+        "unknown": 14
+      },
+      "obligations": {
+        "direct-effects/activation/synchronous-activation": {
+          "verified": 4,
+          "refuted": 0,
+          "unknown": 0
+        },
+        "direct-effects/activation/scope-lifetime": {
+          "verified": 2,
+          "refuted": 0,
+          "unknown": 2
+        },
+        "direct-effects/activation/managed-effects": {
+          "verified": 4,
+          "refuted": 0,
+          "unknown": 0
+        },
+        "direct-effects/activation/bounded-effects": {
+          "verified": 4,
+          "refuted": 0,
+          "unknown": 0
+        },
+        "direct-effects/handler/scope-lifetime": {
+          "verified": 1,
+          "refuted": 0,
+          "unknown": 2
+        },
+        "direct-effects/handler/managed-effects": {
+          "verified": 1,
+          "refuted": 0,
+          "unknown": 2
+        },
+        "direct-effects/handler/bounded-effects": {
+          "verified": 1,
+          "refuted": 0,
+          "unknown": 2
+        },
+        "direct-effects/operation/scope-lifetime": {
+          "verified": 0,
+          "refuted": 0,
+          "unknown": 2
+        },
+        "direct-effects/operation/managed-effects": {
+          "verified": 0,
+          "refuted": 0,
+          "unknown": 2
+        },
+        "direct-effects/operation/bounded-effects": {
+          "verified": 0,
+          "refuted": 0,
+          "unknown": 2
+        }
+      },
+      "diagnostics": {
+        "unknown/EFFECTS_INCOMPLETE": 2
+      },
+      "structuralWords": {
+        "exact": 4,
+        "unknown": 0
+      },
+      "cli": {
+        "args": [
+          "packages/eslint-plugin-cordis/bin/cordis-lint.mjs",
+          "check",
+          "--effects",
+          "--project",
+          "evaluation/linter-status/configs/notebook-app.json",
+          "--format",
+          "json"
+        ],
+        "exit": 0,
+        "strictExit": 1,
+        "coldProcessMs": 449.474
+      },
+      "tsDiagnostics": [],
+      "inventory": {
+        "totals": {
+          "root": 1,
+          "positionedDiagnosticOrObligation": 1,
+          "lines": 47,
+          "functionBodies": 10,
+          "exactFunctionObligationStarts": 9,
+          "callSites": 24,
+          "syntacticLifecycleCallSites": 6,
+          "componentConstructorCandidates": 4,
+          "constructorSitesWithStructuralWord": 4,
+          "syntacticStructuralCallSites": 2,
+          "structuralCallSitesInExactWords": 2
+        },
+        "excludedDeclaredSources": 211,
+        "excludedExternalImplementationSources": 0,
+        "rootsOutsideSourceLoop": [],
+        "files": [
+          {
+            "file": "examples/notebook-tutorial/notebook.ts",
+            "root": true,
+            "positionedDiagnosticOrObligation": true,
+            "lines": 47,
+            "functionBodies": 10,
+            "exactFunctionObligationStarts": 9,
+            "callSites": 24,
+            "syntacticLifecycleCallSites": 6,
+            "componentConstructorCandidates": 4,
+            "constructorSitesWithStructuralWord": 4,
+            "syntacticStructuralCallSites": 2,
+            "structuralCallSitesInExactWords": 2
+          }
+        ]
+      },
+      "timingsMs": {
+        "readAndParseConfig": 4.3,
+        "createProgram": 186.163,
+        "typeScriptDiagnostics": 131.699,
+        "firstSourcePass": 13.026,
+        "averageOf20ReusedSourcePasses": 0.002
+      },
+      "workerMaxRssKiB": 282816,
+      "workerResidentKiB": 282832
+    },
+    {
+      "name": "notebook-tutorial",
+      "mode": "effects",
+      "project": "examples/notebook-tutorial/tsconfig.json",
+      "verdict": "refused",
+      "coverage": {
+        "sources": 13,
+        "declarations": 20,
+        "checkedDeclarations": 0,
+        "verified": 67,
+        "refuted": 1,
+        "unknown": 54
+      },
+      "obligations": {
+        "direct-effects/activation/synchronous-activation": {
+          "verified": 20,
+          "refuted": 0,
+          "unknown": 0
+        },
+        "direct-effects/activation/scope-lifetime": {
+          "verified": 8,
+          "refuted": 0,
+          "unknown": 12
+        },
+        "direct-effects/activation/managed-effects": {
+          "verified": 15,
+          "refuted": 1,
+          "unknown": 4
+        },
+        "direct-effects/activation/bounded-effects": {
+          "verified": 15,
+          "refuted": 0,
+          "unknown": 5
+        },
+        "direct-effects/handler/scope-lifetime": {
+          "verified": 3,
+          "refuted": 0,
+          "unknown": 8
+        },
+        "direct-effects/handler/managed-effects": {
+          "verified": 3,
+          "refuted": 0,
+          "unknown": 8
+        },
+        "direct-effects/handler/bounded-effects": {
+          "verified": 3,
+          "refuted": 0,
+          "unknown": 8
+        },
+        "direct-effects/operation/scope-lifetime": {
+          "verified": 0,
+          "refuted": 0,
+          "unknown": 2
+        },
+        "direct-effects/operation/managed-effects": {
+          "verified": 0,
+          "refuted": 0,
+          "unknown": 2
+        },
+        "direct-effects/operation/bounded-effects": {
+          "verified": 0,
+          "refuted": 0,
+          "unknown": 2
+        },
+        "direct-effects/startup-scope/scope-lifetime": {
+          "verified": 0,
+          "refuted": 0,
+          "unknown": 1
+        },
+        "direct-effects/startup-scope/managed-effects": {
+          "verified": 0,
+          "refuted": 0,
+          "unknown": 1
+        },
+        "direct-effects/startup-scope/bounded-effects": {
+          "verified": 0,
+          "refuted": 0,
+          "unknown": 1
+        }
+      },
+      "diagnostics": {
+        "unknown/EFFECTS_INCOMPLETE": 12,
+        "refusal/EFFECTS_AMBIENT": 1
+      },
+      "structuralWords": {
+        "exact": 15,
+        "unknown": 5
+      },
+      "cli": {
+        "args": [
+          "packages/eslint-plugin-cordis/bin/cordis-lint.mjs",
+          "check",
+          "--effects",
+          "--project",
+          "examples/notebook-tutorial/tsconfig.json",
+          "--format",
+          "json"
+        ],
+        "exit": 1,
+        "strictExit": 1,
+        "coldProcessMs": 561.999
+      },
+      "tsDiagnostics": [],
+      "inventory": {
+        "totals": {
+          "root": 13,
+          "positionedDiagnosticOrObligation": 10,
+          "lines": 527,
+          "functionBodies": 47,
+          "exactFunctionObligationStarts": 34,
+          "callSites": 318,
+          "syntacticLifecycleCallSites": 104,
+          "componentConstructorCandidates": 20,
+          "constructorSitesWithStructuralWord": 20,
+          "syntacticStructuralCallSites": 8,
+          "structuralCallSitesInExactWords": 6
+        },
+        "excludedDeclaredSources": 219,
+        "excludedExternalImplementationSources": 0,
+        "rootsOutsideSourceLoop": [],
+        "files": [
+          {
+            "file": "examples/notebook-tutorial/01-first-plugin.ts",
+            "root": true,
+            "positionedDiagnosticOrObligation": true,
+            "lines": 27,
+            "functionBodies": 3,
+            "exactFunctionObligationStarts": 3,
+            "callSites": 17,
+            "syntacticLifecycleCallSites": 7,
+            "componentConstructorCandidates": 2,
+            "constructorSitesWithStructuralWord": 2,
+            "syntacticStructuralCallSites": 1,
+            "structuralCallSitesInExactWords": 1
+          },
+          {
+            "file": "examples/notebook-tutorial/02-remove-plugin.ts",
+            "root": true,
+            "positionedDiagnosticOrObligation": true,
+            "lines": 29,
+            "functionBodies": 3,
+            "exactFunctionObligationStarts": 3,
+            "callSites": 21,
+            "syntacticLifecycleCallSites": 8,
+            "componentConstructorCandidates": 2,
+            "constructorSitesWithStructuralWord": 2,
+            "syntacticStructuralCallSites": 1,
+            "structuralCallSitesInExactWords": 1
+          },
+          {
+            "file": "examples/notebook-tutorial/notebook.ts",
+            "root": true,
+            "positionedDiagnosticOrObligation": true,
+            "lines": 47,
+            "functionBodies": 10,
+            "exactFunctionObligationStarts": 9,
+            "callSites": 24,
+            "syntacticLifecycleCallSites": 6,
+            "componentConstructorCandidates": 4,
+            "constructorSitesWithStructuralWord": 4,
+            "syntacticStructuralCallSites": 2,
+            "structuralCallSitesInExactWords": 2
+          },
+          {
+            "file": "examples/notebook-tutorial/03-share-notes.ts",
+            "root": true,
+            "positionedDiagnosticOrObligation": false,
+            "lines": 26,
+            "functionBodies": 0,
+            "exactFunctionObligationStarts": 0,
+            "callSites": 16,
+            "syntacticLifecycleCallSites": 7,
+            "componentConstructorCandidates": 0,
+            "constructorSitesWithStructuralWord": 0,
+            "syntacticStructuralCallSites": 0,
+            "structuralCallSitesInExactWords": 0
+          },
+          {
+            "file": "examples/notebook-tutorial/04-read-in-a-handler.ts",
+            "root": true,
+            "positionedDiagnosticOrObligation": true,
+            "lines": 31,
+            "functionBodies": 3,
+            "exactFunctionObligationStarts": 2,
+            "callSites": 23,
+            "syntacticLifecycleCallSites": 8,
+            "componentConstructorCandidates": 1,
+            "constructorSitesWithStructuralWord": 1,
+            "syntacticStructuralCallSites": 0,
+            "structuralCallSitesInExactWords": 0
+          },
+          {
+            "file": "examples/notebook-tutorial/sqlite.ts",
+            "root": true,
+            "positionedDiagnosticOrObligation": true,
+            "lines": 75,
+            "functionBodies": 12,
+            "exactFunctionObligationStarts": 3,
+            "callSites": 27,
+            "syntacticLifecycleCallSites": 5,
+            "componentConstructorCandidates": 2,
+            "constructorSitesWithStructuralWord": 2,
+            "syntacticStructuralCallSites": 2,
+            "structuralCallSitesInExactWords": 0
+          },
+          {
+            "file": "examples/notebook-tutorial/05-own-a-database.ts",
+            "root": true,
+            "positionedDiagnosticOrObligation": false,
+            "lines": 32,
+            "functionBodies": 0,
+            "exactFunctionObligationStarts": 0,
+            "callSites": 23,
+            "syntacticLifecycleCallSites": 9,
+            "componentConstructorCandidates": 0,
+            "constructorSitesWithStructuralWord": 0,
+            "syntacticStructuralCallSites": 0,
+            "structuralCallSitesInExactWords": 0
+          },
+          {
+            "file": "examples/notebook-tutorial/06-prepare-a-database.ts",
+            "root": true,
+            "positionedDiagnosticOrObligation": false,
+            "lines": 39,
+            "functionBodies": 0,
+            "exactFunctionObligationStarts": 0,
+            "callSites": 23,
+            "syntacticLifecycleCallSites": 5,
+            "componentConstructorCandidates": 0,
+            "constructorSitesWithStructuralWord": 0,
+            "syntacticStructuralCallSites": 0,
+            "structuralCallSitesInExactWords": 0
+          },
+          {
+            "file": "examples/notebook-tutorial/07-restart-with-a-held-read.ts",
+            "root": true,
+            "positionedDiagnosticOrObligation": true,
+            "lines": 59,
+            "functionBodies": 3,
+            "exactFunctionObligationStarts": 2,
+            "callSites": 41,
+            "syntacticLifecycleCallSites": 9,
+            "componentConstructorCandidates": 1,
+            "constructorSitesWithStructuralWord": 1,
+            "syntacticStructuralCallSites": 0,
+            "structuralCallSitesInExactWords": 0
+          },
+          {
+            "file": "examples/notebook-tutorial/08-combine-plugins.ts",
+            "root": true,
+            "positionedDiagnosticOrObligation": true,
+            "lines": 67,
+            "functionBodies": 4,
+            "exactFunctionObligationStarts": 4,
+            "callSites": 45,
+            "syntacticLifecycleCallSites": 18,
+            "componentConstructorCandidates": 3,
+            "constructorSitesWithStructuralWord": 3,
+            "syntacticStructuralCallSites": 1,
+            "structuralCallSitesInExactWords": 1
+          },
+          {
+            "file": "examples/notebook-tutorial/09-publish-a-note-event.ts",
+            "root": true,
+            "positionedDiagnosticOrObligation": true,
+            "lines": 59,
+            "functionBodies": 5,
+            "exactFunctionObligationStarts": 5,
+            "callSites": 35,
+            "syntacticLifecycleCallSites": 14,
+            "componentConstructorCandidates": 3,
+            "constructorSitesWithStructuralWord": 3,
+            "syntacticStructuralCallSites": 1,
+            "structuralCallSitesInExactWords": 1
+          },
+          {
+            "file": "examples/notebook-tutorial/lint/refused.ts",
+            "root": true,
+            "positionedDiagnosticOrObligation": true,
+            "lines": 8,
+            "functionBodies": 2,
+            "exactFunctionObligationStarts": 1,
+            "callSites": 3,
+            "syntacticLifecycleCallSites": 0,
+            "componentConstructorCandidates": 1,
+            "constructorSitesWithStructuralWord": 1,
+            "syntacticStructuralCallSites": 0,
+            "structuralCallSitesInExactWords": 0
+          },
+          {
+            "file": "examples/notebook-tutorial/lint/unknown.ts",
+            "root": true,
+            "positionedDiagnosticOrObligation": true,
+            "lines": 28,
+            "functionBodies": 2,
+            "exactFunctionObligationStarts": 2,
+            "callSites": 20,
+            "syntacticLifecycleCallSites": 8,
+            "componentConstructorCandidates": 1,
+            "constructorSitesWithStructuralWord": 1,
+            "syntacticStructuralCallSites": 0,
+            "structuralCallSitesInExactWords": 0
+          }
+        ]
+      },
+      "timingsMs": {
+        "readAndParseConfig": 5.363,
+        "createProgram": 176.486,
+        "typeScriptDiagnostics": 176.265,
+        "firstSourcePass": 29.375,
+        "averageOf20ReusedSourcePasses": 0.015
+      },
+      "workerMaxRssKiB": 286912,
+      "workerResidentKiB": 286928
+    },
+    {
+      "name": "agent-harness",
+      "mode": "effects",
+      "project": "examples/agent-harness/tsconfig.json",
+      "verdict": "unknown",
+      "coverage": {
+        "sources": 15,
+        "declarations": 29,
+        "checkedDeclarations": 0,
+        "verified": 70,
+        "refuted": 0,
+        "unknown": 119
+      },
+      "obligations": {
+        "direct-effects/activation/synchronous-activation": {
+          "verified": 28,
+          "refuted": 0,
+          "unknown": 1
+        },
+        "direct-effects/activation/scope-lifetime": {
+          "verified": 6,
+          "refuted": 0,
+          "unknown": 23
+        },
+        "direct-effects/activation/managed-effects": {
+          "verified": 12,
+          "refuted": 0,
+          "unknown": 17
+        },
+        "direct-effects/activation/bounded-effects": {
+          "verified": 12,
+          "refuted": 0,
+          "unknown": 17
+        },
+        "direct-effects/handler/scope-lifetime": {
+          "verified": 1,
+          "refuted": 0,
+          "unknown": 14
+        },
+        "direct-effects/handler/managed-effects": {
+          "verified": 1,
+          "refuted": 0,
+          "unknown": 14
+        },
+        "direct-effects/handler/bounded-effects": {
+          "verified": 1,
+          "refuted": 0,
+          "unknown": 14
+        },
+        "direct-effects/handler/ordered-continuation": {
+          "verified": 4,
+          "refuted": 0,
+          "unknown": 1
+        },
+        "direct-effects/local-scope/scope-lifetime": {
+          "verified": 0,
+          "refuted": 0,
+          "unknown": 1
+        },
+        "direct-effects/local-scope/managed-effects": {
+          "verified": 0,
+          "refuted": 0,
+          "unknown": 1
+        },
+        "direct-effects/local-scope/bounded-effects": {
+          "verified": 0,
+          "refuted": 0,
+          "unknown": 1
+        },
+        "direct-effects/derivation-scope/derivation-authority": {
+          "verified": 4,
+          "refuted": 0,
+          "unknown": 0
+        },
+        "direct-effects/derivation-scope/scope-lifetime": {
+          "verified": 0,
+          "refuted": 0,
+          "unknown": 4
+        },
+        "direct-effects/derivation-scope/managed-effects": {
+          "verified": 0,
+          "refuted": 0,
+          "unknown": 4
+        },
+        "direct-effects/derivation-scope/bounded-effects": {
+          "verified": 0,
+          "refuted": 0,
+          "unknown": 4
+        },
+        "direct-effects/startup-scope/scope-lifetime": {
+          "verified": 0,
+          "refuted": 0,
+          "unknown": 1
+        },
+        "direct-effects/startup-scope/managed-effects": {
+          "verified": 0,
+          "refuted": 0,
+          "unknown": 1
+        },
+        "direct-effects/startup-scope/bounded-effects": {
+          "verified": 0,
+          "refuted": 0,
+          "unknown": 1
+        },
+        "direct-effects/startup-scope/startup-read-authority": {
+          "verified": 1,
+          "refuted": 0,
+          "unknown": 0
+        }
+      },
+      "diagnostics": {
+        "unknown/EFFECTS_INCOMPLETE": 23
+      },
+      "structuralWords": {
+        "exact": 12,
+        "unknown": 17
+      },
+      "cli": {
+        "args": [
+          "packages/eslint-plugin-cordis/bin/cordis-lint.mjs",
+          "check",
+          "--effects",
+          "--project",
+          "examples/agent-harness/tsconfig.json",
+          "--format",
+          "json"
+        ],
+        "exit": 0,
+        "strictExit": 1,
+        "coldProcessMs": 912.779
+      },
+      "tsDiagnostics": [],
+      "inventory": {
+        "totals": {
+          "root": 15,
+          "positionedDiagnosticOrObligation": 6,
+          "lines": 4577,
+          "functionBodies": 543,
+          "exactFunctionObligationStarts": 50,
+          "callSites": 2121,
+          "syntacticLifecycleCallSites": 190,
+          "componentConstructorCandidates": 29,
+          "constructorSitesWithStructuralWord": 29,
+          "syntacticStructuralCallSites": 23,
+          "structuralCallSitesInExactWords": 7
+        },
+        "excludedDeclaredSources": 230,
+        "excludedExternalImplementationSources": 0,
+        "rootsOutsideSourceLoop": [],
+        "files": [
+          {
+            "file": "examples/agent-harness/domain.ts",
+            "root": true,
+            "positionedDiagnosticOrObligation": false,
+            "lines": 205,
+            "functionBodies": 17,
+            "exactFunctionObligationStarts": 0,
+            "callSites": 52,
+            "syntacticLifecycleCallSites": 0,
+            "componentConstructorCandidates": 0,
+            "constructorSitesWithStructuralWord": 0,
+            "syntacticStructuralCallSites": 0,
+            "structuralCallSitesInExactWords": 0
+          },
+          {
+            "file": "examples/agent-harness/app.ts",
+            "root": true,
+            "positionedDiagnosticOrObligation": true,
+            "lines": 369,
+            "functionBodies": 59,
+            "exactFunctionObligationStarts": 19,
+            "callSites": 169,
+            "syntacticLifecycleCallSites": 43,
+            "componentConstructorCandidates": 11,
+            "constructorSitesWithStructuralWord": 11,
+            "syntacticStructuralCallSites": 4,
+            "structuralCallSitesInExactWords": 2
+          },
+          {
+            "file": "examples/agent-harness/authority.ts",
+            "root": true,
+            "positionedDiagnosticOrObligation": true,
+            "lines": 204,
+            "functionBodies": 29,
+            "exactFunctionObligationStarts": 2,
+            "callSites": 73,
+            "syntacticLifecycleCallSites": 7,
+            "componentConstructorCandidates": 1,
+            "constructorSitesWithStructuralWord": 1,
+            "syntacticStructuralCallSites": 0,
+            "structuralCallSitesInExactWords": 0
+          },
+          {
+            "file": "examples/agent-harness/native.ts",
+            "root": true,
+            "positionedDiagnosticOrObligation": false,
+            "lines": 300,
+            "functionBodies": 60,
+            "exactFunctionObligationStarts": 0,
+            "callSites": 96,
+            "syntacticLifecycleCallSites": 15,
+            "componentConstructorCandidates": 0,
+            "constructorSitesWithStructuralWord": 0,
+            "syntacticStructuralCallSites": 3,
+            "structuralCallSitesInExactWords": 0
+          },
+          {
+            "file": "examples/agent-harness/acceptance.ts",
+            "root": true,
+            "positionedDiagnosticOrObligation": false,
+            "lines": 205,
+            "functionBodies": 14,
+            "exactFunctionObligationStarts": 0,
+            "callSites": 132,
+            "syntacticLifecycleCallSites": 8,
+            "componentConstructorCandidates": 0,
+            "constructorSitesWithStructuralWord": 0,
+            "syntacticStructuralCallSites": 0,
+            "structuralCallSitesInExactWords": 0
+          },
+          {
+            "file": "examples/agent-harness/prompt-publication-domain.ts",
+            "root": true,
+            "positionedDiagnosticOrObligation": false,
+            "lines": 304,
+            "functionBodies": 31,
+            "exactFunctionObligationStarts": 0,
+            "callSites": 130,
+            "syntacticLifecycleCallSites": 0,
+            "componentConstructorCandidates": 0,
+            "constructorSitesWithStructuralWord": 0,
+            "syntacticStructuralCallSites": 0,
+            "structuralCallSitesInExactWords": 0
+          },
+          {
+            "file": "examples/agent-harness/grouped-observation-evidence.ts",
+            "root": true,
+            "positionedDiagnosticOrObligation": true,
+            "lines": 572,
+            "functionBodies": 71,
+            "exactFunctionObligationStarts": 12,
+            "callSites": 282,
+            "syntacticLifecycleCallSites": 34,
+            "componentConstructorCandidates": 7,
+            "constructorSitesWithStructuralWord": 7,
+            "syntacticStructuralCallSites": 4,
+            "structuralCallSitesInExactWords": 1
+          },
+          {
+            "file": "examples/agent-harness/grouped-settlement-evidence.ts",
+            "root": true,
+            "positionedDiagnosticOrObligation": false,
+            "lines": 152,
+            "functionBodies": 15,
+            "exactFunctionObligationStarts": 0,
+            "callSites": 146,
+            "syntacticLifecycleCallSites": 3,
+            "componentConstructorCandidates": 0,
+            "constructorSitesWithStructuralWord": 0,
+            "syntacticStructuralCallSites": 0,
+            "structuralCallSitesInExactWords": 0
+          },
+          {
+            "file": "examples/agent-harness/main.ts",
+            "root": true,
+            "positionedDiagnosticOrObligation": false,
+            "lines": 83,
+            "functionBodies": 1,
+            "exactFunctionObligationStarts": 0,
+            "callSites": 33,
+            "syntacticLifecycleCallSites": 2,
+            "componentConstructorCandidates": 0,
+            "constructorSitesWithStructuralWord": 0,
+            "syntacticStructuralCallSites": 0,
+            "structuralCallSitesInExactWords": 0
+          },
+          {
+            "file": "examples/agent-harness/policy-startup-evidence.ts",
+            "root": true,
+            "positionedDiagnosticOrObligation": true,
+            "lines": 598,
+            "functionBodies": 66,
+            "exactFunctionObligationStarts": 8,
+            "callSites": 267,
+            "syntacticLifecycleCallSites": 26,
+            "componentConstructorCandidates": 4,
+            "constructorSitesWithStructuralWord": 4,
+            "syntacticStructuralCallSites": 4,
+            "structuralCallSitesInExactWords": 1
+          },
+          {
+            "file": "examples/agent-harness/prompt-publication-native.ts",
+            "root": true,
+            "positionedDiagnosticOrObligation": false,
+            "lines": 314,
+            "functionBodies": 53,
+            "exactFunctionObligationStarts": 0,
+            "callSites": 114,
+            "syntacticLifecycleCallSites": 11,
+            "componentConstructorCandidates": 0,
+            "constructorSitesWithStructuralWord": 0,
+            "syntacticStructuralCallSites": 1,
+            "structuralCallSitesInExactWords": 0
+          },
+          {
+            "file": "examples/agent-harness/prompt-publication-scenario.ts",
+            "root": true,
+            "positionedDiagnosticOrObligation": false,
+            "lines": 317,
+            "functionBodies": 24,
+            "exactFunctionObligationStarts": 0,
+            "callSites": 176,
+            "syntacticLifecycleCallSites": 0,
+            "componentConstructorCandidates": 0,
+            "constructorSitesWithStructuralWord": 0,
+            "syntacticStructuralCallSites": 0,
+            "structuralCallSitesInExactWords": 0
+          },
+          {
+            "file": "examples/agent-harness/prompt-publication-evidence.ts",
+            "root": true,
+            "positionedDiagnosticOrObligation": true,
+            "lines": 230,
+            "functionBodies": 31,
+            "exactFunctionObligationStarts": 7,
+            "callSites": 100,
+            "syntacticLifecycleCallSites": 20,
+            "componentConstructorCandidates": 5,
+            "constructorSitesWithStructuralWord": 5,
+            "syntacticStructuralCallSites": 3,
+            "structuralCallSitesInExactWords": 2
+          },
+          {
+            "file": "examples/agent-harness/realm-benchmark.ts",
+            "root": true,
+            "positionedDiagnosticOrObligation": true,
+            "lines": 362,
+            "functionBodies": 35,
+            "exactFunctionObligationStarts": 2,
+            "callSites": 175,
+            "syntacticLifecycleCallSites": 15,
+            "componentConstructorCandidates": 1,
+            "constructorSitesWithStructuralWord": 1,
+            "syntacticStructuralCallSites": 3,
+            "structuralCallSitesInExactWords": 1
+          },
+          {
+            "file": "examples/agent-harness/realm-evidence.ts",
+            "root": true,
+            "positionedDiagnosticOrObligation": false,
+            "lines": 362,
+            "functionBodies": 37,
+            "exactFunctionObligationStarts": 0,
+            "callSites": 176,
+            "syntacticLifecycleCallSites": 6,
+            "componentConstructorCandidates": 0,
+            "constructorSitesWithStructuralWord": 0,
+            "syntacticStructuralCallSites": 1,
+            "structuralCallSitesInExactWords": 0
+          }
+        ]
+      },
+      "timingsMs": {
+        "readAndParseConfig": 4.877,
+        "createProgram": 191.42,
+        "typeScriptDiagnostics": 470.708,
+        "firstSourcePass": 70.212,
+        "averageOf20ReusedSourcePasses": 0.015
+      },
+      "workerMaxRssKiB": 397776,
+      "workerResidentKiB": 397792
+    },
+    {
+      "name": "agent-all",
+      "mode": "effects",
+      "project": "evaluation/linter-status/configs/agent-all.json",
+      "verdict": "unknown",
+      "coverage": {
+        "sources": 18,
+        "declarations": 38,
+        "checkedDeclarations": 0,
+        "verified": 89,
+        "refuted": 0,
+        "unknown": 148
+      },
+      "obligations": {
+        "direct-effects/activation/synchronous-activation": {
+          "verified": 36,
+          "refuted": 0,
+          "unknown": 2
+        },
+        "direct-effects/activation/scope-lifetime": {
+          "verified": 8,
+          "refuted": 0,
+          "unknown": 30
+        },
+        "direct-effects/activation/managed-effects": {
+          "verified": 15,
+          "refuted": 0,
+          "unknown": 23
+        },
+        "direct-effects/activation/bounded-effects": {
+          "verified": 15,
+          "refuted": 0,
+          "unknown": 23
+        },
+        "direct-effects/handler/scope-lifetime": {
+          "verified": 2,
+          "refuted": 0,
+          "unknown": 17
+        },
+        "direct-effects/handler/managed-effects": {
+          "verified": 2,
+          "refuted": 0,
+          "unknown": 17
+        },
+        "direct-effects/handler/bounded-effects": {
+          "verified": 2,
+          "refuted": 0,
+          "unknown": 17
+        },
+        "direct-effects/handler/ordered-continuation": {
+          "verified": 4,
+          "refuted": 0,
+          "unknown": 1
+        },
+        "direct-effects/local-scope/scope-lifetime": {
+          "verified": 0,
+          "refuted": 0,
+          "unknown": 1
+        },
+        "direct-effects/local-scope/managed-effects": {
+          "verified": 0,
+          "refuted": 0,
+          "unknown": 1
+        },
+        "direct-effects/local-scope/bounded-effects": {
+          "verified": 0,
+          "refuted": 0,
+          "unknown": 1
+        },
+        "direct-effects/derivation-scope/derivation-authority": {
+          "verified": 4,
+          "refuted": 0,
+          "unknown": 0
+        },
+        "direct-effects/derivation-scope/scope-lifetime": {
+          "verified": 0,
+          "refuted": 0,
+          "unknown": 4
+        },
+        "direct-effects/derivation-scope/managed-effects": {
+          "verified": 0,
+          "refuted": 0,
+          "unknown": 4
+        },
+        "direct-effects/derivation-scope/bounded-effects": {
+          "verified": 0,
+          "refuted": 0,
+          "unknown": 4
+        },
+        "direct-effects/startup-scope/scope-lifetime": {
+          "verified": 0,
+          "refuted": 0,
+          "unknown": 1
+        },
+        "direct-effects/startup-scope/managed-effects": {
+          "verified": 0,
+          "refuted": 0,
+          "unknown": 1
+        },
+        "direct-effects/startup-scope/bounded-effects": {
+          "verified": 0,
+          "refuted": 0,
+          "unknown": 1
+        },
+        "direct-effects/startup-scope/startup-read-authority": {
+          "verified": 1,
+          "refuted": 0,
+          "unknown": 0
+        }
+      },
+      "diagnostics": {
+        "unknown/EFFECTS_INCOMPLETE": 30
+      },
+      "structuralWords": {
+        "exact": 14,
+        "unknown": 24
+      },
+      "cli": {
+        "args": [
+          "packages/eslint-plugin-cordis/bin/cordis-lint.mjs",
+          "check",
+          "--effects",
+          "--project",
+          "evaluation/linter-status/configs/agent-all.json",
+          "--format",
+          "json"
+        ],
+        "exit": 0,
+        "strictExit": 1,
+        "coldProcessMs": 930.812
+      },
+      "tsDiagnostics": [],
+      "inventory": {
+        "totals": {
+          "root": 18,
+          "positionedDiagnosticOrObligation": 8,
+          "lines": 5874,
+          "functionBodies": 754,
+          "exactFunctionObligationStarts": 63,
+          "callSites": 2817,
+          "syntacticLifecycleCallSites": 253,
+          "componentConstructorCandidates": 38,
+          "constructorSitesWithStructuralWord": 38,
+          "syntacticStructuralCallSites": 35,
+          "structuralCallSitesInExactWords": 8
+        },
+        "excludedDeclaredSources": 230,
+        "excludedExternalImplementationSources": 0,
+        "rootsOutsideSourceLoop": [],
+        "files": [
+          {
+            "file": "examples/agent-harness/domain.ts",
+            "root": true,
+            "positionedDiagnosticOrObligation": false,
+            "lines": 205,
+            "functionBodies": 17,
+            "exactFunctionObligationStarts": 0,
+            "callSites": 52,
+            "syntacticLifecycleCallSites": 0,
+            "componentConstructorCandidates": 0,
+            "constructorSitesWithStructuralWord": 0,
+            "syntacticStructuralCallSites": 0,
+            "structuralCallSitesInExactWords": 0
+          },
+          {
+            "file": "examples/agent-harness/app.ts",
+            "root": true,
+            "positionedDiagnosticOrObligation": true,
+            "lines": 369,
+            "functionBodies": 59,
+            "exactFunctionObligationStarts": 19,
+            "callSites": 169,
+            "syntacticLifecycleCallSites": 43,
+            "componentConstructorCandidates": 11,
+            "constructorSitesWithStructuralWord": 11,
+            "syntacticStructuralCallSites": 4,
+            "structuralCallSitesInExactWords": 2
+          },
+          {
+            "file": "examples/agent-harness/authority.ts",
+            "root": true,
+            "positionedDiagnosticOrObligation": true,
+            "lines": 204,
+            "functionBodies": 29,
+            "exactFunctionObligationStarts": 2,
+            "callSites": 73,
+            "syntacticLifecycleCallSites": 7,
+            "componentConstructorCandidates": 1,
+            "constructorSitesWithStructuralWord": 1,
+            "syntacticStructuralCallSites": 0,
+            "structuralCallSitesInExactWords": 0
+          },
+          {
+            "file": "examples/agent-harness/native.ts",
+            "root": true,
+            "positionedDiagnosticOrObligation": false,
+            "lines": 300,
+            "functionBodies": 60,
+            "exactFunctionObligationStarts": 0,
+            "callSites": 96,
+            "syntacticLifecycleCallSites": 15,
+            "componentConstructorCandidates": 0,
+            "constructorSitesWithStructuralWord": 0,
+            "syntacticStructuralCallSites": 3,
+            "structuralCallSitesInExactWords": 0
+          },
+          {
+            "file": "examples/agent-harness/acceptance.ts",
+            "root": true,
+            "positionedDiagnosticOrObligation": false,
+            "lines": 205,
+            "functionBodies": 14,
+            "exactFunctionObligationStarts": 0,
+            "callSites": 132,
+            "syntacticLifecycleCallSites": 8,
+            "componentConstructorCandidates": 0,
+            "constructorSitesWithStructuralWord": 0,
+            "syntacticStructuralCallSites": 0,
+            "structuralCallSitesInExactWords": 0
+          },
+          {
+            "file": "examples/agent-harness/prompt-publication-domain.ts",
+            "root": true,
+            "positionedDiagnosticOrObligation": false,
+            "lines": 304,
+            "functionBodies": 31,
+            "exactFunctionObligationStarts": 0,
+            "callSites": 130,
+            "syntacticLifecycleCallSites": 0,
+            "componentConstructorCandidates": 0,
+            "constructorSitesWithStructuralWord": 0,
+            "syntacticStructuralCallSites": 0,
+            "structuralCallSitesInExactWords": 0
+          },
+          {
+            "file": "examples/agent-harness/grouped-observation-evidence.ts",
+            "root": true,
+            "positionedDiagnosticOrObligation": true,
+            "lines": 572,
+            "functionBodies": 71,
+            "exactFunctionObligationStarts": 12,
+            "callSites": 282,
+            "syntacticLifecycleCallSites": 34,
+            "componentConstructorCandidates": 7,
+            "constructorSitesWithStructuralWord": 7,
+            "syntacticStructuralCallSites": 4,
+            "structuralCallSitesInExactWords": 1
+          },
+          {
+            "file": "examples/agent-harness/grouped-settlement-evidence.ts",
+            "root": true,
+            "positionedDiagnosticOrObligation": false,
+            "lines": 152,
+            "functionBodies": 15,
+            "exactFunctionObligationStarts": 0,
+            "callSites": 146,
+            "syntacticLifecycleCallSites": 3,
+            "componentConstructorCandidates": 0,
+            "constructorSitesWithStructuralWord": 0,
+            "syntacticStructuralCallSites": 0,
+            "structuralCallSitesInExactWords": 0
+          },
+          {
+            "file": "examples/agent-harness/main.ts",
+            "root": true,
+            "positionedDiagnosticOrObligation": false,
+            "lines": 83,
+            "functionBodies": 1,
+            "exactFunctionObligationStarts": 0,
+            "callSites": 33,
+            "syntacticLifecycleCallSites": 2,
+            "componentConstructorCandidates": 0,
+            "constructorSitesWithStructuralWord": 0,
+            "syntacticStructuralCallSites": 0,
+            "structuralCallSitesInExactWords": 0
+          },
+          {
+            "file": "examples/agent-harness/policy-startup-evidence.ts",
+            "root": true,
+            "positionedDiagnosticOrObligation": true,
+            "lines": 598,
+            "functionBodies": 66,
+            "exactFunctionObligationStarts": 8,
+            "callSites": 267,
+            "syntacticLifecycleCallSites": 26,
+            "componentConstructorCandidates": 4,
+            "constructorSitesWithStructuralWord": 4,
+            "syntacticStructuralCallSites": 4,
+            "structuralCallSitesInExactWords": 1
+          },
+          {
+            "file": "examples/agent-harness/prompt-publication-native.ts",
+            "root": true,
+            "positionedDiagnosticOrObligation": false,
+            "lines": 314,
+            "functionBodies": 53,
+            "exactFunctionObligationStarts": 0,
+            "callSites": 114,
+            "syntacticLifecycleCallSites": 11,
+            "componentConstructorCandidates": 0,
+            "constructorSitesWithStructuralWord": 0,
+            "syntacticStructuralCallSites": 1,
+            "structuralCallSitesInExactWords": 0
+          },
+          {
+            "file": "examples/agent-harness/prompt-publication-scenario.ts",
+            "root": true,
+            "positionedDiagnosticOrObligation": false,
+            "lines": 317,
+            "functionBodies": 24,
+            "exactFunctionObligationStarts": 0,
+            "callSites": 176,
+            "syntacticLifecycleCallSites": 0,
+            "componentConstructorCandidates": 0,
+            "constructorSitesWithStructuralWord": 0,
+            "syntacticStructuralCallSites": 0,
+            "structuralCallSitesInExactWords": 0
+          },
+          {
+            "file": "examples/agent-harness/prompt-publication-evidence.ts",
+            "root": true,
+            "positionedDiagnosticOrObligation": true,
+            "lines": 230,
+            "functionBodies": 31,
+            "exactFunctionObligationStarts": 7,
+            "callSites": 100,
+            "syntacticLifecycleCallSites": 20,
+            "componentConstructorCandidates": 5,
+            "constructorSitesWithStructuralWord": 5,
+            "syntacticStructuralCallSites": 3,
+            "structuralCallSitesInExactWords": 2
+          },
+          {
+            "file": "examples/agent-harness/realm-benchmark.ts",
+            "root": true,
+            "positionedDiagnosticOrObligation": true,
+            "lines": 362,
+            "functionBodies": 35,
+            "exactFunctionObligationStarts": 2,
+            "callSites": 175,
+            "syntacticLifecycleCallSites": 15,
+            "componentConstructorCandidates": 1,
+            "constructorSitesWithStructuralWord": 1,
+            "syntacticStructuralCallSites": 3,
+            "structuralCallSitesInExactWords": 1
+          },
+          {
+            "file": "examples/agent-harness/realm-evidence.ts",
+            "root": true,
+            "positionedDiagnosticOrObligation": false,
+            "lines": 362,
+            "functionBodies": 37,
+            "exactFunctionObligationStarts": 0,
+            "callSites": 176,
+            "syntacticLifecycleCallSites": 6,
+            "componentConstructorCandidates": 0,
+            "constructorSitesWithStructuralWord": 0,
+            "syntacticStructuralCallSites": 1,
+            "structuralCallSitesInExactWords": 0
+          },
+          {
+            "file": "examples/agent-harness/lexical-assembly-evidence.mjs",
+            "root": true,
+            "positionedDiagnosticOrObligation": true,
+            "lines": 871,
+            "functionBodies": 134,
+            "exactFunctionObligationStarts": 10,
+            "callSites": 479,
+            "syntacticLifecycleCallSites": 46,
+            "componentConstructorCandidates": 7,
+            "constructorSitesWithStructuralWord": 7,
+            "syntacticStructuralCallSites": 11,
+            "structuralCallSitesInExactWords": 1
+          },
+          {
+            "file": "examples/agent-harness/catalog-assembly-evidence.mjs",
+            "root": true,
+            "positionedDiagnosticOrObligation": false,
+            "lines": 206,
+            "functionBodies": 38,
+            "exactFunctionObligationStarts": 0,
+            "callSites": 111,
+            "syntacticLifecycleCallSites": 0,
+            "componentConstructorCandidates": 0,
+            "constructorSitesWithStructuralWord": 0,
+            "syntacticStructuralCallSites": 0,
+            "structuralCallSitesInExactWords": 0
+          },
+          {
+            "file": "examples/agent-harness/prompt-ownership-evidence.mjs",
+            "root": true,
+            "positionedDiagnosticOrObligation": true,
+            "lines": 220,
+            "functionBodies": 39,
+            "exactFunctionObligationStarts": 3,
+            "callSites": 106,
+            "syntacticLifecycleCallSites": 17,
+            "componentConstructorCandidates": 2,
+            "constructorSitesWithStructuralWord": 2,
+            "syntacticStructuralCallSites": 1,
+            "structuralCallSitesInExactWords": 0
+          }
+        ]
+      },
+      "timingsMs": {
+        "readAndParseConfig": 5.369,
+        "createProgram": 188.16,
+        "typeScriptDiagnostics": 441.103,
+        "firstSourcePass": 98.155,
+        "averageOf20ReusedSourcePasses": 0.018
+      },
+      "workerMaxRssKiB": 400160,
+      "workerResidentKiB": 400160
+    },
+    {
+      "name": "lifecycle-effects",
+      "mode": "effects",
+      "project": "examples/lifecycle-effects/tsconfig.json",
+      "verdict": "unknown",
+      "coverage": {
+        "sources": 2,
+        "declarations": 9,
+        "checkedDeclarations": 0,
+        "verified": 16,
+        "refuted": 0,
+        "unknown": 53
+      },
+      "obligations": {
+        "direct-effects/activation/synchronous-activation": {
+          "verified": 9,
+          "refuted": 0,
+          "unknown": 0
+        },
+        "direct-effects/activation/scope-lifetime": {
+          "verified": 1,
+          "refuted": 0,
+          "unknown": 8
+        },
+        "direct-effects/activation/managed-effects": {
+          "verified": 3,
+          "refuted": 0,
+          "unknown": 6
+        },
+        "direct-effects/activation/bounded-effects": {
+          "verified": 3,
+          "refuted": 0,
+          "unknown": 6
+        },
+        "direct-effects/startup-scope/scope-lifetime": {
+          "verified": 0,
+          "refuted": 0,
+          "unknown": 1
+        },
+        "direct-effects/startup-scope/managed-effects": {
+          "verified": 0,
+          "refuted": 0,
+          "unknown": 1
+        },
+        "direct-effects/startup-scope/bounded-effects": {
+          "verified": 0,
+          "refuted": 0,
+          "unknown": 1
+        },
+        "direct-effects/operation/scope-lifetime": {
+          "verified": 0,
+          "refuted": 0,
+          "unknown": 3
+        },
+        "direct-effects/operation/managed-effects": {
+          "verified": 0,
+          "refuted": 0,
+          "unknown": 3
+        },
+        "direct-effects/operation/bounded-effects": {
+          "verified": 0,
+          "refuted": 0,
+          "unknown": 3
+        },
+        "direct-effects/handler/scope-lifetime": {
+          "verified": 0,
+          "refuted": 0,
+          "unknown": 7
+        },
+        "direct-effects/handler/managed-effects": {
+          "verified": 0,
+          "refuted": 0,
+          "unknown": 7
+        },
+        "direct-effects/handler/bounded-effects": {
+          "verified": 0,
+          "refuted": 0,
+          "unknown": 7
+        }
+      },
+      "diagnostics": {
+        "unknown/EFFECTS_INCOMPLETE": 8
+      },
+      "structuralWords": {
+        "exact": 3,
+        "unknown": 6
+      },
+      "cli": {
+        "args": [
+          "packages/eslint-plugin-cordis/bin/cordis-lint.mjs",
+          "check",
+          "--effects",
+          "--project",
+          "examples/lifecycle-effects/tsconfig.json",
+          "--format",
+          "json"
+        ],
+        "exit": 0,
+        "strictExit": 1,
+        "coldProcessMs": 585.59
+      },
+      "tsDiagnostics": [],
+      "inventory": {
+        "totals": {
+          "root": 2,
+          "positionedDiagnosticOrObligation": 1,
+          "lines": 463,
+          "functionBodies": 50,
+          "exactFunctionObligationStarts": 20,
+          "callSites": 170,
+          "syntacticLifecycleCallSites": 28,
+          "componentConstructorCandidates": 9,
+          "constructorSitesWithStructuralWord": 9,
+          "syntacticStructuralCallSites": 5,
+          "structuralCallSitesInExactWords": 2
+        },
+        "excludedDeclaredSources": 211,
+        "excludedExternalImplementationSources": 0,
+        "rootsOutsideSourceLoop": [],
+        "files": [
+          {
+            "file": "examples/lifecycle-effects/app.ts",
+            "root": true,
+            "positionedDiagnosticOrObligation": true,
+            "lines": 412,
+            "functionBodies": 43,
+            "exactFunctionObligationStarts": 20,
+            "callSites": 149,
+            "syntacticLifecycleCallSites": 27,
+            "componentConstructorCandidates": 9,
+            "constructorSitesWithStructuralWord": 9,
+            "syntacticStructuralCallSites": 5,
+            "structuralCallSitesInExactWords": 2
+          },
+          {
+            "file": "examples/lifecycle-effects/main.ts",
+            "root": true,
+            "positionedDiagnosticOrObligation": false,
+            "lines": 51,
+            "functionBodies": 7,
+            "exactFunctionObligationStarts": 0,
+            "callSites": 21,
+            "syntacticLifecycleCallSites": 1,
+            "componentConstructorCandidates": 0,
+            "constructorSitesWithStructuralWord": 0,
+            "syntacticStructuralCallSites": 0,
+            "structuralCallSitesInExactWords": 0
+          }
+        ]
+      },
+      "timingsMs": {
+        "readAndParseConfig": 4.365,
+        "createProgram": 170.229,
+        "typeScriptDiagnostics": 226.202,
+        "firstSourcePass": 23.155,
+        "averageOf20ReusedSourcePasses": 0.004
+      },
+      "workerMaxRssKiB": 305136,
+      "workerResidentKiB": 305168
+    },
+    {
+      "name": "async-resources",
+      "mode": "effects",
+      "project": "evaluation/linter-status/configs/async-resources.json",
+      "verdict": "unknown",
+      "coverage": {
+        "sources": 1,
+        "declarations": 0,
+        "checkedDeclarations": 0,
+        "verified": 0,
+        "refuted": 0,
+        "unknown": 0
+      },
+      "obligations": {},
+      "diagnostics": {
+        "unknown/EFFECTS_INCOMPLETE": 1
+      },
+      "structuralWords": {
+        "exact": 0,
+        "unknown": 0
+      },
+      "cli": {
+        "args": [
+          "packages/eslint-plugin-cordis/bin/cordis-lint.mjs",
+          "check",
+          "--effects",
+          "--project",
+          "evaluation/linter-status/configs/async-resources.json",
+          "--format",
+          "json"
+        ],
+        "exit": 0,
+        "strictExit": 1,
+        "coldProcessMs": 385.83
+      },
+      "tsDiagnostics": [],
+      "inventory": {
+        "totals": {
+          "root": 1,
+          "positionedDiagnosticOrObligation": 0,
+          "lines": 63,
+          "functionBodies": 4,
+          "exactFunctionObligationStarts": 0,
+          "callSites": 20,
+          "syntacticLifecycleCallSites": 4,
+          "componentConstructorCandidates": 0,
+          "constructorSitesWithStructuralWord": 0,
+          "syntacticStructuralCallSites": 0,
+          "structuralCallSitesInExactWords": 0
+        },
+        "excludedDeclaredSources": 211,
+        "excludedExternalImplementationSources": 0,
+        "rootsOutsideSourceLoop": [],
+        "files": [
+          {
+            "file": "examples/async-resources/main.mjs",
+            "root": true,
+            "positionedDiagnosticOrObligation": false,
+            "lines": 63,
+            "functionBodies": 4,
+            "exactFunctionObligationStarts": 0,
+            "callSites": 20,
+            "syntacticLifecycleCallSites": 4,
+            "componentConstructorCandidates": 0,
+            "constructorSitesWithStructuralWord": 0,
+            "syntacticStructuralCallSites": 0,
+            "structuralCallSitesInExactWords": 0
+          }
+        ]
+      },
+      "timingsMs": {
+        "readAndParseConfig": 3.537,
+        "createProgram": 165.899,
+        "typeScriptDiagnostics": 60.02,
+        "firstSourcePass": 2.475,
+        "averageOf20ReusedSourcePasses": 0.002
+      },
+      "workerMaxRssKiB": 280704,
+      "workerResidentKiB": 280704
+    },
+    {
+      "name": "hot-reload",
+      "mode": "effects",
+      "project": "evaluation/linter-status/configs/hot-reload.json",
+      "verdict": "unknown",
+      "coverage": {
+        "sources": 1,
+        "declarations": 0,
+        "checkedDeclarations": 0,
+        "verified": 0,
+        "refuted": 0,
+        "unknown": 0
+      },
+      "obligations": {},
+      "diagnostics": {
+        "unknown/EFFECTS_INCOMPLETE": 1
+      },
+      "structuralWords": {
+        "exact": 0,
+        "unknown": 0
+      },
+      "cli": {
+        "args": [
+          "packages/eslint-plugin-cordis/bin/cordis-lint.mjs",
+          "check",
+          "--effects",
+          "--project",
+          "evaluation/linter-status/configs/hot-reload.json",
+          "--format",
+          "json"
+        ],
+        "exit": 0,
+        "strictExit": 1,
+        "coldProcessMs": 393.088
+      },
+      "tsDiagnostics": [],
+      "inventory": {
+        "totals": {
+          "root": 1,
+          "positionedDiagnosticOrObligation": 0,
+          "lines": 31,
+          "functionBodies": 2,
+          "exactFunctionObligationStarts": 0,
+          "callSites": 16,
+          "syntacticLifecycleCallSites": 1,
+          "componentConstructorCandidates": 0,
+          "constructorSitesWithStructuralWord": 0,
+          "syntacticStructuralCallSites": 0,
+          "structuralCallSitesInExactWords": 0
+        },
+        "excludedDeclaredSources": 211,
+        "excludedExternalImplementationSources": 0,
+        "rootsOutsideSourceLoop": [],
+        "files": [
+          {
+            "file": "examples/hot-reload/main.mjs",
+            "root": true,
+            "positionedDiagnosticOrObligation": false,
+            "lines": 31,
+            "functionBodies": 2,
+            "exactFunctionObligationStarts": 0,
+            "callSites": 16,
+            "syntacticLifecycleCallSites": 1,
+            "componentConstructorCandidates": 0,
+            "constructorSitesWithStructuralWord": 0,
+            "syntacticStructuralCallSites": 0,
+            "structuralCallSitesInExactWords": 0
+          }
+        ]
+      },
+      "timingsMs": {
+        "readAndParseConfig": 3.731,
+        "createProgram": 186.7,
+        "typeScriptDiagnostics": 60.894,
+        "firstSourcePass": 2.016,
+        "averageOf20ReusedSourcePasses": 0.002
+      },
+      "workerMaxRssKiB": 278256,
+      "workerResidentKiB": 278272
+    },
+    {
+      "name": "http-server-source",
+      "mode": "effects",
+      "project": "evaluation/linter-status/configs/http-server.json",
+      "verdict": "unknown",
+      "coverage": {
+        "sources": 2,
+        "declarations": 0,
+        "checkedDeclarations": 0,
+        "verified": 0,
+        "refuted": 0,
+        "unknown": 0
+      },
+      "obligations": {},
+      "diagnostics": {
+        "unknown/EFFECTS_INCOMPLETE": 1
+      },
+      "structuralWords": {
+        "exact": 0,
+        "unknown": 0
+      },
+      "cli": {
+        "args": [
+          "packages/eslint-plugin-cordis/bin/cordis-lint.mjs",
+          "check",
+          "--effects",
+          "--project",
+          "evaluation/linter-status/configs/http-server.json",
+          "--format",
+          "json"
+        ],
+        "exit": 0,
+        "strictExit": 1,
+        "coldProcessMs": 379.56
+      },
+      "tsDiagnostics": [],
+      "inventory": {
+        "totals": {
+          "root": 2,
+          "positionedDiagnosticOrObligation": 0,
+          "lines": 44,
+          "functionBodies": 4,
+          "exactFunctionObligationStarts": 0,
+          "callSites": 30,
+          "syntacticLifecycleCallSites": 1,
+          "componentConstructorCandidates": 0,
+          "constructorSitesWithStructuralWord": 0,
+          "syntacticStructuralCallSites": 0,
+          "structuralCallSitesInExactWords": 0
+        },
+        "excludedDeclaredSources": 211,
+        "excludedExternalImplementationSources": 0,
+        "rootsOutsideSourceLoop": [],
+        "files": [
+          {
+            "file": "examples/http-server/http-host.mjs",
+            "root": true,
+            "positionedDiagnosticOrObligation": false,
+            "lines": 25,
+            "functionBodies": 2,
+            "exactFunctionObligationStarts": 0,
+            "callSites": 17,
+            "syntacticLifecycleCallSites": 0,
+            "componentConstructorCandidates": 0,
+            "constructorSitesWithStructuralWord": 0,
+            "syntacticStructuralCallSites": 0,
+            "structuralCallSitesInExactWords": 0
+          },
+          {
+            "file": "examples/http-server/serve.mjs",
+            "root": true,
+            "positionedDiagnosticOrObligation": false,
+            "lines": 19,
+            "functionBodies": 2,
+            "exactFunctionObligationStarts": 0,
+            "callSites": 13,
+            "syntacticLifecycleCallSites": 1,
+            "componentConstructorCandidates": 0,
+            "constructorSitesWithStructuralWord": 0,
+            "syntacticStructuralCallSites": 0,
+            "structuralCallSitesInExactWords": 0
+          }
+        ]
+      },
+      "timingsMs": {
+        "readAndParseConfig": 5.222,
+        "createProgram": 169.927,
+        "typeScriptDiagnostics": 61.445,
+        "firstSourcePass": 2.591,
+        "averageOf20ReusedSourcePasses": 0.003
+      },
+      "workerMaxRssKiB": 281728,
+      "workerResidentKiB": 281728
+    },
+    {
+      "name": "plugin-system-source",
+      "mode": "effects",
+      "project": "evaluation/linter-status/configs/plugin-system.json",
+      "verdict": "unknown",
+      "coverage": {
+        "sources": 2,
+        "declarations": 0,
+        "checkedDeclarations": 0,
+        "verified": 0,
+        "refuted": 0,
+        "unknown": 0
+      },
+      "obligations": {},
+      "diagnostics": {
+        "unknown/EFFECTS_INCOMPLETE": 1
+      },
+      "structuralWords": {
+        "exact": 0,
+        "unknown": 0
+      },
+      "cli": {
+        "args": [
+          "packages/eslint-plugin-cordis/bin/cordis-lint.mjs",
+          "check",
+          "--effects",
+          "--project",
+          "evaluation/linter-status/configs/plugin-system.json",
+          "--format",
+          "json"
+        ],
+        "exit": 0,
+        "strictExit": 1,
+        "coldProcessMs": 398.75
+      },
+      "tsDiagnostics": [],
+      "inventory": {
+        "totals": {
+          "root": 2,
+          "positionedDiagnosticOrObligation": 0,
+          "lines": 61,
+          "functionBodies": 1,
+          "exactFunctionObligationStarts": 0,
+          "callSites": 33,
+          "syntacticLifecycleCallSites": 6,
+          "componentConstructorCandidates": 0,
+          "constructorSitesWithStructuralWord": 0,
+          "syntacticStructuralCallSites": 0,
+          "structuralCallSitesInExactWords": 0
+        },
+        "excludedDeclaredSources": 211,
+        "excludedExternalImplementationSources": 0,
+        "rootsOutsideSourceLoop": [],
+        "files": [
+          {
+            "file": "examples/plugin-system/main.mjs",
+            "root": true,
+            "positionedDiagnosticOrObligation": false,
+            "lines": 34,
+            "functionBodies": 0,
+            "exactFunctionObligationStarts": 0,
+            "callSites": 15,
+            "syntacticLifecycleCallSites": 2,
+            "componentConstructorCandidates": 0,
+            "constructorSitesWithStructuralWord": 0,
+            "syntacticStructuralCallSites": 0,
+            "structuralCallSitesInExactWords": 0
+          },
+          {
+            "file": "examples/plugin-system/scoped.mjs",
+            "root": true,
+            "positionedDiagnosticOrObligation": false,
+            "lines": 27,
+            "functionBodies": 1,
+            "exactFunctionObligationStarts": 0,
+            "callSites": 18,
+            "syntacticLifecycleCallSites": 4,
+            "componentConstructorCandidates": 0,
+            "constructorSitesWithStructuralWord": 0,
+            "syntacticStructuralCallSites": 0,
+            "structuralCallSitesInExactWords": 0
+          }
+        ]
+      },
+      "timingsMs": {
+        "readAndParseConfig": 4.661,
+        "createProgram": 152.229,
+        "typeScriptDiagnostics": 58.671,
+        "firstSourcePass": 2.647,
+        "averageOf20ReusedSourcePasses": 0.003
+      },
+      "workerMaxRssKiB": 279280,
+      "workerResidentKiB": 279280
+    },
+    {
+      "name": "basic-plan",
+      "mode": "plan",
+      "project": "examples/basic/tsconfig.json",
+      "verdict": "unknown",
+      "coverage": {
+        "sources": 2,
+        "declarations": 1,
+        "checkedDeclarations": 1,
+        "verified": 1,
+        "refuted": 0,
+        "unknown": 1
+      },
+      "obligations": {
+        "plan-admission": {
+          "verified": 1,
+          "refuted": 0,
+          "unknown": 1
+        }
+      },
+      "diagnostics": {
+        "unknown/ROCQ_NO_PLAN": 1
+      },
+      "structuralWords": {
+        "exact": 0,
+        "unknown": 0
+      },
+      "cli": {
+        "args": [
+          "packages/eslint-plugin-cordis/bin/cordis-lint.mjs",
+          "check",
+          "--project",
+          "examples/basic/tsconfig.json",
+          "--format",
+          "json"
+        ],
+        "exit": 0,
+        "strictExit": 1,
+        "coldProcessMs": 373.048
+      },
+      "tsDiagnostics": [],
+      "inventory": {
+        "totals": {
+          "root": 2,
+          "positionedDiagnosticOrObligation": 2,
+          "lines": 29,
+          "functionBodies": 0,
+          "exactFunctionObligationStarts": 0,
+          "callSites": 11,
+          "syntacticLifecycleCallSites": 3,
+          "componentConstructorCandidates": 0,
+          "constructorSitesWithStructuralWord": 0,
+          "syntacticStructuralCallSites": 0,
+          "structuralCallSitesInExactWords": 0
+        },
+        "excludedDeclaredSources": 211,
+        "excludedExternalImplementationSources": 0,
+        "rootsOutsideSourceLoop": [],
+        "files": [
+          {
+            "file": "examples/basic/plan.ts",
+            "root": true,
+            "positionedDiagnosticOrObligation": true,
+            "lines": 17,
+            "functionBodies": 0,
+            "exactFunctionObligationStarts": 0,
+            "callSites": 1,
+            "syntacticLifecycleCallSites": 0,
+            "componentConstructorCandidates": 0,
+            "constructorSitesWithStructuralWord": 0,
+            "syntacticStructuralCallSites": 0,
+            "structuralCallSitesInExactWords": 0
+          },
+          {
+            "file": "examples/basic/main.ts",
+            "root": true,
+            "positionedDiagnosticOrObligation": true,
+            "lines": 12,
+            "functionBodies": 0,
+            "exactFunctionObligationStarts": 0,
+            "callSites": 10,
+            "syntacticLifecycleCallSites": 3,
+            "componentConstructorCandidates": 0,
+            "constructorSitesWithStructuralWord": 0,
+            "syntacticStructuralCallSites": 0,
+            "structuralCallSitesInExactWords": 0
+          }
+        ]
+      },
+      "timingsMs": {
+        "readAndParseConfig": 5.069,
+        "createProgram": 150.871,
+        "typeScriptDiagnostics": 77.304,
+        "firstSourcePass": 2.095,
+        "averageOf20ReusedSourcePasses": 0.003
+      },
+      "workerMaxRssKiB": 278912,
+      "workerResidentKiB": 278928
+    },
+    {
+      "name": "http-server-plan",
+      "mode": "plan",
+      "plan": "examples/http-server/routes.json",
+      "verdict": "admitted",
+      "coverage": {
+        "sources": 0,
+        "declarations": 1,
+        "checkedDeclarations": 1,
+        "verified": 1,
+        "refuted": 0,
+        "unknown": 0
+      },
+      "obligations": {
+        "plan-admission": {
+          "verified": 1,
+          "refuted": 0,
+          "unknown": 0
+        }
+      },
+      "diagnostics": {},
+      "structuralWords": {
+        "exact": 0,
+        "unknown": 0
+      },
+      "cli": {
+        "args": [
+          "packages/eslint-plugin-cordis/bin/cordis-lint.mjs",
+          "check",
+          "examples/http-server/routes.json",
+          "--format",
+          "json"
+        ],
+        "exit": 0,
+        "strictExit": 0,
+        "coldProcessMs": 142.909
+      }
+    },
+    {
+      "name": "plugin-system-plan",
+      "mode": "scoped",
+      "plan": "examples/plugin-system/scoped.json",
+      "verdict": "admitted",
+      "coverage": {
+        "sources": 0,
+        "declarations": 1,
+        "checkedDeclarations": 1,
+        "verified": 1,
+        "refuted": 0,
+        "unknown": 0
+      },
+      "obligations": {
+        "plan-admission": {
+          "verified": 1,
+          "refuted": 0,
+          "unknown": 0
+        }
+      },
+      "diagnostics": {},
+      "structuralWords": {
+        "exact": 0,
+        "unknown": 0
+      },
+      "cli": {
+        "args": [
+          "packages/eslint-plugin-cordis/bin/cordis-lint.mjs",
+          "check",
+          "--scoped",
+          "examples/plugin-system/scoped.json",
+          "--format",
+          "json"
+        ],
+        "exit": 0,
+        "strictExit": 0,
+        "coldProcessMs": 143.794
+      }
+    },
+    {
+      "name": "native-existing",
+      "mode": "native",
+      "project": "evaluation/linter-status/configs/native-existing.json",
+      "verdict": "unknown",
+      "coverage": {
+        "sources": 1,
+        "declarations": 0,
+        "checkedDeclarations": 0,
+        "verified": 0,
+        "refuted": 0,
+        "unknown": 1
+      },
+      "obligations": {
+        "native-lifecycle": {
+          "verified": 0,
+          "refuted": 0,
+          "unknown": 1
+        }
+      },
+      "diagnostics": {
+        "unknown/native-audit-scope": 1
+      },
+      "structuralWords": {
+        "exact": 0,
+        "unknown": 0
+      },
+      "cli": {
+        "args": [
+          "packages/eslint-plugin-cordis/bin/cordis-lint.mjs",
+          "check",
+          "--native",
+          "--project",
+          "evaluation/linter-status/configs/native-existing.json",
+          "--format",
+          "json"
+        ],
+        "exit": 0,
+        "strictExit": 1,
+        "coldProcessMs": 382.716
+      },
+      "tsDiagnostics": [],
+      "inventory": {
+        "totals": {
+          "root": 1,
+          "positionedDiagnosticOrObligation": 0,
+          "lines": 78,
+          "functionBodies": 8,
+          "exactFunctionObligationStarts": 0,
+          "callSites": 35,
+          "syntacticLifecycleCallSites": 9,
+          "componentConstructorCandidates": 0,
+          "constructorSitesWithStructuralWord": 0,
+          "syntacticStructuralCallSites": 2,
+          "structuralCallSitesInExactWords": 0
+        },
+        "excludedDeclaredSources": 222,
+        "excludedExternalImplementationSources": 0,
+        "rootsOutsideSourceLoop": [],
+        "files": [
+          {
+            "file": "examples/existing-cordis/main.mjs",
+            "root": true,
+            "positionedDiagnosticOrObligation": false,
+            "lines": 78,
+            "functionBodies": 8,
+            "exactFunctionObligationStarts": 0,
+            "callSites": 35,
+            "syntacticLifecycleCallSites": 9,
+            "componentConstructorCandidates": 0,
+            "constructorSitesWithStructuralWord": 0,
+            "syntacticStructuralCallSites": 2,
+            "structuralCallSitesInExactWords": 0
+          }
+        ]
+      },
+      "timingsMs": {
+        "readAndParseConfig": 3.603,
+        "createProgram": 168.673,
+        "typeScriptDiagnostics": 66.2,
+        "firstSourcePass": 25.68,
+        "averageOf20ReusedSourcePasses": 0.002
+      },
+      "workerMaxRssKiB": 280688,
+      "workerResidentKiB": 280704
+    },
+    {
+      "name": "native-agent",
+      "mode": "native",
+      "project": "evaluation/linter-status/configs/native-agent.json",
+      "verdict": "unknown",
+      "coverage": {
+        "sources": 4,
+        "declarations": 0,
+        "checkedDeclarations": 0,
+        "verified": 0,
+        "refuted": 0,
+        "unknown": 1
+      },
+      "obligations": {
+        "native-lifecycle": {
+          "verified": 0,
+          "refuted": 0,
+          "unknown": 1
+        }
+      },
+      "diagnostics": {
+        "unknown/native-audit-scope": 1
+      },
+      "structuralWords": {
+        "exact": 0,
+        "unknown": 0
+      },
+      "cli": {
+        "args": [
+          "packages/eslint-plugin-cordis/bin/cordis-lint.mjs",
+          "check",
+          "--native",
+          "--project",
+          "evaluation/linter-status/configs/native-agent.json",
+          "--format",
+          "json"
+        ],
+        "exit": 0,
+        "strictExit": 1,
+        "coldProcessMs": 517.784
+      },
+      "tsDiagnostics": [],
+      "inventory": {
+        "totals": {
+          "root": 2,
+          "positionedDiagnosticOrObligation": 0,
+          "lines": 1123,
+          "functionBodies": 161,
+          "exactFunctionObligationStarts": 0,
+          "callSites": 392,
+          "syntacticLifecycleCallSites": 26,
+          "componentConstructorCandidates": 0,
+          "constructorSitesWithStructuralWord": 0,
+          "syntacticStructuralCallSites": 4,
+          "structuralCallSitesInExactWords": 0
+        },
+        "excludedDeclaredSources": 230,
+        "excludedExternalImplementationSources": 0,
+        "rootsOutsideSourceLoop": [],
+        "files": [
+          {
+            "file": "examples/agent-harness/domain.ts",
+            "root": false,
+            "positionedDiagnosticOrObligation": false,
+            "lines": 205,
+            "functionBodies": 17,
+            "exactFunctionObligationStarts": 0,
+            "callSites": 52,
+            "syntacticLifecycleCallSites": 0,
+            "componentConstructorCandidates": 0,
+            "constructorSitesWithStructuralWord": 0,
+            "syntacticStructuralCallSites": 0,
+            "structuralCallSitesInExactWords": 0
+          },
+          {
+            "file": "examples/agent-harness/native.ts",
+            "root": true,
+            "positionedDiagnosticOrObligation": false,
+            "lines": 300,
+            "functionBodies": 60,
+            "exactFunctionObligationStarts": 0,
+            "callSites": 96,
+            "syntacticLifecycleCallSites": 15,
+            "componentConstructorCandidates": 0,
+            "constructorSitesWithStructuralWord": 0,
+            "syntacticStructuralCallSites": 3,
+            "structuralCallSitesInExactWords": 0
+          },
+          {
+            "file": "examples/agent-harness/prompt-publication-domain.ts",
+            "root": false,
+            "positionedDiagnosticOrObligation": false,
+            "lines": 304,
+            "functionBodies": 31,
+            "exactFunctionObligationStarts": 0,
+            "callSites": 130,
+            "syntacticLifecycleCallSites": 0,
+            "componentConstructorCandidates": 0,
+            "constructorSitesWithStructuralWord": 0,
+            "syntacticStructuralCallSites": 0,
+            "structuralCallSitesInExactWords": 0
+          },
+          {
+            "file": "examples/agent-harness/prompt-publication-native.ts",
+            "root": true,
+            "positionedDiagnosticOrObligation": false,
+            "lines": 314,
+            "functionBodies": 53,
+            "exactFunctionObligationStarts": 0,
+            "callSites": 114,
+            "syntacticLifecycleCallSites": 11,
+            "componentConstructorCandidates": 0,
+            "constructorSitesWithStructuralWord": 0,
+            "syntacticStructuralCallSites": 1,
+            "structuralCallSitesInExactWords": 0
+          }
+        ]
+      },
+      "timingsMs": {
+        "readAndParseConfig": 3.713,
+        "createProgram": 191.245,
+        "typeScriptDiagnostics": 169.412,
+        "firstSourcePass": 4.987,
+        "averageOf20ReusedSourcePasses": 0.005
+      },
+      "workerMaxRssKiB": 286752,
+      "workerResidentKiB": 286768
+    },
+    {
+      "name": "native-controls",
+      "mode": "native",
+      "project": "evaluation/linter-status/generated-native-controls/tsconfig.json",
+      "verdict": "unknown",
+      "coverage": {
+        "sources": 3,
+        "declarations": 0,
+        "checkedDeclarations": 0,
+        "verified": 0,
+        "refuted": 0,
+        "unknown": 1
+      },
+      "obligations": {
+        "native-lifecycle": {
+          "verified": 0,
+          "refuted": 0,
+          "unknown": 1
+        }
+      },
+      "diagnostics": {
+        "finding/native-service-snapshot": 1,
+        "finding/native-listener-ownership": 1,
+        "unknown/native-audit-scope": 1
+      },
+      "structuralWords": {
+        "exact": 0,
+        "unknown": 0
+      },
+      "cli": {
+        "args": [
+          "packages/eslint-plugin-cordis/bin/cordis-lint.mjs",
+          "check",
+          "--native",
+          "--project",
+          "evaluation/linter-status/generated-native-controls/tsconfig.json",
+          "--format",
+          "json"
+        ],
+        "exit": 1,
+        "strictExit": 1,
+        "coldProcessMs": 481.418
+      },
+      "tsDiagnostics": [],
+      "inventory": {
+        "totals": {
+          "root": 3,
+          "positionedDiagnosticOrObligation": 1,
+          "lines": 47,
+          "functionBodies": 13,
+          "exactFunctionObligationStarts": 0,
+          "callSites": 19,
+          "syntacticLifecycleCallSites": 7,
+          "componentConstructorCandidates": 0,
+          "constructorSitesWithStructuralWord": 0,
+          "syntacticStructuralCallSites": 2,
+          "structuralCallSitesInExactWords": 0
+        },
+        "excludedDeclaredSources": 185,
+        "excludedExternalImplementationSources": 0,
+        "rootsOutsideSourceLoop": [],
+        "files": [
+          {
+            "file": "evaluation/linter-status/generated-native-controls/legacy.ts",
+            "root": true,
+            "positionedDiagnosticOrObligation": true,
+            "lines": 17,
+            "functionBodies": 3,
+            "exactFunctionObligationStarts": 0,
+            "callSites": 8,
+            "syntacticLifecycleCallSites": 3,
+            "componentConstructorCandidates": 0,
+            "constructorSitesWithStructuralWord": 0,
+            "syntacticStructuralCallSites": 1,
+            "structuralCallSitesInExactWords": 0
+          },
+          {
+            "file": "evaluation/linter-status/generated-native-controls/owned.ts",
+            "root": true,
+            "positionedDiagnosticOrObligation": false,
+            "lines": 16,
+            "functionBodies": 5,
+            "exactFunctionObligationStarts": 0,
+            "callSites": 7,
+            "syntacticLifecycleCallSites": 3,
+            "componentConstructorCandidates": 0,
+            "constructorSitesWithStructuralWord": 0,
+            "syntacticStructuralCallSites": 1,
+            "structuralCallSitesInExactWords": 0
+          },
+          {
+            "file": "evaluation/linter-status/generated-native-controls/lookalike.ts",
+            "root": true,
+            "positionedDiagnosticOrObligation": false,
+            "lines": 14,
+            "functionBodies": 5,
+            "exactFunctionObligationStarts": 0,
+            "callSites": 4,
+            "syntacticLifecycleCallSites": 1,
+            "componentConstructorCandidates": 0,
+            "constructorSitesWithStructuralWord": 0,
+            "syntacticStructuralCallSites": 0,
+            "structuralCallSitesInExactWords": 0
+          }
+        ]
+      },
+      "timingsMs": {
+        "readAndParseConfig": 3.007,
+        "createProgram": 229.242,
+        "typeScriptDiagnostics": 104.201,
+        "firstSourcePass": 2.097,
+        "averageOf20ReusedSourcePasses": 0.005
+      },
+      "workerMaxRssKiB": 325680,
+      "workerResidentKiB": 325712
+    },
+    {
+      "name": "dsh-cache",
+      "mode": "effects",
+      "project": "evaluation/linter-status/configs/dsh-cache.json",
+      "releaseRoot": "examples/dsh-free-search-cache/fixture",
+      "versions": {
+        "dsh-free-search": "0.9.82",
+        "@deepseek-ai/cordis": "4.1.0"
+      },
+      "verdict": "unknown",
+      "coverage": {
+        "sources": 5,
+        "declarations": 3,
+        "checkedDeclarations": 0,
+        "verified": 9,
+        "refuted": 0,
+        "unknown": 6
+      },
+      "obligations": {
+        "direct-effects/activation/synchronous-activation": {
+          "verified": 3,
+          "refuted": 0,
+          "unknown": 0
+        },
+        "direct-effects/activation/scope-lifetime": {
+          "verified": 2,
+          "refuted": 0,
+          "unknown": 1
+        },
+        "direct-effects/activation/managed-effects": {
+          "verified": 2,
+          "refuted": 0,
+          "unknown": 1
+        },
+        "direct-effects/activation/bounded-effects": {
+          "verified": 2,
+          "refuted": 0,
+          "unknown": 1
+        },
+        "direct-effects/handler/scope-lifetime": {
+          "verified": 0,
+          "refuted": 0,
+          "unknown": 1
+        },
+        "direct-effects/handler/managed-effects": {
+          "verified": 0,
+          "refuted": 0,
+          "unknown": 1
+        },
+        "direct-effects/handler/bounded-effects": {
+          "verified": 0,
+          "refuted": 0,
+          "unknown": 1
+        }
+      },
+      "diagnostics": {
+        "unknown/EFFECTS_INCOMPLETE": 1
+      },
+      "structuralWords": {
+        "exact": 2,
+        "unknown": 1
+      },
+      "cli": {
+        "args": [
+          "packages/eslint-plugin-cordis/bin/cordis-lint.mjs",
+          "check",
+          "--effects",
+          "--project",
+          "evaluation/linter-status/configs/dsh-cache.json",
+          "--format",
+          "json"
+        ],
+        "exit": 0,
+        "strictExit": 1,
+        "coldProcessMs": 556.039
+      },
+      "tsDiagnostics": [],
+      "inventory": {
+        "totals": {
+          "root": 5,
+          "positionedDiagnosticOrObligation": 1,
+          "lines": 623,
+          "functionBodies": 71,
+          "exactFunctionObligationStarts": 4,
+          "callSites": 295,
+          "syntacticLifecycleCallSites": 25,
+          "componentConstructorCandidates": 3,
+          "constructorSitesWithStructuralWord": 3,
+          "syntacticStructuralCallSites": 2,
+          "structuralCallSitesInExactWords": 2
+        },
+        "excludedDeclaredSources": 361,
+        "excludedExternalImplementationSources": 0,
+        "rootsOutsideSourceLoop": [],
+        "files": [
+          {
+            "file": "examples/dsh-free-search-cache/fixture/managed-tools.ts",
+            "root": true,
+            "positionedDiagnosticOrObligation": true,
+            "lines": 68,
+            "functionBodies": 5,
+            "exactFunctionObligationStarts": 4,
+            "callSites": 15,
+            "syntacticLifecycleCallSites": 3,
+            "componentConstructorCandidates": 3,
+            "constructorSitesWithStructuralWord": 3,
+            "syntacticStructuralCallSites": 2,
+            "structuralCallSitesInExactWords": 2
+          },
+          {
+            "file": "examples/dsh-free-search-cache/fixture/hosts.mjs",
+            "root": true,
+            "positionedDiagnosticOrObligation": false,
+            "lines": 219,
+            "functionBodies": 37,
+            "exactFunctionObligationStarts": 0,
+            "callSites": 72,
+            "syntacticLifecycleCallSites": 8,
+            "componentConstructorCandidates": 0,
+            "constructorSitesWithStructuralWord": 0,
+            "syntacticStructuralCallSites": 0,
+            "structuralCallSitesInExactWords": 0
+          },
+          {
+            "file": "examples/dsh-free-search-cache/fixture/benchmark.mjs",
+            "root": true,
+            "positionedDiagnosticOrObligation": false,
+            "lines": 163,
+            "functionBodies": 15,
+            "exactFunctionObligationStarts": 0,
+            "callSites": 72,
+            "syntacticLifecycleCallSites": 4,
+            "componentConstructorCandidates": 0,
+            "constructorSitesWithStructuralWord": 0,
+            "syntacticStructuralCallSites": 0,
+            "structuralCallSitesInExactWords": 0
+          },
+          {
+            "file": "examples/dsh-free-search-cache/fixture/compare.mjs",
+            "root": true,
+            "positionedDiagnosticOrObligation": false,
+            "lines": 152,
+            "functionBodies": 14,
+            "exactFunctionObligationStarts": 0,
+            "callSites": 130,
+            "syntacticLifecycleCallSites": 10,
+            "componentConstructorCandidates": 0,
+            "constructorSitesWithStructuralWord": 0,
+            "syntacticStructuralCallSites": 0,
+            "structuralCallSitesInExactWords": 0
+          },
+          {
+            "file": "examples/dsh-free-search-cache/fixture/run.mjs",
+            "root": true,
+            "positionedDiagnosticOrObligation": false,
+            "lines": 21,
+            "functionBodies": 0,
+            "exactFunctionObligationStarts": 0,
+            "callSites": 6,
+            "syntacticLifecycleCallSites": 0,
+            "componentConstructorCandidates": 0,
+            "constructorSitesWithStructuralWord": 0,
+            "syntacticStructuralCallSites": 0,
+            "structuralCallSitesInExactWords": 0
+          }
+        ]
+      },
+      "timingsMs": {
+        "readAndParseConfig": 7.028,
+        "createProgram": 236.768,
+        "typeScriptDiagnostics": 109.961,
+        "firstSourcePass": 30.352,
+        "averageOf20ReusedSourcePasses": 0.008
+      },
+      "workerMaxRssKiB": 320944,
+      "workerResidentKiB": 320976
+    },
+    {
+      "name": "dsh-settings-adapters",
+      "mode": "effects",
+      "project": "evaluation/linter-status/configs/dsh-settings-adapters.json",
+      "releaseRoot": "examples/dsh-free-search-settings/fixture",
+      "versions": {
+        "dsh-free-search": "0.9.82",
+        "@deepseek-ai/cordis": "4.1.0",
+        "@deepseek-ai/dsh-config-editor": "0.2.2-rc.5"
+      },
+      "verdict": "unknown",
+      "coverage": {
+        "sources": 2,
+        "declarations": 8,
+        "checkedDeclarations": 0,
+        "verified": 17,
+        "refuted": 0,
+        "unknown": 43
+      },
+      "obligations": {
+        "direct-effects/activation/synchronous-activation": {
+          "verified": 8,
+          "refuted": 0,
+          "unknown": 0
+        },
+        "direct-effects/activation/scope-lifetime": {
+          "verified": 2,
+          "refuted": 0,
+          "unknown": 6
+        },
+        "direct-effects/activation/managed-effects": {
+          "verified": 3,
+          "refuted": 0,
+          "unknown": 5
+        },
+        "direct-effects/activation/bounded-effects": {
+          "verified": 3,
+          "refuted": 0,
+          "unknown": 5
+        },
+        "direct-effects/operation/scope-lifetime": {
+          "verified": 0,
+          "refuted": 0,
+          "unknown": 4
+        },
+        "direct-effects/operation/managed-effects": {
+          "verified": 0,
+          "refuted": 0,
+          "unknown": 4
+        },
+        "direct-effects/operation/bounded-effects": {
+          "verified": 0,
+          "refuted": 0,
+          "unknown": 4
+        },
+        "direct-effects/handler/scope-lifetime": {
+          "verified": 0,
+          "refuted": 0,
+          "unknown": 3
+        },
+        "direct-effects/handler/managed-effects": {
+          "verified": 0,
+          "refuted": 0,
+          "unknown": 3
+        },
+        "direct-effects/handler/bounded-effects": {
+          "verified": 0,
+          "refuted": 0,
+          "unknown": 3
+        },
+        "direct-effects/derivation-scope/derivation-authority": {
+          "verified": 1,
+          "refuted": 0,
+          "unknown": 0
+        },
+        "direct-effects/derivation-scope/scope-lifetime": {
+          "verified": 0,
+          "refuted": 0,
+          "unknown": 1
+        },
+        "direct-effects/derivation-scope/managed-effects": {
+          "verified": 0,
+          "refuted": 0,
+          "unknown": 1
+        },
+        "direct-effects/derivation-scope/bounded-effects": {
+          "verified": 0,
+          "refuted": 0,
+          "unknown": 1
+        },
+        "direct-effects/publication-scope/scope-lifetime": {
+          "verified": 0,
+          "refuted": 0,
+          "unknown": 1
+        },
+        "direct-effects/publication-scope/managed-effects": {
+          "verified": 0,
+          "refuted": 0,
+          "unknown": 1
+        },
+        "direct-effects/publication-scope/bounded-effects": {
+          "verified": 0,
+          "refuted": 0,
+          "unknown": 1
+        }
+      },
+      "diagnostics": {
+        "unknown/EFFECTS_INCOMPLETE": 6
+      },
+      "structuralWords": {
+        "exact": 3,
+        "unknown": 5
+      },
+      "cli": {
+        "args": [
+          "packages/eslint-plugin-cordis/bin/cordis-lint.mjs",
+          "check",
+          "--effects",
+          "--project",
+          "evaluation/linter-status/configs/dsh-settings-adapters.json",
+          "--format",
+          "json"
+        ],
+        "exit": 0,
+        "strictExit": 1,
+        "coldProcessMs": 583.621
+      },
+      "tsDiagnostics": [],
+      "inventory": {
+        "totals": {
+          "root": 2,
+          "positionedDiagnosticOrObligation": 2,
+          "lines": 235,
+          "functionBodies": 33,
+          "exactFunctionObligationStarts": 17,
+          "callSites": 81,
+          "syntacticLifecycleCallSites": 23,
+          "componentConstructorCandidates": 8,
+          "constructorSitesWithStructuralWord": 8,
+          "syntacticStructuralCallSites": 5,
+          "structuralCallSitesInExactWords": 3
+        },
+        "excludedDeclaredSources": 374,
+        "excludedExternalImplementationSources": 0,
+        "rootsOutsideSourceLoop": [],
+        "files": [
+          {
+            "file": "examples/dsh-free-search-settings/fixture/managed-routes.ts",
+            "root": true,
+            "positionedDiagnosticOrObligation": true,
+            "lines": 153,
+            "functionBodies": 24,
+            "exactFunctionObligationStarts": 10,
+            "callSites": 54,
+            "syntacticLifecycleCallSites": 17,
+            "componentConstructorCandidates": 4,
+            "constructorSitesWithStructuralWord": 4,
+            "syntacticStructuralCallSites": 3,
+            "structuralCallSitesInExactWords": 1
+          },
+          {
+            "file": "examples/dsh-free-search-settings/fixture/managed-tools.ts",
+            "root": true,
+            "positionedDiagnosticOrObligation": true,
+            "lines": 82,
+            "functionBodies": 9,
+            "exactFunctionObligationStarts": 7,
+            "callSites": 27,
+            "syntacticLifecycleCallSites": 6,
+            "componentConstructorCandidates": 4,
+            "constructorSitesWithStructuralWord": 4,
+            "syntacticStructuralCallSites": 2,
+            "structuralCallSitesInExactWords": 2
+          }
+        ]
+      },
+      "timingsMs": {
+        "readAndParseConfig": 4.353,
+        "createProgram": 231.99,
+        "typeScriptDiagnostics": 155.54,
+        "firstSourcePass": 13.942,
+        "averageOf20ReusedSourcePasses": 0.004
+      },
+      "workerMaxRssKiB": 325408,
+      "workerResidentKiB": 325440
+    },
+    {
+      "name": "dsh-settings",
+      "mode": "effects",
+      "project": "evaluation/linter-status/configs/dsh-settings.json",
+      "releaseRoot": "examples/dsh-free-search-settings/fixture",
+      "versions": {
+        "dsh-free-search": "0.9.82",
+        "@deepseek-ai/cordis": "4.1.0",
+        "@deepseek-ai/dsh-config-editor": "0.2.2-rc.5"
+      },
+      "verdict": "unknown",
+      "coverage": {
+        "sources": 15,
+        "declarations": 8,
+        "checkedDeclarations": 0,
+        "verified": 17,
+        "refuted": 0,
+        "unknown": 43
+      },
+      "obligations": {
+        "direct-effects/activation/synchronous-activation": {
+          "verified": 8,
+          "refuted": 0,
+          "unknown": 0
+        },
+        "direct-effects/activation/scope-lifetime": {
+          "verified": 2,
+          "refuted": 0,
+          "unknown": 6
+        },
+        "direct-effects/activation/managed-effects": {
+          "verified": 3,
+          "refuted": 0,
+          "unknown": 5
+        },
+        "direct-effects/activation/bounded-effects": {
+          "verified": 3,
+          "refuted": 0,
+          "unknown": 5
+        },
+        "direct-effects/operation/scope-lifetime": {
+          "verified": 0,
+          "refuted": 0,
+          "unknown": 4
+        },
+        "direct-effects/operation/managed-effects": {
+          "verified": 0,
+          "refuted": 0,
+          "unknown": 4
+        },
+        "direct-effects/operation/bounded-effects": {
+          "verified": 0,
+          "refuted": 0,
+          "unknown": 4
+        },
+        "direct-effects/handler/scope-lifetime": {
+          "verified": 0,
+          "refuted": 0,
+          "unknown": 3
+        },
+        "direct-effects/handler/managed-effects": {
+          "verified": 0,
+          "refuted": 0,
+          "unknown": 3
+        },
+        "direct-effects/handler/bounded-effects": {
+          "verified": 0,
+          "refuted": 0,
+          "unknown": 3
+        },
+        "direct-effects/derivation-scope/derivation-authority": {
+          "verified": 1,
+          "refuted": 0,
+          "unknown": 0
+        },
+        "direct-effects/derivation-scope/scope-lifetime": {
+          "verified": 0,
+          "refuted": 0,
+          "unknown": 1
+        },
+        "direct-effects/derivation-scope/managed-effects": {
+          "verified": 0,
+          "refuted": 0,
+          "unknown": 1
+        },
+        "direct-effects/derivation-scope/bounded-effects": {
+          "verified": 0,
+          "refuted": 0,
+          "unknown": 1
+        },
+        "direct-effects/publication-scope/scope-lifetime": {
+          "verified": 0,
+          "refuted": 0,
+          "unknown": 1
+        },
+        "direct-effects/publication-scope/managed-effects": {
+          "verified": 0,
+          "refuted": 0,
+          "unknown": 1
+        },
+        "direct-effects/publication-scope/bounded-effects": {
+          "verified": 0,
+          "refuted": 0,
+          "unknown": 1
+        }
+      },
+      "diagnostics": {
+        "unknown/EFFECTS_INCOMPLETE": 6
+      },
+      "structuralWords": {
+        "exact": 3,
+        "unknown": 5
+      },
+      "cli": {
+        "args": [
+          "packages/eslint-plugin-cordis/bin/cordis-lint.mjs",
+          "check",
+          "--effects",
+          "--project",
+          "evaluation/linter-status/configs/dsh-settings.json",
+          "--format",
+          "json"
+        ],
+        "exit": 0,
+        "strictExit": 1,
+        "coldProcessMs": 673.101
+      },
+      "tsDiagnostics": [],
+      "inventory": {
+        "totals": {
+          "root": 7,
+          "positionedDiagnosticOrObligation": 2,
+          "lines": 4473,
+          "functionBodies": 548,
+          "exactFunctionObligationStarts": 17,
+          "callSites": 2185,
+          "syntacticLifecycleCallSites": 194,
+          "componentConstructorCandidates": 37,
+          "constructorSitesWithStructuralWord": 8,
+          "syntacticStructuralCallSites": 27,
+          "structuralCallSitesInExactWords": 3
+        },
+        "excludedDeclaredSources": 413,
+        "excludedExternalImplementationSources": 0,
+        "rootsOutsideSourceLoop": [],
+        "files": [
+          {
+            "file": "examples/dsh-free-search-settings/fixture/managed-routes.ts",
+            "root": true,
+            "positionedDiagnosticOrObligation": true,
+            "lines": 153,
+            "functionBodies": 24,
+            "exactFunctionObligationStarts": 10,
+            "callSites": 54,
+            "syntacticLifecycleCallSites": 17,
+            "componentConstructorCandidates": 4,
+            "constructorSitesWithStructuralWord": 4,
+            "syntacticStructuralCallSites": 3,
+            "structuralCallSitesInExactWords": 1
+          },
+          {
+            "file": "examples/dsh-free-search-settings/fixture/managed-tools.ts",
+            "root": true,
+            "positionedDiagnosticOrObligation": true,
+            "lines": 82,
+            "functionBodies": 9,
+            "exactFunctionObligationStarts": 7,
+            "callSites": 27,
+            "syntacticLifecycleCallSites": 6,
+            "componentConstructorCandidates": 4,
+            "constructorSitesWithStructuralWord": 4,
+            "syntacticStructuralCallSites": 2,
+            "structuralCallSitesInExactWords": 2
+          },
+          {
+            "file": "examples/dsh-free-search-settings/fixture/published-host.mjs",
+            "root": true,
+            "positionedDiagnosticOrObligation": false,
+            "lines": 190,
+            "functionBodies": 15,
+            "exactFunctionObligationStarts": 0,
+            "callSites": 82,
+            "syntacticLifecycleCallSites": 5,
+            "componentConstructorCandidates": 0,
+            "constructorSitesWithStructuralWord": 0,
+            "syntacticStructuralCallSites": 2,
+            "structuralCallSitesInExactWords": 0
+          },
+          {
+            "file": "examples/dsh-free-search-settings/fixture/compare.mjs",
+            "root": true,
+            "positionedDiagnosticOrObligation": false,
+            "lines": 243,
+            "functionBodies": 21,
+            "exactFunctionObligationStarts": 0,
+            "callSites": 158,
+            "syntacticLifecycleCallSites": 3,
+            "componentConstructorCandidates": 0,
+            "constructorSitesWithStructuralWord": 0,
+            "syntacticStructuralCallSites": 0,
+            "structuralCallSitesInExactWords": 0
+          },
+          {
+            "file": "examples/dsh-free-search-settings/fixture/coupled.mjs",
+            "root": true,
+            "positionedDiagnosticOrObligation": false,
+            "lines": 338,
+            "functionBodies": 39,
+            "exactFunctionObligationStarts": 0,
+            "callSites": 168,
+            "syntacticLifecycleCallSites": 11,
+            "componentConstructorCandidates": 0,
+            "constructorSitesWithStructuralWord": 0,
+            "syntacticStructuralCallSites": 0,
+            "structuralCallSitesInExactWords": 0
+          },
+          {
+            "file": "examples/dsh-free-search-settings/fixture/run.mjs",
+            "root": true,
+            "positionedDiagnosticOrObligation": false,
+            "lines": 70,
+            "functionBodies": 1,
+            "exactFunctionObligationStarts": 0,
+            "callSites": 18,
+            "syntacticLifecycleCallSites": 0,
+            "componentConstructorCandidates": 0,
+            "constructorSitesWithStructuralWord": 0,
+            "syntacticStructuralCallSites": 0,
+            "structuralCallSitesInExactWords": 0
+          },
+          {
+            "file": "verification/conformance/report-blue-green.mjs",
+            "root": false,
+            "positionedDiagnosticOrObligation": false,
+            "lines": 199,
+            "functionBodies": 23,
+            "exactFunctionObligationStarts": 0,
+            "callSites": 133,
+            "syntacticLifecycleCallSites": 16,
+            "componentConstructorCandidates": 2,
+            "constructorSitesWithStructuralWord": 0,
+            "syntacticStructuralCallSites": 2,
+            "structuralCallSitesInExactWords": 0
+          },
+          {
+            "file": "verification/conformance/startup-intersection.mjs",
+            "root": false,
+            "positionedDiagnosticOrObligation": false,
+            "lines": 232,
+            "functionBodies": 36,
+            "exactFunctionObligationStarts": 0,
+            "callSites": 125,
+            "syntacticLifecycleCallSites": 16,
+            "componentConstructorCandidates": 3,
+            "constructorSitesWithStructuralWord": 0,
+            "syntacticStructuralCallSites": 3,
+            "structuralCallSitesInExactWords": 0
+          },
+          {
+            "file": "verification/conformance/dispatch-evidence.mjs",
+            "root": false,
+            "positionedDiagnosticOrObligation": false,
+            "lines": 270,
+            "functionBodies": 38,
+            "exactFunctionObligationStarts": 0,
+            "callSites": 202,
+            "syntacticLifecycleCallSites": 40,
+            "componentConstructorCandidates": 7,
+            "constructorSitesWithStructuralWord": 0,
+            "syntacticStructuralCallSites": 4,
+            "structuralCallSitesInExactWords": 0
+          },
+          {
+            "file": "verification/conformance/joint-invocation.mjs",
+            "root": false,
+            "positionedDiagnosticOrObligation": false,
+            "lines": 51,
+            "functionBodies": 12,
+            "exactFunctionObligationStarts": 0,
+            "callSites": 36,
+            "syntacticLifecycleCallSites": 7,
+            "componentConstructorCandidates": 2,
+            "constructorSitesWithStructuralWord": 0,
+            "syntacticStructuralCallSites": 1,
+            "structuralCallSitesInExactWords": 0
+          },
+          {
+            "file": "verification/conformance/direct-lifecycle.mjs",
+            "root": false,
+            "positionedDiagnosticOrObligation": false,
+            "lines": 1387,
+            "functionBodies": 225,
+            "exactFunctionObligationStarts": 0,
+            "callSites": 716,
+            "syntacticLifecycleCallSites": 73,
+            "componentConstructorCandidates": 15,
+            "constructorSitesWithStructuralWord": 0,
+            "syntacticStructuralCallSites": 10,
+            "structuralCallSitesInExactWords": 0
+          },
+          {
+            "file": "verification/conformance/managed-update.mjs",
+            "root": false,
+            "positionedDiagnosticOrObligation": false,
+            "lines": 224,
+            "functionBodies": 25,
+            "exactFunctionObligationStarts": 0,
+            "callSites": 86,
+            "syntacticLifecycleCallSites": 0,
+            "componentConstructorCandidates": 0,
+            "constructorSitesWithStructuralWord": 0,
+            "syntacticStructuralCallSites": 0,
+            "structuralCallSitesInExactWords": 0
+          },
+          {
+            "file": "verification/conformance/chronological-managed.mjs",
+            "root": false,
+            "positionedDiagnosticOrObligation": false,
+            "lines": 587,
+            "functionBodies": 58,
+            "exactFunctionObligationStarts": 0,
+            "callSites": 264,
+            "syntacticLifecycleCallSites": 0,
+            "componentConstructorCandidates": 0,
+            "constructorSitesWithStructuralWord": 0,
+            "syntacticStructuralCallSites": 0,
+            "structuralCallSitesInExactWords": 0
+          },
+          {
+            "file": "verification/extraction/build-reference.mjs",
+            "root": false,
+            "positionedDiagnosticOrObligation": false,
+            "lines": 325,
+            "functionBodies": 11,
+            "exactFunctionObligationStarts": 0,
+            "callSites": 62,
+            "syntacticLifecycleCallSites": 0,
+            "componentConstructorCandidates": 0,
+            "constructorSitesWithStructuralWord": 0,
+            "syntacticStructuralCallSites": 0,
+            "structuralCallSitesInExactWords": 0
+          },
+          {
+            "file": "examples/dsh-free-search-settings/fixture/verify-coupled.mjs",
+            "root": true,
+            "positionedDiagnosticOrObligation": false,
+            "lines": 122,
+            "functionBodies": 11,
+            "exactFunctionObligationStarts": 0,
+            "callSites": 54,
+            "syntacticLifecycleCallSites": 0,
+            "componentConstructorCandidates": 0,
+            "constructorSitesWithStructuralWord": 0,
+            "syntacticStructuralCallSites": 0,
+            "structuralCallSitesInExactWords": 0
+          }
+        ]
+      },
+      "timingsMs": {
+        "readAndParseConfig": 5.507,
+        "createProgram": 255.057,
+        "typeScriptDiagnostics": 175.078,
+        "firstSourcePass": 42.192,
+        "averageOf20ReusedSourcePasses": 0.019
+      },
+      "workerMaxRssKiB": 387184,
+      "workerResidentKiB": 387184
+    },
+    {
+      "name": "dsh-published-plugin",
+      "mode": "native",
+      "project": "evaluation/linter-status/configs/dsh-published-plugin.json",
+      "releaseRoot": "examples/dsh-free-search-settings/fixture",
+      "versions": {
+        "dsh-free-search": "0.9.82",
+        "@deepseek-ai/cordis": "4.1.0",
+        "@deepseek-ai/dsh-config-editor": "0.2.2-rc.5"
+      },
+      "verdict": "unknown",
+      "coverage": {
+        "sources": 72,
+        "declarations": 0,
+        "checkedDeclarations": 0,
+        "verified": 0,
+        "refuted": 0,
+        "unknown": 1
+      },
+      "obligations": {
+        "native-lifecycle": {
+          "verified": 0,
+          "refuted": 0,
+          "unknown": 1
+        }
+      },
+      "diagnostics": {
+        "unknown/native-audit-scope": 1
+      },
+      "structuralWords": {
+        "exact": 0,
+        "unknown": 0
+      },
+      "cli": {
+        "args": [
+          "packages/eslint-plugin-cordis/bin/cordis-lint.mjs",
+          "check",
+          "--native",
+          "--project",
+          "evaluation/linter-status/configs/dsh-published-plugin.json",
+          "--format",
+          "json"
+        ],
+        "exit": 0,
+        "strictExit": 1,
+        "coldProcessMs": 1101.56
+      },
+      "tsDiagnostics": [],
+      "inventory": {
+        "totals": {
+          "root": 72,
+          "positionedDiagnosticOrObligation": 0,
+          "lines": 20134,
+          "functionBodies": 1862,
+          "exactFunctionObligationStarts": 0,
+          "callSites": 7617,
+          "syntacticLifecycleCallSites": 15,
+          "componentConstructorCandidates": 0,
+          "constructorSitesWithStructuralWord": 0,
+          "syntacticStructuralCallSites": 2,
+          "structuralCallSitesInExactWords": 0
+        },
+        "excludedDeclaredSources": 324,
+        "excludedExternalImplementationSources": 0,
+        "rootsOutsideSourceLoop": [],
+        "files": [
+          {
+            "file": "examples/dsh-free-search-settings/fixture/node_modules/dsh-free-search/lib/agy.js",
+            "root": true,
+            "positionedDiagnosticOrObligation": false,
+            "lines": 199,
+            "functionBodies": 14,
+            "exactFunctionObligationStarts": 0,
+            "callSites": 67,
+            "syntacticLifecycleCallSites": 0,
+            "componentConstructorCandidates": 0,
+            "constructorSitesWithStructuralWord": 0,
+            "syntacticStructuralCallSites": 0,
+            "structuralCallSitesInExactWords": 0
+          },
+          {
+            "file": "examples/dsh-free-search-settings/fixture/node_modules/dsh-free-search/lib/cache.js",
+            "root": true,
+            "positionedDiagnosticOrObligation": false,
+            "lines": 50,
+            "functionBodies": 4,
+            "exactFunctionObligationStarts": 0,
+            "callSites": 32,
+            "syntacticLifecycleCallSites": 0,
+            "componentConstructorCandidates": 0,
+            "constructorSitesWithStructuralWord": 0,
+            "syntacticStructuralCallSites": 0,
+            "structuralCallSitesInExactWords": 0
+          },
+          {
+            "file": "examples/dsh-free-search-settings/fixture/node_modules/dsh-free-search/lib/client.js",
+            "root": true,
+            "positionedDiagnosticOrObligation": false,
+            "lines": 4216,
+            "functionBodies": 403,
+            "exactFunctionObligationStarts": 0,
+            "callSites": 1510,
+            "syntacticLifecycleCallSites": 1,
+            "componentConstructorCandidates": 0,
+            "constructorSitesWithStructuralWord": 0,
+            "syntacticStructuralCallSites": 0,
+            "structuralCallSitesInExactWords": 0
+          },
+          {
+            "file": "examples/dsh-free-search-settings/fixture/node_modules/dsh-free-search/lib/cooldown.js",
+            "root": true,
+            "positionedDiagnosticOrObligation": false,
+            "lines": 206,
+            "functionBodies": 20,
+            "exactFunctionObligationStarts": 0,
+            "callSites": 91,
+            "syntacticLifecycleCallSites": 0,
+            "componentConstructorCandidates": 0,
+            "constructorSitesWithStructuralWord": 0,
+            "syntacticStructuralCallSites": 0,
+            "structuralCallSitesInExactWords": 0
+          },
+          {
+            "file": "examples/dsh-free-search-settings/fixture/node_modules/dsh-free-search/lib/dedupe.js",
+            "root": true,
+            "positionedDiagnosticOrObligation": false,
+            "lines": 75,
+            "functionBodies": 11,
+            "exactFunctionObligationStarts": 0,
+            "callSites": 26,
+            "syntacticLifecycleCallSites": 0,
+            "componentConstructorCandidates": 0,
+            "constructorSitesWithStructuralWord": 0,
+            "syntacticStructuralCallSites": 0,
+            "structuralCallSitesInExactWords": 0
+          },
+          {
+            "file": "examples/dsh-free-search-settings/fixture/node_modules/dsh-free-search/lib/doctor.js",
+            "root": true,
+            "positionedDiagnosticOrObligation": false,
+            "lines": 103,
+            "functionBodies": 4,
+            "exactFunctionObligationStarts": 0,
+            "callSites": 40,
+            "syntacticLifecycleCallSites": 0,
+            "componentConstructorCandidates": 0,
+            "constructorSitesWithStructuralWord": 0,
+            "syntacticStructuralCallSites": 0,
+            "structuralCallSitesInExactWords": 0
+          },
+          {
+            "file": "examples/dsh-free-search-settings/fixture/node_modules/dsh-free-search/lib/domain_engines.js",
+            "root": true,
+            "positionedDiagnosticOrObligation": false,
+            "lines": 656,
+            "functionBodies": 112,
+            "exactFunctionObligationStarts": 0,
+            "callSites": 482,
+            "syntacticLifecycleCallSites": 0,
+            "componentConstructorCandidates": 0,
+            "constructorSitesWithStructuralWord": 0,
+            "syntacticStructuralCallSites": 0,
+            "structuralCallSitesInExactWords": 0
+          },
+          {
+            "file": "examples/dsh-free-search-settings/fixture/node_modules/dsh-free-search/lib/domain_filter.js",
+            "root": true,
+            "positionedDiagnosticOrObligation": false,
+            "lines": 101,
+            "functionBodies": 10,
+            "exactFunctionObligationStarts": 0,
+            "callSites": 37,
+            "syntacticLifecycleCallSites": 0,
+            "componentConstructorCandidates": 0,
+            "constructorSitesWithStructuralWord": 0,
+            "syntacticStructuralCallSites": 0,
+            "structuralCallSitesInExactWords": 0
+          },
+          {
+            "file": "examples/dsh-free-search-settings/fixture/node_modules/dsh-free-search/lib/engine_meta.js",
+            "root": true,
+            "positionedDiagnosticOrObligation": false,
+            "lines": 119,
+            "functionBodies": 5,
+            "exactFunctionObligationStarts": 0,
+            "callSites": 5,
+            "syntacticLifecycleCallSites": 0,
+            "componentConstructorCandidates": 0,
+            "constructorSitesWithStructuralWord": 0,
+            "syntacticStructuralCallSites": 0,
+            "structuralCallSitesInExactWords": 0
+          },
+          {
+            "file": "examples/dsh-free-search-settings/fixture/node_modules/dsh-free-search/lib/engine_runtime.js",
+            "root": true,
+            "positionedDiagnosticOrObligation": false,
+            "lines": 107,
+            "functionBodies": 13,
+            "exactFunctionObligationStarts": 0,
+            "callSites": 39,
+            "syntacticLifecycleCallSites": 1,
+            "componentConstructorCandidates": 0,
+            "constructorSitesWithStructuralWord": 0,
+            "syntacticStructuralCallSites": 0,
+            "structuralCallSitesInExactWords": 0
+          },
+          {
+            "file": "examples/dsh-free-search-settings/fixture/node_modules/dsh-free-search/lib/fetch_provider.js",
+            "root": true,
+            "positionedDiagnosticOrObligation": false,
+            "lines": 529,
+            "functionBodies": 66,
+            "exactFunctionObligationStarts": 0,
+            "callSites": 185,
+            "syntacticLifecycleCallSites": 2,
+            "componentConstructorCandidates": 0,
+            "constructorSitesWithStructuralWord": 0,
+            "syntacticStructuralCallSites": 2,
+            "structuralCallSitesInExactWords": 0
+          },
+          {
+            "file": "examples/dsh-free-search-settings/fixture/node_modules/dsh-free-search/lib/fetch_upstream.js",
+            "root": true,
+            "positionedDiagnosticOrObligation": false,
+            "lines": 169,
+            "functionBodies": 20,
+            "exactFunctionObligationStarts": 0,
+            "callSites": 59,
+            "syntacticLifecycleCallSites": 0,
+            "componentConstructorCandidates": 0,
+            "constructorSitesWithStructuralWord": 0,
+            "syntacticStructuralCallSites": 0,
+            "structuralCallSitesInExactWords": 0
+          },
+          {
+            "file": "examples/dsh-free-search-settings/fixture/node_modules/dsh-free-search/lib/index.js",
+            "root": true,
+            "positionedDiagnosticOrObligation": false,
+            "lines": 3897,
+            "functionBodies": 363,
+            "exactFunctionObligationStarts": 0,
+            "callSites": 1669,
+            "syntacticLifecycleCallSites": 7,
+            "componentConstructorCandidates": 0,
+            "constructorSitesWithStructuralWord": 0,
+            "syntacticStructuralCallSites": 0,
+            "structuralCallSitesInExactWords": 0
+          },
+          {
+            "file": "examples/dsh-free-search-settings/fixture/node_modules/dsh-free-search/lib/intent.js",
+            "root": true,
+            "positionedDiagnosticOrObligation": false,
+            "lines": 62,
+            "functionBodies": 6,
+            "exactFunctionObligationStarts": 0,
+            "callSites": 8,
+            "syntacticLifecycleCallSites": 0,
+            "componentConstructorCandidates": 0,
+            "constructorSitesWithStructuralWord": 0,
+            "syntacticStructuralCallSites": 0,
+            "structuralCallSitesInExactWords": 0
+          },
+          {
+            "file": "examples/dsh-free-search-settings/fixture/node_modules/dsh-free-search/lib/mcp_adapter.js",
+            "root": true,
+            "positionedDiagnosticOrObligation": false,
+            "lines": 194,
+            "functionBodies": 16,
+            "exactFunctionObligationStarts": 0,
+            "callSites": 57,
+            "syntacticLifecycleCallSites": 0,
+            "componentConstructorCandidates": 0,
+            "constructorSitesWithStructuralWord": 0,
+            "syntacticStructuralCallSites": 0,
+            "structuralCallSitesInExactWords": 0
+          },
+          {
+            "file": "examples/dsh-free-search-settings/fixture/node_modules/dsh-free-search/lib/mcp_engines.js",
+            "root": true,
+            "positionedDiagnosticOrObligation": false,
+            "lines": 361,
+            "functionBodies": 6,
+            "exactFunctionObligationStarts": 0,
+            "callSites": 136,
+            "syntacticLifecycleCallSites": 0,
+            "componentConstructorCandidates": 0,
+            "constructorSitesWithStructuralWord": 0,
+            "syntacticStructuralCallSites": 0,
+            "structuralCallSitesInExactWords": 0
+          },
+          {
+            "file": "examples/dsh-free-search-settings/fixture/node_modules/dsh-free-search/lib/mcp_server.js",
+            "root": true,
+            "positionedDiagnosticOrObligation": false,
+            "lines": 844,
+            "functionBodies": 70,
+            "exactFunctionObligationStarts": 0,
+            "callSites": 332,
+            "syntacticLifecycleCallSites": 0,
+            "componentConstructorCandidates": 0,
+            "constructorSitesWithStructuralWord": 0,
+            "syntacticStructuralCallSites": 0,
+            "structuralCallSitesInExactWords": 0
+          },
+          {
+            "file": "examples/dsh-free-search-settings/fixture/node_modules/dsh-free-search/lib/multi_policy.js",
+            "root": true,
+            "positionedDiagnosticOrObligation": false,
+            "lines": 282,
+            "functionBodies": 19,
+            "exactFunctionObligationStarts": 0,
+            "callSites": 68,
+            "syntacticLifecycleCallSites": 0,
+            "componentConstructorCandidates": 0,
+            "constructorSitesWithStructuralWord": 0,
+            "syntacticStructuralCallSites": 0,
+            "structuralCallSitesInExactWords": 0
+          },
+          {
+            "file": "examples/dsh-free-search-settings/fixture/node_modules/dsh-free-search/lib/platform_engines.js",
+            "root": true,
+            "positionedDiagnosticOrObligation": false,
+            "lines": 720,
+            "functionBodies": 55,
+            "exactFunctionObligationStarts": 0,
+            "callSites": 253,
+            "syntacticLifecycleCallSites": 0,
+            "componentConstructorCandidates": 0,
+            "constructorSitesWithStructuralWord": 0,
+            "syntacticStructuralCallSites": 0,
+            "structuralCallSitesInExactWords": 0
+          },
+          {
+            "file": "examples/dsh-free-search-settings/fixture/node_modules/dsh-free-search/lib/prompt_i18n.js",
+            "root": true,
+            "positionedDiagnosticOrObligation": false,
+            "lines": 392,
+            "functionBodies": 46,
+            "exactFunctionObligationStarts": 0,
+            "callSites": 45,
+            "syntacticLifecycleCallSites": 1,
+            "componentConstructorCandidates": 0,
+            "constructorSitesWithStructuralWord": 0,
+            "syntacticStructuralCallSites": 0,
+            "structuralCallSitesInExactWords": 0
+          },
+          {
+            "file": "examples/dsh-free-search-settings/fixture/node_modules/dsh-free-search/lib/proxy.js",
+            "root": true,
+            "positionedDiagnosticOrObligation": false,
+            "lines": 249,
+            "functionBodies": 24,
+            "exactFunctionObligationStarts": 0,
+            "callSites": 86,
+            "syntacticLifecycleCallSites": 0,
+            "componentConstructorCandidates": 0,
+            "constructorSitesWithStructuralWord": 0,
+            "syntacticStructuralCallSites": 0,
+            "structuralCallSitesInExactWords": 0
+          },
+          {
+            "file": "examples/dsh-free-search-settings/fixture/node_modules/dsh-free-search/lib/quality.js",
+            "root": true,
+            "positionedDiagnosticOrObligation": false,
+            "lines": 44,
+            "functionBodies": 5,
+            "exactFunctionObligationStarts": 0,
+            "callSites": 13,
+            "syntacticLifecycleCallSites": 0,
+            "componentConstructorCandidates": 0,
+            "constructorSitesWithStructuralWord": 0,
+            "syntacticStructuralCallSites": 0,
+            "structuralCallSitesInExactWords": 0
+          },
+          {
+            "file": "examples/dsh-free-search-settings/fixture/node_modules/dsh-free-search/lib/redact.js",
+            "root": true,
+            "positionedDiagnosticOrObligation": false,
+            "lines": 50,
+            "functionBodies": 7,
+            "exactFunctionObligationStarts": 0,
+            "callSites": 15,
+            "syntacticLifecycleCallSites": 0,
+            "componentConstructorCandidates": 0,
+            "constructorSitesWithStructuralWord": 0,
+            "syntacticStructuralCallSites": 0,
+            "structuralCallSitesInExactWords": 0
+          },
+          {
+            "file": "examples/dsh-free-search-settings/fixture/node_modules/dsh-free-search/lib/rerank.js",
+            "root": true,
+            "positionedDiagnosticOrObligation": false,
+            "lines": 95,
+            "functionBodies": 13,
+            "exactFunctionObligationStarts": 0,
+            "callSites": 28,
+            "syntacticLifecycleCallSites": 0,
+            "componentConstructorCandidates": 0,
+            "constructorSitesWithStructuralWord": 0,
+            "syntacticStructuralCallSites": 0,
+            "structuralCallSitesInExactWords": 0
+          },
+          {
+            "file": "examples/dsh-free-search-settings/fixture/node_modules/dsh-free-search/lib/research.js",
+            "root": true,
+            "positionedDiagnosticOrObligation": false,
+            "lines": 1414,
+            "functionBodies": 147,
+            "exactFunctionObligationStarts": 0,
+            "callSites": 581,
+            "syntacticLifecycleCallSites": 1,
+            "componentConstructorCandidates": 0,
+            "constructorSitesWithStructuralWord": 0,
+            "syntacticStructuralCallSites": 0,
+            "structuralCallSitesInExactWords": 0
+          },
+          {
+            "file": "examples/dsh-free-search-settings/fixture/node_modules/dsh-free-search/lib/restore.js",
+            "root": true,
+            "positionedDiagnosticOrObligation": false,
+            "lines": 235,
+            "functionBodies": 22,
+            "exactFunctionObligationStarts": 0,
+            "callSites": 82,
+            "syntacticLifecycleCallSites": 0,
+            "componentConstructorCandidates": 0,
+            "constructorSitesWithStructuralWord": 0,
+            "syntacticStructuralCallSites": 0,
+            "structuralCallSitesInExactWords": 0
+          },
+          {
+            "file": "examples/dsh-free-search-settings/fixture/node_modules/dsh-free-search/lib/safe_text.js",
+            "root": true,
+            "positionedDiagnosticOrObligation": false,
+            "lines": 68,
+            "functionBodies": 7,
+            "exactFunctionObligationStarts": 0,
+            "callSites": 18,
+            "syntacticLifecycleCallSites": 0,
+            "componentConstructorCandidates": 0,
+            "constructorSitesWithStructuralWord": 0,
+            "syntacticStructuralCallSites": 0,
+            "structuralCallSitesInExactWords": 0
+          },
+          {
+            "file": "examples/dsh-free-search-settings/fixture/node_modules/dsh-free-search/lib/search_quality.js",
+            "root": true,
+            "positionedDiagnosticOrObligation": false,
+            "lines": 107,
+            "functionBodies": 11,
+            "exactFunctionObligationStarts": 0,
+            "callSites": 51,
+            "syntacticLifecycleCallSites": 0,
+            "componentConstructorCandidates": 0,
+            "constructorSitesWithStructuralWord": 0,
+            "syntacticStructuralCallSites": 0,
+            "structuralCallSitesInExactWords": 0
+          },
+          {
+            "file": "examples/dsh-free-search-settings/fixture/node_modules/dsh-free-search/lib/serp_engines.js",
+            "root": true,
+            "positionedDiagnosticOrObligation": false,
+            "lines": 542,
+            "functionBodies": 42,
+            "exactFunctionObligationStarts": 0,
+            "callSites": 161,
+            "syntacticLifecycleCallSites": 1,
+            "componentConstructorCandidates": 0,
+            "constructorSitesWithStructuralWord": 0,
+            "syntacticStructuralCallSites": 0,
+            "structuralCallSitesInExactWords": 0
+          },
+          {
+            "file": "examples/dsh-free-search-settings/fixture/node_modules/dsh-free-search/lib/ssrf.js",
+            "root": true,
+            "positionedDiagnosticOrObligation": false,
+            "lines": 179,
+            "functionBodies": 17,
+            "exactFunctionObligationStarts": 0,
+            "callSites": 68,
+            "syntacticLifecycleCallSites": 0,
+            "componentConstructorCandidates": 0,
+            "constructorSitesWithStructuralWord": 0,
+            "syntacticStructuralCallSites": 0,
+            "structuralCallSitesInExactWords": 0
+          },
+          {
+            "file": "examples/dsh-free-search-settings/fixture/node_modules/dsh-free-search/lib/url_norm.js",
+            "root": true,
+            "positionedDiagnosticOrObligation": false,
+            "lines": 83,
+            "functionBodies": 5,
+            "exactFunctionObligationStarts": 0,
+            "callSites": 19,
+            "syntacticLifecycleCallSites": 0,
+            "componentConstructorCandidates": 0,
+            "constructorSitesWithStructuralWord": 0,
+            "syntacticStructuralCallSites": 0,
+            "structuralCallSitesInExactWords": 0
+          },
+          {
+            "file": "examples/dsh-free-search-settings/fixture/node_modules/dsh-free-search/lib/vertical.js",
+            "root": true,
+            "positionedDiagnosticOrObligation": false,
+            "lines": 66,
+            "functionBodies": 11,
+            "exactFunctionObligationStarts": 0,
+            "callSites": 21,
+            "syntacticLifecycleCallSites": 1,
+            "componentConstructorCandidates": 0,
+            "constructorSitesWithStructuralWord": 0,
+            "syntacticStructuralCallSites": 0,
+            "structuralCallSitesInExactWords": 0
+          },
+          {
+            "file": "examples/dsh-free-search-settings/fixture/node_modules/dsh-free-search/lib/weather.js",
+            "root": true,
+            "positionedDiagnosticOrObligation": false,
+            "lines": 215,
+            "functionBodies": 12,
+            "exactFunctionObligationStarts": 0,
+            "callSites": 43,
+            "syntacticLifecycleCallSites": 0,
+            "componentConstructorCandidates": 0,
+            "constructorSitesWithStructuralWord": 0,
+            "syntacticStructuralCallSites": 0,
+            "structuralCallSitesInExactWords": 0
+          },
+          {
+            "file": "examples/dsh-free-search-settings/fixture/node_modules/dsh-free-search/lib/engines/aliyun.js",
+            "root": true,
+            "positionedDiagnosticOrObligation": false,
+            "lines": 125,
+            "functionBodies": 8,
+            "exactFunctionObligationStarts": 0,
+            "callSites": 41,
+            "syntacticLifecycleCallSites": 0,
+            "componentConstructorCandidates": 0,
+            "constructorSitesWithStructuralWord": 0,
+            "syntacticStructuralCallSites": 0,
+            "structuralCallSitesInExactWords": 0
+          },
+          {
+            "file": "examples/dsh-free-search-settings/fixture/node_modules/dsh-free-search/lib/engines/anysearch.js",
+            "root": true,
+            "positionedDiagnosticOrObligation": false,
+            "lines": 76,
+            "functionBodies": 8,
+            "exactFunctionObligationStarts": 0,
+            "callSites": 22,
+            "syntacticLifecycleCallSites": 0,
+            "componentConstructorCandidates": 0,
+            "constructorSitesWithStructuralWord": 0,
+            "syntacticStructuralCallSites": 0,
+            "structuralCallSitesInExactWords": 0
+          },
+          {
+            "file": "examples/dsh-free-search-settings/fixture/node_modules/dsh-free-search/lib/engines/baidu.js",
+            "root": true,
+            "positionedDiagnosticOrObligation": false,
+            "lines": 117,
+            "functionBodies": 10,
+            "exactFunctionObligationStarts": 0,
+            "callSites": 38,
+            "syntacticLifecycleCallSites": 0,
+            "componentConstructorCandidates": 0,
+            "constructorSitesWithStructuralWord": 0,
+            "syntacticStructuralCallSites": 0,
+            "structuralCallSitesInExactWords": 0
+          },
+          {
+            "file": "examples/dsh-free-search-settings/fixture/node_modules/dsh-free-search/lib/engines/bing.js",
+            "root": true,
+            "positionedDiagnosticOrObligation": false,
+            "lines": 63,
+            "functionBodies": 2,
+            "exactFunctionObligationStarts": 0,
+            "callSites": 27,
+            "syntacticLifecycleCallSites": 0,
+            "componentConstructorCandidates": 0,
+            "constructorSitesWithStructuralWord": 0,
+            "syntacticStructuralCallSites": 0,
+            "structuralCallSitesInExactWords": 0
+          },
+          {
+            "file": "examples/dsh-free-search-settings/fixture/node_modules/dsh-free-search/lib/engines/brave.js",
+            "root": true,
+            "positionedDiagnosticOrObligation": false,
+            "lines": 111,
+            "functionBodies": 8,
+            "exactFunctionObligationStarts": 0,
+            "callSites": 66,
+            "syntacticLifecycleCallSites": 0,
+            "componentConstructorCandidates": 0,
+            "constructorSitesWithStructuralWord": 0,
+            "syntacticStructuralCallSites": 0,
+            "structuralCallSitesInExactWords": 0
+          },
+          {
+            "file": "examples/dsh-free-search-settings/fixture/node_modules/dsh-free-search/lib/engines/claude.js",
+            "root": true,
+            "positionedDiagnosticOrObligation": false,
+            "lines": 77,
+            "functionBodies": 3,
+            "exactFunctionObligationStarts": 0,
+            "callSites": 25,
+            "syntacticLifecycleCallSites": 0,
+            "componentConstructorCandidates": 0,
+            "constructorSitesWithStructuralWord": 0,
+            "syntacticStructuralCallSites": 0,
+            "structuralCallSitesInExactWords": 0
+          },
+          {
+            "file": "examples/dsh-free-search-settings/fixture/node_modules/dsh-free-search/lib/engines/ddg-lite.js",
+            "root": true,
+            "positionedDiagnosticOrObligation": false,
+            "lines": 39,
+            "functionBodies": 1,
+            "exactFunctionObligationStarts": 0,
+            "callSites": 15,
+            "syntacticLifecycleCallSites": 0,
+            "componentConstructorCandidates": 0,
+            "constructorSitesWithStructuralWord": 0,
+            "syntacticStructuralCallSites": 0,
+            "structuralCallSitesInExactWords": 0
+          },
+          {
+            "file": "examples/dsh-free-search-settings/fixture/node_modules/dsh-free-search/lib/engines/ddg.js",
+            "root": true,
+            "positionedDiagnosticOrObligation": false,
+            "lines": 35,
+            "functionBodies": 1,
+            "exactFunctionObligationStarts": 0,
+            "callSites": 16,
+            "syntacticLifecycleCallSites": 0,
+            "componentConstructorCandidates": 0,
+            "constructorSitesWithStructuralWord": 0,
+            "syntacticStructuralCallSites": 0,
+            "structuralCallSitesInExactWords": 0
+          },
+          {
+            "file": "examples/dsh-free-search-settings/fixture/node_modules/dsh-free-search/lib/engines/deepseek-official.js",
+            "root": true,
+            "positionedDiagnosticOrObligation": false,
+            "lines": 80,
+            "functionBodies": 4,
+            "exactFunctionObligationStarts": 0,
+            "callSites": 20,
+            "syntacticLifecycleCallSites": 0,
+            "componentConstructorCandidates": 0,
+            "constructorSitesWithStructuralWord": 0,
+            "syntacticStructuralCallSites": 0,
+            "structuralCallSitesInExactWords": 0
+          },
+          {
+            "file": "examples/dsh-free-search-settings/fixture/node_modules/dsh-free-search/lib/engines/deepseek-tools.js",
+            "root": true,
+            "positionedDiagnosticOrObligation": false,
+            "lines": 129,
+            "functionBodies": 12,
+            "exactFunctionObligationStarts": 0,
+            "callSites": 53,
+            "syntacticLifecycleCallSites": 0,
+            "componentConstructorCandidates": 0,
+            "constructorSitesWithStructuralWord": 0,
+            "syntacticStructuralCallSites": 0,
+            "structuralCallSitesInExactWords": 0
+          },
+          {
+            "file": "examples/dsh-free-search-settings/fixture/node_modules/dsh-free-search/lib/engines/degoog.js",
+            "root": true,
+            "positionedDiagnosticOrObligation": false,
+            "lines": 81,
+            "functionBodies": 8,
+            "exactFunctionObligationStarts": 0,
+            "callSites": 40,
+            "syntacticLifecycleCallSites": 0,
+            "componentConstructorCandidates": 0,
+            "constructorSitesWithStructuralWord": 0,
+            "syntacticStructuralCallSites": 0,
+            "structuralCallSitesInExactWords": 0
+          },
+          {
+            "file": "examples/dsh-free-search-settings/fixture/node_modules/dsh-free-search/lib/engines/doubao.js",
+            "root": true,
+            "positionedDiagnosticOrObligation": false,
+            "lines": 93,
+            "functionBodies": 5,
+            "exactFunctionObligationStarts": 0,
+            "callSites": 33,
+            "syntacticLifecycleCallSites": 0,
+            "componentConstructorCandidates": 0,
+            "constructorSitesWithStructuralWord": 0,
+            "syntacticStructuralCallSites": 0,
+            "structuralCallSitesInExactWords": 0
+          },
+          {
+            "file": "examples/dsh-free-search-settings/fixture/node_modules/dsh-free-search/lib/engines/exa.js",
+            "root": true,
+            "positionedDiagnosticOrObligation": false,
+            "lines": 125,
+            "functionBodies": 10,
+            "exactFunctionObligationStarts": 0,
+            "callSites": 46,
+            "syntacticLifecycleCallSites": 0,
+            "componentConstructorCandidates": 0,
+            "constructorSitesWithStructuralWord": 0,
+            "syntacticStructuralCallSites": 0,
+            "structuralCallSitesInExactWords": 0
+          },
+          {
+            "file": "examples/dsh-free-search-settings/fixture/node_modules/dsh-free-search/lib/engines/firecrawl.js",
+            "root": true,
+            "positionedDiagnosticOrObligation": false,
+            "lines": 77,
+            "functionBodies": 8,
+            "exactFunctionObligationStarts": 0,
+            "callSites": 29,
+            "syntacticLifecycleCallSites": 0,
+            "componentConstructorCandidates": 0,
+            "constructorSitesWithStructuralWord": 0,
+            "syntacticStructuralCallSites": 0,
+            "structuralCallSitesInExactWords": 0
+          },
+          {
+            "file": "examples/dsh-free-search-settings/fixture/node_modules/dsh-free-search/lib/engines/gemini.js",
+            "root": true,
+            "positionedDiagnosticOrObligation": false,
+            "lines": 68,
+            "functionBodies": 3,
+            "exactFunctionObligationStarts": 0,
+            "callSites": 27,
+            "syntacticLifecycleCallSites": 0,
+            "componentConstructorCandidates": 0,
+            "constructorSitesWithStructuralWord": 0,
+            "syntacticStructuralCallSites": 0,
+            "structuralCallSitesInExactWords": 0
+          },
+          {
+            "file": "examples/dsh-free-search-settings/fixture/node_modules/dsh-free-search/lib/engines/google.js",
+            "root": true,
+            "positionedDiagnosticOrObligation": false,
+            "lines": 113,
+            "functionBodies": 6,
+            "exactFunctionObligationStarts": 0,
+            "callSites": 41,
+            "syntacticLifecycleCallSites": 0,
+            "componentConstructorCandidates": 0,
+            "constructorSitesWithStructuralWord": 0,
+            "syntacticStructuralCallSites": 0,
+            "structuralCallSitesInExactWords": 0
+          },
+          {
+            "file": "examples/dsh-free-search-settings/fixture/node_modules/dsh-free-search/lib/engines/jina.js",
+            "root": true,
+            "positionedDiagnosticOrObligation": false,
+            "lines": 42,
+            "functionBodies": 4,
+            "exactFunctionObligationStarts": 0,
+            "callSites": 13,
+            "syntacticLifecycleCallSites": 0,
+            "componentConstructorCandidates": 0,
+            "constructorSitesWithStructuralWord": 0,
+            "syntacticStructuralCallSites": 0,
+            "structuralCallSitesInExactWords": 0
+          },
+          {
+            "file": "examples/dsh-free-search-settings/fixture/node_modules/dsh-free-search/lib/engines/keenable.js",
+            "root": true,
+            "positionedDiagnosticOrObligation": false,
+            "lines": 127,
+            "functionBodies": 15,
+            "exactFunctionObligationStarts": 0,
+            "callSites": 62,
+            "syntacticLifecycleCallSites": 0,
+            "componentConstructorCandidates": 0,
+            "constructorSitesWithStructuralWord": 0,
+            "syntacticStructuralCallSites": 0,
+            "structuralCallSitesInExactWords": 0
+          },
+          {
+            "file": "examples/dsh-free-search-settings/fixture/node_modules/dsh-free-search/lib/engines/kimi.js",
+            "root": true,
+            "positionedDiagnosticOrObligation": false,
+            "lines": 73,
+            "functionBodies": 7,
+            "exactFunctionObligationStarts": 0,
+            "callSites": 26,
+            "syntacticLifecycleCallSites": 0,
+            "componentConstructorCandidates": 0,
+            "constructorSitesWithStructuralWord": 0,
+            "syntacticStructuralCallSites": 0,
+            "structuralCallSitesInExactWords": 0
+          },
+          {
+            "file": "examples/dsh-free-search-settings/fixture/node_modules/dsh-free-search/lib/engines/metaso.js",
+            "root": true,
+            "positionedDiagnosticOrObligation": false,
+            "lines": 113,
+            "functionBodies": 8,
+            "exactFunctionObligationStarts": 0,
+            "callSites": 38,
+            "syntacticLifecycleCallSites": 0,
+            "componentConstructorCandidates": 0,
+            "constructorSitesWithStructuralWord": 0,
+            "syntacticStructuralCallSites": 0,
+            "structuralCallSitesInExactWords": 0
+          },
+          {
+            "file": "examples/dsh-free-search-settings/fixture/node_modules/dsh-free-search/lib/engines/openai.js",
+            "root": true,
+            "positionedDiagnosticOrObligation": false,
+            "lines": 68,
+            "functionBodies": 4,
+            "exactFunctionObligationStarts": 0,
+            "callSites": 26,
+            "syntacticLifecycleCallSites": 0,
+            "componentConstructorCandidates": 0,
+            "constructorSitesWithStructuralWord": 0,
+            "syntacticStructuralCallSites": 0,
+            "structuralCallSitesInExactWords": 0
+          },
+          {
+            "file": "examples/dsh-free-search-settings/fixture/node_modules/dsh-free-search/lib/engines/outcrawl.js",
+            "root": true,
+            "positionedDiagnosticOrObligation": false,
+            "lines": 39,
+            "functionBodies": 4,
+            "exactFunctionObligationStarts": 0,
+            "callSites": 15,
+            "syntacticLifecycleCallSites": 0,
+            "componentConstructorCandidates": 0,
+            "constructorSitesWithStructuralWord": 0,
+            "syntacticStructuralCallSites": 0,
+            "structuralCallSitesInExactWords": 0
+          },
+          {
+            "file": "examples/dsh-free-search-settings/fixture/node_modules/dsh-free-search/lib/engines/parallel.js",
+            "root": true,
+            "positionedDiagnosticOrObligation": false,
+            "lines": 157,
+            "functionBodies": 16,
+            "exactFunctionObligationStarts": 0,
+            "callSites": 64,
+            "syntacticLifecycleCallSites": 0,
+            "componentConstructorCandidates": 0,
+            "constructorSitesWithStructuralWord": 0,
+            "syntacticStructuralCallSites": 0,
+            "structuralCallSitesInExactWords": 0
+          },
+          {
+            "file": "examples/dsh-free-search-settings/fixture/node_modules/dsh-free-search/lib/engines/perplexity.js",
+            "root": true,
+            "positionedDiagnosticOrObligation": false,
+            "lines": 40,
+            "functionBodies": 3,
+            "exactFunctionObligationStarts": 0,
+            "callSites": 11,
+            "syntacticLifecycleCallSites": 0,
+            "componentConstructorCandidates": 0,
+            "constructorSitesWithStructuralWord": 0,
+            "syntacticStructuralCallSites": 0,
+            "structuralCallSitesInExactWords": 0
+          },
+          {
+            "file": "examples/dsh-free-search-settings/fixture/node_modules/dsh-free-search/lib/engines/searxng.js",
+            "root": true,
+            "positionedDiagnosticOrObligation": false,
+            "lines": 72,
+            "functionBodies": 6,
+            "exactFunctionObligationStarts": 0,
+            "callSites": 26,
+            "syntacticLifecycleCallSites": 0,
+            "componentConstructorCandidates": 0,
+            "constructorSitesWithStructuralWord": 0,
+            "syntacticStructuralCallSites": 0,
+            "structuralCallSitesInExactWords": 0
+          },
+          {
+            "file": "examples/dsh-free-search-settings/fixture/node_modules/dsh-free-search/lib/engines/serpbase.js",
+            "root": true,
+            "positionedDiagnosticOrObligation": false,
+            "lines": 62,
+            "functionBodies": 6,
+            "exactFunctionObligationStarts": 0,
+            "callSites": 21,
+            "syntacticLifecycleCallSites": 0,
+            "componentConstructorCandidates": 0,
+            "constructorSitesWithStructuralWord": 0,
+            "syntacticStructuralCallSites": 0,
+            "structuralCallSitesInExactWords": 0
+          },
+          {
+            "file": "examples/dsh-free-search-settings/fixture/node_modules/dsh-free-search/lib/engines/serper.js",
+            "root": true,
+            "positionedDiagnosticOrObligation": false,
+            "lines": 87,
+            "functionBodies": 9,
+            "exactFunctionObligationStarts": 0,
+            "callSites": 31,
+            "syntacticLifecycleCallSites": 0,
+            "componentConstructorCandidates": 0,
+            "constructorSitesWithStructuralWord": 0,
+            "syntacticStructuralCallSites": 0,
+            "structuralCallSitesInExactWords": 0
+          },
+          {
+            "file": "examples/dsh-free-search-settings/fixture/node_modules/dsh-free-search/lib/engines/serply.js",
+            "root": true,
+            "positionedDiagnosticOrObligation": false,
+            "lines": 47,
+            "functionBodies": 4,
+            "exactFunctionObligationStarts": 0,
+            "callSites": 15,
+            "syntacticLifecycleCallSites": 0,
+            "componentConstructorCandidates": 0,
+            "constructorSitesWithStructuralWord": 0,
+            "syntacticStructuralCallSites": 0,
+            "structuralCallSitesInExactWords": 0
+          },
+          {
+            "file": "examples/dsh-free-search-settings/fixture/node_modules/dsh-free-search/lib/engines/shared.js",
+            "root": true,
+            "positionedDiagnosticOrObligation": false,
+            "lines": 394,
+            "functionBodies": 36,
+            "exactFunctionObligationStarts": 0,
+            "callSites": 115,
+            "syntacticLifecycleCallSites": 0,
+            "componentConstructorCandidates": 0,
+            "constructorSitesWithStructuralWord": 0,
+            "syntacticStructuralCallSites": 0,
+            "structuralCallSitesInExactWords": 0
+          },
+          {
+            "file": "examples/dsh-free-search-settings/fixture/node_modules/dsh-free-search/lib/engines/specstream.js",
+            "root": true,
+            "positionedDiagnosticOrObligation": false,
+            "lines": 82,
+            "functionBodies": 5,
+            "exactFunctionObligationStarts": 0,
+            "callSites": 29,
+            "syntacticLifecycleCallSites": 0,
+            "componentConstructorCandidates": 0,
+            "constructorSitesWithStructuralWord": 0,
+            "syntacticStructuralCallSites": 0,
+            "structuralCallSitesInExactWords": 0
+          },
+          {
+            "file": "examples/dsh-free-search-settings/fixture/node_modules/dsh-free-search/lib/engines/tavily.js",
+            "root": true,
+            "positionedDiagnosticOrObligation": false,
+            "lines": 80,
+            "functionBodies": 7,
+            "exactFunctionObligationStarts": 0,
+            "callSites": 29,
+            "syntacticLifecycleCallSites": 0,
+            "componentConstructorCandidates": 0,
+            "constructorSitesWithStructuralWord": 0,
+            "syntacticStructuralCallSites": 0,
+            "structuralCallSitesInExactWords": 0
+          },
+          {
+            "file": "examples/dsh-free-search-settings/fixture/node_modules/dsh-free-search/lib/engines/tinyfish.js",
+            "root": true,
+            "positionedDiagnosticOrObligation": false,
+            "lines": 48,
+            "functionBodies": 4,
+            "exactFunctionObligationStarts": 0,
+            "callSites": 18,
+            "syntacticLifecycleCallSites": 0,
+            "componentConstructorCandidates": 0,
+            "constructorSitesWithStructuralWord": 0,
+            "syntacticStructuralCallSites": 0,
+            "structuralCallSitesInExactWords": 0
+          },
+          {
+            "file": "examples/dsh-free-search-settings/fixture/node_modules/dsh-free-search/lib/engines/yandex.js",
+            "root": true,
+            "positionedDiagnosticOrObligation": false,
+            "lines": 171,
+            "functionBodies": 13,
+            "exactFunctionObligationStarts": 0,
+            "callSites": 67,
+            "syntacticLifecycleCallSites": 0,
+            "componentConstructorCandidates": 0,
+            "constructorSitesWithStructuralWord": 0,
+            "syntacticStructuralCallSites": 0,
+            "structuralCallSitesInExactWords": 0
+          },
+          {
+            "file": "examples/dsh-free-search-settings/fixture/node_modules/dsh-free-search/lib/engines/you.js",
+            "root": true,
+            "positionedDiagnosticOrObligation": false,
+            "lines": 74,
+            "functionBodies": 6,
+            "exactFunctionObligationStarts": 0,
+            "callSites": 21,
+            "syntacticLifecycleCallSites": 0,
+            "componentConstructorCandidates": 0,
+            "constructorSitesWithStructuralWord": 0,
+            "syntacticStructuralCallSites": 0,
+            "structuralCallSitesInExactWords": 0
+          },
+          {
+            "file": "examples/dsh-free-search-settings/fixture/node_modules/dsh-free-search/lib/engines/yuanbao.js",
+            "root": true,
+            "positionedDiagnosticOrObligation": false,
+            "lines": 146,
+            "functionBodies": 10,
+            "exactFunctionObligationStarts": 0,
+            "callSites": 56,
+            "syntacticLifecycleCallSites": 0,
+            "componentConstructorCandidates": 0,
+            "constructorSitesWithStructuralWord": 0,
+            "syntacticStructuralCallSites": 0,
+            "structuralCallSitesInExactWords": 0
+          },
+          {
+            "file": "examples/dsh-free-search-settings/fixture/node_modules/dsh-free-search/lib/engines/zhihu_global.js",
+            "root": true,
+            "positionedDiagnosticOrObligation": false,
+            "lines": 24,
+            "functionBodies": 1,
+            "exactFunctionObligationStarts": 0,
+            "callSites": 11,
+            "syntacticLifecycleCallSites": 0,
+            "componentConstructorCandidates": 0,
+            "constructorSitesWithStructuralWord": 0,
+            "syntacticStructuralCallSites": 0,
+            "structuralCallSitesInExactWords": 0
+          },
+          {
+            "file": "examples/dsh-free-search-settings/fixture/node_modules/dsh-free-search/lib/engines/zhihu_shared.js",
+            "root": true,
+            "positionedDiagnosticOrObligation": false,
+            "lines": 42,
+            "functionBodies": 4,
+            "exactFunctionObligationStarts": 0,
+            "callSites": 17,
+            "syntacticLifecycleCallSites": 0,
+            "componentConstructorCandidates": 0,
+            "constructorSitesWithStructuralWord": 0,
+            "syntacticStructuralCallSites": 0,
+            "structuralCallSitesInExactWords": 0
+          },
+          {
+            "file": "examples/dsh-free-search-settings/fixture/node_modules/dsh-free-search/lib/engines/zhihu_site.js",
+            "root": true,
+            "positionedDiagnosticOrObligation": false,
+            "lines": 16,
+            "functionBodies": 1,
+            "exactFunctionObligationStarts": 0,
+            "callSites": 7,
+            "syntacticLifecycleCallSites": 0,
+            "componentConstructorCandidates": 0,
+            "constructorSitesWithStructuralWord": 0,
+            "syntacticStructuralCallSites": 0,
+            "structuralCallSitesInExactWords": 0
+          },
+          {
+            "file": "examples/dsh-free-search-settings/fixture/node_modules/dsh-free-search/lib/engines/zhipu.js",
+            "root": true,
+            "positionedDiagnosticOrObligation": false,
+            "lines": 92,
+            "functionBodies": 6,
+            "exactFunctionObligationStarts": 0,
+            "callSites": 33,
+            "syntacticLifecycleCallSites": 0,
+            "componentConstructorCandidates": 0,
+            "constructorSitesWithStructuralWord": 0,
+            "syntacticStructuralCallSites": 0,
+            "structuralCallSitesInExactWords": 0
+          }
+        ]
+      },
+      "timingsMs": {
+        "readAndParseConfig": 7.551,
+        "createProgram": 307.825,
+        "typeScriptDiagnostics": 102.458,
+        "firstSourcePass": 545.267,
+        "averageOf20ReusedSourcePasses": 0.109
+      },
+      "workerMaxRssKiB": 441056,
+      "workerResidentKiB": 441056
+    },
+    {
+      "name": "dsh-published-config-editor",
+      "mode": "native",
+      "project": "evaluation/linter-status/configs/dsh-published-config-editor.json",
+      "releaseRoot": "examples/dsh-free-search-settings/fixture",
+      "versions": {
+        "dsh-free-search": "0.9.82",
+        "@deepseek-ai/cordis": "4.1.0",
+        "@deepseek-ai/dsh-config-editor": "0.2.2-rc.5"
+      },
+      "verdict": "refused",
+      "coverage": {
+        "sources": 1,
+        "declarations": 0,
+        "checkedDeclarations": 0,
+        "verified": 0,
+        "refuted": 0,
+        "unknown": 1
+      },
+      "obligations": {
+        "native-lifecycle": {
+          "verified": 0,
+          "refuted": 0,
+          "unknown": 1
+        }
+      },
+      "diagnostics": {
+        "unknown/native-audit-scope": 1,
+        "refusal/TS7016": 1,
+        "refusal/TS2307": 1,
+        "refusal/TS2748": 1
+      },
+      "structuralWords": {
+        "exact": 0,
+        "unknown": 0
+      },
+      "cli": {
+        "args": [
+          "packages/eslint-plugin-cordis/bin/cordis-lint.mjs",
+          "check",
+          "--native",
+          "--project",
+          "evaluation/linter-status/configs/dsh-published-config-editor.json",
+          "--format",
+          "json"
+        ],
+        "exit": 1,
+        "strictExit": 1,
+        "coldProcessMs": 472.51
+      },
+      "tsDiagnostics": [
+        {
+          "code": "TS7016",
+          "level": "Error",
+          "file": "examples/dsh-free-search-settings/fixture/node_modules/@deepseek-ai/dsh-config-editor/src/index.ts",
+          "line": 7,
+          "column": 18,
+          "message": "Could not find a declaration file for module 'js-yaml'. 'examples/dsh-free-search-settings/fixture/node_modules/js-yaml/dist/js-yaml.mjs' implicitly has an 'any' type.\n  Try `npm i --save-dev @types/js-yaml` if it exists or add a new declaration (.d.ts) file containing `declare module 'js-yaml';`"
+        },
+        {
+          "code": "TS2307",
+          "level": "Error",
+          "file": "examples/dsh-free-search-settings/fixture/node_modules/@deepseek-ai/dsh-config-editor/src/index.ts",
+          "line": 9,
+          "column": 21,
+          "message": "Cannot find module '@deepseek-ai/dsh-hmr' or its corresponding type declarations."
+        },
+        {
+          "code": "TS2748",
+          "level": "Error",
+          "file": "examples/dsh-free-search-settings/fixture/node_modules/@deepseek-ai/dsh-config-editor/src/index.ts",
+          "line": 102,
+          "column": 29,
+          "message": "Cannot access ambient const enums when 'isolatedModules' is enabled."
+        }
+      ],
+      "inventory": {
+        "totals": {
+          "root": 1,
+          "positionedDiagnosticOrObligation": 1,
+          "lines": 157,
+          "functionBodies": 25,
+          "exactFunctionObligationStarts": 0,
+          "callSites": 91,
+          "syntacticLifecycleCallSites": 0,
+          "componentConstructorCandidates": 0,
+          "constructorSitesWithStructuralWord": 0,
+          "syntacticStructuralCallSites": 0,
+          "structuralCallSitesInExactWords": 0
+        },
+        "excludedDeclaredSources": 269,
+        "excludedExternalImplementationSources": 0,
+        "rootsOutsideSourceLoop": [],
+        "files": [
+          {
+            "file": "examples/dsh-free-search-settings/fixture/node_modules/@deepseek-ai/dsh-config-editor/src/index.ts",
+            "root": true,
+            "positionedDiagnosticOrObligation": true,
+            "lines": 157,
+            "functionBodies": 25,
+            "exactFunctionObligationStarts": 0,
+            "callSites": 91,
+            "syntacticLifecycleCallSites": 0,
+            "componentConstructorCandidates": 0,
+            "constructorSitesWithStructuralWord": 0,
+            "syntacticStructuralCallSites": 0,
+            "structuralCallSitesInExactWords": 0
+          }
+        ]
+      },
+      "timingsMs": {
+        "readAndParseConfig": 3.703,
+        "createProgram": 173.434,
+        "typeScriptDiagnostics": 129.31,
+        "firstSourcePass": 1.885,
+        "averageOf20ReusedSourcePasses": 0.002
+      },
+      "workerMaxRssKiB": 282960,
+      "workerResidentKiB": 282960
+    }
+  ]
+}

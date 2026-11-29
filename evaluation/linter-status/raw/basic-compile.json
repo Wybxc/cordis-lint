@@ -1,0 +1,123 @@
+{
+  "formatVersion": 1,
+  "verdict": "admitted",
+  "diagnostics": [],
+  "mode": "core",
+  "plan": {
+    "components": {
+      "web": {
+        "requires": [],
+        "provides": ["routes"],
+        "program": [
+          {
+            "op": "provide",
+            "key": "routes",
+            "initial": {}
+          }
+        ],
+        "optional": [],
+        "variants": [],
+        "reactions": {}
+      },
+      "searchProvider": {
+        "requires": [],
+        "provides": ["search"],
+        "program": [
+          {
+            "op": "provide",
+            "key": "search",
+            "initial": {}
+          }
+        ],
+        "optional": [],
+        "variants": [],
+        "reactions": {}
+      },
+      "extension": {
+        "requires": ["routes"],
+        "provides": [],
+        "program": [
+          {
+            "op": "put",
+            "key": "routes",
+            "slot": "/ready",
+            "value": {
+              "status": "ready"
+            },
+            "priority": 0
+          },
+          {
+            "op": "put",
+            "key": "routes",
+            "slot": "/help",
+            "value": {
+              "status": "help"
+            },
+            "priority": 0
+          },
+          {
+            "op": "put",
+            "key": "routes",
+            "slot": "/search",
+            "value": {
+              "status": "local lookup"
+            },
+            "priority": 0
+          }
+        ],
+        "optional": ["search"],
+        "variants": [
+          {
+            "when": ["search"],
+            "program": [
+              {
+                "op": "put",
+                "key": "routes",
+                "slot": "/ready",
+                "value": {
+                  "status": "ready"
+                },
+                "priority": 0
+              },
+              {
+                "op": "put",
+                "key": "routes",
+                "slot": "/help",
+                "value": {
+                  "status": "help"
+                },
+                "priority": 0
+              },
+              {
+                "op": "put",
+                "key": "search",
+                "slot": "queryable",
+                "value": "available",
+                "priority": 0
+              },
+              {
+                "op": "put",
+                "key": "routes",
+                "slot": "/search",
+                "value": {
+                  "status": "search enabled"
+                },
+                "priority": 0
+              }
+            ]
+          }
+        ],
+        "reactions": {}
+      }
+    }
+  },
+  "evidence": {
+    "kind": "interpreted-elaboration",
+    "semantics": "cordis-render-v1",
+    "compiler": "5.9.3",
+    "entry": "certified.ts",
+    "exportName": "sitePlan",
+    "sourcesSha256": "c469ac682fac25054196f73d86dbcf9d020f6bc63041d2ee46bc62ea693c64fb",
+    "planSha256": "fc25f0dfa4bc8509423ad20aa8f1fe01fe7dab64611e1e99e8e544547788d725"
+  }
+}

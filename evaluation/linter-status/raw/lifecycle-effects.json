@@ -1,0 +1,1298 @@
+{
+  "formatVersion": 1,
+  "mode": "effects",
+  "components": 9,
+  "verdict": "unknown",
+  "strict": false,
+  "plans": 0,
+  "coverage": {
+    "sources": 2,
+    "declarations": 9,
+    "checkedDeclarations": 0,
+    "verified": 16,
+    "refuted": 0,
+    "unknown": 53
+  },
+  "obligations": [
+    {
+      "kind": "direct-effects",
+      "phase": "activation",
+      "check": "synchronous-activation",
+      "verdict": "verified",
+      "evidence": {
+        "kind": "static-effect-proof",
+        "fragment": "return-convention"
+      },
+      "file": "examples/lifecycle-effects/app.ts",
+      "line": 67,
+      "column": 78,
+      "endLine": 69,
+      "endColumn": 2
+    },
+    {
+      "kind": "direct-effects",
+      "phase": "activation",
+      "check": "scope-lifetime",
+      "verdict": "verified",
+      "evidence": {
+        "kind": "static-effect-proof",
+        "fragment": "closed-callback"
+      },
+      "file": "examples/lifecycle-effects/app.ts",
+      "line": 67,
+      "column": 78,
+      "endLine": 69,
+      "endColumn": 2
+    },
+    {
+      "kind": "direct-effects",
+      "phase": "activation",
+      "check": "managed-effects",
+      "verdict": "verified",
+      "evidence": {
+        "kind": "static-effect-proof",
+        "fragment": "closed-callback"
+      },
+      "file": "examples/lifecycle-effects/app.ts",
+      "line": 67,
+      "column": 78,
+      "endLine": 69,
+      "endColumn": 2
+    },
+    {
+      "kind": "direct-effects",
+      "phase": "activation",
+      "check": "bounded-effects",
+      "verdict": "verified",
+      "evidence": {
+        "kind": "static-effect-proof",
+        "fragment": "closed-callback",
+        "effectUpperBound": 1,
+        "effectLimit": 4096
+      },
+      "file": "examples/lifecycle-effects/app.ts",
+      "line": 67,
+      "column": 78,
+      "endLine": 69,
+      "endColumn": 2
+    },
+    {
+      "kind": "direct-effects",
+      "phase": "activation",
+      "check": "scope-lifetime",
+      "verdict": "unknown",
+      "evidence": {
+        "kind": "direct-effect-source",
+        "runtimeGate": "revoked-capability"
+      },
+      "file": "examples/lifecycle-effects/app.ts",
+      "line": 86,
+      "column": 3,
+      "endLine": 129,
+      "endColumn": 4
+    },
+    {
+      "kind": "direct-effects",
+      "phase": "activation",
+      "check": "managed-effects",
+      "verdict": "unknown",
+      "evidence": {
+        "kind": "direct-effect-source"
+      },
+      "file": "examples/lifecycle-effects/app.ts",
+      "line": 86,
+      "column": 3,
+      "endLine": 129,
+      "endColumn": 4
+    },
+    {
+      "kind": "direct-effects",
+      "phase": "activation",
+      "check": "bounded-effects",
+      "verdict": "unknown",
+      "evidence": {
+        "kind": "direct-effect-source",
+        "runtimeGate": "activation-effect-limit"
+      },
+      "file": "examples/lifecycle-effects/app.ts",
+      "line": 86,
+      "column": 3,
+      "endLine": 129,
+      "endColumn": 4
+    },
+    {
+      "kind": "direct-effects",
+      "phase": "activation",
+      "check": "synchronous-activation",
+      "verdict": "verified",
+      "evidence": {
+        "kind": "static-effect-proof",
+        "fragment": "return-convention"
+      },
+      "file": "examples/lifecycle-effects/app.ts",
+      "line": 86,
+      "column": 3,
+      "endLine": 129,
+      "endColumn": 4
+    },
+    {
+      "kind": "direct-effects",
+      "phase": "startup-scope",
+      "check": "scope-lifetime",
+      "verdict": "unknown",
+      "evidence": {
+        "kind": "direct-effect-source",
+        "runtimeGate": "revoked-capability"
+      },
+      "file": "examples/lifecycle-effects/app.ts",
+      "line": 92,
+      "column": 15,
+      "endLine": 128,
+      "endColumn": 6
+    },
+    {
+      "kind": "direct-effects",
+      "phase": "startup-scope",
+      "check": "managed-effects",
+      "verdict": "unknown",
+      "evidence": {
+        "kind": "direct-effect-source"
+      },
+      "file": "examples/lifecycle-effects/app.ts",
+      "line": 92,
+      "column": 15,
+      "endLine": 128,
+      "endColumn": 6
+    },
+    {
+      "kind": "direct-effects",
+      "phase": "startup-scope",
+      "check": "bounded-effects",
+      "verdict": "unknown",
+      "evidence": {
+        "kind": "direct-effect-source"
+      },
+      "file": "examples/lifecycle-effects/app.ts",
+      "line": 92,
+      "column": 15,
+      "endLine": 128,
+      "endColumn": 6
+    },
+    {
+      "kind": "direct-effects",
+      "phase": "operation",
+      "check": "scope-lifetime",
+      "verdict": "unknown",
+      "evidence": {
+        "kind": "direct-effect-source",
+        "runtimeGate": "revoked-capability"
+      },
+      "file": "examples/lifecycle-effects/app.ts",
+      "line": 122,
+      "column": 35,
+      "endLine": 126,
+      "endColumn": 10
+    },
+    {
+      "kind": "direct-effects",
+      "phase": "operation",
+      "check": "managed-effects",
+      "verdict": "unknown",
+      "evidence": {
+        "kind": "direct-effect-source"
+      },
+      "file": "examples/lifecycle-effects/app.ts",
+      "line": 122,
+      "column": 35,
+      "endLine": 126,
+      "endColumn": 10
+    },
+    {
+      "kind": "direct-effects",
+      "phase": "operation",
+      "check": "bounded-effects",
+      "verdict": "unknown",
+      "evidence": {
+        "kind": "direct-effect-source"
+      },
+      "file": "examples/lifecycle-effects/app.ts",
+      "line": 122,
+      "column": 35,
+      "endLine": 126,
+      "endColumn": 10
+    },
+    {
+      "kind": "direct-effects",
+      "phase": "activation",
+      "check": "scope-lifetime",
+      "verdict": "unknown",
+      "evidence": {
+        "kind": "direct-effect-source",
+        "runtimeGate": "revoked-capability"
+      },
+      "file": "examples/lifecycle-effects/app.ts",
+      "line": 132,
+      "column": 92,
+      "endLine": 136,
+      "endColumn": 2
+    },
+    {
+      "kind": "direct-effects",
+      "phase": "activation",
+      "check": "synchronous-activation",
+      "verdict": "verified",
+      "evidence": {
+        "kind": "static-effect-proof",
+        "fragment": "return-convention"
+      },
+      "file": "examples/lifecycle-effects/app.ts",
+      "line": 132,
+      "column": 92,
+      "endLine": 136,
+      "endColumn": 2
+    },
+    {
+      "kind": "direct-effects",
+      "phase": "activation",
+      "check": "managed-effects",
+      "verdict": "verified",
+      "evidence": {
+        "kind": "static-effect-proof",
+        "fragment": "closed-callback"
+      },
+      "file": "examples/lifecycle-effects/app.ts",
+      "line": 132,
+      "column": 92,
+      "endLine": 136,
+      "endColumn": 2
+    },
+    {
+      "kind": "direct-effects",
+      "phase": "activation",
+      "check": "bounded-effects",
+      "verdict": "verified",
+      "evidence": {
+        "kind": "static-effect-proof",
+        "fragment": "closed-callback",
+        "effectUpperBound": 1,
+        "effectLimit": 4096
+      },
+      "file": "examples/lifecycle-effects/app.ts",
+      "line": 132,
+      "column": 92,
+      "endLine": 136,
+      "endColumn": 2
+    },
+    {
+      "kind": "direct-effects",
+      "phase": "operation",
+      "check": "scope-lifetime",
+      "verdict": "unknown",
+      "evidence": {
+        "kind": "direct-effect-source",
+        "runtimeGate": "revoked-capability"
+      },
+      "file": "examples/lifecycle-effects/app.ts",
+      "line": 134,
+      "column": 14,
+      "endLine": 134,
+      "endColumn": 95
+    },
+    {
+      "kind": "direct-effects",
+      "phase": "operation",
+      "check": "managed-effects",
+      "verdict": "unknown",
+      "evidence": {
+        "kind": "direct-effect-source"
+      },
+      "file": "examples/lifecycle-effects/app.ts",
+      "line": 134,
+      "column": 14,
+      "endLine": 134,
+      "endColumn": 95
+    },
+    {
+      "kind": "direct-effects",
+      "phase": "operation",
+      "check": "bounded-effects",
+      "verdict": "unknown",
+      "evidence": {
+        "kind": "direct-effect-source"
+      },
+      "file": "examples/lifecycle-effects/app.ts",
+      "line": 134,
+      "column": 14,
+      "endLine": 134,
+      "endColumn": 95
+    },
+    {
+      "kind": "direct-effects",
+      "phase": "activation",
+      "check": "scope-lifetime",
+      "verdict": "unknown",
+      "evidence": {
+        "kind": "direct-effect-source",
+        "runtimeGate": "revoked-capability"
+      },
+      "file": "examples/lifecycle-effects/app.ts",
+      "line": 157,
+      "column": 3,
+      "endLine": 166,
+      "endColumn": 4
+    },
+    {
+      "kind": "direct-effects",
+      "phase": "activation",
+      "check": "managed-effects",
+      "verdict": "unknown",
+      "evidence": {
+        "kind": "direct-effect-source"
+      },
+      "file": "examples/lifecycle-effects/app.ts",
+      "line": 157,
+      "column": 3,
+      "endLine": 166,
+      "endColumn": 4
+    },
+    {
+      "kind": "direct-effects",
+      "phase": "activation",
+      "check": "bounded-effects",
+      "verdict": "unknown",
+      "evidence": {
+        "kind": "direct-effect-source",
+        "runtimeGate": "activation-effect-limit"
+      },
+      "file": "examples/lifecycle-effects/app.ts",
+      "line": 157,
+      "column": 3,
+      "endLine": 166,
+      "endColumn": 4
+    },
+    {
+      "kind": "direct-effects",
+      "phase": "activation",
+      "check": "synchronous-activation",
+      "verdict": "verified",
+      "evidence": {
+        "kind": "static-effect-proof",
+        "fragment": "return-convention"
+      },
+      "file": "examples/lifecycle-effects/app.ts",
+      "line": 157,
+      "column": 3,
+      "endLine": 166,
+      "endColumn": 4
+    },
+    {
+      "kind": "direct-effects",
+      "phase": "activation",
+      "check": "scope-lifetime",
+      "verdict": "unknown",
+      "evidence": {
+        "kind": "direct-effect-source",
+        "runtimeGate": "revoked-capability"
+      },
+      "file": "examples/lifecycle-effects/app.ts",
+      "line": 171,
+      "column": 3,
+      "endLine": 176,
+      "endColumn": 4
+    },
+    {
+      "kind": "direct-effects",
+      "phase": "activation",
+      "check": "managed-effects",
+      "verdict": "unknown",
+      "evidence": {
+        "kind": "direct-effect-source"
+      },
+      "file": "examples/lifecycle-effects/app.ts",
+      "line": 171,
+      "column": 3,
+      "endLine": 176,
+      "endColumn": 4
+    },
+    {
+      "kind": "direct-effects",
+      "phase": "activation",
+      "check": "bounded-effects",
+      "verdict": "unknown",
+      "evidence": {
+        "kind": "direct-effect-source",
+        "runtimeGate": "activation-effect-limit"
+      },
+      "file": "examples/lifecycle-effects/app.ts",
+      "line": 171,
+      "column": 3,
+      "endLine": 176,
+      "endColumn": 4
+    },
+    {
+      "kind": "direct-effects",
+      "phase": "activation",
+      "check": "synchronous-activation",
+      "verdict": "verified",
+      "evidence": {
+        "kind": "static-effect-proof",
+        "fragment": "return-convention"
+      },
+      "file": "examples/lifecycle-effects/app.ts",
+      "line": 171,
+      "column": 3,
+      "endLine": 176,
+      "endColumn": 4
+    },
+    {
+      "kind": "direct-effects",
+      "phase": "handler",
+      "check": "scope-lifetime",
+      "verdict": "unknown",
+      "evidence": {
+        "kind": "direct-effect-source",
+        "runtimeGate": "revoked-capability"
+      },
+      "file": "examples/lifecycle-effects/app.ts",
+      "line": 172,
+      "column": 64,
+      "endLine": 175,
+      "endColumn": 7
+    },
+    {
+      "kind": "direct-effects",
+      "phase": "handler",
+      "check": "managed-effects",
+      "verdict": "unknown",
+      "evidence": {
+        "kind": "direct-effect-source"
+      },
+      "file": "examples/lifecycle-effects/app.ts",
+      "line": 172,
+      "column": 64,
+      "endLine": 175,
+      "endColumn": 7
+    },
+    {
+      "kind": "direct-effects",
+      "phase": "handler",
+      "check": "bounded-effects",
+      "verdict": "unknown",
+      "evidence": {
+        "kind": "direct-effect-source"
+      },
+      "file": "examples/lifecycle-effects/app.ts",
+      "line": 172,
+      "column": 64,
+      "endLine": 175,
+      "endColumn": 7
+    },
+    {
+      "kind": "direct-effects",
+      "phase": "activation",
+      "check": "scope-lifetime",
+      "verdict": "unknown",
+      "evidence": {
+        "kind": "direct-effect-source",
+        "runtimeGate": "revoked-capability"
+      },
+      "file": "examples/lifecycle-effects/app.ts",
+      "line": 187,
+      "column": 3,
+      "endLine": 244,
+      "endColumn": 4
+    },
+    {
+      "kind": "direct-effects",
+      "phase": "activation",
+      "check": "managed-effects",
+      "verdict": "unknown",
+      "evidence": {
+        "kind": "direct-effect-source"
+      },
+      "file": "examples/lifecycle-effects/app.ts",
+      "line": 187,
+      "column": 3,
+      "endLine": 244,
+      "endColumn": 4
+    },
+    {
+      "kind": "direct-effects",
+      "phase": "activation",
+      "check": "bounded-effects",
+      "verdict": "unknown",
+      "evidence": {
+        "kind": "direct-effect-source",
+        "runtimeGate": "activation-effect-limit"
+      },
+      "file": "examples/lifecycle-effects/app.ts",
+      "line": 187,
+      "column": 3,
+      "endLine": 244,
+      "endColumn": 4
+    },
+    {
+      "kind": "direct-effects",
+      "phase": "activation",
+      "check": "synchronous-activation",
+      "verdict": "verified",
+      "evidence": {
+        "kind": "static-effect-proof",
+        "fragment": "return-convention"
+      },
+      "file": "examples/lifecycle-effects/app.ts",
+      "line": 187,
+      "column": 3,
+      "endLine": 244,
+      "endColumn": 4
+    },
+    {
+      "kind": "direct-effects",
+      "phase": "operation",
+      "check": "scope-lifetime",
+      "verdict": "unknown",
+      "evidence": {
+        "kind": "direct-effect-source",
+        "runtimeGate": "revoked-capability"
+      },
+      "file": "examples/lifecycle-effects/app.ts",
+      "line": 191,
+      "column": 33,
+      "endLine": 191,
+      "endColumn": 52
+    },
+    {
+      "kind": "direct-effects",
+      "phase": "operation",
+      "check": "managed-effects",
+      "verdict": "unknown",
+      "evidence": {
+        "kind": "direct-effect-source"
+      },
+      "file": "examples/lifecycle-effects/app.ts",
+      "line": 191,
+      "column": 33,
+      "endLine": 191,
+      "endColumn": 52
+    },
+    {
+      "kind": "direct-effects",
+      "phase": "operation",
+      "check": "bounded-effects",
+      "verdict": "unknown",
+      "evidence": {
+        "kind": "direct-effect-source"
+      },
+      "file": "examples/lifecycle-effects/app.ts",
+      "line": 191,
+      "column": 33,
+      "endLine": 191,
+      "endColumn": 52
+    },
+    {
+      "kind": "direct-effects",
+      "phase": "handler",
+      "check": "scope-lifetime",
+      "verdict": "unknown",
+      "evidence": {
+        "kind": "direct-effect-source",
+        "runtimeGate": "revoked-capability"
+      },
+      "file": "examples/lifecycle-effects/app.ts",
+      "line": 194,
+      "column": 21,
+      "endLine": 206,
+      "endColumn": 6
+    },
+    {
+      "kind": "direct-effects",
+      "phase": "handler",
+      "check": "managed-effects",
+      "verdict": "unknown",
+      "evidence": {
+        "kind": "direct-effect-source"
+      },
+      "file": "examples/lifecycle-effects/app.ts",
+      "line": 194,
+      "column": 21,
+      "endLine": 206,
+      "endColumn": 6
+    },
+    {
+      "kind": "direct-effects",
+      "phase": "handler",
+      "check": "bounded-effects",
+      "verdict": "unknown",
+      "evidence": {
+        "kind": "direct-effect-source"
+      },
+      "file": "examples/lifecycle-effects/app.ts",
+      "line": 194,
+      "column": 21,
+      "endLine": 206,
+      "endColumn": 6
+    },
+    {
+      "kind": "direct-effects",
+      "phase": "handler",
+      "check": "scope-lifetime",
+      "verdict": "unknown",
+      "evidence": {
+        "kind": "direct-effect-source",
+        "runtimeGate": "revoked-capability"
+      },
+      "file": "examples/lifecycle-effects/app.ts",
+      "line": 208,
+      "column": 53,
+      "endLine": 222,
+      "endColumn": 6
+    },
+    {
+      "kind": "direct-effects",
+      "phase": "handler",
+      "check": "managed-effects",
+      "verdict": "unknown",
+      "evidence": {
+        "kind": "direct-effect-source"
+      },
+      "file": "examples/lifecycle-effects/app.ts",
+      "line": 208,
+      "column": 53,
+      "endLine": 222,
+      "endColumn": 6
+    },
+    {
+      "kind": "direct-effects",
+      "phase": "handler",
+      "check": "bounded-effects",
+      "verdict": "unknown",
+      "evidence": {
+        "kind": "direct-effect-source"
+      },
+      "file": "examples/lifecycle-effects/app.ts",
+      "line": 208,
+      "column": 53,
+      "endLine": 222,
+      "endColumn": 6
+    },
+    {
+      "kind": "direct-effects",
+      "phase": "handler",
+      "check": "scope-lifetime",
+      "verdict": "unknown",
+      "evidence": {
+        "kind": "direct-effect-source",
+        "runtimeGate": "revoked-capability"
+      },
+      "file": "examples/lifecycle-effects/app.ts",
+      "line": 224,
+      "column": 22,
+      "endLine": 243,
+      "endColumn": 6
+    },
+    {
+      "kind": "direct-effects",
+      "phase": "handler",
+      "check": "managed-effects",
+      "verdict": "unknown",
+      "evidence": {
+        "kind": "direct-effect-source"
+      },
+      "file": "examples/lifecycle-effects/app.ts",
+      "line": 224,
+      "column": 22,
+      "endLine": 243,
+      "endColumn": 6
+    },
+    {
+      "kind": "direct-effects",
+      "phase": "handler",
+      "check": "bounded-effects",
+      "verdict": "unknown",
+      "evidence": {
+        "kind": "direct-effect-source"
+      },
+      "file": "examples/lifecycle-effects/app.ts",
+      "line": 224,
+      "column": 22,
+      "endLine": 243,
+      "endColumn": 6
+    },
+    {
+      "kind": "direct-effects",
+      "phase": "activation",
+      "check": "scope-lifetime",
+      "verdict": "unknown",
+      "evidence": {
+        "kind": "direct-effect-source",
+        "runtimeGate": "revoked-capability"
+      },
+      "file": "examples/lifecycle-effects/app.ts",
+      "line": 285,
+      "column": 3,
+      "endLine": 312,
+      "endColumn": 4
+    },
+    {
+      "kind": "direct-effects",
+      "phase": "activation",
+      "check": "managed-effects",
+      "verdict": "unknown",
+      "evidence": {
+        "kind": "direct-effect-source"
+      },
+      "file": "examples/lifecycle-effects/app.ts",
+      "line": 285,
+      "column": 3,
+      "endLine": 312,
+      "endColumn": 4
+    },
+    {
+      "kind": "direct-effects",
+      "phase": "activation",
+      "check": "bounded-effects",
+      "verdict": "unknown",
+      "evidence": {
+        "kind": "direct-effect-source",
+        "runtimeGate": "activation-effect-limit"
+      },
+      "file": "examples/lifecycle-effects/app.ts",
+      "line": 285,
+      "column": 3,
+      "endLine": 312,
+      "endColumn": 4
+    },
+    {
+      "kind": "direct-effects",
+      "phase": "activation",
+      "check": "synchronous-activation",
+      "verdict": "verified",
+      "evidence": {
+        "kind": "static-effect-proof",
+        "fragment": "return-convention"
+      },
+      "file": "examples/lifecycle-effects/app.ts",
+      "line": 285,
+      "column": 3,
+      "endLine": 312,
+      "endColumn": 4
+    },
+    {
+      "kind": "direct-effects",
+      "phase": "handler",
+      "check": "scope-lifetime",
+      "verdict": "unknown",
+      "evidence": {
+        "kind": "direct-effect-source",
+        "runtimeGate": "revoked-capability"
+      },
+      "file": "examples/lifecycle-effects/app.ts",
+      "line": 308,
+      "column": 28,
+      "endLine": 311,
+      "endColumn": 6
+    },
+    {
+      "kind": "direct-effects",
+      "phase": "handler",
+      "check": "managed-effects",
+      "verdict": "unknown",
+      "evidence": {
+        "kind": "direct-effect-source"
+      },
+      "file": "examples/lifecycle-effects/app.ts",
+      "line": 308,
+      "column": 28,
+      "endLine": 311,
+      "endColumn": 6
+    },
+    {
+      "kind": "direct-effects",
+      "phase": "handler",
+      "check": "bounded-effects",
+      "verdict": "unknown",
+      "evidence": {
+        "kind": "direct-effect-source"
+      },
+      "file": "examples/lifecycle-effects/app.ts",
+      "line": 308,
+      "column": 28,
+      "endLine": 311,
+      "endColumn": 6
+    },
+    {
+      "kind": "direct-effects",
+      "phase": "activation",
+      "check": "scope-lifetime",
+      "verdict": "unknown",
+      "evidence": {
+        "kind": "direct-effect-source",
+        "runtimeGate": "revoked-capability"
+      },
+      "file": "examples/lifecycle-effects/app.ts",
+      "line": 319,
+      "column": 3,
+      "endLine": 321,
+      "endColumn": 4
+    },
+    {
+      "kind": "direct-effects",
+      "phase": "activation",
+      "check": "synchronous-activation",
+      "verdict": "verified",
+      "evidence": {
+        "kind": "static-effect-proof",
+        "fragment": "return-convention"
+      },
+      "file": "examples/lifecycle-effects/app.ts",
+      "line": 319,
+      "column": 3,
+      "endLine": 321,
+      "endColumn": 4
+    },
+    {
+      "kind": "direct-effects",
+      "phase": "activation",
+      "check": "managed-effects",
+      "verdict": "verified",
+      "evidence": {
+        "kind": "static-effect-proof",
+        "fragment": "closed-callback"
+      },
+      "file": "examples/lifecycle-effects/app.ts",
+      "line": 319,
+      "column": 3,
+      "endLine": 321,
+      "endColumn": 4
+    },
+    {
+      "kind": "direct-effects",
+      "phase": "activation",
+      "check": "bounded-effects",
+      "verdict": "verified",
+      "evidence": {
+        "kind": "static-effect-proof",
+        "fragment": "closed-callback",
+        "effectUpperBound": 1,
+        "effectLimit": 4096
+      },
+      "file": "examples/lifecycle-effects/app.ts",
+      "line": 319,
+      "column": 3,
+      "endLine": 321,
+      "endColumn": 4
+    },
+    {
+      "kind": "direct-effects",
+      "phase": "handler",
+      "check": "scope-lifetime",
+      "verdict": "unknown",
+      "evidence": {
+        "kind": "direct-effect-source",
+        "runtimeGate": "revoked-capability"
+      },
+      "file": "examples/lifecycle-effects/app.ts",
+      "line": 320,
+      "column": 28,
+      "endLine": 320,
+      "endColumn": 75
+    },
+    {
+      "kind": "direct-effects",
+      "phase": "handler",
+      "check": "managed-effects",
+      "verdict": "unknown",
+      "evidence": {
+        "kind": "direct-effect-source"
+      },
+      "file": "examples/lifecycle-effects/app.ts",
+      "line": 320,
+      "column": 28,
+      "endLine": 320,
+      "endColumn": 75
+    },
+    {
+      "kind": "direct-effects",
+      "phase": "handler",
+      "check": "bounded-effects",
+      "verdict": "unknown",
+      "evidence": {
+        "kind": "direct-effect-source"
+      },
+      "file": "examples/lifecycle-effects/app.ts",
+      "line": 320,
+      "column": 28,
+      "endLine": 320,
+      "endColumn": 75
+    },
+    {
+      "kind": "direct-effects",
+      "phase": "activation",
+      "check": "scope-lifetime",
+      "verdict": "unknown",
+      "evidence": {
+        "kind": "direct-effect-source",
+        "runtimeGate": "revoked-capability"
+      },
+      "file": "examples/lifecycle-effects/app.ts",
+      "line": 326,
+      "column": 3,
+      "endLine": 332,
+      "endColumn": 4
+    },
+    {
+      "kind": "direct-effects",
+      "phase": "activation",
+      "check": "managed-effects",
+      "verdict": "unknown",
+      "evidence": {
+        "kind": "direct-effect-source"
+      },
+      "file": "examples/lifecycle-effects/app.ts",
+      "line": 326,
+      "column": 3,
+      "endLine": 332,
+      "endColumn": 4
+    },
+    {
+      "kind": "direct-effects",
+      "phase": "activation",
+      "check": "bounded-effects",
+      "verdict": "unknown",
+      "evidence": {
+        "kind": "direct-effect-source",
+        "runtimeGate": "activation-effect-limit"
+      },
+      "file": "examples/lifecycle-effects/app.ts",
+      "line": 326,
+      "column": 3,
+      "endLine": 332,
+      "endColumn": 4
+    },
+    {
+      "kind": "direct-effects",
+      "phase": "activation",
+      "check": "synchronous-activation",
+      "verdict": "verified",
+      "evidence": {
+        "kind": "static-effect-proof",
+        "fragment": "return-convention"
+      },
+      "file": "examples/lifecycle-effects/app.ts",
+      "line": 326,
+      "column": 3,
+      "endLine": 332,
+      "endColumn": 4
+    },
+    {
+      "kind": "direct-effects",
+      "phase": "handler",
+      "check": "scope-lifetime",
+      "verdict": "unknown",
+      "evidence": {
+        "kind": "direct-effect-source",
+        "runtimeGate": "revoked-capability"
+      },
+      "file": "examples/lifecycle-effects/app.ts",
+      "line": 327,
+      "column": 52,
+      "endLine": 330,
+      "endColumn": 7
+    },
+    {
+      "kind": "direct-effects",
+      "phase": "handler",
+      "check": "managed-effects",
+      "verdict": "unknown",
+      "evidence": {
+        "kind": "direct-effect-source"
+      },
+      "file": "examples/lifecycle-effects/app.ts",
+      "line": 327,
+      "column": 52,
+      "endLine": 330,
+      "endColumn": 7
+    },
+    {
+      "kind": "direct-effects",
+      "phase": "handler",
+      "check": "bounded-effects",
+      "verdict": "unknown",
+      "evidence": {
+        "kind": "direct-effect-source"
+      },
+      "file": "examples/lifecycle-effects/app.ts",
+      "line": 327,
+      "column": 52,
+      "endLine": 330,
+      "endColumn": 7
+    }
+  ],
+  "structuralWords": [
+    {
+      "component": {
+        "file": "examples/lifecycle-effects/app.ts",
+        "offset": 1878,
+        "line": 67,
+        "column": 14
+      },
+      "scope": "normally-returning-activation",
+      "status": "exact",
+      "steps": [
+        {
+          "op": "provide",
+          "target": {
+            "file": "examples/lifecycle-effects/app.ts",
+            "offset": 977,
+            "line": 42,
+            "column": 27
+          },
+          "at": {
+            "file": "examples/lifecycle-effects/app.ts",
+            "offset": 1955,
+            "line": 68,
+            "column": 3
+          }
+        }
+      ]
+    },
+    {
+      "component": {
+        "file": "examples/lifecycle-effects/app.ts",
+        "offset": 2383,
+        "line": 84,
+        "column": 18
+      },
+      "scope": "normally-returning-activation",
+      "status": "unknown",
+      "at": {
+        "file": "examples/lifecycle-effects/app.ts",
+        "offset": 2626,
+        "line": 92,
+        "column": 5
+      },
+      "reason": "This operation needs separate resource, service or declaration evidence."
+    },
+    {
+      "component": {
+        "file": "examples/lifecycle-effects/app.ts",
+        "offset": 4235,
+        "line": 132,
+        "column": 28
+      },
+      "scope": "normally-returning-activation",
+      "status": "exact",
+      "steps": [
+        {
+          "op": "provide",
+          "target": {
+            "file": "examples/lifecycle-effects/app.ts",
+            "offset": 1684,
+            "line": 62,
+            "column": 16
+          },
+          "at": {
+            "file": "examples/lifecycle-effects/app.ts",
+            "offset": 4312,
+            "line": 133,
+            "column": 3
+          }
+        }
+      ]
+    },
+    {
+      "component": {
+        "file": "examples/lifecycle-effects/app.ts",
+        "offset": 4856,
+        "line": 155,
+        "column": 30
+      },
+      "scope": "normally-returning-activation",
+      "status": "unknown",
+      "at": {
+        "file": "examples/lifecycle-effects/app.ts",
+        "offset": 5012,
+        "line": 159,
+        "column": 9
+      },
+      "reason": "Property reads require a genuine scope facade in this fragment."
+    },
+    {
+      "component": {
+        "file": "examples/lifecycle-effects/app.ts",
+        "offset": 5285,
+        "line": 169,
+        "column": 21
+      },
+      "scope": "normally-returning-activation",
+      "status": "unknown",
+      "at": {
+        "file": "examples/lifecycle-effects/app.ts",
+        "offset": 5445,
+        "line": 172,
+        "column": 29
+      },
+      "reason": "External or mutable values require separate evidence."
+    },
+    {
+      "component": {
+        "file": "examples/lifecycle-effects/app.ts",
+        "offset": 5606,
+        "line": 179,
+        "column": 18
+      },
+      "scope": "normally-returning-activation",
+      "status": "unknown",
+      "at": {
+        "file": "examples/lifecycle-effects/app.ts",
+        "offset": 5859,
+        "line": 189,
+        "column": 17
+      },
+      "reason": "External or mutable values require separate evidence."
+    },
+    {
+      "component": {
+        "file": "examples/lifecycle-effects/app.ts",
+        "offset": 9247,
+        "line": 283,
+        "column": 18
+      },
+      "scope": "normally-returning-activation",
+      "status": "unknown",
+      "at": {
+        "file": "examples/lifecycle-effects/app.ts",
+        "offset": 9386,
+        "line": 287,
+        "column": 5
+      },
+      "reason": "This operation needs separate resource, service or declaration evidence."
+    },
+    {
+      "component": {
+        "file": "examples/lifecycle-effects/app.ts",
+        "offset": 10141,
+        "line": 317,
+        "column": 26
+      },
+      "scope": "normally-returning-activation",
+      "status": "exact",
+      "steps": []
+    },
+    {
+      "component": {
+        "file": "examples/lifecycle-effects/app.ts",
+        "offset": 10394,
+        "line": 324,
+        "column": 24
+      },
+      "scope": "normally-returning-activation",
+      "status": "unknown",
+      "at": {
+        "file": "examples/lifecycle-effects/app.ts",
+        "offset": 10592,
+        "line": 327,
+        "column": 29
+      },
+      "reason": "External or mutable values require separate evidence."
+    }
+  ],
+  "diagnostics": [
+    {
+      "code": "CL6000",
+      "rule": "EFFECTS_INCOMPLETE",
+      "category": "unknown",
+      "message": "Startup scope termination, release contracts and detached work require independent evidence.",
+      "path": [],
+      "file": "examples/lifecycle-effects/app.ts",
+      "line": 92,
+      "column": 5,
+      "endLine": 128,
+      "endColumn": 7
+    },
+    {
+      "code": "CL6000",
+      "rule": "EFFECTS_INCOMPLETE",
+      "category": "unknown",
+      "message": "Property reads require a genuine scope facade in this fragment.",
+      "path": [],
+      "file": "examples/lifecycle-effects/app.ts",
+      "line": 134,
+      "column": 47,
+      "endLine": 134,
+      "endColumn": 63
+    },
+    {
+      "code": "CL6000",
+      "rule": "EFFECTS_INCOMPLETE",
+      "category": "unknown",
+      "message": "Property reads require a genuine scope facade in this fragment.",
+      "path": [],
+      "file": "examples/lifecycle-effects/app.ts",
+      "line": 159,
+      "column": 9,
+      "endLine": 159,
+      "endColumn": 25
+    },
+    {
+      "code": "CL6000",
+      "rule": "EFFECTS_INCOMPLETE",
+      "category": "unknown",
+      "message": "External or mutable values require separate evidence.",
+      "path": [],
+      "file": "examples/lifecycle-effects/app.ts",
+      "line": 172,
+      "column": 29,
+      "endLine": 172,
+      "endColumn": 37
+    },
+    {
+      "code": "CL6000",
+      "rule": "EFFECTS_INCOMPLETE",
+      "category": "unknown",
+      "message": "External or mutable values require separate evidence.",
+      "path": [],
+      "file": "examples/lifecycle-effects/app.ts",
+      "line": 189,
+      "column": 17,
+      "endLine": 189,
+      "endColumn": 25
+    },
+    {
+      "code": "CL6000",
+      "rule": "EFFECTS_INCOMPLETE",
+      "category": "unknown",
+      "message": "This operation needs separate resource, service or declaration evidence.",
+      "path": [],
+      "file": "examples/lifecycle-effects/app.ts",
+      "line": 287,
+      "column": 5,
+      "endLine": 295,
+      "endColumn": 7
+    },
+    {
+      "code": "CL6000",
+      "rule": "EFFECTS_INCOMPLETE",
+      "category": "unknown",
+      "message": "A call lacks a proven managed activation target or invokes an opaque service.",
+      "path": [],
+      "file": "examples/lifecycle-effects/app.ts",
+      "line": 320,
+      "column": 58,
+      "endLine": 320,
+      "endColumn": 74
+    },
+    {
+      "code": "CL6000",
+      "rule": "EFFECTS_INCOMPLETE",
+      "category": "unknown",
+      "message": "External or mutable values require separate evidence.",
+      "path": [],
+      "file": "examples/lifecycle-effects/app.ts",
+      "line": 327,
+      "column": 29,
+      "endLine": 327,
+      "endColumn": 37
+    }
+  ]
+}

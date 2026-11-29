@@ -1,0 +1,2360 @@
+{
+  "formatVersion": 1,
+  "mode": "effects",
+  "components": 20,
+  "verdict": "refused",
+  "strict": false,
+  "plans": 0,
+  "coverage": {
+    "sources": 13,
+    "declarations": 20,
+    "checkedDeclarations": 0,
+    "verified": 67,
+    "refuted": 1,
+    "unknown": 54
+  },
+  "obligations": [
+    {
+      "kind": "direct-effects",
+      "phase": "activation",
+      "check": "synchronous-activation",
+      "verdict": "verified",
+      "evidence": {
+        "kind": "static-effect-proof",
+        "fragment": "return-convention"
+      },
+      "file": "examples/notebook-tutorial/01-first-plugin.ts",
+      "line": 7,
+      "column": 84,
+      "endLine": 9,
+      "endColumn": 2
+    },
+    {
+      "kind": "direct-effects",
+      "phase": "activation",
+      "check": "scope-lifetime",
+      "verdict": "verified",
+      "evidence": {
+        "kind": "static-effect-proof",
+        "fragment": "closed-callback"
+      },
+      "file": "examples/notebook-tutorial/01-first-plugin.ts",
+      "line": 7,
+      "column": 84,
+      "endLine": 9,
+      "endColumn": 2
+    },
+    {
+      "kind": "direct-effects",
+      "phase": "activation",
+      "check": "managed-effects",
+      "verdict": "verified",
+      "evidence": {
+        "kind": "static-effect-proof",
+        "fragment": "closed-callback"
+      },
+      "file": "examples/notebook-tutorial/01-first-plugin.ts",
+      "line": 7,
+      "column": 84,
+      "endLine": 9,
+      "endColumn": 2
+    },
+    {
+      "kind": "direct-effects",
+      "phase": "activation",
+      "check": "bounded-effects",
+      "verdict": "verified",
+      "evidence": {
+        "kind": "static-effect-proof",
+        "fragment": "closed-callback",
+        "effectUpperBound": 1,
+        "effectLimit": 4096
+      },
+      "file": "examples/notebook-tutorial/01-first-plugin.ts",
+      "line": 7,
+      "column": 84,
+      "endLine": 9,
+      "endColumn": 2
+    },
+    {
+      "kind": "direct-effects",
+      "phase": "activation",
+      "check": "synchronous-activation",
+      "verdict": "verified",
+      "evidence": {
+        "kind": "static-effect-proof",
+        "fragment": "return-convention"
+      },
+      "file": "examples/notebook-tutorial/01-first-plugin.ts",
+      "line": 11,
+      "column": 70,
+      "endLine": 13,
+      "endColumn": 2
+    },
+    {
+      "kind": "direct-effects",
+      "phase": "activation",
+      "check": "scope-lifetime",
+      "verdict": "verified",
+      "evidence": {
+        "kind": "static-effect-proof",
+        "fragment": "closed-callback"
+      },
+      "file": "examples/notebook-tutorial/01-first-plugin.ts",
+      "line": 11,
+      "column": 70,
+      "endLine": 13,
+      "endColumn": 2
+    },
+    {
+      "kind": "direct-effects",
+      "phase": "activation",
+      "check": "managed-effects",
+      "verdict": "verified",
+      "evidence": {
+        "kind": "static-effect-proof",
+        "fragment": "closed-callback"
+      },
+      "file": "examples/notebook-tutorial/01-first-plugin.ts",
+      "line": 11,
+      "column": 70,
+      "endLine": 13,
+      "endColumn": 2
+    },
+    {
+      "kind": "direct-effects",
+      "phase": "activation",
+      "check": "bounded-effects",
+      "verdict": "verified",
+      "evidence": {
+        "kind": "static-effect-proof",
+        "fragment": "closed-callback",
+        "effectUpperBound": 1,
+        "effectLimit": 4096
+      },
+      "file": "examples/notebook-tutorial/01-first-plugin.ts",
+      "line": 11,
+      "column": 70,
+      "endLine": 13,
+      "endColumn": 2
+    },
+    {
+      "kind": "direct-effects",
+      "phase": "handler",
+      "check": "scope-lifetime",
+      "verdict": "verified",
+      "evidence": {
+        "kind": "static-effect-proof",
+        "fragment": "closed-callback"
+      },
+      "file": "examples/notebook-tutorial/01-first-plugin.ts",
+      "line": 12,
+      "column": 33,
+      "endLine": 12,
+      "endColumn": 65
+    },
+    {
+      "kind": "direct-effects",
+      "phase": "handler",
+      "check": "managed-effects",
+      "verdict": "verified",
+      "evidence": {
+        "kind": "static-effect-proof",
+        "fragment": "closed-callback"
+      },
+      "file": "examples/notebook-tutorial/01-first-plugin.ts",
+      "line": 12,
+      "column": 33,
+      "endLine": 12,
+      "endColumn": 65
+    },
+    {
+      "kind": "direct-effects",
+      "phase": "handler",
+      "check": "bounded-effects",
+      "verdict": "verified",
+      "evidence": {
+        "kind": "static-effect-proof",
+        "fragment": "closed-callback",
+        "effectUpperBound": 0
+      },
+      "file": "examples/notebook-tutorial/01-first-plugin.ts",
+      "line": 12,
+      "column": 33,
+      "endLine": 12,
+      "endColumn": 65
+    },
+    {
+      "kind": "direct-effects",
+      "phase": "activation",
+      "check": "synchronous-activation",
+      "verdict": "verified",
+      "evidence": {
+        "kind": "static-effect-proof",
+        "fragment": "return-convention"
+      },
+      "file": "examples/notebook-tutorial/02-remove-plugin.ts",
+      "line": 7,
+      "column": 84,
+      "endLine": 9,
+      "endColumn": 2
+    },
+    {
+      "kind": "direct-effects",
+      "phase": "activation",
+      "check": "scope-lifetime",
+      "verdict": "verified",
+      "evidence": {
+        "kind": "static-effect-proof",
+        "fragment": "closed-callback"
+      },
+      "file": "examples/notebook-tutorial/02-remove-plugin.ts",
+      "line": 7,
+      "column": 84,
+      "endLine": 9,
+      "endColumn": 2
+    },
+    {
+      "kind": "direct-effects",
+      "phase": "activation",
+      "check": "managed-effects",
+      "verdict": "verified",
+      "evidence": {
+        "kind": "static-effect-proof",
+        "fragment": "closed-callback"
+      },
+      "file": "examples/notebook-tutorial/02-remove-plugin.ts",
+      "line": 7,
+      "column": 84,
+      "endLine": 9,
+      "endColumn": 2
+    },
+    {
+      "kind": "direct-effects",
+      "phase": "activation",
+      "check": "bounded-effects",
+      "verdict": "verified",
+      "evidence": {
+        "kind": "static-effect-proof",
+        "fragment": "closed-callback",
+        "effectUpperBound": 1,
+        "effectLimit": 4096
+      },
+      "file": "examples/notebook-tutorial/02-remove-plugin.ts",
+      "line": 7,
+      "column": 84,
+      "endLine": 9,
+      "endColumn": 2
+    },
+    {
+      "kind": "direct-effects",
+      "phase": "activation",
+      "check": "synchronous-activation",
+      "verdict": "verified",
+      "evidence": {
+        "kind": "static-effect-proof",
+        "fragment": "return-convention"
+      },
+      "file": "examples/notebook-tutorial/02-remove-plugin.ts",
+      "line": 11,
+      "column": 70,
+      "endLine": 13,
+      "endColumn": 2
+    },
+    {
+      "kind": "direct-effects",
+      "phase": "activation",
+      "check": "scope-lifetime",
+      "verdict": "verified",
+      "evidence": {
+        "kind": "static-effect-proof",
+        "fragment": "closed-callback"
+      },
+      "file": "examples/notebook-tutorial/02-remove-plugin.ts",
+      "line": 11,
+      "column": 70,
+      "endLine": 13,
+      "endColumn": 2
+    },
+    {
+      "kind": "direct-effects",
+      "phase": "activation",
+      "check": "managed-effects",
+      "verdict": "verified",
+      "evidence": {
+        "kind": "static-effect-proof",
+        "fragment": "closed-callback"
+      },
+      "file": "examples/notebook-tutorial/02-remove-plugin.ts",
+      "line": 11,
+      "column": 70,
+      "endLine": 13,
+      "endColumn": 2
+    },
+    {
+      "kind": "direct-effects",
+      "phase": "activation",
+      "check": "bounded-effects",
+      "verdict": "verified",
+      "evidence": {
+        "kind": "static-effect-proof",
+        "fragment": "closed-callback",
+        "effectUpperBound": 1,
+        "effectLimit": 4096
+      },
+      "file": "examples/notebook-tutorial/02-remove-plugin.ts",
+      "line": 11,
+      "column": 70,
+      "endLine": 13,
+      "endColumn": 2
+    },
+    {
+      "kind": "direct-effects",
+      "phase": "handler",
+      "check": "scope-lifetime",
+      "verdict": "verified",
+      "evidence": {
+        "kind": "static-effect-proof",
+        "fragment": "closed-callback"
+      },
+      "file": "examples/notebook-tutorial/02-remove-plugin.ts",
+      "line": 12,
+      "column": 33,
+      "endLine": 12,
+      "endColumn": 65
+    },
+    {
+      "kind": "direct-effects",
+      "phase": "handler",
+      "check": "managed-effects",
+      "verdict": "verified",
+      "evidence": {
+        "kind": "static-effect-proof",
+        "fragment": "closed-callback"
+      },
+      "file": "examples/notebook-tutorial/02-remove-plugin.ts",
+      "line": 12,
+      "column": 33,
+      "endLine": 12,
+      "endColumn": 65
+    },
+    {
+      "kind": "direct-effects",
+      "phase": "handler",
+      "check": "bounded-effects",
+      "verdict": "verified",
+      "evidence": {
+        "kind": "static-effect-proof",
+        "fragment": "closed-callback",
+        "effectUpperBound": 0
+      },
+      "file": "examples/notebook-tutorial/02-remove-plugin.ts",
+      "line": 12,
+      "column": 33,
+      "endLine": 12,
+      "endColumn": 65
+    },
+    {
+      "kind": "direct-effects",
+      "phase": "activation",
+      "check": "scope-lifetime",
+      "verdict": "unknown",
+      "evidence": {
+        "kind": "direct-effect-source",
+        "runtimeGate": "revoked-capability"
+      },
+      "file": "examples/notebook-tutorial/04-read-in-a-handler.ts",
+      "line": 5,
+      "column": 83,
+      "endLine": 11,
+      "endColumn": 2
+    },
+    {
+      "kind": "direct-effects",
+      "phase": "activation",
+      "check": "synchronous-activation",
+      "verdict": "verified",
+      "evidence": {
+        "kind": "static-effect-proof",
+        "fragment": "return-convention"
+      },
+      "file": "examples/notebook-tutorial/04-read-in-a-handler.ts",
+      "line": 5,
+      "column": 83,
+      "endLine": 11,
+      "endColumn": 2
+    },
+    {
+      "kind": "direct-effects",
+      "phase": "activation",
+      "check": "managed-effects",
+      "verdict": "verified",
+      "evidence": {
+        "kind": "static-effect-proof",
+        "fragment": "closed-callback"
+      },
+      "file": "examples/notebook-tutorial/04-read-in-a-handler.ts",
+      "line": 5,
+      "column": 83,
+      "endLine": 11,
+      "endColumn": 2
+    },
+    {
+      "kind": "direct-effects",
+      "phase": "activation",
+      "check": "bounded-effects",
+      "verdict": "verified",
+      "evidence": {
+        "kind": "static-effect-proof",
+        "fragment": "closed-callback",
+        "effectUpperBound": 1,
+        "effectLimit": 4096
+      },
+      "file": "examples/notebook-tutorial/04-read-in-a-handler.ts",
+      "line": 5,
+      "column": 83,
+      "endLine": 11,
+      "endColumn": 2
+    },
+    {
+      "kind": "direct-effects",
+      "phase": "handler",
+      "check": "scope-lifetime",
+      "verdict": "unknown",
+      "evidence": {
+        "kind": "direct-effect-source",
+        "runtimeGate": "revoked-capability"
+      },
+      "file": "examples/notebook-tutorial/04-read-in-a-handler.ts",
+      "line": 6,
+      "column": 36,
+      "endLine": 10,
+      "endColumn": 4
+    },
+    {
+      "kind": "direct-effects",
+      "phase": "handler",
+      "check": "managed-effects",
+      "verdict": "unknown",
+      "evidence": {
+        "kind": "direct-effect-source"
+      },
+      "file": "examples/notebook-tutorial/04-read-in-a-handler.ts",
+      "line": 6,
+      "column": 36,
+      "endLine": 10,
+      "endColumn": 4
+    },
+    {
+      "kind": "direct-effects",
+      "phase": "handler",
+      "check": "bounded-effects",
+      "verdict": "unknown",
+      "evidence": {
+        "kind": "direct-effect-source"
+      },
+      "file": "examples/notebook-tutorial/04-read-in-a-handler.ts",
+      "line": 6,
+      "column": 36,
+      "endLine": 10,
+      "endColumn": 4
+    },
+    {
+      "kind": "direct-effects",
+      "phase": "activation",
+      "check": "scope-lifetime",
+      "verdict": "unknown",
+      "evidence": {
+        "kind": "direct-effect-source",
+        "runtimeGate": "revoked-capability"
+      },
+      "file": "examples/notebook-tutorial/07-restart-with-a-held-read.ts",
+      "line": 11,
+      "column": 88,
+      "endLine": 20,
+      "endColumn": 2
+    },
+    {
+      "kind": "direct-effects",
+      "phase": "activation",
+      "check": "synchronous-activation",
+      "verdict": "verified",
+      "evidence": {
+        "kind": "static-effect-proof",
+        "fragment": "return-convention"
+      },
+      "file": "examples/notebook-tutorial/07-restart-with-a-held-read.ts",
+      "line": 11,
+      "column": 88,
+      "endLine": 20,
+      "endColumn": 2
+    },
+    {
+      "kind": "direct-effects",
+      "phase": "activation",
+      "check": "managed-effects",
+      "verdict": "verified",
+      "evidence": {
+        "kind": "static-effect-proof",
+        "fragment": "closed-callback"
+      },
+      "file": "examples/notebook-tutorial/07-restart-with-a-held-read.ts",
+      "line": 11,
+      "column": 88,
+      "endLine": 20,
+      "endColumn": 2
+    },
+    {
+      "kind": "direct-effects",
+      "phase": "activation",
+      "check": "bounded-effects",
+      "verdict": "verified",
+      "evidence": {
+        "kind": "static-effect-proof",
+        "fragment": "closed-callback",
+        "effectUpperBound": 1,
+        "effectLimit": 4096
+      },
+      "file": "examples/notebook-tutorial/07-restart-with-a-held-read.ts",
+      "line": 11,
+      "column": 88,
+      "endLine": 20,
+      "endColumn": 2
+    },
+    {
+      "kind": "direct-effects",
+      "phase": "handler",
+      "check": "scope-lifetime",
+      "verdict": "unknown",
+      "evidence": {
+        "kind": "direct-effect-source",
+        "runtimeGate": "revoked-capability"
+      },
+      "file": "examples/notebook-tutorial/07-restart-with-a-held-read.ts",
+      "line": 12,
+      "column": 36,
+      "endLine": 19,
+      "endColumn": 4
+    },
+    {
+      "kind": "direct-effects",
+      "phase": "handler",
+      "check": "managed-effects",
+      "verdict": "unknown",
+      "evidence": {
+        "kind": "direct-effect-source"
+      },
+      "file": "examples/notebook-tutorial/07-restart-with-a-held-read.ts",
+      "line": 12,
+      "column": 36,
+      "endLine": 19,
+      "endColumn": 4
+    },
+    {
+      "kind": "direct-effects",
+      "phase": "handler",
+      "check": "bounded-effects",
+      "verdict": "unknown",
+      "evidence": {
+        "kind": "direct-effect-source"
+      },
+      "file": "examples/notebook-tutorial/07-restart-with-a-held-read.ts",
+      "line": 12,
+      "column": 36,
+      "endLine": 19,
+      "endColumn": 4
+    },
+    {
+      "kind": "direct-effects",
+      "phase": "activation",
+      "check": "synchronous-activation",
+      "verdict": "verified",
+      "evidence": {
+        "kind": "static-effect-proof",
+        "fragment": "return-convention"
+      },
+      "file": "examples/notebook-tutorial/08-combine-plugins.ts",
+      "line": 8,
+      "column": 80,
+      "endLine": 10,
+      "endColumn": 2
+    },
+    {
+      "kind": "direct-effects",
+      "phase": "activation",
+      "check": "scope-lifetime",
+      "verdict": "verified",
+      "evidence": {
+        "kind": "static-effect-proof",
+        "fragment": "closed-callback"
+      },
+      "file": "examples/notebook-tutorial/08-combine-plugins.ts",
+      "line": 8,
+      "column": 80,
+      "endLine": 10,
+      "endColumn": 2
+    },
+    {
+      "kind": "direct-effects",
+      "phase": "activation",
+      "check": "managed-effects",
+      "verdict": "verified",
+      "evidence": {
+        "kind": "static-effect-proof",
+        "fragment": "closed-callback"
+      },
+      "file": "examples/notebook-tutorial/08-combine-plugins.ts",
+      "line": 8,
+      "column": 80,
+      "endLine": 10,
+      "endColumn": 2
+    },
+    {
+      "kind": "direct-effects",
+      "phase": "activation",
+      "check": "bounded-effects",
+      "verdict": "verified",
+      "evidence": {
+        "kind": "static-effect-proof",
+        "fragment": "closed-callback",
+        "effectUpperBound": 1,
+        "effectLimit": 4096
+      },
+      "file": "examples/notebook-tutorial/08-combine-plugins.ts",
+      "line": 8,
+      "column": 80,
+      "endLine": 10,
+      "endColumn": 2
+    },
+    {
+      "kind": "direct-effects",
+      "phase": "activation",
+      "check": "scope-lifetime",
+      "verdict": "unknown",
+      "evidence": {
+        "kind": "direct-effect-source",
+        "runtimeGate": "revoked-capability"
+      },
+      "file": "examples/notebook-tutorial/08-combine-plugins.ts",
+      "line": 14,
+      "column": 3,
+      "endLine": 16,
+      "endColumn": 4
+    },
+    {
+      "kind": "direct-effects",
+      "phase": "activation",
+      "check": "managed-effects",
+      "verdict": "unknown",
+      "evidence": {
+        "kind": "direct-effect-source"
+      },
+      "file": "examples/notebook-tutorial/08-combine-plugins.ts",
+      "line": 14,
+      "column": 3,
+      "endLine": 16,
+      "endColumn": 4
+    },
+    {
+      "kind": "direct-effects",
+      "phase": "activation",
+      "check": "bounded-effects",
+      "verdict": "unknown",
+      "evidence": {
+        "kind": "direct-effect-source",
+        "runtimeGate": "activation-effect-limit"
+      },
+      "file": "examples/notebook-tutorial/08-combine-plugins.ts",
+      "line": 14,
+      "column": 3,
+      "endLine": 16,
+      "endColumn": 4
+    },
+    {
+      "kind": "direct-effects",
+      "phase": "activation",
+      "check": "synchronous-activation",
+      "verdict": "verified",
+      "evidence": {
+        "kind": "static-effect-proof",
+        "fragment": "return-convention"
+      },
+      "file": "examples/notebook-tutorial/08-combine-plugins.ts",
+      "line": 14,
+      "column": 3,
+      "endLine": 16,
+      "endColumn": 4
+    },
+    {
+      "kind": "direct-effects",
+      "phase": "activation",
+      "check": "scope-lifetime",
+      "verdict": "unknown",
+      "evidence": {
+        "kind": "direct-effect-source",
+        "runtimeGate": "revoked-capability"
+      },
+      "file": "examples/notebook-tutorial/08-combine-plugins.ts",
+      "line": 21,
+      "column": 3,
+      "endLine": 29,
+      "endColumn": 4
+    },
+    {
+      "kind": "direct-effects",
+      "phase": "activation",
+      "check": "synchronous-activation",
+      "verdict": "verified",
+      "evidence": {
+        "kind": "static-effect-proof",
+        "fragment": "return-convention"
+      },
+      "file": "examples/notebook-tutorial/08-combine-plugins.ts",
+      "line": 21,
+      "column": 3,
+      "endLine": 29,
+      "endColumn": 4
+    },
+    {
+      "kind": "direct-effects",
+      "phase": "activation",
+      "check": "managed-effects",
+      "verdict": "verified",
+      "evidence": {
+        "kind": "static-effect-proof",
+        "fragment": "closed-callback"
+      },
+      "file": "examples/notebook-tutorial/08-combine-plugins.ts",
+      "line": 21,
+      "column": 3,
+      "endLine": 29,
+      "endColumn": 4
+    },
+    {
+      "kind": "direct-effects",
+      "phase": "activation",
+      "check": "bounded-effects",
+      "verdict": "verified",
+      "evidence": {
+        "kind": "static-effect-proof",
+        "fragment": "closed-callback",
+        "effectUpperBound": 1,
+        "effectLimit": 4096
+      },
+      "file": "examples/notebook-tutorial/08-combine-plugins.ts",
+      "line": 21,
+      "column": 3,
+      "endLine": 29,
+      "endColumn": 4
+    },
+    {
+      "kind": "direct-effects",
+      "phase": "handler",
+      "check": "scope-lifetime",
+      "verdict": "unknown",
+      "evidence": {
+        "kind": "direct-effect-source",
+        "runtimeGate": "revoked-capability"
+      },
+      "file": "examples/notebook-tutorial/08-combine-plugins.ts",
+      "line": 22,
+      "column": 34,
+      "endLine": 28,
+      "endColumn": 6
+    },
+    {
+      "kind": "direct-effects",
+      "phase": "handler",
+      "check": "managed-effects",
+      "verdict": "unknown",
+      "evidence": {
+        "kind": "direct-effect-source"
+      },
+      "file": "examples/notebook-tutorial/08-combine-plugins.ts",
+      "line": 22,
+      "column": 34,
+      "endLine": 28,
+      "endColumn": 6
+    },
+    {
+      "kind": "direct-effects",
+      "phase": "handler",
+      "check": "bounded-effects",
+      "verdict": "unknown",
+      "evidence": {
+        "kind": "direct-effect-source"
+      },
+      "file": "examples/notebook-tutorial/08-combine-plugins.ts",
+      "line": 22,
+      "column": 34,
+      "endLine": 28,
+      "endColumn": 6
+    },
+    {
+      "kind": "direct-effects",
+      "phase": "activation",
+      "check": "synchronous-activation",
+      "verdict": "verified",
+      "evidence": {
+        "kind": "static-effect-proof",
+        "fragment": "return-convention"
+      },
+      "file": "examples/notebook-tutorial/09-publish-a-note-event.ts",
+      "line": 10,
+      "column": 82,
+      "endLine": 12,
+      "endColumn": 2
+    },
+    {
+      "kind": "direct-effects",
+      "phase": "activation",
+      "check": "scope-lifetime",
+      "verdict": "verified",
+      "evidence": {
+        "kind": "static-effect-proof",
+        "fragment": "closed-callback"
+      },
+      "file": "examples/notebook-tutorial/09-publish-a-note-event.ts",
+      "line": 10,
+      "column": 82,
+      "endLine": 12,
+      "endColumn": 2
+    },
+    {
+      "kind": "direct-effects",
+      "phase": "activation",
+      "check": "managed-effects",
+      "verdict": "verified",
+      "evidence": {
+        "kind": "static-effect-proof",
+        "fragment": "closed-callback"
+      },
+      "file": "examples/notebook-tutorial/09-publish-a-note-event.ts",
+      "line": 10,
+      "column": 82,
+      "endLine": 12,
+      "endColumn": 2
+    },
+    {
+      "kind": "direct-effects",
+      "phase": "activation",
+      "check": "bounded-effects",
+      "verdict": "verified",
+      "evidence": {
+        "kind": "static-effect-proof",
+        "fragment": "closed-callback",
+        "effectUpperBound": 1,
+        "effectLimit": 4096
+      },
+      "file": "examples/notebook-tutorial/09-publish-a-note-event.ts",
+      "line": 10,
+      "column": 82,
+      "endLine": 12,
+      "endColumn": 2
+    },
+    {
+      "kind": "direct-effects",
+      "phase": "activation",
+      "check": "scope-lifetime",
+      "verdict": "unknown",
+      "evidence": {
+        "kind": "direct-effect-source",
+        "runtimeGate": "revoked-capability"
+      },
+      "file": "examples/notebook-tutorial/09-publish-a-note-event.ts",
+      "line": 16,
+      "column": 3,
+      "endLine": 24,
+      "endColumn": 4
+    },
+    {
+      "kind": "direct-effects",
+      "phase": "activation",
+      "check": "synchronous-activation",
+      "verdict": "verified",
+      "evidence": {
+        "kind": "static-effect-proof",
+        "fragment": "return-convention"
+      },
+      "file": "examples/notebook-tutorial/09-publish-a-note-event.ts",
+      "line": 16,
+      "column": 3,
+      "endLine": 24,
+      "endColumn": 4
+    },
+    {
+      "kind": "direct-effects",
+      "phase": "activation",
+      "check": "managed-effects",
+      "verdict": "verified",
+      "evidence": {
+        "kind": "static-effect-proof",
+        "fragment": "closed-callback"
+      },
+      "file": "examples/notebook-tutorial/09-publish-a-note-event.ts",
+      "line": 16,
+      "column": 3,
+      "endLine": 24,
+      "endColumn": 4
+    },
+    {
+      "kind": "direct-effects",
+      "phase": "activation",
+      "check": "bounded-effects",
+      "verdict": "verified",
+      "evidence": {
+        "kind": "static-effect-proof",
+        "fragment": "closed-callback",
+        "effectUpperBound": 1,
+        "effectLimit": 4096
+      },
+      "file": "examples/notebook-tutorial/09-publish-a-note-event.ts",
+      "line": 16,
+      "column": 3,
+      "endLine": 24,
+      "endColumn": 4
+    },
+    {
+      "kind": "direct-effects",
+      "phase": "handler",
+      "check": "scope-lifetime",
+      "verdict": "unknown",
+      "evidence": {
+        "kind": "direct-effect-source",
+        "runtimeGate": "revoked-capability"
+      },
+      "file": "examples/notebook-tutorial/09-publish-a-note-event.ts",
+      "line": 17,
+      "column": 34,
+      "endLine": 23,
+      "endColumn": 6
+    },
+    {
+      "kind": "direct-effects",
+      "phase": "handler",
+      "check": "managed-effects",
+      "verdict": "unknown",
+      "evidence": {
+        "kind": "direct-effect-source"
+      },
+      "file": "examples/notebook-tutorial/09-publish-a-note-event.ts",
+      "line": 17,
+      "column": 34,
+      "endLine": 23,
+      "endColumn": 6
+    },
+    {
+      "kind": "direct-effects",
+      "phase": "handler",
+      "check": "bounded-effects",
+      "verdict": "unknown",
+      "evidence": {
+        "kind": "direct-effect-source"
+      },
+      "file": "examples/notebook-tutorial/09-publish-a-note-event.ts",
+      "line": 17,
+      "column": 34,
+      "endLine": 23,
+      "endColumn": 6
+    },
+    {
+      "kind": "direct-effects",
+      "phase": "activation",
+      "check": "scope-lifetime",
+      "verdict": "unknown",
+      "evidence": {
+        "kind": "direct-effect-source",
+        "runtimeGate": "revoked-capability"
+      },
+      "file": "examples/notebook-tutorial/09-publish-a-note-event.ts",
+      "line": 29,
+      "column": 3,
+      "endLine": 33,
+      "endColumn": 4
+    },
+    {
+      "kind": "direct-effects",
+      "phase": "activation",
+      "check": "managed-effects",
+      "verdict": "unknown",
+      "evidence": {
+        "kind": "direct-effect-source"
+      },
+      "file": "examples/notebook-tutorial/09-publish-a-note-event.ts",
+      "line": 29,
+      "column": 3,
+      "endLine": 33,
+      "endColumn": 4
+    },
+    {
+      "kind": "direct-effects",
+      "phase": "activation",
+      "check": "bounded-effects",
+      "verdict": "unknown",
+      "evidence": {
+        "kind": "direct-effect-source",
+        "runtimeGate": "activation-effect-limit"
+      },
+      "file": "examples/notebook-tutorial/09-publish-a-note-event.ts",
+      "line": 29,
+      "column": 3,
+      "endLine": 33,
+      "endColumn": 4
+    },
+    {
+      "kind": "direct-effects",
+      "phase": "activation",
+      "check": "synchronous-activation",
+      "verdict": "verified",
+      "evidence": {
+        "kind": "static-effect-proof",
+        "fragment": "return-convention"
+      },
+      "file": "examples/notebook-tutorial/09-publish-a-note-event.ts",
+      "line": 29,
+      "column": 3,
+      "endLine": 33,
+      "endColumn": 4
+    },
+    {
+      "kind": "direct-effects",
+      "phase": "handler",
+      "check": "scope-lifetime",
+      "verdict": "unknown",
+      "evidence": {
+        "kind": "direct-effect-source",
+        "runtimeGate": "revoked-capability"
+      },
+      "file": "examples/notebook-tutorial/09-publish-a-note-event.ts",
+      "line": 30,
+      "column": 29,
+      "endLine": 32,
+      "endColumn": 6
+    },
+    {
+      "kind": "direct-effects",
+      "phase": "handler",
+      "check": "managed-effects",
+      "verdict": "unknown",
+      "evidence": {
+        "kind": "direct-effect-source"
+      },
+      "file": "examples/notebook-tutorial/09-publish-a-note-event.ts",
+      "line": 30,
+      "column": 29,
+      "endLine": 32,
+      "endColumn": 6
+    },
+    {
+      "kind": "direct-effects",
+      "phase": "handler",
+      "check": "bounded-effects",
+      "verdict": "unknown",
+      "evidence": {
+        "kind": "direct-effect-source"
+      },
+      "file": "examples/notebook-tutorial/09-publish-a-note-event.ts",
+      "line": 30,
+      "column": 29,
+      "endLine": 32,
+      "endColumn": 6
+    },
+    {
+      "kind": "direct-effects",
+      "phase": "activation",
+      "check": "managed-effects",
+      "verdict": "refuted",
+      "evidence": {
+        "kind": "direct-effect-source"
+      },
+      "file": "examples/notebook-tutorial/lint/refused.ts",
+      "line": 3,
+      "column": 76,
+      "endLine": 7,
+      "endColumn": 2
+    },
+    {
+      "kind": "direct-effects",
+      "phase": "activation",
+      "check": "scope-lifetime",
+      "verdict": "unknown",
+      "evidence": {
+        "kind": "direct-effect-source",
+        "runtimeGate": "revoked-capability"
+      },
+      "file": "examples/notebook-tutorial/lint/refused.ts",
+      "line": 3,
+      "column": 76,
+      "endLine": 7,
+      "endColumn": 2
+    },
+    {
+      "kind": "direct-effects",
+      "phase": "activation",
+      "check": "bounded-effects",
+      "verdict": "unknown",
+      "evidence": {
+        "kind": "direct-effect-source",
+        "runtimeGate": "activation-effect-limit"
+      },
+      "file": "examples/notebook-tutorial/lint/refused.ts",
+      "line": 3,
+      "column": 76,
+      "endLine": 7,
+      "endColumn": 2
+    },
+    {
+      "kind": "direct-effects",
+      "phase": "activation",
+      "check": "synchronous-activation",
+      "verdict": "verified",
+      "evidence": {
+        "kind": "static-effect-proof",
+        "fragment": "return-convention"
+      },
+      "file": "examples/notebook-tutorial/lint/refused.ts",
+      "line": 3,
+      "column": 76,
+      "endLine": 7,
+      "endColumn": 2
+    },
+    {
+      "kind": "direct-effects",
+      "phase": "activation",
+      "check": "scope-lifetime",
+      "verdict": "unknown",
+      "evidence": {
+        "kind": "direct-effect-source",
+        "runtimeGate": "revoked-capability"
+      },
+      "file": "examples/notebook-tutorial/lint/unknown.ts",
+      "line": 7,
+      "column": 3,
+      "endLine": 13,
+      "endColumn": 4
+    },
+    {
+      "kind": "direct-effects",
+      "phase": "activation",
+      "check": "synchronous-activation",
+      "verdict": "verified",
+      "evidence": {
+        "kind": "static-effect-proof",
+        "fragment": "return-convention"
+      },
+      "file": "examples/notebook-tutorial/lint/unknown.ts",
+      "line": 7,
+      "column": 3,
+      "endLine": 13,
+      "endColumn": 4
+    },
+    {
+      "kind": "direct-effects",
+      "phase": "activation",
+      "check": "managed-effects",
+      "verdict": "verified",
+      "evidence": {
+        "kind": "static-effect-proof",
+        "fragment": "closed-callback"
+      },
+      "file": "examples/notebook-tutorial/lint/unknown.ts",
+      "line": 7,
+      "column": 3,
+      "endLine": 13,
+      "endColumn": 4
+    },
+    {
+      "kind": "direct-effects",
+      "phase": "activation",
+      "check": "bounded-effects",
+      "verdict": "verified",
+      "evidence": {
+        "kind": "static-effect-proof",
+        "fragment": "closed-callback",
+        "effectUpperBound": 1,
+        "effectLimit": 4096
+      },
+      "file": "examples/notebook-tutorial/lint/unknown.ts",
+      "line": 7,
+      "column": 3,
+      "endLine": 13,
+      "endColumn": 4
+    },
+    {
+      "kind": "direct-effects",
+      "phase": "handler",
+      "check": "scope-lifetime",
+      "verdict": "unknown",
+      "evidence": {
+        "kind": "direct-effect-source",
+        "runtimeGate": "revoked-capability"
+      },
+      "file": "examples/notebook-tutorial/lint/unknown.ts",
+      "line": 8,
+      "column": 37,
+      "endLine": 12,
+      "endColumn": 6
+    },
+    {
+      "kind": "direct-effects",
+      "phase": "handler",
+      "check": "managed-effects",
+      "verdict": "unknown",
+      "evidence": {
+        "kind": "direct-effect-source"
+      },
+      "file": "examples/notebook-tutorial/lint/unknown.ts",
+      "line": 8,
+      "column": 37,
+      "endLine": 12,
+      "endColumn": 6
+    },
+    {
+      "kind": "direct-effects",
+      "phase": "handler",
+      "check": "bounded-effects",
+      "verdict": "unknown",
+      "evidence": {
+        "kind": "direct-effect-source"
+      },
+      "file": "examples/notebook-tutorial/lint/unknown.ts",
+      "line": 8,
+      "column": 37,
+      "endLine": 12,
+      "endColumn": 6
+    },
+    {
+      "kind": "direct-effects",
+      "phase": "activation",
+      "check": "synchronous-activation",
+      "verdict": "verified",
+      "evidence": {
+        "kind": "static-effect-proof",
+        "fragment": "return-convention"
+      },
+      "file": "examples/notebook-tutorial/notebook.ts",
+      "line": 7,
+      "column": 91,
+      "endLine": 9,
+      "endColumn": 2
+    },
+    {
+      "kind": "direct-effects",
+      "phase": "activation",
+      "check": "scope-lifetime",
+      "verdict": "verified",
+      "evidence": {
+        "kind": "static-effect-proof",
+        "fragment": "closed-callback"
+      },
+      "file": "examples/notebook-tutorial/notebook.ts",
+      "line": 7,
+      "column": 91,
+      "endLine": 9,
+      "endColumn": 2
+    },
+    {
+      "kind": "direct-effects",
+      "phase": "activation",
+      "check": "managed-effects",
+      "verdict": "verified",
+      "evidence": {
+        "kind": "static-effect-proof",
+        "fragment": "closed-callback"
+      },
+      "file": "examples/notebook-tutorial/notebook.ts",
+      "line": 7,
+      "column": 91,
+      "endLine": 9,
+      "endColumn": 2
+    },
+    {
+      "kind": "direct-effects",
+      "phase": "activation",
+      "check": "bounded-effects",
+      "verdict": "verified",
+      "evidence": {
+        "kind": "static-effect-proof",
+        "fragment": "closed-callback",
+        "effectUpperBound": 1,
+        "effectLimit": 4096
+      },
+      "file": "examples/notebook-tutorial/notebook.ts",
+      "line": 7,
+      "column": 91,
+      "endLine": 9,
+      "endColumn": 2
+    },
+    {
+      "kind": "direct-effects",
+      "phase": "activation",
+      "check": "synchronous-activation",
+      "verdict": "verified",
+      "evidence": {
+        "kind": "static-effect-proof",
+        "fragment": "return-convention"
+      },
+      "file": "examples/notebook-tutorial/notebook.ts",
+      "line": 11,
+      "column": 77,
+      "endLine": 13,
+      "endColumn": 2
+    },
+    {
+      "kind": "direct-effects",
+      "phase": "activation",
+      "check": "scope-lifetime",
+      "verdict": "verified",
+      "evidence": {
+        "kind": "static-effect-proof",
+        "fragment": "closed-callback"
+      },
+      "file": "examples/notebook-tutorial/notebook.ts",
+      "line": 11,
+      "column": 77,
+      "endLine": 13,
+      "endColumn": 2
+    },
+    {
+      "kind": "direct-effects",
+      "phase": "activation",
+      "check": "managed-effects",
+      "verdict": "verified",
+      "evidence": {
+        "kind": "static-effect-proof",
+        "fragment": "closed-callback"
+      },
+      "file": "examples/notebook-tutorial/notebook.ts",
+      "line": 11,
+      "column": 77,
+      "endLine": 13,
+      "endColumn": 2
+    },
+    {
+      "kind": "direct-effects",
+      "phase": "activation",
+      "check": "bounded-effects",
+      "verdict": "verified",
+      "evidence": {
+        "kind": "static-effect-proof",
+        "fragment": "closed-callback",
+        "effectUpperBound": 1,
+        "effectLimit": 4096
+      },
+      "file": "examples/notebook-tutorial/notebook.ts",
+      "line": 11,
+      "column": 77,
+      "endLine": 13,
+      "endColumn": 2
+    },
+    {
+      "kind": "direct-effects",
+      "phase": "handler",
+      "check": "scope-lifetime",
+      "verdict": "verified",
+      "evidence": {
+        "kind": "static-effect-proof",
+        "fragment": "closed-callback"
+      },
+      "file": "examples/notebook-tutorial/notebook.ts",
+      "line": 12,
+      "column": 33,
+      "endLine": 12,
+      "endColumn": 65
+    },
+    {
+      "kind": "direct-effects",
+      "phase": "handler",
+      "check": "managed-effects",
+      "verdict": "verified",
+      "evidence": {
+        "kind": "static-effect-proof",
+        "fragment": "closed-callback"
+      },
+      "file": "examples/notebook-tutorial/notebook.ts",
+      "line": 12,
+      "column": 33,
+      "endLine": 12,
+      "endColumn": 65
+    },
+    {
+      "kind": "direct-effects",
+      "phase": "handler",
+      "check": "bounded-effects",
+      "verdict": "verified",
+      "evidence": {
+        "kind": "static-effect-proof",
+        "fragment": "closed-callback",
+        "effectUpperBound": 0
+      },
+      "file": "examples/notebook-tutorial/notebook.ts",
+      "line": 12,
+      "column": 33,
+      "endLine": 12,
+      "endColumn": 65
+    },
+    {
+      "kind": "direct-effects",
+      "phase": "activation",
+      "check": "scope-lifetime",
+      "verdict": "unknown",
+      "evidence": {
+        "kind": "direct-effect-source",
+        "runtimeGate": "revoked-capability"
+      },
+      "file": "examples/notebook-tutorial/notebook.ts",
+      "line": 20,
+      "column": 88,
+      "endLine": 30,
+      "endColumn": 2
+    },
+    {
+      "kind": "direct-effects",
+      "phase": "activation",
+      "check": "synchronous-activation",
+      "verdict": "verified",
+      "evidence": {
+        "kind": "static-effect-proof",
+        "fragment": "return-convention"
+      },
+      "file": "examples/notebook-tutorial/notebook.ts",
+      "line": 20,
+      "column": 88,
+      "endLine": 30,
+      "endColumn": 2
+    },
+    {
+      "kind": "direct-effects",
+      "phase": "activation",
+      "check": "managed-effects",
+      "verdict": "verified",
+      "evidence": {
+        "kind": "static-effect-proof",
+        "fragment": "closed-callback"
+      },
+      "file": "examples/notebook-tutorial/notebook.ts",
+      "line": 20,
+      "column": 88,
+      "endLine": 30,
+      "endColumn": 2
+    },
+    {
+      "kind": "direct-effects",
+      "phase": "activation",
+      "check": "bounded-effects",
+      "verdict": "verified",
+      "evidence": {
+        "kind": "static-effect-proof",
+        "fragment": "closed-callback",
+        "effectUpperBound": 1,
+        "effectLimit": 4096
+      },
+      "file": "examples/notebook-tutorial/notebook.ts",
+      "line": 20,
+      "column": 88,
+      "endLine": 30,
+      "endColumn": 2
+    },
+    {
+      "kind": "direct-effects",
+      "phase": "operation",
+      "check": "scope-lifetime",
+      "verdict": "unknown",
+      "evidence": {
+        "kind": "direct-effect-source",
+        "runtimeGate": "revoked-capability"
+      },
+      "file": "examples/notebook-tutorial/notebook.ts",
+      "line": 23,
+      "column": 5,
+      "endLine": 25,
+      "endColumn": 6
+    },
+    {
+      "kind": "direct-effects",
+      "phase": "operation",
+      "check": "managed-effects",
+      "verdict": "unknown",
+      "evidence": {
+        "kind": "direct-effect-source"
+      },
+      "file": "examples/notebook-tutorial/notebook.ts",
+      "line": 23,
+      "column": 5,
+      "endLine": 25,
+      "endColumn": 6
+    },
+    {
+      "kind": "direct-effects",
+      "phase": "operation",
+      "check": "bounded-effects",
+      "verdict": "unknown",
+      "evidence": {
+        "kind": "direct-effect-source"
+      },
+      "file": "examples/notebook-tutorial/notebook.ts",
+      "line": 23,
+      "column": 5,
+      "endLine": 25,
+      "endColumn": 6
+    },
+    {
+      "kind": "direct-effects",
+      "phase": "operation",
+      "check": "scope-lifetime",
+      "verdict": "unknown",
+      "evidence": {
+        "kind": "direct-effect-source",
+        "runtimeGate": "revoked-capability"
+      },
+      "file": "examples/notebook-tutorial/notebook.ts",
+      "line": 26,
+      "column": 5,
+      "endLine": 28,
+      "endColumn": 6
+    },
+    {
+      "kind": "direct-effects",
+      "phase": "operation",
+      "check": "managed-effects",
+      "verdict": "unknown",
+      "evidence": {
+        "kind": "direct-effect-source"
+      },
+      "file": "examples/notebook-tutorial/notebook.ts",
+      "line": 26,
+      "column": 5,
+      "endLine": 28,
+      "endColumn": 6
+    },
+    {
+      "kind": "direct-effects",
+      "phase": "operation",
+      "check": "bounded-effects",
+      "verdict": "unknown",
+      "evidence": {
+        "kind": "direct-effect-source"
+      },
+      "file": "examples/notebook-tutorial/notebook.ts",
+      "line": 26,
+      "column": 5,
+      "endLine": 28,
+      "endColumn": 6
+    },
+    {
+      "kind": "direct-effects",
+      "phase": "activation",
+      "check": "scope-lifetime",
+      "verdict": "unknown",
+      "evidence": {
+        "kind": "direct-effect-source",
+        "runtimeGate": "revoked-capability"
+      },
+      "file": "examples/notebook-tutorial/notebook.ts",
+      "line": 34,
+      "column": 3,
+      "endLine": 41,
+      "endColumn": 4
+    },
+    {
+      "kind": "direct-effects",
+      "phase": "activation",
+      "check": "synchronous-activation",
+      "verdict": "verified",
+      "evidence": {
+        "kind": "static-effect-proof",
+        "fragment": "return-convention"
+      },
+      "file": "examples/notebook-tutorial/notebook.ts",
+      "line": 34,
+      "column": 3,
+      "endLine": 41,
+      "endColumn": 4
+    },
+    {
+      "kind": "direct-effects",
+      "phase": "activation",
+      "check": "managed-effects",
+      "verdict": "verified",
+      "evidence": {
+        "kind": "static-effect-proof",
+        "fragment": "closed-callback"
+      },
+      "file": "examples/notebook-tutorial/notebook.ts",
+      "line": 34,
+      "column": 3,
+      "endLine": 41,
+      "endColumn": 4
+    },
+    {
+      "kind": "direct-effects",
+      "phase": "activation",
+      "check": "bounded-effects",
+      "verdict": "verified",
+      "evidence": {
+        "kind": "static-effect-proof",
+        "fragment": "closed-callback",
+        "effectUpperBound": 2,
+        "effectLimit": 4096
+      },
+      "file": "examples/notebook-tutorial/notebook.ts",
+      "line": 34,
+      "column": 3,
+      "endLine": 41,
+      "endColumn": 4
+    },
+    {
+      "kind": "direct-effects",
+      "phase": "handler",
+      "check": "scope-lifetime",
+      "verdict": "unknown",
+      "evidence": {
+        "kind": "direct-effect-source",
+        "runtimeGate": "revoked-capability"
+      },
+      "file": "examples/notebook-tutorial/notebook.ts",
+      "line": 36,
+      "column": 25,
+      "endLine": 39,
+      "endColumn": 6
+    },
+    {
+      "kind": "direct-effects",
+      "phase": "handler",
+      "check": "managed-effects",
+      "verdict": "unknown",
+      "evidence": {
+        "kind": "direct-effect-source"
+      },
+      "file": "examples/notebook-tutorial/notebook.ts",
+      "line": 36,
+      "column": 25,
+      "endLine": 39,
+      "endColumn": 6
+    },
+    {
+      "kind": "direct-effects",
+      "phase": "handler",
+      "check": "bounded-effects",
+      "verdict": "unknown",
+      "evidence": {
+        "kind": "direct-effect-source"
+      },
+      "file": "examples/notebook-tutorial/notebook.ts",
+      "line": 36,
+      "column": 25,
+      "endLine": 39,
+      "endColumn": 6
+    },
+    {
+      "kind": "direct-effects",
+      "phase": "handler",
+      "check": "scope-lifetime",
+      "verdict": "unknown",
+      "evidence": {
+        "kind": "direct-effect-source",
+        "runtimeGate": "revoked-capability"
+      },
+      "file": "examples/notebook-tutorial/notebook.ts",
+      "line": 40,
+      "column": 26,
+      "endLine": 40,
+      "endColumn": 74
+    },
+    {
+      "kind": "direct-effects",
+      "phase": "handler",
+      "check": "managed-effects",
+      "verdict": "unknown",
+      "evidence": {
+        "kind": "direct-effect-source"
+      },
+      "file": "examples/notebook-tutorial/notebook.ts",
+      "line": 40,
+      "column": 26,
+      "endLine": 40,
+      "endColumn": 74
+    },
+    {
+      "kind": "direct-effects",
+      "phase": "handler",
+      "check": "bounded-effects",
+      "verdict": "unknown",
+      "evidence": {
+        "kind": "direct-effect-source"
+      },
+      "file": "examples/notebook-tutorial/notebook.ts",
+      "line": 40,
+      "column": 26,
+      "endLine": 40,
+      "endColumn": 74
+    },
+    {
+      "kind": "direct-effects",
+      "phase": "activation",
+      "check": "scope-lifetime",
+      "verdict": "unknown",
+      "evidence": {
+        "kind": "direct-effect-source",
+        "runtimeGate": "revoked-capability"
+      },
+      "file": "examples/notebook-tutorial/sqlite.ts",
+      "line": 44,
+      "column": 3,
+      "endLine": 50,
+      "endColumn": 4
+    },
+    {
+      "kind": "direct-effects",
+      "phase": "activation",
+      "check": "managed-effects",
+      "verdict": "unknown",
+      "evidence": {
+        "kind": "direct-effect-source"
+      },
+      "file": "examples/notebook-tutorial/sqlite.ts",
+      "line": 44,
+      "column": 3,
+      "endLine": 50,
+      "endColumn": 4
+    },
+    {
+      "kind": "direct-effects",
+      "phase": "activation",
+      "check": "bounded-effects",
+      "verdict": "unknown",
+      "evidence": {
+        "kind": "direct-effect-source",
+        "runtimeGate": "activation-effect-limit"
+      },
+      "file": "examples/notebook-tutorial/sqlite.ts",
+      "line": 44,
+      "column": 3,
+      "endLine": 50,
+      "endColumn": 4
+    },
+    {
+      "kind": "direct-effects",
+      "phase": "activation",
+      "check": "synchronous-activation",
+      "verdict": "verified",
+      "evidence": {
+        "kind": "static-effect-proof",
+        "fragment": "return-convention"
+      },
+      "file": "examples/notebook-tutorial/sqlite.ts",
+      "line": 44,
+      "column": 3,
+      "endLine": 50,
+      "endColumn": 4
+    },
+    {
+      "kind": "direct-effects",
+      "phase": "activation",
+      "check": "scope-lifetime",
+      "verdict": "unknown",
+      "evidence": {
+        "kind": "direct-effect-source",
+        "runtimeGate": "revoked-capability"
+      },
+      "file": "examples/notebook-tutorial/sqlite.ts",
+      "line": 55,
+      "column": 3,
+      "endLine": 73,
+      "endColumn": 4
+    },
+    {
+      "kind": "direct-effects",
+      "phase": "activation",
+      "check": "managed-effects",
+      "verdict": "unknown",
+      "evidence": {
+        "kind": "direct-effect-source"
+      },
+      "file": "examples/notebook-tutorial/sqlite.ts",
+      "line": 55,
+      "column": 3,
+      "endLine": 73,
+      "endColumn": 4
+    },
+    {
+      "kind": "direct-effects",
+      "phase": "activation",
+      "check": "bounded-effects",
+      "verdict": "unknown",
+      "evidence": {
+        "kind": "direct-effect-source",
+        "runtimeGate": "activation-effect-limit"
+      },
+      "file": "examples/notebook-tutorial/sqlite.ts",
+      "line": 55,
+      "column": 3,
+      "endLine": 73,
+      "endColumn": 4
+    },
+    {
+      "kind": "direct-effects",
+      "phase": "activation",
+      "check": "synchronous-activation",
+      "verdict": "verified",
+      "evidence": {
+        "kind": "static-effect-proof",
+        "fragment": "return-convention"
+      },
+      "file": "examples/notebook-tutorial/sqlite.ts",
+      "line": 55,
+      "column": 3,
+      "endLine": 73,
+      "endColumn": 4
+    },
+    {
+      "kind": "direct-effects",
+      "phase": "startup-scope",
+      "check": "scope-lifetime",
+      "verdict": "unknown",
+      "evidence": {
+        "kind": "direct-effect-source",
+        "runtimeGate": "revoked-capability"
+      },
+      "file": "examples/notebook-tutorial/sqlite.ts",
+      "line": 56,
+      "column": 15,
+      "endLine": 72,
+      "endColumn": 6
+    },
+    {
+      "kind": "direct-effects",
+      "phase": "startup-scope",
+      "check": "managed-effects",
+      "verdict": "unknown",
+      "evidence": {
+        "kind": "direct-effect-source"
+      },
+      "file": "examples/notebook-tutorial/sqlite.ts",
+      "line": 56,
+      "column": 15,
+      "endLine": 72,
+      "endColumn": 6
+    },
+    {
+      "kind": "direct-effects",
+      "phase": "startup-scope",
+      "check": "bounded-effects",
+      "verdict": "unknown",
+      "evidence": {
+        "kind": "direct-effect-source"
+      },
+      "file": "examples/notebook-tutorial/sqlite.ts",
+      "line": 56,
+      "column": 15,
+      "endLine": 72,
+      "endColumn": 6
+    }
+  ],
+  "structuralWords": [
+    {
+      "component": {
+        "file": "examples/notebook-tutorial/01-first-plugin.ts",
+        "offset": 216,
+        "line": 7,
+        "column": 21
+      },
+      "scope": "normally-returning-activation",
+      "status": "exact",
+      "steps": [
+        {
+          "op": "provide",
+          "target": {
+            "file": "examples/notebook-tutorial/01-first-plugin.ts",
+            "offset": 113,
+            "line": 3,
+            "column": 18
+          },
+          "at": {
+            "file": "examples/notebook-tutorial/01-first-plugin.ts",
+            "offset": 292,
+            "line": 8,
+            "column": 3
+          }
+        }
+      ]
+    },
+    {
+      "component": {
+        "file": "examples/notebook-tutorial/01-first-plugin.ts",
+        "offset": 331,
+        "line": 11,
+        "column": 14
+      },
+      "scope": "normally-returning-activation",
+      "status": "exact",
+      "steps": []
+    },
+    {
+      "component": {
+        "file": "examples/notebook-tutorial/02-remove-plugin.ts",
+        "offset": 216,
+        "line": 7,
+        "column": 21
+      },
+      "scope": "normally-returning-activation",
+      "status": "exact",
+      "steps": [
+        {
+          "op": "provide",
+          "target": {
+            "file": "examples/notebook-tutorial/02-remove-plugin.ts",
+            "offset": 113,
+            "line": 3,
+            "column": 18
+          },
+          "at": {
+            "file": "examples/notebook-tutorial/02-remove-plugin.ts",
+            "offset": 292,
+            "line": 8,
+            "column": 3
+          }
+        }
+      ]
+    },
+    {
+      "component": {
+        "file": "examples/notebook-tutorial/02-remove-plugin.ts",
+        "offset": 331,
+        "line": 11,
+        "column": 14
+      },
+      "scope": "normally-returning-activation",
+      "status": "exact",
+      "steps": []
+    },
+    {
+      "component": {
+        "file": "examples/notebook-tutorial/notebook.ts",
+        "offset": 217,
+        "line": 7,
+        "column": 28
+      },
+      "scope": "normally-returning-activation",
+      "status": "exact",
+      "steps": [
+        {
+          "op": "provide",
+          "target": {
+            "file": "examples/notebook-tutorial/notebook.ts",
+            "offset": 107,
+            "line": 3,
+            "column": 25
+          },
+          "at": {
+            "file": "examples/notebook-tutorial/notebook.ts",
+            "offset": 293,
+            "line": 8,
+            "column": 3
+          }
+        }
+      ]
+    },
+    {
+      "component": {
+        "file": "examples/notebook-tutorial/notebook.ts",
+        "offset": 339,
+        "line": 11,
+        "column": 21
+      },
+      "scope": "normally-returning-activation",
+      "status": "exact",
+      "steps": []
+    },
+    {
+      "component": {
+        "file": "examples/notebook-tutorial/notebook.ts",
+        "offset": 634,
+        "line": 20,
+        "column": 28
+      },
+      "scope": "normally-returning-activation",
+      "status": "exact",
+      "steps": [
+        {
+          "op": "provide",
+          "target": {
+            "file": "examples/notebook-tutorial/notebook.ts",
+            "offset": 497,
+            "line": 15,
+            "column": 22
+          },
+          "at": {
+            "file": "examples/notebook-tutorial/notebook.ts",
+            "offset": 736,
+            "line": 22,
+            "column": 3
+          }
+        }
+      ]
+    },
+    {
+      "component": {
+        "file": "examples/notebook-tutorial/notebook.ts",
+        "offset": 880,
+        "line": 32,
+        "column": 25
+      },
+      "scope": "normally-returning-activation",
+      "status": "exact",
+      "steps": []
+    },
+    {
+      "component": {
+        "file": "examples/notebook-tutorial/04-read-in-a-handler.ts",
+        "offset": 241,
+        "line": 5,
+        "column": 17
+      },
+      "scope": "normally-returning-activation",
+      "status": "exact",
+      "steps": []
+    },
+    {
+      "component": {
+        "file": "examples/notebook-tutorial/sqlite.ts",
+        "offset": 1169,
+        "line": 42,
+        "column": 28
+      },
+      "scope": "normally-returning-activation",
+      "status": "unknown",
+      "at": {
+        "file": "examples/notebook-tutorial/sqlite.ts",
+        "offset": 1286,
+        "line": 45,
+        "column": 19
+      },
+      "reason": "This operation needs separate resource, service or declaration evidence."
+    },
+    {
+      "component": {
+        "file": "examples/notebook-tutorial/sqlite.ts",
+        "offset": 1467,
+        "line": 53,
+        "column": 30
+      },
+      "scope": "normally-returning-activation",
+      "status": "unknown",
+      "at": {
+        "file": "examples/notebook-tutorial/sqlite.ts",
+        "offset": 1583,
+        "line": 56,
+        "column": 5
+      },
+      "reason": "This operation needs separate resource, service or declaration evidence."
+    },
+    {
+      "component": {
+        "file": "examples/notebook-tutorial/07-restart-with-a-held-read.ts",
+        "offset": 476,
+        "line": 11,
+        "column": 17
+      },
+      "scope": "normally-returning-activation",
+      "status": "exact",
+      "steps": []
+    },
+    {
+      "component": {
+        "file": "examples/notebook-tutorial/08-combine-plugins.ts",
+        "offset": 308,
+        "line": 8,
+        "column": 20
+      },
+      "scope": "normally-returning-activation",
+      "status": "exact",
+      "steps": [
+        {
+          "op": "provide",
+          "target": {
+            "file": "examples/notebook-tutorial/08-combine-plugins.ts",
+            "offset": 205,
+            "line": 4,
+            "column": 16
+          },
+          "at": {
+            "file": "examples/notebook-tutorial/08-combine-plugins.ts",
+            "offset": 381,
+            "line": 9,
+            "column": 3
+          }
+        }
+      ]
+    },
+    {
+      "component": {
+        "file": "examples/notebook-tutorial/08-combine-plugins.ts",
+        "offset": 419,
+        "line": 12,
+        "column": 15
+      },
+      "scope": "normally-returning-activation",
+      "status": "unknown",
+      "at": {
+        "file": "examples/notebook-tutorial/08-combine-plugins.ts",
+        "offset": 495,
+        "line": 14,
+        "column": 11
+      },
+      "reason": "Property reads require a genuine scope facade in this fragment."
+    },
+    {
+      "component": {
+        "file": "examples/notebook-tutorial/08-combine-plugins.ts",
+        "offset": 636,
+        "line": 19,
+        "column": 22
+      },
+      "scope": "normally-returning-activation",
+      "status": "exact",
+      "steps": []
+    },
+    {
+      "component": {
+        "file": "examples/notebook-tutorial/09-publish-a-note-event.ts",
+        "offset": 410,
+        "line": 10,
+        "column": 19
+      },
+      "scope": "normally-returning-activation",
+      "status": "exact",
+      "steps": [
+        {
+          "op": "provide",
+          "target": {
+            "file": "examples/notebook-tutorial/09-publish-a-note-event.ts",
+            "offset": 204,
+            "line": 4,
+            "column": 20
+          },
+          "at": {
+            "file": "examples/notebook-tutorial/09-publish-a-note-event.ts",
+            "offset": 486,
+            "line": 11,
+            "column": 3
+          }
+        }
+      ]
+    },
+    {
+      "component": {
+        "file": "examples/notebook-tutorial/09-publish-a-note-event.ts",
+        "offset": 541,
+        "line": 14,
+        "column": 28
+      },
+      "scope": "normally-returning-activation",
+      "status": "exact",
+      "steps": []
+    },
+    {
+      "component": {
+        "file": "examples/notebook-tutorial/09-publish-a-note-event.ts",
+        "offset": 960,
+        "line": 27,
+        "column": 18
+      },
+      "scope": "normally-returning-activation",
+      "status": "unknown",
+      "at": {
+        "file": "examples/notebook-tutorial/09-publish-a-note-event.ts",
+        "offset": 1036,
+        "line": 29,
+        "column": 11
+      },
+      "reason": "Property reads require a genuine scope facade in this fragment."
+    },
+    {
+      "component": {
+        "file": "examples/notebook-tutorial/lint/refused.ts",
+        "offset": 73,
+        "line": 3,
+        "column": 27
+      },
+      "scope": "normally-returning-activation",
+      "status": "unknown",
+      "at": {
+        "file": "examples/notebook-tutorial/lint/refused.ts",
+        "offset": 132,
+        "line": 4,
+        "column": 3
+      },
+      "reason": "External or mutable values require separate evidence."
+    },
+    {
+      "component": {
+        "file": "examples/notebook-tutorial/lint/unknown.ts",
+        "offset": 215,
+        "line": 5,
+        "column": 20
+      },
+      "scope": "normally-returning-activation",
+      "status": "exact",
+      "steps": []
+    }
+  ],
+  "diagnostics": [
+    {
+      "code": "CL6000",
+      "rule": "EFFECTS_INCOMPLETE",
+      "category": "unknown",
+      "message": "This expression requires separate interprocedural or effect evidence.",
+      "path": [],
+      "file": "examples/notebook-tutorial/04-read-in-a-handler.ts",
+      "line": 7,
+      "column": 5,
+      "endLine": 7,
+      "endColumn": 21
+    },
+    {
+      "code": "CL6000",
+      "rule": "EFFECTS_INCOMPLETE",
+      "category": "unknown",
+      "message": "A call lacks a proven managed activation target or invokes an opaque service.",
+      "path": [],
+      "file": "examples/notebook-tutorial/07-restart-with-a-held-read.ts",
+      "line": 13,
+      "column": 19,
+      "endLine": 13,
+      "endColumn": 35
+    },
+    {
+      "code": "CL6000",
+      "rule": "EFFECTS_INCOMPLETE",
+      "category": "unknown",
+      "message": "Property reads require a genuine scope facade in this fragment.",
+      "path": [],
+      "file": "examples/notebook-tutorial/08-combine-plugins.ts",
+      "line": 14,
+      "column": 11,
+      "endLine": 14,
+      "endColumn": 16
+    },
+    {
+      "code": "CL6000",
+      "rule": "EFFECTS_INCOMPLETE",
+      "category": "unknown",
+      "message": "This expression requires separate interprocedural or effect evidence.",
+      "path": [],
+      "file": "examples/notebook-tutorial/08-combine-plugins.ts",
+      "line": 23,
+      "column": 23,
+      "endLine": 23,
+      "endColumn": 58
+    },
+    {
+      "code": "CL6000",
+      "rule": "EFFECTS_INCOMPLETE",
+      "category": "unknown",
+      "message": "A call lacks a proven managed activation target or invokes an opaque service.",
+      "path": [],
+      "file": "examples/notebook-tutorial/09-publish-a-note-event.ts",
+      "line": 18,
+      "column": 7,
+      "endLine": 18,
+      "endColumn": 23
+    },
+    {
+      "code": "CL6000",
+      "rule": "EFFECTS_INCOMPLETE",
+      "category": "unknown",
+      "message": "Property reads require a genuine scope facade in this fragment.",
+      "path": [],
+      "file": "examples/notebook-tutorial/09-publish-a-note-event.ts",
+      "line": 29,
+      "column": 11,
+      "endLine": 29,
+      "endColumn": 16
+    },
+    {
+      "code": "CL6000",
+      "rule": "EFFECTS_INCOMPLETE",
+      "category": "unknown",
+      "message": "External or mutable values require separate evidence.",
+      "path": [],
+      "file": "examples/notebook-tutorial/lint/refused.ts",
+      "line": 4,
+      "column": 3,
+      "endLine": 4,
+      "endColumn": 10
+    },
+    {
+      "code": "CL6003",
+      "rule": "EFFECTS_AMBIENT",
+      "category": "refusal",
+      "message": "Calling process.on directly is an ambient host effect.",
+      "path": [],
+      "file": "examples/notebook-tutorial/lint/refused.ts",
+      "line": 4,
+      "column": 3,
+      "endLine": 6,
+      "endColumn": 5
+    },
+    {
+      "code": "CL6000",
+      "rule": "EFFECTS_INCOMPLETE",
+      "category": "unknown",
+      "message": "This expression requires separate interprocedural or effect evidence.",
+      "path": [],
+      "file": "examples/notebook-tutorial/lint/unknown.ts",
+      "line": 9,
+      "column": 21,
+      "endLine": 9,
+      "endColumn": 90
+    },
+    {
+      "code": "CL6000",
+      "rule": "EFFECTS_INCOMPLETE",
+      "category": "unknown",
+      "message": "Mutable data allocated by a different callback needs separate evidence.",
+      "path": [],
+      "file": "examples/notebook-tutorial/notebook.ts",
+      "line": 24,
+      "column": 7,
+      "endLine": 24,
+      "endColumn": 12
+    },
+    {
+      "code": "CL6000",
+      "rule": "EFFECTS_INCOMPLETE",
+      "category": "unknown",
+      "message": "A call lacks a proven managed activation target or invokes an opaque service.",
+      "path": [],
+      "file": "examples/notebook-tutorial/notebook.ts",
+      "line": 37,
+      "column": 7,
+      "endLine": 37,
+      "endColumn": 23
+    },
+    {
+      "code": "CL6000",
+      "rule": "EFFECTS_INCOMPLETE",
+      "category": "unknown",
+      "message": "This operation needs separate resource, service or declaration evidence.",
+      "path": [],
+      "file": "examples/notebook-tutorial/sqlite.ts",
+      "line": 45,
+      "column": 19,
+      "endLine": 48,
+      "endColumn": 7
+    },
+    {
+      "code": "CL6000",
+      "rule": "EFFECTS_INCOMPLETE",
+      "category": "unknown",
+      "message": "Startup scope termination, release contracts and detached work require independent evidence.",
+      "path": [],
+      "file": "examples/notebook-tutorial/sqlite.ts",
+      "line": 56,
+      "column": 5,
+      "endLine": 72,
+      "endColumn": 7
+    }
+  ]
+}
