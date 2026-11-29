@@ -103,6 +103,13 @@ defineComponent({ name: 'worker', requires: [Routes] }, ctx => {
     void withScope(async child => { child.use(Routes) })
     return 'conditionally admitted'
   })
+  routes.run('scope method reassigned at entry', (_, {
+    withScope,
+    signal: { reason = (withScope = ((_: unknown) => Promise.resolve()) as typeof withScope) },
+  }) => {
+    void withScope(async child => { child.use(Routes) })
+    return 'no authenticated method here'
+  })
   routes.run('disjoint lifecycle signal', (_, scope) => {
     void Promise.resolve().then(() => scope.signal.aborted)
     return 'signal only'
@@ -123,6 +130,7 @@ defineComponent({ name: 'worker', requires: [Routes] }, ctx => {
       ['unknown', 'direct-effect-source', null],
       ['unknown', 'direct-effect-source', null],
       ['verified', 'async-work-ownership', 'framework-child'],
+      ['unknown', 'direct-effect-source', null],
     ],
   )
   assert.equal(facts[0].evidence.admission, 'conditional-on-success')
