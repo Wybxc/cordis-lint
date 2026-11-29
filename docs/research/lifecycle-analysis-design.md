@@ -100,13 +100,32 @@ on an opaque guard. Each retained state represents the union of the discarded
 states' concrete prefixes for subsequent transfer. A continuation can still
 escape if one of those paths passes a capturing closure to opaque code.
 
-The same exact symbol and own-field access checks serve continuation and
-async-work analysis. A fresh private record can contain a lexical arrow in
-the continuation analysis. Calling that field uses the arrow's defining
-frame, including a captured continuation. Mutation, passing the record to
-unresolved code, and unsupported uses which can expose the closure stop the
-analysis. Method syntax and general JavaScript object aliasing still require
-separate evidence.
+Continuation and async-work analysis share two source facts. The first
+follows a fresh record through local const aliases. Every alias must lead
+only to its own data fields, simple destructuring, or another checked alias.
+A write through any alias, a getter, or passing the whole record to unresolved
+code leaves that fact open. A field in the continuation analysis may hold
+a lexical arrow. Invoking that arrow uses its defining frame and any
+continuation captured there.
+
+The second fact follows a named value import and its re-exports to a
+particular ESM helper. A top-level function declaration must have an
+inspectable body and stable binding. For example, a barrel can forward
+`run(scope, job)` to an imported helper, which can in turn access the
+invocation scope through a local alias. The analyzer retains the outer call
+site as the subject and the inner operation as a separate source range.
+Type-only links, mutable bindings and unchecked module code leave the
+target open. Reads of local const values still depend on the interpreter
+having seen their initialization.
+
+These facts are shared inputs to distinct analyses. The continuation solver
+tracks possible completion and the particular token passed to a helper. The
+async-work solver tracks the origin of the invocation authority and the
+operation or completion that would hold its work. Resolving one of these
+facts alone establishes neither a continuation bound nor eventual resource
+release. A violation still needs a feasible path with the relevant entry and
+authority. General TypeScript source lowering remains a separate proof
+obligation.
 
 An inspected synchronous helper can return a closure that carries the
 continuation, and an inspected higher-order call can accept it. The closure

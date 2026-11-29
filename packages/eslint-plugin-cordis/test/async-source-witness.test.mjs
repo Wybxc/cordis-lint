@@ -288,7 +288,9 @@ const Controller = defineComponent({ name: 'records', exports: [Routes] }, (ctx)
   })
   ctx.use(Routes).run('projection destructuring', (_, scope) => {
     const bag = { fork: scope.withScope } as const
-    const { fork: launch } = bag
+    const alias = bag
+    const shadow = alias
+    const { fork: launch } = shadow
     return launch(async () => 'one') // destructure
   })
   ctx.use(Routes).run('immediate destructuring', (_, scope) => {
@@ -297,7 +299,8 @@ const Controller = defineComponent({ name: 'records', exports: [Routes] }, (ctx)
   })
   ctx.use(Routes).run('mutation', (_, scope) => {
     const bag = { scope }
-    bag.scope = { withScope: () => Promise.resolve('fake') } as unknown as typeof scope
+    const alias = bag
+    alias.scope = { withScope: () => Promise.resolve('fake') } as unknown as typeof scope
     return bag.scope.withScope(async () => 'one') // mutation
   })
   ctx.use(Routes).run('alias reflection', (_, scope) => {

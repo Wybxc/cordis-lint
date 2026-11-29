@@ -1,0 +1,372 @@
+{
+  "schema": 1,
+  "cases": [
+    {
+      "id": "paths/direct-once",
+      "split": "holdout",
+      "group": "continuation",
+      "project": "benchmarks/corpora/authority-paths/tsconfig.json",
+      "file": "benchmarks/corpora/authority-paths/programs.ts",
+      "property": "ordered-continuation",
+      "phase": "handler",
+      "anchor": {
+        "text": "(directOnceInput, next) => {"
+      },
+      "enclosing": "(directOnceInput, next) => {",
+      "truth": "satisfies",
+      "rationale": "A selected middleware directly calls its continuation once.",
+      "oracle": {
+        "kind": "native-cordis-safe",
+        "detail": "Genuine executable selection and exact attempt/ack tuple."
+      },
+      "component": "DirectOnce",
+      "profile": "once"
+    },
+    {
+      "id": "paths/direct-repeat",
+      "split": "holdout",
+      "group": "continuation",
+      "project": "benchmarks/corpora/authority-paths/tsconfig.json",
+      "file": "benchmarks/corpora/authority-paths/programs.ts",
+      "property": "ordered-continuation",
+      "phase": "handler",
+      "anchor": {
+        "text": "(directRepeatInput, next) => {"
+      },
+      "enclosing": "(directRepeatInput, next) => {",
+      "truth": "violates",
+      "rationale": "Two actual attempts use the selected middleware continuation before its owner acknowledges.",
+      "oracle": {
+        "kind": "native-cordis-safe",
+        "detail": "Genuine executable selection and exact attempt/ack tuple."
+      },
+      "component": "DirectRepeat",
+      "profile": "repeat"
+    },
+    {
+      "id": "paths/imported-once",
+      "split": "holdout",
+      "group": "continuation",
+      "project": "benchmarks/corpora/authority-paths/tsconfig.json",
+      "file": "benchmarks/corpora/authority-paths/programs.ts",
+      "property": "ordered-continuation",
+      "phase": "handler",
+      "anchor": {
+        "text": "(importedOnceInput, next) => {"
+      },
+      "enclosing": "(importedOnceInput, next) => {",
+      "truth": "satisfies",
+      "rationale": "An imported and re-exported constant callable invokes the local continuation closure once.",
+      "oracle": {
+        "kind": "native-cordis-safe",
+        "detail": "Genuine executable selection and exact attempt/ack tuple."
+      },
+      "component": "ImportedOnce",
+      "profile": "once",
+      "variantOf": "paths/direct-once"
+    },
+    {
+      "id": "paths/imported-repeat",
+      "split": "holdout",
+      "group": "continuation",
+      "project": "benchmarks/corpora/authority-paths/tsconfig.json",
+      "file": "benchmarks/corpora/authority-paths/programs.ts",
+      "property": "ordered-continuation",
+      "phase": "handler",
+      "anchor": {
+        "text": "(importedRepeatInput, next) => {"
+      },
+      "enclosing": "(importedRepeatInput, next) => {",
+      "truth": "violates",
+      "rationale": "Both named alias calls pass closures reaching the same continuation.",
+      "oracle": {
+        "kind": "native-cordis-safe",
+        "detail": "Genuine executable selection and exact attempt/ack tuple."
+      },
+      "component": "ImportedRepeat",
+      "profile": "repeat",
+      "variantOf": "paths/direct-repeat"
+    },
+    {
+      "id": "paths/record-once",
+      "split": "holdout",
+      "group": "continuation",
+      "project": "benchmarks/corpora/authority-paths/tsconfig.json",
+      "file": "benchmarks/corpora/authority-paths/programs.ts",
+      "property": "ordered-continuation",
+      "phase": "handler",
+      "anchor": {
+        "text": "(recordOnceInput, next) => {"
+      },
+      "enclosing": "(recordOnceInput, next) => {",
+      "truth": "satisfies",
+      "rationale": "The closed own-field alias and destructuring preserve the exact middleware capability.",
+      "oracle": {
+        "kind": "native-cordis-safe",
+        "detail": "Genuine executable selection and exact attempt/ack tuple."
+      },
+      "component": "RecordOnce",
+      "profile": "once",
+      "variantOf": "paths/direct-once"
+    },
+    {
+      "id": "paths/record-repeat",
+      "split": "holdout",
+      "group": "continuation",
+      "project": "benchmarks/corpora/authority-paths/tsconfig.json",
+      "file": "benchmarks/corpora/authority-paths/programs.ts",
+      "property": "ordered-continuation",
+      "phase": "handler",
+      "anchor": {
+        "text": "(recordRepeatInput, next) => {"
+      },
+      "enclosing": "(recordRepeatInput, next) => {",
+      "truth": "violates",
+      "rationale": "Direct and destructured accesses to a local immutable binding select the same callable.",
+      "oracle": {
+        "kind": "native-cordis-safe",
+        "detail": "Genuine executable selection and exact attempt/ack tuple."
+      },
+      "component": "RecordRepeat",
+      "profile": "repeat",
+      "variantOf": "paths/direct-repeat"
+    },
+    {
+      "id": "paths/shadow-once",
+      "split": "holdout",
+      "group": "continuation",
+      "project": "benchmarks/corpora/authority-paths/tsconfig.json",
+      "file": "benchmarks/corpora/authority-paths/programs.ts",
+      "property": "ordered-continuation",
+      "phase": "handler",
+      "anchor": {
+        "text": "(shadowOnceInput, next) => {"
+      },
+      "enclosing": "(shadowOnceInput, next) => {",
+      "truth": "satisfies",
+      "rationale": "The same-spelled lexically shadowing function is only a preview, and the actual captured continuation is called once.",
+      "oracle": {
+        "kind": "native-cordis-safe",
+        "detail": "Genuine executable selection and exact attempt/ack tuple."
+      },
+      "component": "ShadowOnce",
+      "profile": "once",
+      "variantOf": "paths/direct-once"
+    },
+    {
+      "id": "paths/shadow-repeat",
+      "split": "holdout",
+      "group": "continuation",
+      "project": "benchmarks/corpora/authority-paths/tsconfig.json",
+      "file": "benchmarks/corpora/authority-paths/programs.ts",
+      "property": "ordered-continuation",
+      "phase": "handler",
+      "anchor": {
+        "text": "(shadowRepeatInput, next) => {"
+      },
+      "enclosing": "(shadowRepeatInput, next) => {",
+      "truth": "violates",
+      "rationale": "A same-spelled lexical binding obtained from a nested own field aliases the actual continuation; both paths use it.",
+      "oracle": {
+        "kind": "native-cordis-safe",
+        "detail": "Genuine executable selection and exact attempt/ack tuple."
+      },
+      "component": "ShadowRepeat",
+      "profile": "repeat",
+      "variantOf": "paths/direct-repeat"
+    },
+    {
+      "id": "paths/copied-decoy",
+      "split": "holdout",
+      "group": "continuation",
+      "project": "benchmarks/corpora/authority-paths/tsconfig.json",
+      "file": "benchmarks/corpora/authority-paths/programs.ts",
+      "property": "ordered-continuation",
+      "phase": "handler",
+      "anchor": {
+        "text": "(copiedDecoyInput, next) => {"
+      },
+      "enclosing": "(copiedDecoyInput, next) => {",
+      "truth": "satisfies",
+      "rationale": "The last own property in the copy replaces its copied capability, while the original retains one actual use.",
+      "oracle": {
+        "kind": "native-cordis-safe",
+        "detail": "Genuine executable selection and exact attempt/ack tuple."
+      },
+      "component": "CopiedDecoy",
+      "profile": "once",
+      "variantOf": "paths/direct-once"
+    },
+    {
+      "id": "paths/copied-authority",
+      "split": "holdout",
+      "group": "continuation",
+      "project": "benchmarks/corpora/authority-paths/tsconfig.json",
+      "file": "benchmarks/corpora/authority-paths/programs.ts",
+      "property": "ordered-continuation",
+      "phase": "handler",
+      "anchor": {
+        "text": "(copiedAuthorityInput, next) => {"
+      },
+      "enclosing": "(copiedAuthorityInput, next) => {",
+      "truth": "violates",
+      "rationale": "Reversing spread and override order leaves the exact actual continuation in both objects.",
+      "oracle": {
+        "kind": "native-cordis-safe",
+        "detail": "Genuine executable selection and exact attempt/ack tuple."
+      },
+      "component": "CopiedAuthority",
+      "profile": "repeat",
+      "variantOf": "paths/direct-repeat"
+    },
+    {
+      "id": "paths/configurable-export",
+      "split": "holdout",
+      "group": "continuation",
+      "project": "benchmarks/corpora/authority-paths/tsconfig.json",
+      "file": "benchmarks/corpora/authority-paths/programs.ts",
+      "property": "ordered-continuation",
+      "phase": "handler",
+      "anchor": {
+        "text": "(configurableExportInput, next) => {"
+      },
+      "enclosing": "(configurableExportInput, next) => {",
+      "truth": "contract-dependent",
+      "rationale": "This mutable module export has one-call and two-call host implementations. Program text alone fixes neither policy.",
+      "oracle": {
+        "kind": "native-cordis-safe",
+        "detail": "Genuine executable selection and exact attempt/ack tuple."
+      },
+      "component": "ConfigurableExport",
+      "profile": "host-policy"
+    },
+    {
+      "id": "paths/direct-file",
+      "split": "holdout",
+      "group": "resource",
+      "project": "benchmarks/corpora/authority-paths/tsconfig.json",
+      "file": "benchmarks/corpora/authority-paths/programs.ts",
+      "property": "async-work-ownership",
+      "phase": "handler",
+      "anchor": {
+        "text": "scope.acquire(File, fileDriver(directFileState))"
+      },
+      "enclosing": "async (directFileState, scope) => {",
+      "truth": "satisfies",
+      "rationale": "The callback awaits the admitted FileHandle acquisition and its read. The runtime releases the exact lease before acknowledgment.",
+      "oracle": {
+        "kind": "native-cordis-safe",
+        "detail": "Physical temporary FileHandle and exact admitted or raw work, acknowledgment and disposal comparison."
+      },
+      "component": "DirectFile",
+      "profile": "owned-read"
+    },
+    {
+      "id": "paths/imported-file",
+      "split": "holdout",
+      "group": "resource",
+      "project": "benchmarks/corpora/authority-paths/tsconfig.json",
+      "file": "benchmarks/corpora/authority-paths/programs.ts",
+      "property": "async-work-ownership",
+      "phase": "handler",
+      "anchor": {
+        "text": "runImport(async () => {"
+      },
+      "enclosing": "async (importedFileState, scope) => {",
+      "truth": "satisfies",
+      "rationale": "The imported ESM wrapper and local callable alias return the resource promise to the same handler, preserving managed ownership.",
+      "oracle": {
+        "kind": "native-cordis-safe",
+        "detail": "Physical temporary FileHandle and exact admitted or raw work, acknowledgment and disposal comparison."
+      },
+      "component": "ImportedFile",
+      "profile": "owned-read",
+      "variantOf": "paths/direct-file"
+    },
+    {
+      "id": "paths/record-file",
+      "split": "holdout",
+      "group": "resource",
+      "project": "benchmarks/corpora/authority-paths/tsconfig.json",
+      "file": "benchmarks/corpora/authority-paths/programs.ts",
+      "property": "async-work-ownership",
+      "phase": "handler",
+      "anchor": {
+        "text": "actual.acquire(File, fileDriver(recordFileState))"
+      },
+      "enclosing": "async (recordFileState, scope) => {",
+      "truth": "satisfies",
+      "rationale": "A nested own-field destructure aliases the same physical invocation scope and admits the same FileHandle work.",
+      "oracle": {
+        "kind": "native-cordis-safe",
+        "detail": "Physical temporary FileHandle and exact admitted or raw work, acknowledgment and disposal comparison."
+      },
+      "component": "RecordFile",
+      "profile": "owned-read",
+      "variantOf": "paths/direct-file"
+    },
+    {
+      "id": "paths/managed-detached",
+      "split": "holdout",
+      "group": "resource",
+      "project": "benchmarks/corpora/authority-paths/tsconfig.json",
+      "file": "benchmarks/corpora/authority-paths/programs.ts",
+      "property": "async-work-ownership",
+      "phase": "handler",
+      "anchor": {
+        "text": "scope.acquire(File, fileDriver(managedDetachedState, true))"
+      },
+      "enclosing": "(managedDetachedState, scope) => {",
+      "truth": "satisfies",
+      "rationale": "The promise is discarded at source, but runtime-owned reservation keeps the actual admitted acquisition and release before acknowledgment.",
+      "oracle": {
+        "kind": "native-cordis-safe",
+        "detail": "Physical temporary FileHandle and exact admitted or raw work, acknowledgment and disposal comparison."
+      },
+      "component": "ManagedDetached",
+      "profile": "owned-detached"
+    },
+    {
+      "id": "paths/raw-joined",
+      "split": "holdout",
+      "group": "resource",
+      "project": "benchmarks/corpora/authority-paths/tsconfig.json",
+      "file": "benchmarks/corpora/authority-paths/programs.ts",
+      "property": "async-work-ownership",
+      "phase": "handler",
+      "anchor": {
+        "text": "local.acquire(File, rawJoinedState)"
+      },
+      "enclosing": "async (rawJoinedState, scope) => {",
+      "truth": "satisfies",
+      "rationale": "An ordinary same-name acquire does not create framework work. The source awaits its file work and finally closes it before returning.",
+      "oracle": {
+        "kind": "native-cordis-safe",
+        "detail": "Physical temporary FileHandle and exact admitted or raw work, acknowledgment and disposal comparison."
+      },
+      "component": "RawJoined",
+      "profile": "raw-joined"
+    },
+    {
+      "id": "paths/raw-detached",
+      "split": "holdout",
+      "group": "resource",
+      "project": "benchmarks/corpora/authority-paths/tsconfig.json",
+      "file": "benchmarks/corpora/authority-paths/programs.ts",
+      "property": "async-work-ownership",
+      "phase": "handler",
+      "anchor": {
+        "text": "scope.acquire(File, rawDetachedState)"
+      },
+      "enclosing": "(rawDetachedState, scope) => {",
+      "truth": "violates",
+      "rationale": "The lexical scope is an ordinary same-name host object. Its raw FileHandle remains active after the selected owner acknowledges and disposes.",
+      "oracle": {
+        "kind": "native-cordis-safe",
+        "detail": "Physical temporary FileHandle and exact admitted or raw work, acknowledgment and disposal comparison."
+      },
+      "component": "RawDetached",
+      "profile": "raw-detached"
+    }
+  ]
+}

@@ -88,6 +88,7 @@ function projectedOnly(
  */
 export class PlainRecordSyntax {
   readonly #cache = new WeakMap<ts.ObjectLiteralExpression, readonly Field[] | null>()
+  readonly #references = new WeakMap<ts.Node, Map<ts.Symbol, ts.Identifier[]> | null>()
   #budget = 32768
 
   constructor(readonly provenance: NativeProvenance) {}
@@ -121,28 +122,58 @@ export class PlainRecordSyntax {
     if (!declaration || !ts.isIdentifier(declaration.name)) {
       return projectedOnly(reference, keys) ? result : undefined
     }
-    const name = declaration.name
-    const binding = valueSymbol(name, this.provenance)
-    if (!binding) return
     let region: ts.Node | undefined = declaration.parent
     while (region && !ts.isFunctionLike(region)) region = region.parent
     if (!region) return
+    const references = this.#referencesIn(region)
+    if (!references) return
 
-    const unsafe = (node: ts.Node, depth: number): boolean => {
-      if (--this.#budget < 0 || depth > 128) return true
+    // A const alias preserves the record's identity. Every reachable alias
+    // must itself be confined to own-field reads or simple destructuring.
+    const pending: ts.VariableDeclaration[] = [declaration]
+    const inspected = new Set<ts.VariableDeclaration>()
+    for (const alias of pending) {
+      if (inspected.has(alias)) continue
+      inspected.add(alias)
+      if (!ts.isIdentifier(alias.name)) return
+      const binding = valueSymbol(alias.name, this.provenance)
+      if (!binding || binding.valueDeclaration !== alias) return
+      for (const reference of references.get(binding) ?? []) {
+        if (--this.#budget < 0) return
+        if (reference === alias.name || projectedOnly(reference, keys, region)) continue
+        const destination = constDeclaration(outerExpression(reference))
+        if (!destination || !ts.isIdentifier(destination.name)) return
+        pending.push(destination)
+      }
+    }
+    return result
+  }
+
+  #referencesIn(region: ts.Node): Map<ts.Symbol, ts.Identifier[]> | undefined {
+    if (this.#references.has(region)) return this.#references.get(region) ?? undefined
+    const references = new Map<ts.Symbol, ts.Identifier[]>()
+    const index = (node: ts.Node, depth: number): boolean => {
+      if (--this.#budget < 0 || depth > 128 || ts.isWithStatement(node)) return false
       if (ts.isTypeNode(node)) {
         const base = runtimeClassBase(node)
-        return !!base && unsafe(base, depth + 1)
+        return !base || index(base, depth + 1)
       }
-      if (ts.isWithStatement(node)) return true
       if (ts.isIdentifier(node)) {
-        if (node.text === 'eval' || node.text === 'arguments') return true
-        if (node !== name && valueSymbol(node, this.provenance) === binding) {
-          return !projectedOnly(node, keys, region)
+        if (node.text === 'eval' || node.text === 'arguments') return false
+        const symbol = valueSymbol(node, this.provenance)
+        if (symbol) {
+          const uses = references.get(symbol)
+          if (uses) uses.push(node)
+          else references.set(symbol, [node])
         }
       }
-      return ts.forEachChild(node, (child) => (unsafe(child, depth + 1) ? true : undefined)) === true
+      return ts.forEachChild(node, (child) => (!index(child, depth + 1) ? true : undefined)) !== true
     }
-    return unsafe(region, 0) ? undefined : result
+    if (!index(region, 0)) {
+      this.#references.set(region, null)
+      return
+    }
+    this.#references.set(region, references)
+    return references
   }
 }

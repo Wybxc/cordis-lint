@@ -10,8 +10,11 @@ import type { NativeProvenance } from './native-provenance.js'
 import { bindingsAreStable, literalTruth } from './effects-reachability.js'
 import { comparePrimitives, literalPrimitive, type Primitive } from './effects-primitives.js'
 import {
+  FixedSourceFunctions,
   immutableBindingDeclaration,
   immutableDeclaration,
+  namedValueBinding,
+  nativeEsm,
   runtimeClassBase,
   staticMember,
   valueSymbol,
@@ -161,10 +164,6 @@ function callable(node: ts.Node | undefined): node is Callable {
   )
 }
 
-function esModule(node: ts.Node): boolean {
-  return node.getSourceFile().impliedNodeFormat === ts.ModuleKind.ESNext
-}
-
 function lexicalParent(node: ts.Node): Callable | undefined {
   for (let current: ts.Node | undefined = node.parent; current; current = current.parent) {
     if (ts.isFunctionLike(current)) return callable(current) ? current : undefined
@@ -174,7 +173,7 @@ function lexicalParent(node: ts.Node): Callable | undefined {
 class AffineAnalysis {
   readonly #active = new Set<Callable>()
   readonly #helpers = new Set<ts.CallExpression>()
-  readonly #functionBindings = new Map<ts.Symbol, boolean>()
+  readonly #functions: FixedSourceFunctions
   readonly #bindingOwners = new WeakMap<ts.Symbol, Callable | undefined>()
   readonly #formals = new WeakMap<Callable, readonly ts.Identifier[]>()
   #budget = 8192
@@ -187,6 +186,7 @@ class AffineAnalysis {
     readonly certificate?: EffectCertificateRecorder,
   ) {
     this.#records = new PlainRecordSyntax(provenance)
+    this.#functions = new FixedSourceFunctions(provenance, unwrap, (node) => this.#tick(node))
   }
 
   #tick(node: ts.Node): void {
@@ -349,81 +349,26 @@ class AffineAnalysis {
     return { ...state, firstAttempt: attempt }
   }
 
-  /** Authenticated function declarations are resolved through a sealed set of lexical uses. */
-  #fixedBinding(symbol: ts.Symbol, declaration: ts.FunctionDeclaration): boolean {
-    const prior = this.#functionBindings.get(symbol)
-    if (prior !== undefined) return prior
-    const source = declaration.getSourceFile()
-    if (!esModule(declaration) || symbol.declarations?.length !== 1) return false
-    function erased(node: ts.Node): ts.Expression | undefined {
-      return ts.isExpression(node) ? node : undefined
-    }
-    const inspect = (node: ts.Node): boolean => {
-      this.#tick(node)
-      const base = runtimeClassBase(node)
-      if (base) return inspect(base)
-      if (ts.isTypeNode(node)) return true
-      if (ts.isIdentifier(node)) {
-        if (node.text === 'eval') return false
-        const value = this.#symbol(node)
-        if (value === symbol && node !== declaration.name) {
-          let expression: ts.Expression = node
-          for (
-            let parent = erased(expression.parent);
-            parent && this.unwrap(parent) === node;
-            parent = erased(expression.parent)
-          ) {
-            expression = parent
-          }
-          if (
-            (!ts.isCallExpression(expression.parent) || expression.parent.expression !== expression) &&
-            !ts.isExportSpecifier(expression.parent) &&
-            !(immutableDeclaration(expression.parent) && expression.parent.initializer === expression)
-          )
-            return false
-        }
-      }
-      return !ts.forEachChild(node, (child) => (inspect(child) ? undefined : true))
-    }
-    const fixed = inspect(source)
-    this.#functionBindings.set(symbol, fixed)
-    return fixed
-  }
-
   #callee(expression: ts.Expression, state: State): Value {
     let input = this.unwrap(expression)
     const checker = this.provenance.checker
     const seen = new Set<ts.Symbol>()
     while (ts.isIdentifier(input) && seen.size < 64) {
-      let symbol = checker.getSymbolAtLocation(input)
-      while (symbol && (symbol.flags & ts.SymbolFlags.Alias) !== 0) {
-        const [binding] = symbol.declarations ?? []
-        if (
-          !binding ||
-          !esModule(binding) ||
-          (!ts.isImportSpecifier(binding) && !ts.isExportSpecifier(binding)) ||
-          seen.has(symbol) ||
-          seen.size >= 64
-        )
-          return ordinary
-        seen.add(symbol)
-        symbol = checker.getImmediateAliasedSymbol(symbol)
-      }
-      if (!symbol || seen.has(symbol)) break
-      seen.add(symbol)
+      const symbol = namedValueBinding(input, checker, seen)
+      if (!symbol) break
       const local = this.#lookup(symbol, state)
       if (local) return local
       const declaration = symbol.valueDeclaration
       if (!declaration || declaration.getSourceFile().isDeclarationFile) break
       if (
         declaration.getSourceFile() !== input.getSourceFile() &&
-        (!esModule(input) || !esModule(declaration))
+        (!nativeEsm(input) || !nativeEsm(declaration))
       )
         break
       if (
         ts.isFunctionDeclaration(declaration) &&
         declaration.body &&
-        this.#fixedBinding(symbol, declaration)
+        this.#functions.isFixed(symbol, declaration)
       ) {
         return this.#closure(declaration, state)
       }
@@ -1031,7 +976,7 @@ class AffineAnalysis {
     }
     if (
       !body.body ||
-      (!ts.isArrowFunction(body) && !esModule(body)) ||
+      (!ts.isArrowFunction(body) && !nativeEsm(body)) ||
       ('asteriskToken' in body && body.asteriskToken)
     ) {
       throw new Unknown(body)

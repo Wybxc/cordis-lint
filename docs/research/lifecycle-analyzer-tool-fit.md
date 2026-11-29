@@ -16,6 +16,35 @@ These runs used Cordis commit 9996920 and Node 24.22.3 on macOS ARM64. The expec
 
 Jelly analyzed 45 modules and 900 functions with 293 warnings and zero analysis errors on the dispatched provider entry. Its reported analysis time was 479 ms and its memory use was 170 MB without forced GC. The OS reported 355,516,416 bytes of maximum resident memory and 0.71 s wall time. These are measurements from one run. The repository's larger fixture also exercises replacement while the old SQLite generation is held, followed by release after the child, provider, and request acknowledge. The separate run recorded 151 receipts and changed provider/storage generations from 2/1 to 5/4. The static graph experiment only dispatches one request. [Provider source](../../verification/conformance/fixtures/provider-source-http.ts) · [Replacement oracle](../../verification/conformance/provider-source-http-execution.mjs) · [Guarded closure oracle](../../verification/conformance/lexical-guarded-evidence.mjs)
 
+## Named forwarding and same-shaped targets
+
+A follow-up sends two requests through the same Cordis HTTP route and SQLite
+provider. The provider forwards two functions through a named ESM barrel,
+an own field and destructuring. The real function admits a child scope and
+the decoy returns without invoking the child. The Node oracle checks both
+routes, their exact provider parent links, and the presence or absence of a
+child.
+
+Jelly finds all four named forwarding calls. It gives the real and decoy
+result sites the same set of four possible targets, including an extra
+edge from the decoy dispatch to the child body. Both host dispatch sites
+have empty target sets. In a separate identity-only control, Jelly and
+TAJS read the same emitted CommonJS files. Jelly reports two correct and
+two extra result edges. TAJS reports the two exact edges and passes both
+value assertions. This precision result applies to the identity control.
+The Cordis analyzer on the pinned baseline also leaves ownership open in
+the transformed provider.
+
+The experiment supports using external graphs for candidate discovery. A
+lifecycle conclusion needs the exact function and argument association at
+the analyzed use, plus the Cordis contract for admission and ownership.
+The shared source analysis covers explicit named ESM declarations and local
+own-field aliases. A helper returning a record with a captured authority
+still calls for cross-procedure field and completion analysis.
+[Exact sources, scoring and commands](../../evaluation/lifecycle-analyzer-tools/esm-forward-fit.tar.gz) ·
+[Tool versions and archived experiments](../../evaluation/lifecycle-analyzer-tools) ·
+[Independent authority-path evaluation](../../benchmarks/corpora/authority-paths)
+
 ## Reusable mechanisms and their premises
 
 | Primary work                                                                                                                                        | Mechanism to reuse                                                                                                                                 | Applicability                                                                                                                                                                                                                                                                                                                                                                           |

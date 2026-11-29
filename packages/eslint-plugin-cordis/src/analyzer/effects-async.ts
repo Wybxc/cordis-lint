@@ -2,7 +2,13 @@ import ts from 'typescript'
 import type { Callback } from './effects-fragment.js'
 import { bindingsAreStable, immediateNodes, literalTruth, unwrap } from './effects-reachability.js'
 import { precedingConst, type NativeProvenance } from './native-provenance.js'
-import { staticMember, valueSymbol } from './lifecycle-value-flow.js'
+import {
+  FixedSourceFunctions,
+  namedValueBinding,
+  nativeEsm,
+  staticMember,
+  valueSymbol,
+} from './lifecycle-value-flow.js'
 import { PlainRecordSyntax, type PlainRecord } from './plain-record.js'
 import { joinsCallback } from './joined-callback.js'
 
@@ -77,7 +83,7 @@ interface ActivationConfig {
   readonly body: ts.ConciseBody
 }
 
-type Closure = Extract<Callback, ts.ArrowFunction | ts.FunctionExpression>
+type Closure = Extract<Callback, ts.ArrowFunction | ts.FunctionExpression | ts.FunctionDeclaration>
 type Authority =
   | { readonly kind: 'scope' | 'withScope'; readonly authority: AsyncForkAuthority }
   | { readonly kind: 'withPublication' | 'acquire' | 'invocation-method' }
@@ -263,17 +269,41 @@ class OwnershipSites {
   readonly #active = new Set<Callback>()
   #fuel = 4096
   readonly #records: PlainRecordSyntax
+  readonly #functions: FixedSourceFunctions
 
   constructor(
     readonly syntax: Syntax,
     readonly hasInvocationParameter: boolean,
   ) {
     this.#records = new PlainRecordSyntax(syntax.provenance)
+    this.#functions = new FixedSourceFunctions(syntax.provenance, unwrap, () => {
+      if (--this.#fuel < 0) throw new AnalysisLimit()
+    })
   }
 
   #identifier(node: ts.Identifier, environment: Environment): Value | undefined {
-    const symbol = valueSymbol(node, this.syntax.provenance)
-    if (symbol) return environment.get(symbol) ?? this.#capturedHostOrigin(node)
+    const { provenance, program } = this.syntax
+    const symbol = valueSymbol(node, provenance)
+    const local = symbol && (environment.get(symbol) ?? this.#capturedHostOrigin(node))
+    if (local) return local
+    if (!nativeEsm(node)) return
+    const binding = namedValueBinding(node, provenance.checker, new Set())
+    const declaration = binding?.valueDeclaration
+    // Only hoisted module functions enter through this fallback. Const aliases
+    // still require an initialized abstract value in the current environment.
+    if (
+      binding &&
+      declaration &&
+      ts.isFunctionDeclaration(declaration) &&
+      declaration.body &&
+      !declaration.asteriskToken &&
+      ts.isSourceFile(declaration.parent) &&
+      !declaration.parent.isDeclarationFile &&
+      !program.isSourceFileFromExternalLibrary(declaration.parent) &&
+      this.#functions.isFixed(binding, declaration)
+    ) {
+      return { kind: 'closure', callback: declaration, environment: new Map() }
+    }
   }
 
   #capturedHostOrigin(input: ts.Expression, seen = new Set<ts.Symbol>()): HostOrigin | undefined {
@@ -498,7 +528,7 @@ class OwnershipSites {
         depth--
       }
     }
-    return scan(callback.body)
+    return callback.body && scan(callback.body)
   }
 
   #closedArgument(input: ts.Expression, environment: Environment, callback: Closure): boolean {
@@ -553,7 +583,9 @@ class OwnershipSites {
   }
 
   #record(fact: AsyncOwnership): void {
-    const key = [...fact.helpers, fact.node].map((site) => site.pos).join('/')
+    const key = JSON.stringify(
+      [...fact.helpers, fact.node].map((site) => [site.getSourceFile().fileName, site.pos]),
+    )
     const current = this.#facts.get(key)
     if (current?.verdict === 'refuted') return
     if (current && current.verdict !== fact.verdict && fact.verdict !== 'refuted') {
@@ -652,7 +684,7 @@ class OwnershipSites {
       } else {
         const callback =
           this.hasInvocationParameter &&
-          !target &&
+          (!target || (target.kind === 'closure' && ts.isFunctionDeclaration(target.callback))) &&
           node.arguments.length === 1 &&
           this.#value(node.arguments[0], environment)
         if (
@@ -810,7 +842,9 @@ class OwnershipSites {
     if (!callback.body || this.#active.has(callback)) return
     const arrow = ts.isArrowFunction(callback)
     const ordinary = helpers.length === 0 && inlineOrdinaryCallback(callback) ? callback : undefined
-    if (!arrow && !ordinary) {
+    const named =
+      helpers.length > 0 && ts.isFunctionDeclaration(callback) && ts.isSourceFile(callback.parent)
+    if (!arrow && !ordinary && !named) {
       if (helpers.length === 0) this.#unknownFrameworkSites(callback.body, helpers)
       return
     }

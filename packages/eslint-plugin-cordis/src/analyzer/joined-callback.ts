@@ -1,11 +1,16 @@
 import ts from 'typescript'
 import { bindingsAreStable, unwrap } from './effects-reachability.js'
-import { immutableDeclaration, runtimeClassBase } from './lifecycle-value-flow.js'
+import {
+  immutableDeclaration,
+  namedValueBinding,
+  nativeEsm,
+  runtimeClassBase,
+} from './lifecycle-value-flow.js'
 import { precedingConst, type NativeProvenance } from './native-provenance.js'
 
 function esm(node: ts.Node): boolean {
   const source = node.getSourceFile()
-  return ts.isExternalModule(source) && source.impliedNodeFormat === ts.ModuleKind.ESNext
+  return ts.isExternalModule(source) && nativeEsm(node)
 }
 
 function sourceFunction(
@@ -17,22 +22,8 @@ function sourceFunction(
   const seen = new Set<ts.Symbol>()
   const checker = provenance.checker
   while (ts.isIdentifier(reference) && seen.size < 32) {
-    let symbol = checker.getSymbolAtLocation(reference)
-    while (symbol && (symbol.flags & ts.SymbolFlags.Alias) !== 0) {
-      if (seen.has(symbol) || seen.size >= 32 || symbol.declarations?.length !== 1) return
-      const [site] = symbol.declarations
-      if (
-        !esm(site) ||
-        (ts.isImportSpecifier(site)
-          ? site.isTypeOnly || site.parent.parent.isTypeOnly
-          : !ts.isExportSpecifier(site) || site.isTypeOnly || site.parent.parent.isTypeOnly)
-      )
-        return
-      seen.add(symbol)
-      symbol = checker.getImmediateAliasedSymbol(symbol)
-    }
-    if (!symbol || seen.has(symbol) || symbol.declarations?.length !== 1) return
-    seen.add(symbol)
+    const symbol = namedValueBinding(reference, checker, seen, 32)
+    if (!symbol || symbol.declarations?.length !== 1) return
     const declaration = symbol.valueDeclaration
     if (!declaration) return
     const source = declaration.getSourceFile()

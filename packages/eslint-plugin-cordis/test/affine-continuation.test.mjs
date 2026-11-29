@@ -511,7 +511,9 @@ const Host = defineComponent({ name: 'host', exports: [Pipeline] }, ctx => ctx.p
 const Layer = defineComponent({ name: 'layer', requires: [Register] }, ctx => {
   ctx.use(Register).route({ key: 'static projection', priority: 10 }, (_job, next) => {
     const forwarded = { next, label: 'route' }
-    const { next: proceed } = forwarded
+    const alias = forwarded
+    const shadow = alias
+    const { next: proceed } = shadow
     if (_job === 'input') return empty
     return proceed()
   })
@@ -519,7 +521,8 @@ const Layer = defineComponent({ name: 'layer', requires: [Register] }, ctx => {
     ({ resume: next } as const)['resume']())
   ctx.use(Register).route({ key: 'two fields one token', priority: 20 }, (_job, next) => {
     const tape = { first: next, second: next }
-    const { second } = tape
+    const alias = tape
+    const { second } = alias
     void tape.first()
     return second()
   })

@@ -49,6 +49,18 @@ The positive case calls the aliased closure once on either symbolic branch. `wps
 
 The standalone JaVerT 2.0 repository directs users to Gillian-JS. JaVerT.Click supports symbolic event handling and asynchronous programs under its modeled browser APIs. Applying its approach to Cordis would require a source translation and new trusted contracts for Node and Cordis lifecycle behavior. [Archived JaVerT 2.0](https://github.com/javert2/JaVerT2.0/tree/df0c17b5bebe5a04c06dc60309d251a68917a89b), [JaVerT.Click paper](https://vtss.doc.ic.ac.uk/publications/Sampaio2022Trusted.pdf)
 
+## Named ESM forwarding
+
+The [second reproducer](esm-forward-fit.tar.gz) compares explicit forwarding
+through a named barrel and a destructured own field. It includes a real
+Cordis SQLite provider and a reduced identity control. In the real
+provider only one of two requests creates a child. On the reduced
+control the same emitted JavaScript produces two additional result
+edges in Jelly, while TAJS resolves both result sites precisely.
+The archive contains the source, scoring scripts and commands, with
+SHA-256 `44695c5e0e3c49d4df3b1a2dcd54b06a5467c4a5dde739230cde50dac6894878`.
+[Detailed interpretation](../../docs/research/lifecycle-analyzer-tool-fit.md#named-forwarding-and-same-shaped-targets)
+
 ## Reproduction
 
 The [probe and result archive](fit-f79a1c0.tar.gz) contains the exact source
