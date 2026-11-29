@@ -201,6 +201,30 @@ and `spawn` projection of normally returning activations. A word is exact when t
 agree on order and immutable reference origins. Disagreeing paths and unresolved operations
 report an unknown word with its source location.
 
+## Inspect Jelly candidates
+
+Use `candidates` to see possible framework calls in a TypeScript project. Supply
+a checkout built at the pinned Jelly revision. The project configuration
+supplies the TypeScript program. The entry path is relative to the analysis
+base directory, which defaults to the directory containing the configuration.
+
+```sh
+cordis-lint candidates --jelly /path/to/jelly --project tsconfig.json \
+  --entry src/main.ts --format json
+```
+
+The report gives the ordinary Jelly targets, framework-supplied candidates,
+and source findings related by their authored location. Each finding keeps
+its own phase and conditions. The framework entries distinguish registration from dispatch and identify
+the slot that receives a synthetic scope during candidate analysis. The
+selected provider generation and transfer of an acquired lease require
+independent evidence. Missing or unmapped calls can leave coverage open.
+Callback options may share a namespace across members. The report keeps
+those lookups open until it can establish the namespace identity.
+The command returns an inspection report and does not change
+`check --strict` or ESLint verdicts.
+[Build and compare the pinned engine](../../evaluation/jelly-lifecycle/README.md)
+
 ## Inspect a direct-effects assembly
 
 `inspect --effects` takes a TypeScript project and an entry relative to its configuration file.

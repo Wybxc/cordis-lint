@@ -1,0 +1,116 @@
+import assert from 'node:assert/strict'
+import { createHash } from 'node:crypto'
+import { mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import { join } from 'node:path'
+import { test } from 'node:test'
+import { fileURLToPath } from 'node:url'
+import { inspectFrameworkModel, inspectFrameworkProject } from 'eslint-plugin-cordis/analyzer'
+import ts from 'typescript'
+
+const here = fileURLToPath(new URL('.', import.meta.url))
+const fixture = fileURLToPath(
+  new URL('../../../verification/conformance/fixtures/provider-source-http.ts', import.meta.url),
+)
+const options = { module: ts.ModuleKind.NodeNext, target: ts.ScriptTarget.ES2022, strict: true }
+
+const sourceAt = ({ file, start, end }) => readFileSync(file, 'utf8').slice(start, end)
+
+test('the authenticated HTTP call introduces a conditional SQLite Provider candidate', () => {
+  const program = ts.createProgram([fixture], options)
+  const model = inspectFrameworkModel(program)
+  const [call] = model.calls
+  assert.equal(model.calls.length, 1)
+  assert.equal(call.kind, 'provider-operation')
+  assert.equal(call.member, 'read')
+  assert.equal(call.scopeIndex, 0)
+  assert.equal(call.argumentOffset, 0)
+  assert.equal(sourceAt(call.site), 'scope.use(Notes).read(hold)')
+  assert.match(sourceAt(call.entry), /^async \(scope, hold\)/)
+  assert.match(sourceAt(call.service), /^defineService\('provider source notes'/)
+  const registration = model.boundaries.find(({ kind }) => kind === 'registered-callback')
+  assert.equal(registration.scopeIndex, 1)
+  assert.match(sourceAt(registration.site), /^ctx\.use\(Http\)\.get/)
+  const lease = model.boundaries.filter(({ kind }) => kind.startsWith('resource-'))
+  assert.deepEqual(
+    lease.map(({ kind }) => kind),
+    ['resource-acquire', 'resource-release'],
+  )
+  assert.equal(lease[0].site.start, lease[1].site.start)
+  assert.match(sourceAt(lease[0].entry), /^acquire\(\)/)
+  assert.match(sourceAt(lease[1].entry), /^release\(database\)/)
+  const bytes = readFileSync(fixture)
+  assert.equal(model.sources[realpathSync(fixture)], createHash('sha256').update(bytes).digest('hex'))
+})
+
+test('type casts and display names do not establish framework identity', (context) => {
+  const root = mkdtempSync(join(here, '.cordis-test-framework-'))
+  context.after(() => rmSync(root, { recursive: true, force: true }))
+  const file = join(root, 'main.ts')
+  writeFileSync(
+    file,
+    `
+import { callback, callbackNamespace, createLifecycleRuntime, defineComponent, defineService, operation } from 'cordis-safe'
+const shared = callbackNamespace<string, string>('shared')
+const Shared = defineService('shared routes', {
+  internal: callback<[string], string, string>({ namespace: shared }),
+  get: callback<[string], string, string>({ namespace: shared }),
+})
+const Routes = defineService('routes', { get: callback<[string], string, string>() })
+const One = defineService('duplicate', { read: operation<() => string>() })
+const Two = defineService('duplicate', { read: operation<() => string>() })
+const First = defineComponent({ name: 'first', exports: [One] }, ctx => {
+  ctx.provide(One, { read: () => 'first' })
+})
+const Second = defineComponent({ name: 'second', exports: [Two] }, ctx => {
+  ctx.provide(Two, { read: () => 'second' })
+})
+const Handlers = defineComponent({ name: 'handlers', exports: [Routes], requires: [One] }, ctx => {
+  ctx.provide(Routes)
+  ctx.use(Routes).get('/notes', (_input, scope) => {
+    const fake = { use: () => ({ read: () => 'fake' }) } as unknown as typeof scope
+    fake.use(One).read()
+    return scope.use(One).read()
+  })
+})
+const runtime = createLifecycleRuntime({ roots: [First, Second, Handlers] })
+const response = runtime.bind(Routes).get('/notes', 'input')
+;(runtime.bind(One) as unknown as { read(): string }).read()
+runtime.bind(Shared).get('/notes', 'input')
+`,
+  )
+  const model = inspectFrameworkModel(ts.createProgram([file], options))
+  assert.equal(model.calls.length, 2)
+  assert.ok(model.calls.every(({ site }) => !sourceAt(site).startsWith('fake.')))
+  const provider = model.calls.find(({ kind }) => kind === 'provider-operation')
+  const dispatched = model.calls.find(({ kind }) => kind === 'callback-dispatch')
+  assert.equal(sourceAt(provider.entry), "() => 'first'")
+  assert.equal(model.unresolved.filter(({ reason }) => reason === 'open-member').length, 1)
+  assert.equal(model.unresolved.filter(({ reason }) => reason === 'open-namespace').length, 1)
+  assert.equal(dispatched.argumentOffset, 1)
+  assert.equal(dispatched.scopeIndex, 1)
+  assert.match(sourceAt(dispatched.entry), /^\(_input, scope\)/)
+})
+
+test('Agent file drivers share their scope boundary through the authored joined wrapper', () => {
+  const config = fileURLToPath(
+    new URL('../../../examples/agent-harness/tsconfig.json', import.meta.url),
+  )
+  const model = inspectFrameworkProject(config)
+  const method = model.boundaries.filter(
+    ({ kind, site }) =>
+      kind.startsWith('resource-') && sourceAt(site).startsWith('scope.acquire(InputFile,'),
+  )
+  assert.deepEqual(
+    method.map(({ kind }) => kind),
+    ['resource-acquire', 'resource-release'],
+  )
+  assert.equal(method[0].site.start, method[1].site.start)
+  assert.match(sourceAt(method[0].entry), /return fileLease\(config, tool, job, signal\)/)
+  assert.equal(sourceAt(method[1].entry), '(lease) => lease.close()')
+  const [acquire] = model.calls.filter(
+    ({ kind, site }) => kind === 'resource-acquire' && site.start === method[0].site.start,
+  )
+  assert.deepEqual(acquire.entry, method[0].entry)
+  assert.equal(acquire.argumentOffset, 2)
+  assert.equal(acquire.scopeIndex, undefined)
+})

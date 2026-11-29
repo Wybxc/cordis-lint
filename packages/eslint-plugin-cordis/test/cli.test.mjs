@@ -586,3 +586,26 @@ export const plan = build.elaboratePlan(
   assert.equal(protectsInput.status, 2)
   assert.match(protectsInput.stderr, /output cannot replace an input/)
 })
+
+test('Jelly inspection is explicit and reports an unavailable engine without a verdict', (context) => {
+  const { file, run } = fixture(context)
+  file('app.ts', 'export const example = 1')
+  file('project.json', { files: ['app.ts'] })
+  const missing = run('candidates', '--project', 'project.json', '--entry', 'app.ts')
+  assert.equal(missing.status, 2)
+  assert.match(missing.stderr, /requires --jelly, --project and --entry/)
+  const unavailable = run(
+    'candidates',
+    '--jelly',
+    './no-engine',
+    '--project',
+    'project.json',
+    '--entry',
+    'app.ts',
+    '--format',
+    'json',
+  )
+  assert.equal(unavailable.status, 2)
+  assert.equal(unavailable.stdout, '')
+  assert.match(unavailable.stderr, /no-engine/)
+})

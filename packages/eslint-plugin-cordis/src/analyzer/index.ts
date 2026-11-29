@@ -91,3 +91,13 @@ export {
   type ReactionSourceAuthority,
   type ReactionSourceAuthorityEvidence,
 } from './reaction-source.js'
+
+export {
+  inspectFrameworkModel,
+  inspectFrameworkProject,
+  type FrameworkBoundary,
+  type FrameworkCallCandidate,
+  type FrameworkModel,
+  type FrameworkSourceSpan,
+} from './framework-model.js'
+export { inspectJellyProject, type JellyProjectOptions, type JellyRefinement } from './jelly-project.js'

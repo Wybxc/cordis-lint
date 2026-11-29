@@ -2,6 +2,28 @@
 
 Adopt a property-directed analysis over the TypeScript program and authenticated Cordis entry points. Use Jelly as an optional source of candidate edges, TAJS as a precision comparator on reduced JavaScript fragments, and Gillian as a bounded witness comparator on explicitly modeled code. A correctness result requires coverage of its source abstraction. A semantic violation requires a realizable path to a violating outcome, including the authority's identity and the conditions for reaching the relevant callback. [Analysis goals and framework contracts](lifecycle-analysis-design.md) · [First pinned experiments](../../evaluation/lifecycle-analyzer-tools)
 
+## Internal Jelly integration
+
+The optional integration uses Jelly's analysis entry point and reads its
+solver state in a separate worker. It connects authored scope and call
+arguments directly to candidate bodies with Jelly constraints. A modelled
+provider call carries the provider scope in its own formal parameter.
+A resource acquisition candidate leaves the runtime's returned facade
+opaque and keeps release as a distinct boundary. Existing local source
+checks can refine selected entries. The candidate graph has no claim
+of complete coverage.
+
+The controlled HTTP/SQLite comparison recovered three framework targets
+with the model, compared with one target from unaugmented Jelly. The
+refined provider result records its two guarded source paths and keeps
+the broader lifetime obligation open. The Agent comparison also
+exercises an imported Node file factory and exact lease compensation.
+The independent finite constraint certificate can check an externally
+supplied source envelope. Establishing that an authored TypeScript
+projection supplies a complete envelope remains separate.
+[Reproduction and measurements](../../evaluation/jelly-lifecycle/README.md) ·
+[Finite coverage certificate](../../verification/rocq/JellyCoverageCertificate.v)
+
 ## Follow-up results
 
 These runs used Cordis commit 9996920 and Node 24.22.3 on macOS ARM64. The expected outcomes come from Node assertions and concrete Cordis receipts independently of the analyzers. The tests examine particular edges and values. A separate independently labeled corpus is needed to measure accuracy and scalability. [Cordis baseline](https://github.com/Wybxc/cordis-lint/commit/9996920c8368c5123f5f31609419f2e79e6af762) · [Independent lifecycle corpus](../../benchmarks/corpora/lifecycle)

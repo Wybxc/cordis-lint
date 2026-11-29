@@ -1,0 +1,41 @@
+# Jelly and Cordis lifecycle comparison
+
+This experiment follows one ordinary Cordis application through an authored HTTP callback, an asynchronous SQLite provider method, and its managed child scope. The application fixture is pinned by source SHA-256. Its separate loopback HTTP oracle observes two requests. One keeps the previous SQLite generation alive while a replacement handles the new request. Each resource is released after the child, provider, and request acknowledgments tied to its own generation.
+
+`provider-entry.mjs` is the smaller program analyzed by Jelly. It uses the same provider definitions with SQLite in memory, invokes both authored branch paths through the same real Cordis dispatch, and checks each response. It also records the provider and child delivery and resource release. The independent loopback execution exercises the additional retire, replace, and old-call overlap.
+
+| Layer | Input and reported result                                                                                                                                                                                                                                                                  |
+| ----- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| A     | The current Cordis source analyzer. Reports its existing selected property verdicts. The analyzer exposes no general call graph for these queries.                                                                                                                                         |
+| B     | Pinned Jelly with ordinary JavaScript and TypeScript modeling. Counts exact source-span target matches and reports registration controls separately. Lifetime status is Unknown.                                                                                                           |
+| C     | The same Jelly build and entry with authenticated Cordis framework candidates. Counts raw or added target matches and identifies the subset of explicitly modeled delivery candidates. Lifetime status is Unknown.                                                                         |
+| D     | Applies the existing provider-specific source refinement to the matching candidates from C. A successful refinement reports the exact provision and guarded child-work paths conditional on runtime admission, physical view, and structured work. General scope lifetime remains Unknown. |
+
+Target coverage is counted separately for ordinary JavaScript calls and framework dispatch sites. The rows record only targets observed in this controlled execution. Additional candidates measure search burden and remain unclassified outside the observed schedules. Missing targets say that this run of the static tool did not recover an observed graph edge. A declaration-site callback target alone cannot establish delivery. Neither runtime observation nor a candidate graph establishes completeness for arbitrary application behavior.
+
+## Observed result
+
+| Exact observed targets                             | B · raw Jelly | C · with framework candidates |
+| -------------------------------------------------- | ------------: | ----------------------------: |
+| Ordinary helper sites                              |           2/2 |                           2/2 |
+| Framework sites with the right target span         |           1/3 |                           3/3 |
+| Framework sites with a modelled delivery candidate |           0/3 |                           3/3 |
+
+The ordinary Cordis analyzer already verified the two source async-work sites and left three broad lifetime checks Unknown. Raw Jelly matched the render function at the aliased fork and the callbacks at their authored registration sites. The full host dispatch and provider request had no raw target. The augmented graph recovered both and identified the fork as a child-scope candidate. D recovered the guarded source paths independently and kept general lifetime Unknown. Node 22 and 24 gave the same source and runtime identities and the same target counts.
+
+## Reproduce
+
+Use a built checkout of this repository and the exact Jelly checkout at `62e60eb4fd5b991c5bf4cfc992f018984f560ea4` (version `0.13.0`). The [existing external analyzer experiment](../lifecycle-analyzer-tools/README.md#reproduction) describes building that pinned engine. No registry calls occur during the comparison.
+
+```sh
+pnpm build
+node evaluation/jelly-lifecycle/compare.mjs --jelly /absolute/path/to/jelly --output /tmp/jelly-cordis-provider.json
+```
+
+Both Jelly phases run on the same disposable, byte-identical copies of the application inputs and built Cordis runtime. The JSON includes the independent source and runtime evidence, both graph projections, property results and elapsed time per layer. RSS samples give the process footprint immediately before and after each layer. Earlier layers and the shared TypeScript program can contribute to later RSS values. Treat these timings as diagnostic observations from one run.
+
+## Agent FileHandle control
+
+Add `--with-agent` to run the same comparison with the existing Agent Harness and a real temporary workspace file. The independent [Agent file-lifetime observer](../../verification/conformance/agent-file-lifetime.mjs) authenticates the scenario’s source, exact JavaScript handles and managed lease objects, and await boundaries. It covers native compensation before handoff, normal transfers across provider replacement, and cancellation between source return and the framework acquiring the returned file. The benchmark records the exact owner, selected registration, resource ticket, and physical outcome for each role.
+
+Raw Jelly recovers the import call to `fileLease`. Neither graph resolves the returned `lease.close()` receiver. The typed framework model identifies both authored callbacks at `scope.acquire`, including the joined callback through `withWorkspaceOutcome`. The solver receives the acquisition driver's candidate edge. The release entry remains a boundary associated with the driver. D independently matches the protected-transfer source claim, conditional on a native file being opened. Native close fulfillment and the cancellation order are observed separately. General lifetime remains Unknown.

@@ -39,3 +39,29 @@ jobs:
       - run: pnpm test
       - run: pnpm test:integration
       - run: pnpm test:pack
+
+  jelly:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v6
+        with:
+          repository: cs-au-dk/jelly
+          ref: 62e60eb4fd5b991c5bf4cfc992f018984f560ea4
+          path: .jelly-engine
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '24'
+          package-manager-cache: false
+      - uses: pnpm/action-setup@v6
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm build
+      - run: npm --prefix .jelly-engine ci --ignore-scripts
+      - run: npm --prefix .jelly-engine run build
+      - run: node --test evaluation/jelly-lifecycle/engine.test.mjs
+        env:
+          CORDIS_JELLY_ROOT: .jelly-engine
+      - run: node evaluation/jelly-lifecycle/compare.mjs --jelly .jelly-engine --with-agent --output /tmp/jelly-cordis.json

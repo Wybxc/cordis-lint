@@ -239,6 +239,7 @@ function methodsOf(
   input: ts.Expression | undefined,
   provenance: NativeProvenance,
   namedFunctions = true,
+  resolveCall?: (expression: ts.Expression) => Callback | undefined,
 ): readonly MethodBody[] {
   const object = input && unwrap(input)
   if (!object || !ts.isObjectLiteralExpression(object)) return []
@@ -251,7 +252,7 @@ function methodsOf(
   }
   const methods = new Map<string, MethodBody>()
   const callable = (expression: ts.Expression) =>
-    callbackOf(expression, provenance, undefined, namedFunctions)
+    callbackOf(expression, provenance, undefined, namedFunctions) ?? resolveCall?.(expression)
   for (const item of object.properties) {
     const name = item.name
     if (!name || !(ts.isIdentifier(name) || ts.isStringLiteral(name) || ts.isNumericLiteral(name))) {
@@ -1733,6 +1734,34 @@ export function effectDeclarations(program: ts.Program) {
     activation: (call: ts.CallExpression) => activationProof(call, provenance),
     handlerEntry: (call: ts.CallExpression, scope: ts.ParameterDeclaration) =>
       registeredHandler(call, { scope, symbols: scopeSymbols(scope, provenance) }, provenance),
+    componentBody: (call: ts.CallExpression) =>
+      !ts.isOptionalChain(call) && isComponentFactory(call.expression, provenance)
+        ? callbackOf(call.arguments[1], provenance, undefined, false)
+        : undefined,
+    runtimeMethod: (call: ts.CallExpression, name: string) => knownRuntimeCall(call, name, provenance),
+    fromScope: (call: ts.CallExpression, scope: ts.ParameterDeclaration, phase: string) => {
+      if (ts.isOptionalChain(call)) return
+      const name =
+        officialMethod(call, provenance, phase) ??
+        (phase === 'ProviderScope' ? officialMethod(call, provenance, 'CallScope') : undefined)
+      if (name && methodFromParameter(call.expression, name, scope, provenance)) return name
+    },
+    callback: (expression: ts.Expression | undefined) =>
+      callbackOf(expression, provenance, undefined, false),
+    methods: (expression: ts.Expression | undefined) => methodsOf(expression, provenance, false),
+    providerMethods: (expression: ts.Expression | undefined, scope: ts.ParameterDeclaration) => {
+      const owner = { scope, symbols: scopeSymbols(scope, provenance) }
+      return methodsOf(expression, provenance, false, (input) => {
+        const wrapper = knownCall(input, provenance)
+        if (wrapper && implementationCall(wrapper, owner, provenance)) {
+          return callbackOf(wrapper.arguments[0], provenance, undefined, false)
+        }
+      })
+    },
+    protocolRegistration: (call: ts.CallExpression) =>
+      protocolRegistrationSignature(provenance.checker.getResolvedSignature(call)?.declaration),
+    valueCall: (expression: ts.Expression) => knownCall(expression, provenance),
+    member,
   }
 }
 

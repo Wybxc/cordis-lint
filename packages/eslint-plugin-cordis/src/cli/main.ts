@@ -7,6 +7,7 @@ import {
   analyzeScopedPlan,
   compileProject,
   inspectEffectsAssembly,
+  inspectJellyProject,
   type AnalysisReport,
 } from '../analyzer/index.js'
 import {
@@ -57,13 +58,14 @@ const version = (
   }
 ).version
 const defaultPlan = 'cordis.plan.json'
-const help = `Usage\n  cordis-lint check [<plan.json> ... | --project <tsconfig>] [--effects | --native | --scoped] [--strict] [--format terminal|json|sarif]\n  cordis-lint compile --project <tsconfig> --entry <source.ts> [--export <name>] [--config <settings.json>] [--output <plan.json>] [--format json|terminal]\n  cordis-lint explain [<CL code>] [--format terminal|json]\n  cordis-lint inspect [<plan.json>] [--scoped] [--format terminal|json]\n  cordis-lint inspect --effects [--lexical] --project <tsconfig> --entry <project-relative source.ts> [--export <name>] [--format terminal|json]\n  cordis-lint init [<new-plan.json>]\n  cordis-lint --version\n\nWithout an explicit input, check uses tsconfig.json first, then cordis.plan.json.\nRefused checks and native findings exit 1. Unknown checks exit 1 under --strict. Incomplete or refused compilation exits 1. Usage and I/O errors exit 2.\n`
+const help = `Usage\n  cordis-lint check [<plan.json> ... | --project <tsconfig>] [--effects | --native | --scoped] [--strict] [--format terminal|json|sarif]\n  cordis-lint compile --project <tsconfig> --entry <source.ts> [--export <name>] [--config <settings.json>] [--output <plan.json>] [--format json|terminal]\n  cordis-lint explain [<CL code>] [--format terminal|json]\n  cordis-lint inspect [<plan.json>] [--scoped] [--format terminal|json]\n  cordis-lint inspect --effects [--lexical] --project <tsconfig> --entry <project-relative source.ts> [--export <name>] [--format terminal|json]\n  cordis-lint candidates --jelly <engine> --project <tsconfig> --entry <source> [--base-dir <dir>] [--format terminal|json]\n  cordis-lint init [<new-plan.json>]\n  cordis-lint --version\n\nWithout an explicit input, check uses tsconfig.json first, then cordis.plan.json.\nRefused checks and native findings exit 1. Unknown checks exit 1 under --strict. Incomplete or refused compilation exits 1. Usage and I/O errors exit 2.\n`
 
 class UsageError extends Error {}
 
 const supportedFlags = {
   check: ['project', 'native', 'scoped', 'effects', 'strict', 'format'],
   compile: ['project', 'entry', 'export', 'config', 'output', 'format'],
+  candidates: ['jelly', 'project', 'entry', 'base-dir', 'format'],
   explain: ['format'],
   inspect: ['format', 'scoped', 'effects', 'lexical', 'project', 'entry', 'export'],
   init: [],
@@ -384,17 +386,19 @@ function init(path: string, io: Io, cwd: string): number {
   return 0
 }
 
-export function main(
+export async function main(
   argv: readonly string[],
   io: Io = standardIo,
   cwd: string = process.cwd(),
-): number {
+): Promise<number> {
   try {
     const { positionals, values } = parseArgs({
       args: [...argv],
       allowPositionals: true,
       options: {
         project: { type: 'string' },
+        jelly: { type: 'string' },
+        'base-dir': { type: 'string' },
         config: { type: 'string' },
         entry: { type: 'string' },
         export: { type: 'string' },
@@ -445,6 +449,29 @@ export function main(
         )
       case 'compile':
         return compile(values, format, io, cwd)
+      case 'candidates': {
+        if (inputs.length || !values.jelly || !values.project || !values.entry) {
+          throw new UsageError('Candidate inspection requires --jelly, --project and --entry.')
+        }
+        const baseDir = resolve(cwd, values['base-dir'] ?? dirname(values.project))
+        const report = await inspectJellyProject(resolve(cwd, values.project), {
+          engineDir: resolve(cwd, values.jelly),
+          baseDir,
+          entry: values.entry,
+        })
+        if (format === 'json') printJson(io, report)
+        else {
+          io.out('Framework candidates from Jelly ' + report.engine.engine.version + '.\n')
+          io.out('Predicted framework calls: ' + report.engine.modeledCalls.length + '.\n')
+          io.out('Candidate entries with source refinement: ' + report.refinements.length + '.\n')
+          io.out(
+            'Unresolved sites: ' +
+              (report.model.unresolved.length + report.engine.unresolved.length) +
+              '.\n',
+          )
+        }
+        return 0
+      }
       case 'explain':
         return explain(inputs[0], format, io)
       case 'inspect':
