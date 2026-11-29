@@ -320,6 +320,12 @@ consumer body and records the route against the fresh provider and operation
 token. Identifying the two native activation words uses the observed host
 schedule and a source projection. Generation-independent JavaScript
 registration behavior remains a separate application obligation.
+[MandatoryContribution.v](../../verification/rocq/MandatoryContribution.v)
+proves exact journal and binding agreement for the mandatory contribution after
+an accepted owner-only activation ending Active and quiet. Its selection
+conclusion uses a sole dynamic candidate at the tested slot.
+[ReportRouteAuthority.v](../../verification/rocq/ReportRouteAuthority.v)
+instantiates those conditions for both recorded managed C2 provider epochs.
 [Recovery cohort and analyzer comparison](../../benchmarks/recovery-accuracy.md)
 
 For scoped async provider operations, the joint checker proves actual invocation admission under

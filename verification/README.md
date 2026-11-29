@@ -289,6 +289,14 @@ it on disposal. The [Core differential scenario](conformance/runtime.mjs)
 compares that managed run with the extracted model.
 [Independent native and managed observations](../benchmarks/corpora/recovery)
 
+[MandatoryContribution.v](rocq/MandatoryContribution.v) derives the live token
+from a mandatory contribution in the fixed Core body and an accepted owner
+activation ending Active and quiet. The token in the owner's inverse journal is
+the one in the selected provider binding. A sole dynamic candidate gives the
+exact route result. [ReportRouteAuthority.v](rocq/ReportRouteAuthority.v)
+discharges these premises in both recorded C2 epochs and identifies PID 2/token 3
+and PID 4/token 5 on the same consumer.
+
 The [constructed-effect scenarios](conformance/constructed-effects.mjs) replay a plan
 from trusted public authoring and the checked IR produced by compiling the shipped TypeScript
 example. They exercise optional presence changes, child teardown, and failure rollback. The

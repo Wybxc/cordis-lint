@@ -139,6 +139,8 @@ export async function withRocqReference(
       'FailureConfluence.v',
       'EffectElaboration.v',
       'ReportRouteRecoveryBoundary.v',
+      'MandatoryContribution.v',
+      'ReportRouteAuthority.v',
       'AffineEffectSummary.v',
       'InvocationLifetime.v',
       'InvocationReplay.v',
