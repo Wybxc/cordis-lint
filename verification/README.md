@@ -631,6 +631,17 @@ cuts, and consumption of the target job itself. An already enabled FIFO head
 remains at the head with an accepted start after such a word.
 [FIFO head persistence](rocq/QueuedCleanHead.v)
 
+[FIFO accounting](rocq/CleanupFIFO.v) identifies which original predecessors an
+accepted trace has started while a target remains queued. At the target's first
+start, all and only those predecessors have started, in their original order.
+[Conditional head delivery](rocq/CleanupHeadDelivery.v) lifts a local host
+contract for the current enabled head to delivery of a queued target in the
+same observed schedule. An earlier empty checkpoint and accepted protected
+intake establish the initial offers without separate assertions for each queue entry.
+The result counts cleanup starts. Arbitrarily many polls or host receipts may
+intervene, and actual JavaScript job delivery and driver settlement are separate
+premises. [Ready intake](rocq/CleanupReadyIntake.v)
+
 The routing fixture enters a host projector before selection has locked the routing
 batch. Its legitimate reentrant pump queues work. Subsequent cleanup starts remain
 in FIFO order even when a later release finishes first. Inserting a pump boundary

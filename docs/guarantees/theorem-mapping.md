@@ -258,6 +258,12 @@ New admissions, visibility cuts, and consuming the target itself fall outside th
 frame theorem. The [Whale widget regression](../../examples/dsh-whale-widget) checks
 the admission and retirement receipts of a real DSH HTTP request held across
 replacement of its owner.
+[CleanupFIFO.v](../../verification/rocq/CleanupFIFO.v) proves exact predecessor
+order at the first accepted start. [CleanupHeadDelivery.v](../../verification/rocq/CleanupHeadDelivery.v)
+and [CleanupReadyIntake.v](../../verification/rocq/CleanupReadyIntake.v) use a
+host contract for the enabled head and a protected checked schedule from an
+earlier empty queue. They derive an eventual target start and the exact number
+of preceding starts. Event-loop delivery and settlement are separate premises.
 [HTTP and SQLite conformance](../../verification/conformance/local-scope-evidence.mjs)
 [ProgressStutter.v](../../verification/rocq/ProgressStutter.v)
 exhibits authorized repeated startup reads and proves that they can be erased from an
