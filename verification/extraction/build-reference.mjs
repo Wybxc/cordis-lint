@@ -100,6 +100,7 @@ export async function withRocqReference(
         'theories',
         'errors',
         'keys',
+        ...(invocation ? ['edsl/runtime/rt.js'] : []),
       ])
     } catch (error) {
       throw new Error(
@@ -140,6 +141,9 @@ export async function withRocqReference(
       'AffineEffectSummary.v',
       'InvocationLifetime.v',
       'InvocationReplay.v',
+      'ManagedTimerReplay.v',
+      'ManagedTimerExamples.v',
+      'ManagedTimerExtract.v',
       'StartupLifetime.v',
       'ReactiveRetiredRank.v',
       'StartupReadBoundary.v',
@@ -181,12 +185,18 @@ export async function withRocqReference(
       'reference.ml',
       'revision.ml',
     ])
-    const extensionReplay = (proofs, driver, library, target, compiler) => {
+    const extensionReplay = (proofs, driver, library, target, compiler, linked = []) => {
       for (const proof of proofs) {
         copyFileSync(join(verification, 'rocq', proof), join(scratch, proof))
         run('rocq', ['compile', '-Q', '.', '', ...namespaces, proof], { cwd: scratch })
       }
-      const binary = buildReplay(scratch, target, driver, [`${library}.mli`, `${library}.ml`], compiler)
+      const binary = buildReplay(
+        scratch,
+        target,
+        driver,
+        [`${library}.mli`, `${library}.ml`, ...linked],
+        compiler,
+      )
       return (input, args = []) => run(binary, args, { input })
     }
     const queueReplay = queue
@@ -208,8 +218,36 @@ export async function withRocqReference(
           'scoped_replay',
         )
       : undefined
+    const invocationWire = 'invocation_wire.ml'
+    const upstreamTimerRuntime = invocation ? join(scratch, 'upstream-timer-runtime.cjs') : undefined
+    if (upstreamTimerRuntime) {
+      copyFileSync(join(scratch, 'edsl/runtime/rt.js'), upstreamTimerRuntime)
+    }
+    if (invocation) {
+      copyFileSync(
+        join(verification, 'conformance', 'invocation-wire.ml'),
+        join(scratch, invocationWire),
+      )
+    }
     const invocationReplay = invocation
-      ? extensionReplay([], 'invocation-replay.ml', 'invocation_reference', 'invocation_replay')
+      ? extensionReplay(
+          [],
+          'invocation-replay.ml',
+          'invocation_reference',
+          'invocation_replay',
+          undefined,
+          [invocationWire],
+        )
+      : undefined
+    const timerReplay = invocation
+      ? extensionReplay(
+          [],
+          'managed-timer-replay.ml',
+          'invocation_reference',
+          'managed_timer_replay',
+          undefined,
+          [invocationWire],
+        )
       : undefined
     const dataReplay = data
       ? extensionReplay([], 'data-replay.ml', 'data_reference', 'data_replay')
@@ -390,6 +428,8 @@ export async function withRocqReference(
       queueReplay,
       scopedReplay,
       invocationReplay,
+      timerReplay,
+      upstreamTimerRuntime,
       dataReplay,
       startupReplay,
       managedUpdateReplay,

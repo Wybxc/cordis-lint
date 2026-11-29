@@ -499,6 +499,18 @@ schedules uses the erased service observation, while recovery traces include the
 [Compose.v](https://github.com/alpha-beta-eta/cordis-rocq/blob/8a88372292083dd047953a3c746b0ac990178577/theories/Compose.v)
 [ContribConf.v](https://github.com/alpha-beta-eta/cordis-rocq/blob/8a88372292083dd047953a3c746b0ac990178577/theories/Services/ContribConf.v)
 
+### Timer ownership
+
+An admitted timer firing carries the same captured view and retained
+provider generations as a routed invocation. The executable timer overlay
+projects delivery onto the invocation admission relation, keeps pins through
+acknowledgment, refuses new delivery after cancellation, and records one
+terminal cleanup outcome. The closure and cleanup result come from the
+runtime's recorded owner and Node timer contract. These results cover timer
+receipt traces and their projection. Timer fairness and termination of arbitrary async business code remain host assumptions.
+[Timer proof](../../verification/rocq/ManagedTimerReplay.v) ·
+[Actual Notebook replay](../../verification/conformance/managed-timer-evidence.mjs)
+
 ## Extensions and error profiles
 
 | Model                                     | Theorem scope                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                              | Engineering mapping                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                  |

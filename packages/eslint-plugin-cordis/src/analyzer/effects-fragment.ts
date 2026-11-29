@@ -62,6 +62,7 @@ export interface ActivationProof extends CallbackProof {
   readonly structural?: StructuralWord
   readonly handlers: ReadonlyMap<Callback, CallbackProof>
   readonly orderedHandlers: ReadonlyMap<Callback, DeferredCallback>
+  readonly timerHandlers: ReadonlyMap<Callback, CallbackProof & DeferredCallback>
   readonly startup: readonly StartupCallback[]
   readonly providers: ReadonlyMap<Callback, ProviderProof>
 }
@@ -145,6 +146,8 @@ const activationFields = new Set([
   'spawn',
   'acquire',
   'start',
+  'timeout',
+  'interval',
 ])
 const handlerFields = new Set(['use', 'dispatch', 'emit', 'acquire'])
 const opaque: Value = { kind: 'opaque' }
@@ -294,6 +297,7 @@ function same(left: Value, right: Value): boolean {
 class Fragment {
   readonly handlers: Closure[] = []
   readonly orderedHandlers: Closure[] = []
+  readonly timerHandlers: Closure[] = []
   readonly providers: Closure[] = []
   readonly startup: StartupCallback[] = []
   readonly #syntax: Syntax
@@ -917,6 +921,19 @@ class Fragment {
       return data('undefined')
     }
     if (
+      (method.name === 'timeout' || method.name === 'interval') &&
+      first?.kind === 'data' &&
+      first.shape === 'number' &&
+      second?.kind === 'callback' &&
+      !second.scoped &&
+      (args.length === 2 ||
+        (args.length === 3 && third?.kind === 'data' && third.shape === 'plain' && third.json))
+    ) {
+      this.timerHandlers.push(second)
+      this.#charge(unknownWord(node, 'A timer registration needs a lifecycle replay of its own.'))
+      return data('undefined')
+    }
+    if (
       method.name === 'implement' &&
       first?.kind === 'callback' &&
       !first.scoped &&
@@ -1015,15 +1032,34 @@ export function proveActivation(
   const callback = immutableCallback(input, syntax)
   const handlers = new Map<Callback, CallbackProof>()
   const orderedHandlers = new Map<Callback, DeferredCallback>()
+  const timerHandlers = new Map<Callback, CallbackProof & DeferredCallback>()
   const providers = new Map<Callback, ProviderProof>()
   if (!callback)
-    return { complete: false, synchronous: false, handlers, orderedHandlers, startup: [], providers }
+    return {
+      complete: false,
+      synchronous: false,
+      handlers,
+      orderedHandlers,
+      timerHandlers,
+      startup: [],
+      providers,
+    }
   const fragment = new Fragment(syntax, true)
   const activation = fragment.check({ kind: 'callback', node: callback, environment: new Map() }, 0)
   for (const closure of fragment.handlers) {
     const proof = new Fragment(syntax, false).check(closure, 1)
     const previous = handlers.get(closure.node)
     if (!previous || previous.complete) handlers.set(closure.node, proof)
+  }
+  for (const closure of fragment.timerHandlers) {
+    const { node } = closure
+    const proof = new Fragment(syntax, false).check(closure, 0)
+    const previous = timerHandlers.get(node)
+    timerHandlers.set(node, {
+      ...(!previous || previous.complete ? proof : previous),
+      node,
+      authority: capturedAuthorities(closure, previous?.authority),
+    })
   }
   for (const closure of fragment.orderedHandlers) {
     const { node } = closure
@@ -1071,6 +1107,7 @@ export function proveActivation(
     structural: activation.complete && !reactions ? fragment.effects.structural : undefined,
     handlers,
     orderedHandlers,
+    timerHandlers,
     startup: fragment.startup,
     providers,
   }

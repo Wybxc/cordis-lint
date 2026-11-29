@@ -69,6 +69,7 @@ import {
   type LifecycleTraceDispatchMode,
   type LifecycleTraceEvent,
   type LifecycleTraceResource,
+  type LifecycleTraceTimer,
 } from './lifecycle-trace.js'
 import {
   dataPosition,
@@ -108,6 +109,7 @@ import {
 } from './startup.js'
 import { ReactiveWatch, type DerivationFailure, type ReactiveTraceEvent } from './reactive.js'
 import { runStartupTask, startupWork } from './startup-scope.js'
+import { managedTimer, type ManagedTimerOptions, type TimerBody } from './timer.js'
 import {
   InvocationTrace,
   invocationTraceScope,
@@ -131,6 +133,7 @@ type InvocationView = Map<Lane, Binding>
 type Phase = 'activating' | 'starting' | 'active' | 'draining'
 
 const signalAborted = Object.getOwnPropertyDescriptor(AbortSignal.prototype, 'aborted')!.get!
+const signalReason = Object.getOwnPropertyDescriptor(AbortSignal.prototype, 'reason')!.get!
 
 function dispatchSignal(signal?: AbortSignal): AbortSignal | undefined {
   if (signal === undefined) return undefined
@@ -184,7 +187,7 @@ interface Binding {
 
 interface InvocationEnvironment {
   readonly owner: Episode
-  readonly registry: Binding
+  readonly anchor: Episode
   readonly view: InvocationView
   readonly path?: ProviderPath
   readonly own?: number
@@ -255,6 +258,7 @@ interface Episode {
   readonly stop: AbortController
   derivations?: ReactiveSubscription[]
   dataUpdates?: Set<Binding>
+  armTimers?: (() => void)[]
   phase: Phase
   startup?: PendingStartup
   legacyStartupProjection: boolean
@@ -276,6 +280,11 @@ export interface LifecycleInspection {
     readonly dependencies: readonly { readonly service: string; readonly generation: number }[]
     readonly failure?: unknown
     readonly derivationFailures?: readonly DerivationFailure[]
+  }[]
+  readonly timerFailures?: readonly {
+    readonly instance: number
+    readonly generation: number
+    readonly error: unknown
   }[]
   readonly cleanupFailures: readonly {
     readonly instance: number
@@ -379,6 +388,7 @@ class DirectRuntime implements LifecycleRuntime {
   #waiters?: Set<() => void>
   #retirementWaiters?: Set<() => void>
   readonly #cleanupFailures: LifecycleInspection['cleanupFailures'][number][] = []
+  #timerFailures?: NonNullable<LifecycleInspection['timerFailures']>[number][]
   #nextInstance = 0
   #nextRoot = 0
   #nextGeneration = 0
@@ -855,7 +865,13 @@ class DirectRuntime implements LifecycleRuntime {
         ...(derivationFailures?.length && { derivationFailures }),
       }
     })
-    return { instances, cleanupFailures: this.#cleanupFailures.map((failure) => ({ ...failure })) }
+    return {
+      instances,
+      cleanupFailures: this.#cleanupFailures.map((failure) => ({ ...failure })),
+      ...(this.#timerFailures && {
+        timerFailures: this.#timerFailures.map((failure) => ({ ...failure })),
+      }),
+    }
   }
 
   #activeLineage(episode: Episode): boolean {
@@ -981,7 +997,7 @@ class DirectRuntime implements LifecycleRuntime {
     request?: number,
     path?: ProviderPath,
   ): Promise<DispatchResult<unknown>> {
-    const invocation = this.#prepareInvocation(owner, binding, path)
+    const invocation = this.#prepareInvocation(owner, binding.episode, path)
     if (!invocation) {
       if (!deferBody) this.#endRoute(request, true)
       return { kind: 'absent' }
@@ -998,12 +1014,12 @@ class DirectRuntime implements LifecycleRuntime {
 
   #prepareInvocation(
     owner: Episode,
-    binding: Binding,
+    anchor: Episode,
     path?: ProviderPath,
   ): PreparedInvocation | undefined {
     const view = this.#captureInvocationView(owner)
-    const retention = this.#pinInvocation(owner, binding, view)
-    return retention && { ...retention, environment: { owner, registry: binding, view, path } }
+    const retention = this.#pinInvocation(owner, anchor, view)
+    return retention && { ...retention, environment: { owner, anchor, view, path } }
   }
 
   #releaseInvocation(pins: ReadonlySet<Episode>, view: InvocationView): boolean {
@@ -1029,7 +1045,7 @@ class DirectRuntime implements LifecycleRuntime {
       request: request!,
       call,
       owner: environment.owner.id,
-      registry: environment.registry.episode.id,
+      registry: environment.anchor.id,
       registration: registration!,
       pins: [...pins].map(({ id }) => id),
     })
@@ -1072,7 +1088,7 @@ class DirectRuntime implements LifecycleRuntime {
     const plans: { prepared: PreparedInvocation; entry: RegistryEntry<Episode, Callback> }[] = []
     if (selection.kind === 'value') {
       for (const entry of selection.value) {
-        const prepared = this.#prepareInvocation(entry.owner, binding, path)
+        const prepared = this.#prepareInvocation(entry.owner, binding.episode, path)
         if (!prepared) {
           this.#endRoute(request, false)
           for (const item of plans) {
@@ -1200,14 +1216,14 @@ class DirectRuntime implements LifecycleRuntime {
     return captured && view.get(captured.lane)
   }
 
-  #pinInvocation(owner: Episode, binding: Binding, view: InvocationView) {
-    const pins = new Set([owner, binding.episode, ...[...view.values()].map(({ episode }) => episode)])
+  #pinInvocation(owner: Episode, anchor: Episode, view: InvocationView) {
+    const pins = new Set([owner, anchor, ...[...view.values()].map(({ episode }) => episode)])
     const ancestors: number[] = []
     for (const episode of pins) {
       const parent = episode.instance.parent
       if (parent && !pins.has(parent)) {
         pins.add(parent)
-        if (this.#trace) ancestors.push(parent.id)
+        if (this.#trace || this.#lifecycle) ancestors.push(parent.id)
       }
     }
     for (const episode of pins) if (episode.phase !== 'active') return
@@ -1469,7 +1485,7 @@ class DirectRuntime implements LifecycleRuntime {
     }
     const owner = binding.episode
     const view = this.#captureInvocationView(owner)
-    const invocationPins = this.#pinInvocation(owner, binding, view)
+    const invocationPins = this.#pinInvocation(owner, owner, view)
     if (!invocationPins) throw new TypeError('The provider’s invocation view is closed.')
     const lifecycle = this.#lifecycle
     const call = lifecycle ? this.#nextCall++ : undefined
@@ -1484,7 +1500,7 @@ class DirectRuntime implements LifecycleRuntime {
     })
     const nested = new Set(path).add(operation.identity)
     return this.#runInvocation(
-      { owner, registry: binding, view, path: nested, own: owner.id },
+      { owner, anchor: owner, view, path: nested, own: owner.id },
       { ...invocationPins, call, signal },
       (facade) => {
         const result = operation.run(facade, args)
@@ -1503,7 +1519,7 @@ class DirectRuntime implements LifecycleRuntime {
     call: number | undefined,
   ): InvocationTraceScope | undefined {
     if (!this.#lifecycle && (!recordLegacy || !this.#trace)) return
-    const { owner, registry, view } = environment
+    const { owner, anchor, view } = environment
     const targets: InvocationTraceTarget[] = []
     const { realm } = owner.instance
     const identity = (reference: object, resource: boolean) => {
@@ -1521,7 +1537,7 @@ class DirectRuntime implements LifecycleRuntime {
       ])
       const invocation = legacy.admit({
         owner: owner.id,
-        registry: registry.episode.id,
+        registry: anchor.id,
         providers,
         ancestors: ancestors!,
         resources: [...owner.instance.definition.resources].map((service) =>
@@ -1745,6 +1761,7 @@ class DirectRuntime implements LifecycleRuntime {
     registration?: { readonly position: number; readonly priority: number; readonly orderKey?: string },
     authority?: LifecycleProjectionAuthority,
     data?: TraceDataOwnership,
+    timer?: LifecycleTraceTimer,
   ): void {
     const trace = this.#lifecycle
     const undo =
@@ -1762,9 +1779,89 @@ class DirectRuntime implements LifecycleRuntime {
       ...(binding && { binding: [trace.service(binding.lane), binding.episode.id] as const }),
       ...registration,
       ...(authority && { authority }),
+      ...(timer && { timer }),
     }
     if (data) trace.emit(ownership, { data })
     else trace.emit(ownership)
+  }
+
+  #registerTimer(
+    episode: Episode,
+    mode: LifecycleTraceTimer['mode'],
+    delay: number,
+    body: TimerBody,
+    options: ManagedTimerOptions | undefined,
+  ): void {
+    const token = this.#lifecycle ? this.#nextToken++ : undefined
+    let reported = false
+    const reportFailure = (error: unknown) => {
+      if (reported) return
+      reported = true
+      const failures = (this.#timerFailures ??= [])
+      failures.push({ instance: episode.instance.id, generation: episode.id, error })
+    }
+    const timer = managedTimer(
+      mode,
+      delay,
+      body,
+      options,
+      () => episode.phase === 'active',
+      (callback) => this.#runTimer(episode, token, callback, reportFailure),
+    )
+    this.#own(
+      episode,
+      timer.release,
+      'sync-resource',
+      undefined,
+      token,
+      undefined,
+      undefined,
+      undefined,
+      token === undefined ? undefined : { mode, delay },
+    )
+    const timers = (episode.armTimers ??= [])
+    timers.push(timer.arm)
+  }
+
+  async #runTimer(
+    episode: Episode,
+    timer: number | undefined,
+    body: TimerBody,
+    reportFailure: (error: unknown) => void,
+  ): Promise<void> {
+    const invocation = this.#prepareInvocation(episode, episode)
+    if (!invocation) return
+    const { environment, pins, ancestors } = invocation
+    const lifecycle = this.#lifecycle
+    const call = lifecycle ? this.#nextCall++ : undefined
+    if (lifecycle) {
+      lifecycle.emit({
+        kind: 'timer-call',
+        timer: timer!,
+        call: call!,
+        owner: episode.id,
+        registry: episode.id,
+        pins: [...pins].map(({ id }) => id),
+        providers: [...environment.view.values()].map((binding) => [
+          lifecycle.service(binding.lane),
+          binding.episode.id,
+        ]),
+        ancestors,
+        resources: [...episode.instance.definition.resources].map((service) =>
+          lifecycle.service(ownLane(episode.instance.realm, service)),
+        ),
+      })
+    }
+    const signal = episode.stop.signal
+    try {
+      await this.#runInvocation(environment, { pins, ancestors, call, signal }, (facade) =>
+        body(facade as CallScope),
+      )
+    } catch (error) {
+      if (!signalAborted.call(signal) || error !== signalReason.call(signal)) {
+        reportFailure(error)
+      }
+    }
   }
 
   #publish(episode: Episode): void {
@@ -1804,6 +1901,9 @@ class DirectRuntime implements LifecycleRuntime {
           }
         : undefined,
     )
+    const timers = episode.armTimers
+    delete episode.armTimers
+    for (const arm of timers ?? []) arm()
   }
 
   #completeVisibility(updateWatches?: () => void): void {
@@ -2437,6 +2537,10 @@ class DirectRuntime implements LifecycleRuntime {
             throw new TypeError(`${definition.name} has no declared edge to that child.`)
           this.#allocate(component, config, ['spawn', episode.children.size], instance.realm, episode)
         }),
+      timeout: (delay: number, body: TimerBody, options?: ManagedTimerOptions) =>
+        effect(() => this.#registerTimer(episode, 'timeout', delay, body, options)),
+      interval: (delay: number, body: TimerBody, options?: ManagedTimerOptions) =>
+        effect(() => this.#registerTimer(episode, 'interval', delay, body, options)),
       acquire: <Value>(driver: ActivationResourceDriver<Value>) =>
         effect(() => {
           const { acquire, release } = driver

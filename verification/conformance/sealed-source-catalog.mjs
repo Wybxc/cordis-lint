@@ -26,7 +26,7 @@ const fromHere = createRequire(import.meta.url)
 const typescriptHome = dirname(realpathSync(fromHere.resolve('typescript/package.json')))
 const typescriptEngine = realpathSync(fromHere.resolve('typescript'))
 const artifacts = new WeakMap()
-const intrinsics = new Set(['node:async_hooks', 'node:events', 'node:util'])
+const intrinsics = new Set(['node:async_hooks', 'node:events', 'node:timers', 'node:util'])
 const factories = new Set([
   'defineComponent',
   'defineRealm',

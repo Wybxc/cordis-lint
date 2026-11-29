@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 
 const list = (items) => (items.length ? items.join(',') : '-')
 
-function wire(event) {
+export function wire(event) {
   const { kind, invocation, ticket } = event
   switch (kind) {
     case 'publish':
@@ -27,18 +27,14 @@ function wire(event) {
   }
 }
 
-function assertReplay(replay, commands) {
+export function assertReplay(replay, commands, label = 'Invocation') {
   const results = replay(commands.map(([command]) => command).join('\n') + '\n')
     .trimEnd()
     .split('\n')
     .map(JSON.parse)
   assert.equal(results.length, commands.length)
   for (const [index, [command, accepted]] of commands.entries()) {
-    assert.equal(
-      results[index].accepted,
-      accepted,
-      `Invocation replay command ${index + 1}: ${command}`,
-    )
+    assert.equal(results[index].accepted, accepted, `${label} replay command ${index + 1}: ${command}`)
   }
 }
 

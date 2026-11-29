@@ -36,6 +36,12 @@ For a request-specific file, declare its service in the component's
 inside that scope. The Agent Harness closes the file after its tool call settles.
 [File tool and driver](../../examples/agent-harness/app.ts)
 
+Use `ctx.timeout` or `ctx.interval` for work driven by a timer. In the notes app,
+the observer flushes a batch through an ordinary async callback. The runtime
+owns the schedule and waits for its admitted callback before releasing the
+observer and its captured resources. `{ ref: false }` lets a standalone worker
+exit when an idle timer is the only pending host work. [Notebook observer](../../examples/lifecycle-effects/app.ts)
+
 If a worker has pending asynchronous work, its release should signal it and
 await its completion. Durable notes and transcripts stay in the database after their handles close. Run the notes lifecycle tests to see startup failure, late leases,
 and worker drain exercised against real local resources.

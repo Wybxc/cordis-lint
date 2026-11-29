@@ -294,6 +294,30 @@ After full unload, every tagged acquisition in the native journal has one
 release outcome or one leak outcome. The host reports whether release succeeded.
 [Exact outcomes in the resource reference](rocq/ResourceExactnessBridge.v)
 
+### Managed timer invocation replay
+
+The timer reducer delegates a firing's exact snapshot to the invocation
+checker. Once a timer is canceled, the reducer refuses a queued proposal.
+An interval can admit again after its preceding invocation acknowledges.
+Timer release requires cancellation and acknowledgment of all admitted
+firings. A terminal timer has one cleanup outcome. The proof uses the
+recorded owner, captured dependencies and permitted resources. Native
+timer delivery and the outcome of physical cleanup are host observations.
+[Timer reducer and proofs](rocq/ManagedTimerReplay.v) ·
+[Executable proof cases](rocq/ManagedTimerExamples.v)
+
+The default gate consumes actual Node lifecycle receipts and a Notebook
+HTTP and SQLite restart. It checks the runtime pin list against the captured
+snapshot, projects the timer and invocation actions, and refuses altered
+receipts for late admission, overlapping delivery, premature cleanup and
+duplicate release. Separate execution of the pinned upstream timer runtime
+checks its queued-notification fence and observes its async callback
+lifetime. The direct timer's admitted callback holds its dependencies
+through acknowledgment. The full direct lifecycle refinement of arbitrary
+managed programs remains open.
+[Runtime replay](conformance/managed-timer.mjs) ·
+[Upstream comparison](conformance/upstream-timer-evidence.mjs)
+
 [ContributionBuckets.v](rocq/ContributionBuckets.v) represents the shared runtime store
 as ordered key buckets over upstream `Contrib`. A registration extends one bucket with
 a fresh token. Withdrawal removes that token, including one of two equal values, and

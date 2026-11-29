@@ -217,6 +217,7 @@ export type {
   LifecycleTraceIdentityProbe,
   LifecycleTraceInvocationAction,
   LifecycleTraceResource,
+  LifecycleTraceTimer,
   LifecycleTraceSelectionResult,
   LifecycleTraceView,
 } from './effects/lifecycle-trace.js'
@@ -265,3 +266,5 @@ export type {
   TraceGroupedDeriveProvision,
   TracePriorityObservation,
 } from './effects/chronological-trace.js'
+
+export type { ManagedTimerOptions } from './effects/timer.js'

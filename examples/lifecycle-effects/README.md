@@ -36,9 +36,12 @@ closes any lease that subsequently arrives.
 The handlers call these methods through `scope.use(Notes)`. Try `/alpha/notes/tenant` or
 `/beta/notes/tenant` to see a child route use the private service of its own notebook.
 The runtime owns each database connection, route, process listener and background
-worker. When requests create notes, the worker batches the corresponding events and
-prints the indexed note IDs. The observer can receive events when the HTTP registry
-is absent.
+worker. The observer batches committed note events with `ctx.interval`. The timer
+starts when the observer publishes and stays unref'ed so an idle process can exit.
+A scheduled notification cannot start a new batch after retirement. An admitted
+batch holds the observer and its captured SQLite generation until it finishes.
+The observer then flushes events it already accepted during shutdown. It can receive
+events when the HTTP registry is absent.
 
 ## Tenant policies and tags
 

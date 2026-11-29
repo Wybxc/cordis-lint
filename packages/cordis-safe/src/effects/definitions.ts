@@ -1,3 +1,4 @@
+import type { ManagedTimerOptions } from './timer.js'
 import { types } from 'node:util'
 import type { JsonValue } from '../model/program.js'
 import { normalizeJson } from './json-data.js'
@@ -391,6 +392,18 @@ export interface ActivationScope<
     ) => void | PromiseLike<void>,
   ): void
   start<Value>(driver: ResourceDriver<Value>): void
+  /** Executes once after publication, in a generation-owned invocation. */
+  timeout(
+    delay: number,
+    body: (this: void, scope: CallScope<Available, Resources>) => void | PromiseLike<void>,
+    options?: ManagedTimerOptions,
+  ): void
+  /** Schedules the next delivery after the previous invocation and its managed work drain. */
+  interval(
+    delay: number,
+    body: (this: void, scope: CallScope<Available, Resources>) => void | PromiseLike<void>,
+    options?: ManagedTimerOptions,
+  ): void
   spawn<Config>(component: ComponentRef<Config> & Children, config: NoInfer<Config>): void
   acquire<Value>(driver: ActivationResourceDriver<Value>): Value
 }

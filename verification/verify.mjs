@@ -85,6 +85,13 @@ import {
 } from './conformance/scoped-optional-failure-evidence.mjs'
 import { verifyDirectEffects } from './conformance/direct-effects.mjs'
 import { verifyInvocationRuntime } from './conformance/invocation.mjs'
+import { verifyManagedTimerReplay } from './conformance/managed-timer.mjs'
+import {
+  runManagedNotebookTimerEvidence,
+  runManagedTimerFenceEvidence,
+} from './conformance/managed-timer-evidence.mjs'
+import { verifyUpstreamTimerRuntime } from './conformance/upstream-timer-evidence.mjs'
+import { createNotesApplication } from '../examples/lifecycle-effects/app.ts'
 import {
   verifyGroupedSettlementCompletion,
   verifyLifecycleCompletion,
@@ -183,6 +190,8 @@ await withRocqReference(
       queueReplay,
       scopedReplay,
       invocationReplay,
+      timerReplay,
+      upstreamTimerRuntime,
       dataReplay,
       startupReplay,
       directReplay,
@@ -211,6 +220,15 @@ await withRocqReference(
     const compiledStates = verifyScopedCompiledEffects(api, compileProject, scopedReplay)
     await verifyDirectEffects(api, scopedReplay)
     const invocationScenarios = await verifyInvocationRuntime(api, invocationReplay)
+    const timerFence = verifyManagedTimerReplay(timerReplay, await runManagedTimerFenceEvidence(api))
+    const timerNotebook = verifyManagedTimerReplay(
+      timerReplay,
+      await runManagedNotebookTimerEvidence(createNotesApplication),
+    )
+    await verifyUpstreamTimerRuntime(upstreamTimerRuntime)
+    console.log(
+      `Rocq managed timers: ${timerFence.receipts}/${timerNotebook.receipts} ownership receipts with ${timerFence.refused + timerNotebook.refused} refused changes across native queue and Notebook restart.`,
+    )
     await verifyDataMembers(api, dataReplay)
     const startupScenarios = await verifyStartupRuntime(api, startupReplay)
     const scopedBegin = await runScopedBeginEvidence(api)

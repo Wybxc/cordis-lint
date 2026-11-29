@@ -5,6 +5,7 @@ import {
   proveActivation,
   type ActivationProof,
   type Callback,
+  type CallbackProof,
   type ProtocolRegistration,
   type ProtocolShape,
   type ProtocolSignature,
@@ -620,9 +621,12 @@ function ambientCall(
     phase === 'derivation-scope'
   )
     return name
-  // A directly installed repeating timer persists beyond the call. A timer
-  // iterator and ordinary awaited business I/O stay within the callback contract.
-  if (name === 'setInterval' && !/(^|[/\\])promises\.d\.ts$/.test(source.fileName)) {
+  // The host can deliver callback timers after the invocation has acknowledged.
+  // Promise-based waits use the ordinary asynchronous ownership rules.
+  if (
+    (name === 'setTimeout' || name === 'setInterval' || name === 'setImmediate') &&
+    !/(^|[/\\])promises\.d\.ts$/.test(source.fileName)
+  ) {
     return name
   }
 }
@@ -1578,7 +1582,7 @@ function inspectComponent(
   const lifecycle = new LifecycleCalls(provenance)
   const tested = new Map<
     Callback,
-    Set<Phase | 'scoped-operation' | 'provider-local-scope' | 'continuation-handler'>
+    Set<Phase | 'scoped-operation' | 'provider-local-scope' | 'continuation-handler' | 'timer-handler'>
   >()
   let localCall: ts.CallExpression | undefined
   let publicationCall: ts.CallExpression | undefined
@@ -1724,7 +1728,7 @@ function inspectComponent(
     phase: Phase,
     target: ts.Node,
     issues: ReadonlySet<Check>,
-    callback?: Callback,
+    callbackProof?: CallbackProof,
     deferredScope = false,
     lifecycleWitness?: DirectEffectObligation['evidence'],
   ): void {
@@ -1732,7 +1736,6 @@ function inspectComponent(
       phase === 'activation'
         ? ['synchronous-activation', 'scope-lifetime', 'managed-effects', 'bounded-effects']
         : ['scope-lifetime', 'managed-effects', 'bounded-effects']
-    const callbacks = phase === 'operation' ? proof.providers : proof.handlers
     const complete =
       phase === 'activation'
         ? proof.complete
@@ -1741,7 +1744,7 @@ function inspectComponent(
           phase !== 'derivation-scope' &&
           phase !== 'publication-scope' &&
           !deferredScope &&
-          !!(callback && callbacks.get(callback)?.complete)
+          callbackProof?.complete === true
     for (const obligation of tests) {
       let verified = complete
       if (phase === 'activation' && obligation === 'synchronous-activation')
@@ -1751,9 +1754,11 @@ function inspectComponent(
           complete &&
           proof.startup.length === 0 &&
           proof.orderedHandlers.size === 0 &&
-          [...proof.handlers.values(), ...proof.providers.values()].every(
-            (deferred) => deferred.complete,
-          )
+          [
+            ...proof.handlers.values(),
+            ...proof.timerHandlers.values(),
+            ...proof.providers.values(),
+          ].every((deferred) => deferred.complete)
       }
       if (phase === 'activation' && obligation === 'managed-effects' && proof.startup.length !== 0) {
         verified = false
@@ -1824,8 +1829,10 @@ function inspectComponent(
     providerScope = false,
     continuationIndex?: number,
   ): void {
-    const audit =
-      continuationIndex !== undefined
+    const timer = phase === 'handler' && scopeIndex === 0
+    const audit = timer
+      ? 'timer-handler'
+      : continuationIndex !== undefined
         ? 'continuation-handler'
         : providerScope
           ? phase === 'local-scope'
@@ -1876,9 +1883,11 @@ function inspectComponent(
       const deferred =
         phase === 'operation'
           ? proof.providers.get(callback)
-          : continuationIndex !== undefined
-            ? proof.orderedHandlers.get(callback)
-            : undefined
+          : timer
+            ? proof.timerHandlers.get(callback)
+            : continuationIndex !== undefined
+              ? proof.orderedHandlers.get(callback)
+              : undefined
       const sources = deferred ? { symbols: new Set([...outer.symbols, ...deferred.authority]) } : outer
       const retained = captures(
         callback,
@@ -2104,6 +2113,10 @@ function inspectComponent(
         const handler = callbackOf(node.arguments[1], provenance)
         if (handler) inspect(handler, 'handler', 1, owner)
       }
+      if (phase === 'activation' && (name === 'timeout' || name === 'interval')) {
+        const handler = callbackOf(node.arguments[1], provenance)
+        if (handler) inspect(handler, 'handler', 0, owner)
+      }
       if ((phase === 'activation' || phase === 'startup-scope') && name === 'provide') {
         const reference = node.arguments[0] && constructionReference(node.arguments[0], provenance)
         if (typeof reference === 'object' || reference === 'operational') {
@@ -2216,11 +2229,14 @@ function inspectComponent(
         }
       }
     }
+    const callbackProof = (
+      timer ? proof.timerHandlers : phase === 'operation' ? proof.providers : proof.handlers
+    ).get(callback)
     check(
       phase,
       callback,
       issues,
-      callback,
+      callbackProof,
       providerScope || continuationIndex !== undefined,
       lifecycleWitness,
     )
@@ -2272,6 +2288,7 @@ function inspectComponent(
     inspect(activation, 'activation', 0)
     const owner = { symbols: scopeSymbols(activation.parameters[0], provenance) }
     for (const handler of proof.handlers.keys()) inspect(handler, 'handler', 1, owner)
+    for (const handler of proof.timerHandlers.keys()) inspect(handler, 'handler', 0, owner)
     for (const handler of proof.orderedHandlers.keys()) inspect(handler, 'handler', 2, owner, false, 1)
     for (const [method, provider] of proof.providers) {
       inspect(method, 'operation', provider.scoped ? 0 : undefined, owner, provider.scoped)
@@ -2280,8 +2297,9 @@ function inspectComponent(
   if (obligations.slice(firstObligation).some(({ verdict }) => verdict === 'unknown')) {
     const incomplete =
       proof.obstruction ??
-      [...proof.handlers.values(), ...proof.providers.values()].find((deferred) => !deferred.complete)
-        ?.obstruction
+      [...proof.handlers.values(), ...proof.timerHandlers.values(), ...proof.providers.values()].find(
+        (deferred) => !deferred.complete,
+      )?.obstruction
     const driver = proof.startup[0]
     const ordered = proof.orderedHandlers.values().next().value
     diagnostics.push(

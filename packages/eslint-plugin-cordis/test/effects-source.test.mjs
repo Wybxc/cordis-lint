@@ -2836,6 +2836,93 @@ component({ name: 'business', requires: [Registry] }, (activation) => {
   )
 })
 
+test('invocation checks reject callback timers while preserving awaited waits and local bindings', (context) => {
+  const item = fixture(
+    context,
+    preamble +
+      `
+import { setTimeout as schedule, setImmediate as immediate } from 'node:timers'
+component({ name: 'timer user', requires: [Registry] }, (ctx) => {
+  ctx.use(Registry).register('/notes', async (request) => {
+    schedule(() => {}, 10) // imported callback timer
+    immediate(() => {}) // immediate callback
+    globalThis.setTimeout(() => {}, 10) // global callback timer
+    await pause(1) // awaited promise
+    {
+      const setTimeout = (body: () => void) => body()
+      setTimeout(() => {}) // local binding
+    }
+    return request
+  })
+})
+`,
+  )
+  const report = analyzeEffectsSource(item.program, item.source)
+  const lines = item.contents.split('\n')
+  assert.deepEqual(
+    refused(report)
+      .filter(({ stableCode }) => stableCode === 'CL6003')
+      .map(({ line }) => lines[line - 1].split('// ')[1]),
+    ['imported callback timer', 'immediate callback', 'global callback timer'],
+  )
+})
+
+test('managed timer registrations contribute to the activation bound and check their own callback', (context) => {
+  const item = fixture(
+    context,
+    preamble +
+      `
+component({ name: 'timed', maxEffects: 2 }, (ctx) => {
+  const schedule = (body: () => void) => ctx.timeout(0, body, { ref: false })
+  schedule(() => {})
+  ctx.interval(10, () => {})
+})
+`,
+  )
+  assert.deepEqual(
+    ts.getPreEmitDiagnostics(item.program).map(({ code }) => code),
+    [],
+  )
+  const result = analyzeProject(item.config, { mode: 'effects' })
+  assert.equal(result.verdict, 'admitted')
+  const bound = result.obligations.find(
+    ({ phase, check }) => phase === 'activation' && check === 'bounded-effects',
+  )
+  assert.equal(bound?.evidence.effectUpperBound, 2)
+  assert.equal(
+    result.obligations.filter(({ phase, verdict }) => phase === 'handler' && verdict === 'verified')
+      .length,
+    6,
+  )
+})
+
+test('a managed timer callback cannot reuse activation authority or install a detached timer', (context) => {
+  const item = fixture(
+    context,
+    preamble +
+      `
+component({ name: 'timed', requires: [Registry], maxEffects: 1 }, (ctx) => {
+  ctx.interval(10, (scope) => {
+    ctx.has(Registry)
+    scope.signal.throwIfAborted()
+    setTimeout(() => {}, 1)
+  })
+})
+`,
+  )
+  assert.deepEqual(
+    ts.getPreEmitDiagnostics(item.program).map(({ code }) => code),
+    [],
+  )
+  const output = analyzeEffectsSource(item.program, item.source)
+  assert.deepEqual(
+    refused(output)
+      .map(({ stableCode }) => stableCode)
+      .sort(),
+    ['CL6002', 'CL6003'],
+  )
+})
+
 test('type assertions cannot substitute a fake namespace or a mutable callback property', (context) => {
   const item = fixture(
     context,

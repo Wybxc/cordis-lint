@@ -62,6 +62,7 @@ test('dormant source rows cannot hide a capability failure or startup before the
   for (const effect of [
     'ctx.use(OldOutput)',
     'ctx.has(First)',
+    'ctx.timeout(10, () => {})',
     'ctx.start({ acquire: () => { throw new Error("start failed") }, release() {} })',
   ]) {
     const defs = sources['defs.ts'].replace(

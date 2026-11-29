@@ -36,6 +36,11 @@ export type LifecycleTraceView = readonly LifecycleTraceBinding[]
 
 export type LifecycleTraceResource = 'registry' | 'data' | 'sync-resource' | 'startup'
 
+export interface LifecycleTraceTimer {
+  readonly mode: 'timeout' | 'interval'
+  readonly delay: number
+}
+
 export type LifecycleTraceDispatchMode = 'selection' | 'broadcast' | 'ordered'
 
 export type LifecycleTraceSelectionResult = 'value' | 'absent' | 'conflict'
@@ -210,6 +215,7 @@ export type LifecycleTraceEvent =
       readonly generation: number
       readonly token: number
       readonly resource: LifecycleTraceResource
+      readonly timer?: LifecycleTraceTimer
       readonly binding?: LifecycleTraceBinding
       readonly position?: number
       readonly priority?: number
@@ -253,6 +259,17 @@ export type LifecycleTraceEvent =
       readonly registry: number
       readonly registration: number
       readonly pins: readonly number[]
+    }
+  | {
+      readonly kind: 'timer-call'
+      readonly timer: number
+      readonly call: number
+      readonly owner: number
+      readonly registry: number
+      readonly pins: readonly number[]
+      readonly providers: LifecycleTraceView
+      readonly ancestors: readonly number[]
+      readonly resources: readonly number[]
     }
   | {
       readonly kind: 'provider-call'

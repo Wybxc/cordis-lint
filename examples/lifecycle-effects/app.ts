@@ -2,7 +2,6 @@ import { mkdir } from 'node:fs/promises'
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http'
 import { dirname } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
-import { setInterval } from 'node:timers/promises'
 import {
   callback,
   createLifecycleRuntime,
@@ -250,35 +249,12 @@ export interface ObserverOptions {
   readonly onEvent: (note: Note) => void
   readonly onWorkerState?: (state: WorkerState) => void
   readonly flushEveryMs?: number
-  readonly onFlush?: (notes: readonly Note[]) => void | Promise<void>
+  readonly onFlush?: (notes: readonly Note[], batch: ObserverBatch) => void | Promise<void>
 }
 
-function beginWorker(config: ObserverOptions, pending: Note[]) {
-  const controller = new AbortController()
-  async function flush() {
-    if (pending.length) await config.onFlush?.(pending.splice(0))
-  }
-  const done = (async () => {
-    config.onWorkerState?.('started')
-    try {
-      for await (const _ of setInterval(config.flushEveryMs ?? 1000, undefined, {
-        signal: controller.signal,
-        ref: false,
-      })) {
-        await flush()
-      }
-    } catch (error) {
-      if (!(controller.signal.aborted && error instanceof Error && error.name === 'AbortError')) {
-        throw error
-      }
-    } finally {
-      config.onWorkerState?.('stopped')
-    }
-  })()
-  // Release also awaits this promise and reports any failure to the runtime.
-  void done.catch(() => {})
-  return { controller, done, flush }
-}
+export type ObserverBatch =
+  | { readonly source: 'timer'; readonly generation: number; readonly signal: AbortSignal }
+  | { readonly source: 'shutdown' }
 
 const Observer = defineComponent(
   { name: 'notes observer', requires: [Notes] },
@@ -293,18 +269,39 @@ const Observer = defineComponent(
         process.off('beforeExit', listener)
       },
     })
+    let drainFailure: { readonly error: unknown } | undefined
     ctx.acquire({
-      acquire: () => beginWorker(config, pending),
-      release: async ({ controller, done, flush }) => {
-        try {
-          config.onWorkerState?.('draining')
-        } finally {
-          controller.abort()
-          await done
-          await flush()
+      acquire(signal) {
+        config.onWorkerState?.('started')
+        const draining = () => {
+          try {
+            config.onWorkerState?.('draining')
+          } catch (error) {
+            drainFailure = { error }
+          }
         }
+        signal.addEventListener('abort', draining, { once: true })
+        return { signal, draining }
+      },
+      async release({ signal, draining }) {
+        signal.removeEventListener('abort', draining)
+        config.onWorkerState?.('stopped')
+        if (pending.length) await config.onFlush?.(pending.splice(0), { source: 'shutdown' })
+        if (drainFailure) throw drainFailure.error
       },
     })
+    ctx.interval(
+      config.flushEveryMs ?? 1000,
+      async (scope) => {
+        if (!pending.length) return
+        await config.onFlush?.(pending.splice(0), {
+          source: 'timer',
+          generation: scope.use(Notes).generation(),
+          signal: scope.signal,
+        })
+      },
+      { ref: false },
+    )
     ctx.use(Notes).created((note) => {
       config.onEvent(note)
       if (config.onFlush) pending.push(note)
@@ -357,11 +354,13 @@ export interface ApplicationOptions {
   readonly beforeReady?: DatabaseConfig['beforeReady']
   readonly onClose?: DatabaseConfig['onClose']
   readonly observer?: ObserverOptions
+  readonly traceLifecycle?: boolean
 }
 
 export function createNotesApplication(options: ApplicationOptions) {
   const runtime = createLifecycleRuntime({
     roots: [Http, Database, Notebook, Observer, NoteAudit, SearchIndex, TenantProfile, Preview],
+    traceLifecycle: options.traceLifecycle,
   })
   let generation = 0
   const http = runtime.install(Http, undefined)

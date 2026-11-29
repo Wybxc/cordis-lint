@@ -32,6 +32,25 @@ The runtime also provides `ctx.signal`. Activation authority expires when the
 synchronous activation finishes. Successful acquisitions stay owned until
 the generation's cleanup.
 
+### Managed timers
+
+`ctx.timeout(delay, body, options?)` registers one firing. `ctx.interval(delay,
+body, options?)` schedules the next firing after the previous invocation and
+its owned work acknowledge completion, with a fresh delay each time. Each
+registration consumes one activation effect. Delays are integer milliseconds
+up to 2,147,483,647. A timeout accepts zero and an interval starts at one.
+
+The generation arms the timer after publication. `body(scope)` receives a
+`CallScope` with the owner's declared dependencies and temporary resource
+authority. Retirement aborts the scope and fences queued notifications before
+they can enter. A callback already admitted keeps the generations it captured
+until the body, tracked work and cleanup finish. This requires the body and
+its external work to settle.
+
+Pass `{ ref: false }` to let the Node process exit with just this timer
+pending. Runtime inspection records the first unexpected failure for each
+timer. [Notebook observer](../../examples/lifecycle-effects/app.ts)
+
 ## Startup scope
 
 `ctx.start((startup) => …)` schedules a job that returns `void` or a promise
