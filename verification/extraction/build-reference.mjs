@@ -319,6 +319,7 @@ export async function withRocqReference(
               'GuardedDrainProgress.v',
               'GuardedLocalDischarge.v',
               'RankedGuardedChronology.v',
+              'RankedLocalDischarge.v',
               'CatalogedCallback.v',
               'CyclicOptionalCutWitness.v',
               'RealmReplayWitness.v',

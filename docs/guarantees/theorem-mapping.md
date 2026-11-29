@@ -226,6 +226,9 @@ Given the ranked suffix witness, an observed swept handoff, exact drain-job mapp
 and the host premises above, it identifies a permanently stable suffix. It proves
 exact chronological replay, exact physical projection, a drain bound and the residual
 condition for strict completion at every later state.
+[RankedLocalDischarge.v](../../verification/rocq/RankedLocalDischarge.v) supplies the
+ranked theorem's tail premise from the local deadlines and work conservation on the
+same observed schedule.
 [HTTP and SQLite conformance](../../verification/conformance/local-scope-evidence.mjs)
 [ProgressStutter.v](../../verification/rocq/ProgressStutter.v)
 exhibits authorized repeated startup reads and proves that they can be erased from an

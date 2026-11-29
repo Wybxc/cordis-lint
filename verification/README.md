@@ -570,6 +570,11 @@ stable suffix. The theorem replays the complete prefix exactly, bounds the drain
 and characterizes strict completion throughout the stable suffix.
 [Ranked guarded chronology](rocq/RankedGuardedChronology.v)
 
+The same ranked theorem can take the local deadline and dispatch contracts for its
+observed handoff. The adapter obtains readiness and weak fairness from checked
+transitions in that same timeline.
+[Ranked local discharge](rocq/RankedLocalDischarge.v)
+
 The SQLite publication fixture holds an old read lease while the publisher closes with a
 replacement acquisition in flight. Once the reader acknowledges and its generation finishes,
 the physical replay permits the publisher's `Clean`. Chronology refuses that same command
