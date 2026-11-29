@@ -1,0 +1,13 @@
+{
+  "schema": 1,
+  "property": "async invocation ownership",
+  "split": "independent-eligible-variant",
+  "cases": [
+    {
+      "name": "eligible-record-helper",
+      "truth": "satisfies",
+      "profile": "source-eligible",
+      "rationale": "A direct closed registration delivers an exact own-data property containing the genuine fork through a returned, joined async helper. The child really reads SQLite."
+    }
+  ]
+}

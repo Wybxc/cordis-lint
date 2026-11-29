@@ -1,0 +1,19 @@
+{
+  "schema": 1,
+  "property": "async invocation ownership",
+  "split": "independent-helper-pair",
+  "cases": [
+    {
+      "name": "joined-helper-returned",
+      "truth": "satisfies",
+      "profile": "framework-child",
+      "rationale": "The escaping genuine fork is permitted inside a helper whose returned promise retains full work."
+    },
+    {
+      "name": "detached-helper-late",
+      "truth": "violates",
+      "profile": "host-late",
+      "rationale": "The authentic bound fork escapes through detached helper and its attempt after Ack must be refused."
+    }
+  ]
+}

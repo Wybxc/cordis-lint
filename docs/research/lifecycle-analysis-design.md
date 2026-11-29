@@ -130,8 +130,10 @@ An admitted callback can receive a framework-child fact for a conditional
 can also return an ordinary Promise and receive source-joined evidence. That
 evidence concerns completion and supplies no managed child. The HTTP conformance
 run carries a real fork through a record during SQLite provider replacement and
-checks its exact parent work ticket before and after revocation.
-[HTTP and SQLite replay](../../verification/conformance/async-source-evidence.mjs) ·
+checks its exact parent work ticket before and after revocation. An independent
+corpus compares the analyzer with actual SQLite and file releases, closed-scope
+refusals and nested acknowledgments.
+[Ownership corpus](../../benchmarks/corpora/async-ownership) · [HTTP and SQLite replay](../../verification/conformance/async-source-evidence.mjs) ·
 [Application proof boundary](../../verification/rocq/SourceScopeRefinement.v)
 
 ## Prior research and the adoption boundary

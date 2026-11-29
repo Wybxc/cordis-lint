@@ -1,0 +1,13 @@
+{
+  "schema": 1,
+  "property": "async invocation ownership",
+  "split": "independent-leading-borrow-variant",
+  "cases": [
+    {
+      "name": "microtask-leading-borrow",
+      "truth": "violates",
+      "profile": "standard-microtask",
+      "rationale": "The deferred callback evaluates the exact genuine use method and stable Notes reference before any host data publication. Its catch reports the actual refused borrow."
+    }
+  ]
+}

@@ -1,0 +1,51 @@
+{
+  "schema": 1,
+  "property": "async invocation ownership",
+  "split": "independent-held-out",
+  "cases": [
+    {
+      "name": "managed-returned",
+      "truth": "satisfies",
+      "profile": "framework-child",
+      "rationale": "A returned genuine outer child invocation joins its own inner child and the real file release."
+    },
+    {
+      "name": "managed-discarded-alias",
+      "truth": "satisfies",
+      "profile": "framework-child",
+      "variantOf": "managed-returned",
+      "rationale": "Both promises are discarded by user code, and authentic aliased and destructured forks still retain the nested work."
+    },
+    {
+      "name": "managed-discarded-helper",
+      "truth": "satisfies",
+      "profile": "framework-child",
+      "variantOf": "managed-discarded-alias",
+      "rationale": "An additional typed helper and alias pass the same genuine fork and leave lifecycle ownership intact."
+    },
+    {
+      "name": "native-returned",
+      "truth": "satisfies",
+      "profile": "source-joined",
+      "rationale": "The handler returns the actual native promise covering a scoped read. Its invocation stays live without a child scope."
+    },
+    {
+      "name": "decoy-late",
+      "truth": "violates",
+      "profile": "host-late",
+      "rationale": "The same-named function is a plain object member. It stores work in host config, returns independently, and passes the genuine but now-closed parent scope to the late work."
+    },
+    {
+      "name": "detached-late",
+      "truth": "violates",
+      "profile": "host-late",
+      "rationale": "The returned response loses the client side of a gated native promise chain, which tries to borrow the revoked scope after acknowledgment and provider close."
+    },
+    {
+      "name": "microtask-revoked",
+      "truth": "violates",
+      "profile": "standard-microtask",
+      "rationale": "A genuine queueMicrotask closes over the borrowed method. Synchronous body completion closes the scope while this callback is still independent."
+    }
+  ]
+}
