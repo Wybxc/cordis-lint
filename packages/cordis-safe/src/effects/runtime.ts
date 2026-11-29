@@ -99,6 +99,7 @@ import {
   type Selection,
   type RegistrationMetadata,
 } from './registry.js'
+import { driverMethod } from './resource-driver.js'
 import {
   isStartupBody,
   startupOperations,
@@ -2542,26 +2543,25 @@ class DirectRuntime implements LifecycleRuntime {
         effect(() => this.#registerTimer(episode, 'interval', delay, body, options)),
       acquire: <Value>(driver: ActivationResourceDriver<Value>) =>
         effect(() => {
-          const { acquire, release } = driver
-          if (typeof acquire !== 'function' || typeof release !== 'function')
-            throw new TypeError('Expected a resource driver.')
-          const value = acquire.call(driver, episode.stop.signal)
+          const acquire = driverMethod(driver, 'acquire')
+          const release = driverMethod(driver, 'release')
+          if (!acquire || !release) throw new TypeError('Expected a resource driver.')
+          const value = Reflect.apply(acquire, driver, [episode.stop.signal])
+          let undo = () => Reflect.apply(release, driver, [value])
+          // Looking up then can throw after the driver returned a raw lease.
+          // Own that lease before inspecting its completion shape.
+          this.#own(episode, () => undo(), 'sync-resource')
           if (thenable(value)) {
             const pending = Promise.resolve(value).then(
               (result) => ({ result }),
               (error: unknown) => ({ error }),
             )
-            this.#own(
-              episode,
-              async () => {
-                const late = await pending
-                if ('result' in late) await release.call(driver, late.result as Value)
-              },
-              'sync-resource',
-            )
+            undo = async () => {
+              const late = await pending
+              if ('result' in late) await Reflect.apply(release, driver, [late.result as Value])
+            }
             throw new TypeError('An activation resource must be acquired synchronously.')
           }
-          this.#own(episode, () => release.call(driver, value), 'sync-resource')
           return value
         }),
     })

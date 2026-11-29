@@ -1,6 +1,7 @@
 import { AsyncLocalStorage } from 'node:async_hooks'
 import { addAbortListener } from 'node:events'
 import type { LifecycleProjectionAuthority } from './lifecycle-trace.js'
+import { driverMethod } from './resource-driver.js'
 import type { CleanupReason, InvocationTraceScope, TracedProviders } from './trace.js'
 
 const businessWork = new AsyncLocalStorage<true>()
@@ -362,10 +363,9 @@ export class InvocationScope {
     this.#requireOpen()
     const project = this.#resourceOf?.(service)
     if (!project) throw new TypeError('Resource is outside this invocation’s declarations.')
-    const { acquire, release } = driver
-    if (typeof acquire !== 'function' || typeof release !== 'function') {
-      throw new TypeError('A resource driver requires acquire and release.')
-    }
+    const acquire = driverMethod(driver, 'acquire')
+    const release = driverMethod(driver, 'release')
+    if (!acquire || !release) throw new TypeError('A resource driver requires acquire and release.')
     this.#requireOpen()
 
     const ticket = this.#resources.length
@@ -377,12 +377,12 @@ export class InvocationScope {
     try {
       let value: T
       try {
-        value = await acquire.call(driver, this.signal)
+        value = await Reflect.apply(acquire, driver, [this.signal])
       } catch (cause) {
         trace?.emit({ kind: 'refused', ticket })
         throw cause
       }
-      resource.release = () => release.call(driver, value)
+      resource.release = () => Reflect.apply(release, driver, [value])
       trace?.emit({ kind: 'acquired', ticket })
       try {
         this.#requireOpen()

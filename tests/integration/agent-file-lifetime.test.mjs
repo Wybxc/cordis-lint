@@ -24,8 +24,17 @@ test(
       'different FileHandle with the same file identity',
       'wrong managed lease receiver',
       'wrong resource ticket',
+      'cleanup lost its cancellation reason',
+      'cancelled client completes before native close',
       'release before physical fulfillment',
     ])
+    const cancelled = validated.targets.find(({ role }) => role === 'cancelled')
+    assert.equal(cancelled.signal.action.kind, 'signal')
+    assert.deepEqual(
+      cancelled.raw.map(({ action }) => action.kind),
+      ['reserve', 'acquired', 'claim', 'released'],
+    )
+    assert.equal(cancelled.raw[2].action.reason, 'signal')
     assert.match(validated.profileDigest, /^[0-9a-f]{64}$/)
   },
 )

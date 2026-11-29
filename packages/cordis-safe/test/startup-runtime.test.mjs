@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { closeSync, fstatSync, openSync } from 'node:fs'
 import { test } from 'node:test'
 import { fileURLToPath } from 'node:url'
 import ts from 'typescript'
@@ -590,4 +591,86 @@ test('startup scope types admit only declared provisions and retain provider dep
       .map(({ messageText }) => ts.flattenDiagnosticMessageText(messageText, '\n')),
     [],
   )
+})
+
+test('activation and startup reject accessor and proxy drivers before their effects', async () => {
+  const shouldNotRun = () => assert.fail('invalid driver performed an effect')
+  const accessor = {
+    get acquire() {
+      return shouldNotRun()
+    },
+    release: shouldNotRun,
+  }
+  const proxy = new Proxy(
+    { acquire: shouldNotRun, release: shouldNotRun },
+    {
+      get: shouldNotRun,
+      getOwnPropertyDescriptor: shouldNotRun,
+      getPrototypeOf: shouldNotRun,
+    },
+  )
+  const cases = [
+    [accessor, 'activation'],
+    [proxy, 'activation'],
+    [accessor, 'startup'],
+    [proxy, 'startup'],
+  ]
+  const roots = cases.map(([driver, phase], index) =>
+    defineComponent({ name: phase + index }, (ctx) => {
+      if (phase === 'activation') ctx.acquire(driver)
+      else ctx.start(driver)
+    }),
+  )
+  const runtime = createLifecycleRuntime({ roots, traceLifecycle: true })
+  const handles = roots.map((component) => runtime.install(component, undefined))
+  await runtime.settle()
+  assert.deepEqual(
+    runtime.inspect().instances.map(({ phase, failure }) => [phase, failure?.message]),
+    cases.map(([, phase]) => [
+      'failed',
+      phase === 'activation'
+        ? 'Expected a resource driver.'
+        : 'A startup driver requires a acquire method.',
+    ]),
+  )
+  assert.equal(
+    runtime.takeLifecycleTrace().some(({ kind }) => kind === 'own' || kind === 'startup-job'),
+    false,
+  )
+  await Promise.all(handles.map((handle) => runtime.dispose(handle)))
+})
+
+test('activation releases an acquired native lease if reading its completion shape throws', async (context) => {
+  const failure = new Error('could not read lease then')
+  let owned
+  let released
+  const Configured = defineComponent({ name: 'leased activation' }, (ctx) => {
+    ctx.acquire({
+      acquire() {
+        owned = {
+          fd: openSync(new URL(import.meta.url), 'r'),
+          get then() {
+            throw failure
+          },
+        }
+        return owned
+      },
+      release(lease) {
+        assert.equal(lease, owned)
+        fstatSync(lease.fd)
+        closeSync(lease.fd)
+        released = lease
+      },
+    })
+  })
+  context.after(() => {
+    if (owned && !released) closeSync(owned.fd)
+  })
+  const runtime = createLifecycleRuntime({ roots: [Configured], traceLifecycle: true })
+  const handle = runtime.install(Configured, undefined)
+  await runtime.settle()
+  assert.equal(runtime.inspect().instances[0].failure, failure)
+  assert.equal(released, owned)
+  assert.throws(() => fstatSync(owned.fd), { code: 'EBADF' })
+  await runtime.dispose(handle)
 })

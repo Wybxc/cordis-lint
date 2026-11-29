@@ -94,6 +94,13 @@ signal. The release parameter has the type returned by the acquisition,
 including any private state it needs to clean up. The caller receives the
 declared operations. The resource facade expires with its owning scope.
 
+Activation, startup and invocation capture the driver's callable data
+methods before the acquisition begins. Prototype methods are supported and
+keep the driver as their receiver. An accessor for a required method or a
+proxy encountered during method lookup is rejected before its code can run.
+If inspecting a returned synchronous lease throws, activation rollback
+releases the captured lease.
+
 For a Node file resource, the driver can retain the handle on its own lease
 and expose a borrowing operation through the service protocol.
 

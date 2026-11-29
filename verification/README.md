@@ -1226,13 +1226,26 @@ physical acknowledgment. Refusal has only `AcquisitionRefused`. Transfer
 has `AcquisitionSucceeded`, one claim and the exact cleanup outcome.
 Actions of another invocation with the same ticket number are excluded.
 The theorem uses the existing accepted joint trace.
-[Exact resource handoff theorem](rocq/InvocationResourceTrace.v)
+After an accepted transfer, `accepted_transfer_never_accepts_refusal`
+rules out a refusal for the same slot through any accepted suffix.
+`accepted_transfer_enables_exact_cleanup_claim` proves that the
+immediate claim is accepted exactly when the local reason guard holds.
+An in-flight claim prevents scope close, and physical acknowledgment
+requires exactly one finish receipt with the matching terminal outcome.
+The model can also accept a projection-labelled claim for a revoked
+scope. The observed source handler establishes why a particular claim
+used the signal or projection reason.
+[Exact resource handoff theorems](rocq/InvocationResourceTrace.v)
 
 The [Agent file handoff conformance check](conformance/agent-file-lifetime.mjs)
 matches the analyzer's source ranges to the loaded application and domain
 bytes. It observes the actual native handle for a refused acquisition, a
-held old lease and a fresh replacement. For refusal, the same physical
-handle closes before the refusal receipt. After a successful handoff the
+held old lease, a fresh replacement and cancellation after the driver
+returns its lease. In the cancel case the request is still pending when
+the native descriptor closes, and the callback produces no business read
+or SQLite history entry. Cancel precedes the acquisition receipt and the
+runtime claims cleanup of the same ticket with reason `signal`. In the
+refusal case the same physical handle closes before the refusal receipt. After a successful handoff the
 observed close precedes the release receipt and the selected call's
 acknowledgment. The observer compares native handle objects by identity
 and checks their physical descriptors. It also compares the lease

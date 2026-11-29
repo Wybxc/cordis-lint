@@ -201,3 +201,69 @@ test('pre-aborted invocations skip the handler, and unauthorized resources canno
     assert.equal(acquired, false)
   })
 })
+
+test('resource driver validation does not invoke accessors or proxy traps', async () => {
+  const service = {}
+  const assertNoEffects = () => assert.fail('invalid driver performed an effect')
+  const scope = new InvocationScope(() => undefined, {
+    resourceOf: () => assertNoEffects,
+  })
+  const methods = { acquire: assertNoEffects, release: assertNoEffects }
+  const inheritedAccessor = Object.create(methods, {
+    acquire: { get: assertNoEffects },
+  })
+  const releaseAccessor = {
+    acquire: assertNoEffects,
+    get release() {
+      return assertNoEffects()
+    },
+  }
+  const proxy = new Proxy(methods, {
+    get: assertNoEffects,
+    getOwnPropertyDescriptor: assertNoEffects,
+    getPrototypeOf: assertNoEffects,
+  })
+  const inheritedProxy = Object.create(proxy, {
+    acquire: { value: assertNoEffects },
+  })
+
+  await scope.run(async (invocation) => {
+    for (const driver of [inheritedAccessor, releaseAccessor, proxy, inheritedProxy]) {
+      await assert.rejects(invocation.acquire(service, driver), {
+        message: 'A resource driver requires acquire and release.',
+      })
+    }
+  })
+})
+
+test('resource drivers use inherited data methods with their original receiver', async () => {
+  const service = {}
+  const raw = { id: () => 'kept' }
+  class Driver {
+    #value = raw
+    acquire(signal) {
+      assert.equal(signal.aborted, false)
+      return this.#value
+    }
+    release(value) {
+      assert.equal(value, this.#value)
+      this.#value = undefined
+    }
+    get released() {
+      return this.#value === undefined
+    }
+  }
+  const driver = new Driver()
+  const scope = new InvocationScope(() => undefined, {
+    resourceOf: () => (value) => operations(value),
+  })
+  assert.equal(
+    await scope.run(async (invocation) => {
+      const resource = await invocation.acquire(service, driver)
+      assert.equal(driver.released, false)
+      return resource.id()
+    }),
+    'kept',
+  )
+  assert.equal(driver.released, true)
+})

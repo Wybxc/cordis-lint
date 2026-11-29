@@ -19,7 +19,8 @@ const engineFile = relative(root, realpathSync(join(engine, 'effects/runtime.js'
 const invocationFile = relative(root, realpathSync(join(engine, 'effects/invocation.js')))
 const observedFiles = [appFile, domainFile, engineFile, invocationFile]
 const resourceKinds = new Set(['reserve', 'refused', 'acquired', 'claim', 'released', 'leaked'])
-const roles = ['failed', 'blue', 'green']
+const recordedKinds = new Set([...resourceKinds, 'signal'])
+const roles = ['failed', 'blue', 'green', 'cancelled']
 const sha = (text) => createHash('sha256').update(text).digest('hex')
 
 function one(rows, predicate, reason) {
@@ -59,11 +60,12 @@ function samePhysicalFile(fd, identity) {
 const markers = [
   ['driver', appFile, 'return fileLease(config, tool, job, signal)', 'fileLease', 'job.session'],
   ['driver-release', appFile, 'lease.close()', 'lease.close', 'lease'],
+  ['business', appFile, 'return executeTool(tool, job, file.read)', 'executeTool', 'job.session'],
   [
     'engine-lease',
     invocationFile,
-    'resource.release = () => release.call(driver, value)',
-    'resource.release',
+    "trace?.emit({ kind: 'acquired', ticket });",
+    'trace?.emit',
     'value',
   ],
   ['open', domainFile, "config.actions.push('open:' + id)", 'config.actions', '({id,fd:file.fd})'],
@@ -190,9 +192,9 @@ async function observeAgentFiles(identities, run) {
         })
       if (spec.kind === 'receipt') {
         const receipt = evalFrame(spec.expression).value
-        assert.ok(resourceKinds.has(receipt.action.kind))
+        assert.ok(recordedKinds.has(receipt.action.kind))
         events.push({ kind: spec.kind, receipt })
-      } else if (spec.kind === 'driver') {
+      } else if (spec.kind === 'driver' || spec.kind === 'business') {
         const role = evalFrame(spec.expression).value
         assert.ok(roles.includes(role))
         events.push({ kind: spec.kind, at, role })
@@ -250,17 +252,20 @@ async function observeAgentFiles(identities, run) {
         lineNumber: at.line - 1,
         columnNumber: at.column - 1,
         ...(kind === 'receipt' && {
-          condition: `(${JSON.stringify([...resourceKinds])}).includes(action.kind)`,
+          condition: `(${JSON.stringify([...recordedKinds])}).includes(action.kind)`,
         }),
       })
       assert.deepEqual(installed.locations, [], 'The observer uses a fresh, unloaded Node process.')
       breaks.set(installed.breakpointId, { kind, expression, ...at })
     }
-    const result = await run((role) => {
-      if (problem) throw problem
-      const file = files.get(role)
-      return file && samePhysicalFile(file.fd, identities.get(role))
-    })
+    const result = await run(
+      (role) => {
+        if (problem) throw problem
+        const file = files.get(role)
+        return file && samePhysicalFile(file.fd, identities.get(role))
+      },
+      (point, open, settled) => events.push({ kind: 'host', point, open, settled }),
+    )
     if (problem) throw problem
     assert.equal(scripts.size, inputs.size)
     for (const [scriptId, { url, expected }] of scripts) {
@@ -290,16 +295,33 @@ async function runFixture() {
       identities.set(role, await stat(path, { bigint: true }))
     }
     assert.equal(new Set([...identities.values()].map(({ ino }) => ino)).size, roles.length)
-    return await observeAgentFiles(identities, async (physicalOpen) => {
-      const { createManagedHarness } = await import(pathToFileURL(resolve(root, appFile)))
+    return await observeAgentFiles(identities, async (physicalOpen, checkpoint) => {
+      const { Client, createManagedHarness } = await import(pathToFileURL(resolve(root, appFile)))
       const { reader } = await import(pathToFileURL(resolve(root, domainFile)))
+      const replacement = { ...reader, priority: 2, module: 'reader-green' }
       const actions = []
       const refusal = new Error('prepared file audit refused')
+      const controller = new AbortController()
+      const cancellation = new Error('cancelled after the source returns its file lease')
+      let requestSettled = false
+      const observeCancellation = (point) =>
+        checkpoint(point, physicalOpen('cancelled'), requestSettled)
       actions.push = (...events) => {
         if (events.includes('open:failed:' + reader.module)) {
           assert.equal(physicalOpen('failed'), true)
           throw refusal
         }
+        if (events.includes('open:cancelled:' + replacement.module)) {
+          // Native setup returns normally before this queued host cancellation runs. The
+          // invocation's awaited acquire resumes afterward and still owns the returned value.
+          queueMicrotask(() => {
+            observeCancellation('sending-abort')
+            controller.abort(cancellation)
+            queueMicrotask(() => observeCancellation('awaiting-close'))
+          })
+        }
+        if (events.includes('close:cancelled:' + replacement.module))
+          observeCancellation('close-fulfilled')
         return Array.prototype.push.apply(actions, events)
       }
       const harness = await createManagedHarness(
@@ -329,7 +351,6 @@ async function runFixture() {
         const blueResult = start('blue', blue)
         assert.equal(await Promise.race([blue.entered.promise, blueResult]), reader.module)
         assert.equal(physicalOpen('blue'), true)
-        const replacement = { ...reader, priority: 2, module: 'reader-green' }
         teardown.push(await harness.mount(replacement))
         let oldRetired = false
         const retiring = removeBlue().then(() => {
@@ -357,6 +378,23 @@ async function runFixture() {
         })
         await retiring
         assert.equal(physicalOpen('blue'), false)
+
+        const cancelled = harness.runtime.bind(Client, { signal: controller.signal }).run({
+          session: 'cancelled',
+          prompt: 'read cancelled.txt',
+        })
+        pending.push(cancelled)
+        void cancelled.then(
+          () => {
+            requestSettled = true
+          },
+          () => {
+            requestSettled = true
+          },
+        )
+        await assert.rejects(cancelled, (error) => error === cancellation)
+        observeCancellation('request-settled')
+        assert.deepEqual(await harness.history('cancelled'), [])
         assert.deepEqual(
           actions.filter((action) => /^(open|close):/.test(action)),
           [
@@ -364,6 +402,8 @@ async function runFixture() {
             'open:green:' + replacement.module,
             'close:green:' + replacement.module,
             'close:blue:' + reader.module,
+            'open:cancelled:' + replacement.module,
+            'close:cancelled:' + replacement.module,
           ],
         )
       } finally {
@@ -421,7 +461,7 @@ function sourceProfile() {
     transfer: locations.transfer,
     release: locations['close-start'],
   }
-  const profile = 'cordis-agent-file-handoff-v2'
+  const profile = 'cordis-agent-file-handoff-v3'
   const profileDigest = sha(JSON.stringify({ profile, sourceDigests, source, locations }))
   return { profile, profileDigest, sourceDigests, source, locations }
 }
@@ -431,19 +471,22 @@ export function validateAgentFileLifetime({ trace, events, locations, sourceDige
   assert.deepEqual(sourceDigests, profile.sourceDigests)
   assert.deepEqual(locations, profile.locations)
   assert.equal(profileDigest, profile.profileDigest)
-  const traceResources = trace.filter(
-    (event) => event.kind === 'invocation' && resourceKinds.has(event.action.kind),
+  const observedReceipts = trace.filter(
+    (event) => event.kind === 'invocation' && recordedKinds.has(event.action.kind),
   )
-  const receiptRows = events.filter((event) => event.kind === 'receipt')
+  const recordedRows = events.filter((event) => event.kind === 'receipt')
+  const traceResources = observedReceipts.filter(({ action }) => resourceKinds.has(action.kind))
+  const receiptRows = recordedRows.filter(({ receipt }) => resourceKinds.has(receipt.action.kind))
   assert.deepEqual(
-    receiptRows.map(({ receipt }) => receipt),
-    traceResources,
+    recordedRows.map(({ receipt }) => receipt),
+    observedReceipts,
     'Observer must match the exact raw invocation receipts.',
   )
   const tokens = {
     driver: 'fileLease',
     'driver-release': 'lease.close',
-    'engine-lease': 'resource.release',
+    'engine-lease': 'trace?.emit',
+    business: 'executeTool',
     open: 'config.actions.push',
     'compensate-start': 'file.close',
     compensated: 'throw cause',
@@ -452,7 +495,7 @@ export function validateAgentFileLifetime({ trace, events, locations, sourceDige
     closed: 'config.actions.push',
   }
   for (const event of events) {
-    if (event.kind === 'receipt') continue
+    if (event.kind === 'receipt' || event.kind === 'host') continue
     const expected = locations[event.kind]
     assert.equal(event.at.file, expected.file)
     assert.equal(event.at.line, expected.line)
@@ -536,6 +579,14 @@ export function validateAgentFileLifetime({ trace, events, locations, sourceDige
       role === 'failed' ? ['reserve', 'refused'] : ['reserve', 'acquired', 'claim', 'released']
     assert.deepEqual(actualWord, expectedWord)
     const [reserve, acquiredOrRefused, claim, released] = scoped
+    const signals = recordedRows.filter(
+      ({ receipt }) => receipt.call === callId && receipt.action.kind === 'signal',
+    )
+    assert.equal(signals.length, Number(role === 'cancelled'))
+    const [signal] = signals
+    const business = events.filter((event) => event.kind === 'business' && event.role === role)
+    const serves = role === 'blue' || role === 'green'
+    assert.equal(business.length, Number(serves))
     const open = classAt(role, 'open')
     assert.equal(open.open, true)
     assert.ok(Number.isInteger(open.fileObject) && open.fileObject > 0)
@@ -571,7 +622,11 @@ export function validateAgentFileLifetime({ trace, events, locations, sourceDige
       assert.equal(installed.ticket, ticket)
       leaseObject = installed.leaseObject
       assert.ok(Number.isInteger(leaseObject) && leaseObject > 0)
-      assert.equal(claim.receipt.action.reason, 'body')
+      assert.equal(
+        claim.receipt.action.reason,
+        signal ? 'signal' : 'body',
+        'Cleanup must retain the reason for this invocation exit.',
+      )
       const releaseCall = events[events.indexOf(claim) + 1]
       assert.equal(releaseCall.kind, 'driver-release')
       const beginClose = handle('close-start', true)
@@ -586,8 +641,10 @@ export function validateAgentFileLifetime({ trace, events, locations, sourceDige
           driver,
           open,
           transfer,
+          ...(signal ? [signal] : []),
           installed,
           acquiredOrRefused,
+          ...business,
           claim,
           releaseCall,
           beginClose,
@@ -601,6 +658,24 @@ export function validateAgentFileLifetime({ trace, events, locations, sourceDige
           (event) => event.role === role && ['compensate-start', 'compensated'].includes(event.kind),
         ),
       )
+      if (signal) {
+        assert.equal(events.filter((event) => event.kind === 'host').length, 4)
+        const host = (point, settled) => {
+          const event = one(events, (event) => event.kind === 'host' && event.point === point, point)
+          assert.equal(event.settled, settled)
+          return event
+        }
+        const sending = host('sending-abort', false)
+        const waiting = host('awaiting-close', false)
+        const fulfilled = host('close-fulfilled', false)
+        const settled = host('request-settled', true)
+        assert.deepEqual([sending.open, fulfilled.open, settled.open], [true, false, false])
+        order(
+          events,
+          [transfer, sending, signal, waiting, complete, fulfilled, released, settled],
+          'Cancellation must wait for the transferred native handle to close.',
+        )
+      }
     }
     const raw = scoped.map(({ receipt }) =>
       one(
@@ -609,9 +684,16 @@ export function validateAgentFileLifetime({ trace, events, locations, sourceDige
         'Exact raw stage',
       ),
     )
+    const rawSignal =
+      signal &&
+      one(
+        observedReceipts,
+        (event) => event.call === callId && event.action.kind === 'signal',
+        'Raw cancellation of the exact acquisition owner',
+      )
     const offsets = order(
       trace,
-      [call, ...raw, ack],
+      [call, raw[0], ...(rawSignal ? [rawSignal] : []), ...raw.slice(1), ack],
       'The selected Ack must follow all resource outcomes.',
     )
     return {
@@ -622,18 +704,22 @@ export function validateAgentFileLifetime({ trace, events, locations, sourceDige
       ordinal: open.ordinal,
       fileObject: open.fileObject,
       ...(leaseObject !== undefined && { leaseObject }),
+      ...(rawSignal && { signal: rawSignal }),
       raw,
       ack,
       offsets,
     }
   }
   const targets = roles.map(roleCapture)
-  const [failed, blue, green] = targets
-  assert.equal(new Set(targets.map(({ call }) => call.call)).size, 3)
-  assert.equal(new Set(targets.map(({ ordinal }) => ordinal)).size, 3)
-  assert.equal(new Set(targets.map(({ fileObject }) => fileObject)).size, 3)
-  assert.notEqual(blue.leaseObject, green.leaseObject)
-  assert.equal(events.filter(({ kind }) => kind === 'engine-lease').length, 2)
+  const [failed, blue, green, cancelled] = targets
+  assert.equal(new Set(targets.map(({ call }) => call.call)).size, roles.length)
+  assert.equal(new Set(targets.map(({ ordinal }) => ordinal)).size, roles.length)
+  assert.equal(new Set(targets.map(({ fileObject }) => fileObject)).size, roles.length)
+  assert.equal(new Set([blue, green, cancelled].map(({ leaseObject }) => leaseObject)).size, 3)
+  assert.equal(events.filter(({ kind }) => kind === 'engine-lease').length, 3)
+  assert.equal(cancelled.call.owner, green.call.owner)
+  assert.equal(cancelled.call.registration, green.call.registration)
+  assert.equal(cancelled.ticket, green.ticket)
   assert.equal(failed.call.owner, blue.call.owner)
   assert.notEqual(blue.call.owner, green.call.owner)
   assert.equal(blue.ticket, green.ticket)
@@ -691,7 +777,7 @@ export function assertAgentFileSourceClaim({ source }, report) {
 
 export function checkAgentFileLifetimeMutants(observed, validated) {
   const { events, trace } = observed
-  const [, blue, green] = validated.targets
+  const [, blue, green, cancelled] = validated.targets
   const closeBlue = one(
     events,
     (event) => event.kind === 'closed' && event.role === 'blue',
@@ -715,6 +801,18 @@ export function checkAgentFileLifetimeMutants(observed, validated) {
   const reordered = events.slice()
   reordered.splice(releasedAt, 1)
   reordered.splice(closedAt, 0, releaseBlue)
+  const cancelClaim = cancelled.raw[2]
+  const wrongClaim = { ...cancelClaim, action: { ...cancelClaim.action, reason: 'body' } }
+  const cancelSettled = one(
+    events,
+    (event) => event.kind === 'host' && event.point === 'request-settled',
+    'Observed cancellation completion',
+  )
+  const prematureCompletion = events.filter((event) => event !== cancelSettled)
+  const beforeClose = prematureCompletion.findIndex(
+    (event) => event.kind === 'closed' && event.role === 'cancelled',
+  )
+  prematureCompletion.splice(beforeClose, 0, cancelSettled)
   const variants = [
     {
       name: 'wrong physical handle',
@@ -750,6 +848,26 @@ export function checkAgentFileLifetimeMutants(observed, validated) {
       refusal: /Target must retain one exact ticket/,
     },
     {
+      name: 'cleanup lost its cancellation reason',
+      evidence: {
+        ...observed,
+        trace: trace.with(trace.indexOf(cancelClaim), wrongClaim),
+        events: events.map((event) =>
+          event.kind === 'receipt' &&
+          event.receipt.call === cancelled.call.call &&
+          event.receipt.action.kind === 'claim'
+            ? { ...event, receipt: wrongClaim }
+            : event,
+        ),
+      },
+      refusal: /Cleanup must retain the reason for this invocation exit/,
+    },
+    {
+      name: 'cancelled client completes before native close',
+      evidence: { ...observed, events: prematureCompletion },
+      refusal: /Cancellation must wait for the transferred native handle to close/,
+    },
+    {
       name: 'release before physical fulfillment',
       evidence: { ...observed, events: reordered },
       refusal: /Physical close must fulfill before the managed Released receipt/,
@@ -772,9 +890,20 @@ export async function verifyAgentFileLifetime(replay, analyzeProject) {
   const { checkReplay, wireDirectLifecycle } = await import('./direct-lifecycle.mjs')
   const commands = observed.trace.map((event) => ({ command: wireDirectLifecycle(event) }))
   commands.push({ command: 'joint-complete' })
-  const [failed, blue, green] = validated.targets
+  const [failed, blue, green, cancelled] = validated.targets
   const oldRelease = blue.raw.at(-1)
+  const cancelClaim = cancelled.raw[2]
   const probes = [
+    {
+      at: observed.trace.indexOf(cancelled.signal) + 1,
+      event: cancelled.ack,
+      note: 'acknowledge a cancelled invocation with a pending acquisition',
+    },
+    {
+      at: observed.trace.indexOf(cancelClaim),
+      event: { ...cancelClaim, action: { ...cancelClaim.action, reason: 'body' } },
+      note: 'claim cancellation cleanup before the invocation body finishes',
+    },
     {
       at: observed.trace.indexOf(failed.raw.at(-1)) + 1,
       event: {

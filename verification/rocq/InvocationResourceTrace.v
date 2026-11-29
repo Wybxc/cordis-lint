@@ -698,6 +698,294 @@ Proof.
   - right. destruct History as (reason & Leaked). exists reason, true. auto.
 Qed.
 
+
+(** Successful transfer and cleanup only update the already-admitted
+    invocation. These receipts share the same routing and ordered-body
+    guards, so a successful transfer leaves an immediate claim possible. *)
+Definition settles_resource action : Prop :=
+  match action with
+  | I.AcquisitionSucceeded _ | I.AcquisitionRefused _ | I.ClaimCleanup _ _
+  | I.FinishCleanup _ _ => True
+  | _ => False
+  end.
+
+Lemma resource_receipt_local_step s call action :
+  settles_resource action ->
+  J.local_next s call action =
+    match D.active_batch (D.routing_state (J.base s)) with
+    | Some _ => None
+    | None => if D.has (D.calls (J.base s)) call then
+        option_map (J.with_invocation s (J.base s))
+          (J.checked (J.base s) (J.invocation s) (I.Perform call action))
+      else None
+    end.
+Proof.
+  destruct action; cbn [settles_resource]; intros Event; try contradiction.
+  all: unfold J.local_next.
+  all: destruct (D.active_batch (D.routing_state (J.base s))),
+      (D.has (D.calls (J.base s)) call); try reflexivity;
+    destruct (J.checked (J.base s) (J.invocation s) _); reflexivity.
+Qed.
+
+Lemma resource_receipt_joint_step s call action :
+  settles_resource action ->
+  J.next s (J.Local call action) =
+    match J.local_next (J.lifecycle s) call action with
+    | Some updated =>
+        D.guarded (J.ordered_local_allowed (J.lifecycle s) (J.pending_ordered s) call action)
+          (J.combined updated (J.startup_ledger s) (J.reservation_tokens s)
+            (J.pending_ordered s) (J.projection_book s) (J.snapshots s) (J.realm_book s))
+    | None => None
+    end.
+Proof.
+  destruct action; cbn [settles_resource]; intros Event; try contradiction.
+  all: unfold J.next; cbn [J.lifecycle_projection J.plain_command J.next_lifecycle].
+  all: destruct (J.local_next _ _ _); [|reflexivity].
+  all: cbn [D.then_check J.ordered_plan]; unfold D.guarded;
+    destruct (J.ordered_local_allowed _ _ _ _); reflexivity.
+Qed.
+
+Lemma acquisition_and_claim_agree_on_ordered_guard before after book call ticket reason :
+  J.ordered_local_allowed after book call (I.ClaimCleanup ticket reason) =
+  J.ordered_local_allowed before book call (I.AcquisitionSucceeded ticket).
+Proof.
+  unfold J.ordered_local_allowed.
+  destruct (D.get (J.ordered_location book) call); [|reflexivity].
+  destruct (J.slot_for_call book call) as [[index [chain receipt]]|]; [|reflexivity].
+  destruct (J.body_phase receipt); reflexivity.
+Qed.
+
+Lemma accepted_selected_local_receipt s after call action view status :
+  scope_at (J.lifecycle s) call = Some (view, status) ->
+  J.next s (J.Local call action) = Some after ->
+  exists updated,
+    scope_at (J.lifecycle after) call = Some (view, updated) /\
+    I.live status /\ I.local_step view status action updated.
+Proof.
+  intros At Accepted.
+  destruct (accepted_joined_step_projects_selected_scope _ _ _ _ _ _ At Accepted)
+    as (local & Local & Step).
+  cbn [select_action] in Step. unfold on_call in Step. rewrite Nat.eqb_refl in Step.
+  now exists local.
+Qed.
+
+Lemma accepted_transfer_context before acquired call ticket :
+  J.next before (J.Local call (I.AcquisitionSucceeded ticket)) = Some acquired ->
+  exists view status,
+    scope_at (J.lifecycle acquired) call = Some (view, status) /\
+    I.live status /\ nth_error (I.resources status) ticket = Some I.Owned /\
+    D.active_batch (D.routing_state (J.direct acquired)) = None /\
+    D.has (D.calls (J.direct acquired)) call = true /\
+    forall reason,
+      J.ordered_local_allowed (J.lifecycle acquired) (J.pending_ordered acquired)
+        call (I.ClaimCleanup ticket reason) = true.
+Proof.
+  rewrite resource_receipt_joint_step by exact I.
+  destruct (J.local_next (J.lifecycle before) call (I.AcquisitionSucceeded ticket))
+    as [local|] eqn:Local; [|discriminate].
+  intros Accepted. apply D.guarded_accept in Accepted as [Ordered ->].
+  rewrite resource_receipt_local_step in Local by exact I.
+  destruct (D.active_batch (D.routing_state (J.base (J.lifecycle before)))) eqn:Batch in Local;
+    [discriminate|].
+  destruct (D.has (D.calls (J.base (J.lifecycle before))) call) eqn:Call in Local; [|discriminate].
+  unfold J.checked in Local. cbn [C.next] in Local.
+  destruct (I.invocations (C.model (J.invocation (J.lifecycle before))) call)
+    as [[view status]|] eqn:At in Local; [|discriminate].
+  destruct (C.liveb status) eqn:Live in Local; [|discriminate].
+  destruct (C.local_next view status (I.AcquisitionSucceeded ticket))
+    as [updated|] eqn:Step in Local; [|discriminate].
+  cbn [option_map] in Local. injection Local as <-.
+  apply C.liveb_spec in Live. apply C.local_next_sound in Step.
+  exists view, updated.
+  unfold scope_at, J.direct in *. cbn [J.with_invocation J.lifecycle J.base
+    J.invocation J.pending_ordered C.model].
+  repeat split; try assumption.
+  - apply J.fork_lookup_same.
+  - inversion Step; subst. exact Live.
+  - apply (proj2 (I.success_uses_reserved_ticket _ _ _ _ Step)).
+  - intros reason. rewrite (acquisition_and_claim_agree_on_ordered_guard (J.lifecycle before)). exact Ordered.
+Qed.
+
+Theorem accepted_transfer_enables_exact_cleanup_claim before acquired call ticket :
+  J.next before (J.Local call (I.AcquisitionSucceeded ticket)) = Some acquired ->
+  exists view status,
+    scope_at (J.lifecycle acquired) call = Some (view, status) /\
+    I.live status /\ nth_error (I.resources status) ticket = Some I.Owned /\
+    (forall reason,
+      (exists claimed, J.next acquired (J.Local call (I.ClaimCleanup ticket reason)) = Some claimed)
+      <-> I.cleanup_allowed status reason) /\
+    (forall reason claimed,
+      J.next acquired (J.Local call (I.ClaimCleanup ticket reason)) = Some claimed ->
+      exists next_status, scope_at (J.lifecycle claimed) call = Some (view, next_status) /\
+        nth_error (I.resources next_status) ticket = Some I.Releasing).
+Proof.
+  intros Transferred.
+  destruct (accepted_transfer_context _ _ _ _ Transferred)
+    as (view & status & At & Alive & Owned & Batch & Present & Ordered).
+  exists view, status. split; [exact At|]. split; [exact Alive|]. split; [exact Owned|].
+  split.
+  - intros reason. split.
+    + intros (claimed & Claim).
+      destruct (accepted_selected_local_receipt _ _ _ _ _ _ At Claim) as (updated & _ & _ & Step).
+      inversion Step; subst; assumption.
+    + intros Allowed.
+      set (next_status := I.with_resources status (I.replace_at ticket I.Releasing (I.resources status))).
+      assert (Step : I.local_step view status (I.ClaimCleanup ticket reason) next_status)
+        by now apply I.act_claim.
+      pose proof (C.local_next_complete _ _ _ _ Step) as Local.
+      assert (Checked :
+          J.checked (J.direct acquired) (J.invocation (J.lifecycle acquired))
+            (I.Perform call (I.ClaimCleanup ticket reason)) =
+          Some (C.checked (I.at_invocation (C.model (J.invocation (J.lifecycle acquired)))
+            call view next_status) (C.admitted (J.invocation (J.lifecycle acquired))))).
+      { unfold J.checked. cbn [C.next]. unfold scope_at in At.
+        apply C.liveb_spec in Alive. now rewrite At, Alive, Local. }
+      rewrite resource_receipt_joint_step by exact I.
+      rewrite resource_receipt_local_step by exact I.
+      unfold J.direct in *.
+      rewrite Batch, Present, Checked. cbn [option_map].
+      rewrite (Ordered reason). eexists; reflexivity.
+  - intros reason claimed Claim.
+    destruct (accepted_selected_local_receipt _ _ _ _ _ _ At Claim)
+      as (next_status & Claimed & _ & Step).
+    exists next_status. split; [exact Claimed|].
+    inversion Step; subst. eapply I.replace_at_same; eassumption.
+Qed.
+
+
+Theorem accepted_transfer_never_accepts_refusal before acquired word later call ticket :
+  J.next before (J.Local call (I.AcquisitionSucceeded ticket)) = Some acquired ->
+  J.AcceptedTrace acquired word later ->
+  J.next later (J.Local call (I.AcquisitionRefused ticket)) = None.
+Proof.
+  intros Transferred Trace.
+  destruct (accepted_transfer_context _ _ _ _ Transferred)
+    as (view & status & At & _ & Owned & _).
+  destruct (accepted_joined_word_projects_selected_invocation _ _ _ _ _ _ Trace At)
+    as (current & Current & Run).
+  destruct (I.local_run_preserves_resource_rank _ _ _ _ _ _ Run Owned)
+    as (slot & Located & Rank).
+  destruct (J.next later (J.Local call (I.AcquisitionRefused ticket)))
+    as [refused|] eqn:Refused; [|reflexivity].
+  destruct (accepted_selected_local_receipt _ _ _ _ _ _ Current Refused)
+    as (updated & _ & _ & Step).
+  inversion Step; subst.
+  assert (slot = I.Awaiting) by congruence. subst slot.
+  cbn [I.resource_rank] in Rank. lia.
+Qed.
+
+(** The post-handoff exception handler tests revocation before draining.
+    This is the reason to expect from a trusted observation of that handler,
+    separate from ordinary body cleanup or an unobserved projection. *)
+Definition failed_delivery_reason status :=
+  if I.revoked status then I.SignalRevoked
+  else match I.phase status with I.Finishing => I.BodyEnded | _ => I.ProjectionRefused end.
+
+Lemma failed_delivery_reason_allowed status : I.cleanup_allowed status (failed_delivery_reason status).
+Proof.
+  unfold failed_delivery_reason. destruct (I.revoked status) eqn:Revoked; [exact Revoked|].
+  destruct (I.phase status) eqn:Phase; [exact I|exact Phase|exact I].
+Qed.
+
+Lemma in_flight_cleanup_blocks_scope_close s call view status ticket :
+  scope_at (J.lifecycle s) call = Some (view, status) ->
+  nth_error (I.resources status) ticket = Some I.Releasing ->
+  J.next s (J.Local call I.Acknowledge) = None.
+Proof.
+  intros At Pending.
+  destruct (J.next s (J.Local call I.Acknowledge)) as [closed|] eqn:Closed; [|reflexivity].
+  destruct (accepted_selected_local_receipt _ _ _ _ _ _ At Closed)
+    as (updated & _ & _ & Step).
+  exfalso. eapply I.pending_resource_blocks_ack; [exact Pending| |exact Step].
+  unfold I.terminal_resource. intuition discriminate.
+Qed.
+
+Theorem accepted_transfer_allows_compensation_for_failed_delivery before acquired call ticket :
+  J.next before (J.Local call (I.AcquisitionSucceeded ticket)) = Some acquired ->
+  exists view status claimed releasing,
+    scope_at (J.lifecycle acquired) call = Some (view, status) /\
+    J.next acquired (J.Local call (I.ClaimCleanup ticket (failed_delivery_reason status)))
+      = Some claimed /\
+    scope_at (J.lifecycle claimed) call = Some (view, releasing) /\
+    nth_error (I.resources releasing) ticket = Some I.Releasing /\
+    J.next claimed (J.Local call I.Acknowledge) = None.
+Proof.
+  intro Transferred.
+  destruct (accepted_transfer_enables_exact_cleanup_claim _ _ _ _ Transferred)
+    as (view & status & At & _ & _ & Claim & Releasing).
+  destruct ((proj2 (Claim (failed_delivery_reason status))) (failed_delivery_reason_allowed status))
+    as (claimed & Claimed).
+  destruct (Releasing _ _ Claimed) as (releasing & Located & Pending).
+  exists view, status, claimed, releasing. repeat split; try assumption.
+  eapply in_flight_cleanup_blocks_scope_close; eassumption.
+Qed.
+
+(** A matching reason from the source's immediate catch is stronger than
+    replay acceptance. A revoked scope can also accept a projection-labelled
+    claim because the model has no observation of projection evaluation. *)
+Corollary revoked_transfer_permits_projection_receipt before acquired call ticket view status :
+  J.next before (J.Local call (I.AcquisitionSucceeded ticket)) = Some acquired ->
+  scope_at (J.lifecycle acquired) call = Some (view, status) ->
+  I.revoked status = true ->
+  failed_delivery_reason status = I.SignalRevoked /\
+  exists claimed, J.next acquired (J.Local call (I.ClaimCleanup ticket I.ProjectionRefused))
+    = Some claimed.
+Proof.
+  intros Transferred At Revoked. split; [unfold failed_delivery_reason; now rewrite Revoked|].
+  destruct (accepted_transfer_enables_exact_cleanup_claim _ _ _ _ Transferred)
+    as (captured & current & Current & _ & _ & Claim & _).
+  assert (current = status) by congruence. subst current.
+  exact ((proj2 (Claim I.ProjectionRefused)) I).
+Qed.
+
+
+Theorem accepted_post_transfer_claim_has_exact_outcome
+    before acquired claimed word ready after call ticket reason :
+  J.next before (J.Local call (I.AcquisitionSucceeded ticket)) = Some acquired ->
+  J.next acquired (J.Local call (I.ClaimCleanup ticket reason)) = Some claimed ->
+  J.AcceptedTrace claimed word ready ->
+  J.next ready (J.Lifecycle (D.Ack call)) = Some after ->
+  exists view acknowledged (leaked : bool),
+    scope_at (J.lifecycle ready) call = Some (view, acknowledged) /\
+    nth_error (I.resources acknowledged) ticket =
+      Some (if leaked then I.Leaked else I.Released) /\
+    ticket_actions call ticket word = [I.FinishCleanup ticket leaked].
+Proof.
+  intros Transferred Claimed Word OuterAck.
+  destruct (accepted_transfer_context _ _ _ _ Transferred)
+    as (view & acquired_status & At & _ & _).
+  destruct (accepted_selected_local_receipt _ _ _ _ _ _ At Claimed)
+    as (claim_status & Claim & LiveBefore & ClaimStep).
+  assert (Live : I.live claim_status).
+  { inversion ClaimStep; subst; exact LiveBefore. }
+  assert (Pending : nth_error (I.resources claim_status) ticket = Some I.Releasing).
+  { inversion ClaimStep; subst; eapply I.replace_at_same; eassumption. }
+  destruct (accepted_joined_word_projects_selected_invocation _ _ _ _ _ _ Word Claim)
+    as (status & Ready & Run).
+  apply J.accepted_ordered_projection in OuterAck as [OuterAck _].
+  cbn [J.lifecycle_projection J.plain_command] in OuterAck.
+  apply J.outer_ack_requires_local_scope_closed in OuterAck
+    as (captured & closed & Closed & Acknowledged & _).
+  change (scope_at (J.lifecycle ready) call = Some (captured, closed)) in Closed.
+  assert (closed = status) by congruence. subst closed.
+  pose proof (local_word_extends_acknowledged_drain _ _ _ _ Run
+    (fun impossible => False_rect _ (Live impossible)) Acknowledged)
+    as [_ Terminal].
+  assert (Prefix : ticket_history ticket
+      [I.AcquisitionSucceeded ticket; I.ClaimCleanup ticket reason] I.Releasing)
+    by now exists reason.
+  destruct (local_run_extends_exact_ticket_history _ _ _ _ _ _ _ Run Pending Prefix)
+    as (phase & Phase & History).
+  assert (Outcome : I.terminal_resource phase).
+  { rewrite Forall_forall in Terminal. apply Terminal. eapply nth_error_In. exact Phase. }
+  destruct Outcome as [-> | [-> | ->]]; cbn [ticket_history transferred_cleanup app] in History.
+  - discriminate.
+  - destruct History as (claimed_reason & Receipt). injection Receipt as _ Receipt.
+    exists view, status, false. auto.
+  - destruct History as (claimed_reason & Receipt). injection Receipt as _ Receipt.
+    exists view, status, true. auto.
+Qed.
+
 End ScopedResourceTrace.
 
 Print Assumptions ScopedResourceTrace.accepted_joined_step_projects_selected_scope.
@@ -708,3 +996,8 @@ Print Assumptions ScopedResourceTrace.accepted_named_resource_from_reservation_t
 Print Assumptions ScopedResourceTrace.accepted_routed_resource_uses_its_owner_declaration.
 Print Assumptions ScopedResourceTrace.local_run_extends_exact_ticket_history.
 Print Assumptions ScopedResourceTrace.accepted_resource_handoff_partitions_exact_ticket_receipts.
+Print Assumptions ScopedResourceTrace.accepted_transfer_enables_exact_cleanup_claim.
+Print Assumptions ScopedResourceTrace.accepted_transfer_never_accepts_refusal.
+Print Assumptions ScopedResourceTrace.accepted_transfer_allows_compensation_for_failed_delivery.
+Print Assumptions ScopedResourceTrace.revoked_transfer_permits_projection_receipt.
+Print Assumptions ScopedResourceTrace.accepted_post_transfer_claim_has_exact_outcome.

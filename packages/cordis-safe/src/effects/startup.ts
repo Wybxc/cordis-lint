@@ -1,6 +1,7 @@
 import { types } from 'node:util'
 import { runManagedRelease } from './chronological-trace.js'
 import type { ResourceDriver } from './invocation.js'
+import { driverMethod } from './resource-driver.js'
 
 export interface StartupProviderDriver<Lease, Operations> extends ResourceDriver<Lease> {
   operations(lease: NoInfer<Lease>): Operations
@@ -16,22 +17,13 @@ export interface StartupTicket {
   undo(emit?: Emit): Promise<void>
 }
 
-function driverMethod<Driver extends object, Name extends keyof Driver>(
+function startupDriverMethod<Driver extends object, Name extends keyof Driver>(
   driver: Driver,
   name: Name,
 ): Driver[Name] {
-  if (driver && (typeof driver === 'object' || typeof driver === 'function')) {
-    for (let owner: object | null = driver; owner; owner = Object.getPrototypeOf(owner)) {
-      if (types.isProxy(owner)) break
-      const property = Object.getOwnPropertyDescriptor(owner, name)
-      if (!property) continue
-      if (Object.hasOwn(property, 'value') && typeof property.value === 'function') {
-        return property.value as Driver[Name]
-      }
-      break
-    }
-  }
-  throw new TypeError(`A startup driver requires a ${String(name)} method.`)
+  const method = driverMethod(driver, name)
+  if (!method) throw new TypeError(`A startup driver requires a ${String(name)} method.`)
+  return method
 }
 
 /** A callable legacy driver remains a driver; an ordinary function schedules a task. */
@@ -53,7 +45,7 @@ export function isStartupBody(value: unknown): value is (...args: never[]) => un
 export function startupOperations<Lease, Operations>(
   driver: StartupProviderDriver<Lease, Operations>,
 ): (lease: Lease) => Operations {
-  const operations = driverMethod(driver, 'operations')
+  const operations = startupDriverMethod(driver, 'operations')
   if (
     types.isProxy(operations) ||
     types.isAsyncFunction(operations) ||
@@ -69,8 +61,8 @@ export function startupTicket<Value>(
   driver: ResourceDriver<Value>,
   prepare?: (value: Value) => void | PromiseLike<void>,
 ): StartupTicket {
-  const acquire = driverMethod(driver, 'acquire')
-  const release = driverMethod(driver, 'release')
+  const acquire = startupDriverMethod(driver, 'acquire')
+  const release = startupDriverMethod(driver, 'release')
   let running: Promise<boolean> | undefined
   let undoing: Promise<void> | undefined
   let withdraw: (() => void | PromiseLike<void>) | undefined
