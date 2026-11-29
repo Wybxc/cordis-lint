@@ -215,6 +215,16 @@ with stable host reports, finite readiness for the actual chronological guard, a
 delivery fairness, the checked interleaved drain has a finite number of accepted work
 batches and preserves the entire state on all later polls. Strict completion still
 checks the residual endpoint. General TypeScript scheduling and host termination remain open.
+
+[RetirementReceiptBridge.v](../../verification/rocq/RetirementReceiptBridge.v)
+connects an accepted FIFO cleanup start to the exact guarded job when the host profile
+admits an empty receipt word. A scope-close receipt exposes the exact acknowledgment offer.
+The guarded acknowledgment also takes the matching outer `Ack` with the scope-close receipt
+as its authorized host word. An accepted publication close spends at least two drain credits.
+[TrackedRetirementReceipts.v](../../verification/rocq/TrackedRetirementReceipts.v)
+matches an accepted startup worker receipt to its pending episode and a tracked release
+or leak to its exact generation and token. The retained report enables checked undo
+at the hold-free frontier. Untracked outcomes and future host settlement remain premises.
 [GuardedLocalDischarge.v](../../verification/rocq/GuardedLocalDischarge.v) derives
 weak fairness from work conservation under the checked drain rank. It turns finite
 deadlines for named call, episode and draft receipts into the global readiness premise.

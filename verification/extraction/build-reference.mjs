@@ -321,6 +321,8 @@ export async function withRocqReference(
               'ManagedCleanupEndpoint.v',
               'ManagedCleanupChronology.v',
               'GuardedDrainProgress.v',
+              'RetirementReceiptBridge.v',
+              'TrackedRetirementReceipts.v',
               'GuardedLocalDischarge.v',
               'RankedGuardedChronology.v',
               'RankedLocalDischarge.v',

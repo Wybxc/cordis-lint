@@ -592,6 +592,19 @@ applies the chronological guard. A swept reachable state with retirement work su
 an offer or an identified local wait. Future host outcomes remain premises.
 [Physical offers](rocq/PhysicalRetirementOffers.v) · [Checked offers](rocq/CheckedRetirementOffers.v)
 
+[Retirement receipt bridge](rocq/RetirementReceiptBridge.v) connects a recorded
+cleanup enqueue to the executable `Clean` offer and an accepted FIFO start to the
+exact guarded cleanup job when the host receipt profile admits an empty word. An accepted
+scope-close receipt exposes the matching outer acknowledgment offer. Closing a publication across its physical call and managed draft
+spends at least two units of the combined drain rank.
+
+[Tracked retirement receipts](rocq/TrackedRetirementReceipts.v) show that `StartupDone`
+consumes the pending marker for the exact episode. An accepted release or leak updates
+the report for the exact generation and token, given the canonical token lookup. Once
+the timeline is Idle, no routing batch is active, and the Cleaning episode is hold-free,
+the retained outcome enables the checked `Undo` for the claimed token. Untracked cleanup
+and future host settlement still need separate evidence.
+
 Set `traceRetirementScheduling: true` when constructing the runtime to include its
 cleanup enqueues and completed pump passes in the chronological trace. The extracted
 `retirement-scheduling` profile checks that an enqueue has a current chronological
