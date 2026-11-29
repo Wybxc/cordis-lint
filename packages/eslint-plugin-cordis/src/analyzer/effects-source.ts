@@ -2273,7 +2273,25 @@ function inspectComponent(
         }
       } else {
         continuationObstruction ??= result.at
-        evidence = { kind: 'direct-effect-source', runtimeGate: 'one-shot-continuation' }
+        const candidate = result.candidate
+        const attemptRange = ({ site, via }: NonNullable<typeof candidate>['attempts'][number]) =>
+          Object.freeze({
+            site: Object.freeze(range(site)),
+            via: Object.freeze(via.map((call) => Object.freeze(range(call)))),
+          })
+        evidence = {
+          kind: 'direct-effect-source',
+          runtimeGate: 'one-shot-continuation',
+          ...(candidate && {
+            continuationCandidate: Object.freeze({
+              attempts: Object.freeze([
+                attemptRange(candidate.attempts[0]),
+                attemptRange(candidate.attempts[1]),
+              ] as const),
+              openPremises: Object.freeze([...candidate.openPremises]),
+            }),
+          }),
+        }
       }
       obligations.push({
         kind: 'direct-effects',

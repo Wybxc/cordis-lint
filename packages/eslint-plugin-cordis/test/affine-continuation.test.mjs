@@ -205,6 +205,71 @@ export const relay = async (job: string, next: Continuation<string, string>): Pr
   assert.equal(refusals.length, 1)
 })
 
+test('an open repeat records the two call paths without a refusal', (context) => {
+  const source =
+    setup +
+    `
+import { relay } from './relay.js'
+defineComponent({ name: 'candidate', requires: [Register] }, ctx => {
+  ctx.use(Register).route({ key: 'candidate' }, async (job, next) => {
+    if (job.length === 0) return empty
+    await relay(next, job)
+    return relay(next, job)
+  })
+})
+`
+  const item = fixture(context, source, {
+    'relay.ts': `import type { Continuation } from 'cordis-safe'
+export const relay = (forward: Continuation<string, string>, job: string) => forward(job)
+`,
+  })
+  const [obligation] = item.obligations
+  assert.equal(obligation.verdict, 'unknown')
+  assert.equal(obligation.evidence.kind, 'direct-effect-source')
+  assert.ok(!item.report.diagnostics.some(({ stableCode }) => stableCode === 'CL6007'))
+  const { attempts, openPremises } = obligation.evidence.continuationCandidate
+  assert.equal(attempts.length, 2)
+  assert.deepEqual(attempts[0].site, attempts[1].site)
+  assert.equal(attempts[0].site.file, join(item.root, 'relay.ts'))
+  assert.ok(openPremises.includes('branch-outcome'))
+  assert.ok(openPremises.includes('await-settlement'))
+  const lines = source.split('\n')
+  for (const [index, expected] of ['await relay(next, job)', 'return relay(next, job)'].entries()) {
+    const [{ file, line }] = attempts[index].via
+    assert.equal(attempts[index].via.length, 1)
+    assert.equal(file, item.file)
+    assert.equal(lines[line - 1].trim(), expected)
+  }
+
+  writeFileSync(
+    join(item.root, 'tsconfig.json'),
+    JSON.stringify({
+      compilerOptions: { module: 'NodeNext', target: 'ES2022', types: ['node'], strict: true },
+      files: ['main.ts'],
+    }),
+  )
+  const cli = fileURLToPath(new URL('../bin/cordis-lint.mjs', import.meta.url))
+  const check = spawnSync(
+    process.execPath,
+    [cli, 'check', '--effects', '--project', 'tsconfig.json', '--format', 'json'],
+    { cwd: item.root, encoding: 'utf8', timeout: 30_000 },
+  )
+  assert.ifError(check.error)
+  assert.equal(check.status, 0, check.stderr)
+  const [observed] = JSON.parse(check.stdout).obligations.filter(
+    ({ check }) => check === 'ordered-continuation',
+  )
+  assert.equal(observed.verdict, 'unknown')
+  assert.deepEqual(observed.evidence.continuationCandidate.openPremises, openPremises)
+  for (const attempt of observed.evidence.continuationCandidate.attempts) {
+    assert.equal(attempt.site.file, 'relay.ts')
+    assert.deepEqual(
+      attempt.via.map(({ file }) => file),
+      ['main.ts'],
+    )
+  }
+})
+
 test('a direct two-use witness matches the same actor runtime rejection', (context) => {
   const item = fixture(
     context,

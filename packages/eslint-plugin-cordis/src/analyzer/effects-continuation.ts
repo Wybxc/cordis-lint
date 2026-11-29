@@ -16,7 +16,29 @@ export type ContinuationAnalysis =
       readonly verdict: 'refuted'
       readonly witness: readonly ts.Node[]
     }
-  | { readonly verdict: 'unknown'; readonly at?: ts.Node }
+  | {
+      readonly verdict: 'unknown'
+      readonly at: ts.Node
+      readonly candidate?: ContinuationCandidate
+    }
+
+export type ContinuationOpenPremise =
+  | 'opaque-evaluation'
+  | 'branch-outcome'
+  | 'callee-initialization'
+  | 'await-settlement'
+  | 'forward-completion'
+  | 'helper-rejection'
+
+type Attempt = {
+  readonly site: ts.CallExpression
+  readonly via: readonly ts.CallExpression[]
+}
+
+type ContinuationCandidate = {
+  readonly attempts: readonly [Attempt, Attempt]
+  readonly openPremises: readonly ContinuationOpenPremise[]
+}
 
 type Callable = ts.ArrowFunction | ts.FunctionExpression | ts.FunctionDeclaration
 type RecordField = { readonly kind: 'next' } | { readonly kind: 'ordinary'; readonly truth?: boolean }
@@ -31,8 +53,9 @@ type Value =
 
 type State = {
   readonly environment: ReadonlyMap<ts.Symbol, Value>
-  readonly calls: readonly ts.Node[]
-  readonly witnessed: boolean
+  readonly firstAttempt?: Attempt
+  readonly via: readonly ts.CallExpression[]
+  readonly openPremises: readonly ContinuationOpenPremise[]
 }
 type Completion<K extends 'continue' | 'return' | 'throw'> = {
   readonly state: State
@@ -108,7 +131,7 @@ class AffineAnalysis {
   readonly #functionBindings = new Map<ts.Symbol, boolean>()
   readonly #formals = new WeakMap<Callable, readonly ts.Identifier[]>()
   #budget = 8192
-  #possibleRepeat?: ts.Node
+  #possibleRepeat?: ContinuationCandidate
   readonly #records: PlainRecordSyntax
 
   constructor(
@@ -132,8 +155,9 @@ class AffineAnalysis {
     return { ...state, environment: new Map(state.environment).set(target, value) }
   }
 
-  #uncertain(state: State): State {
-    return state.witnessed ? { ...state, witnessed: false } : state
+  #uncertain(state: State, premise: ContinuationOpenPremise): State {
+    if (state.openPremises.includes(premise)) return state
+    return { ...state, openPremises: [...state.openPremises, premise] }
   }
 
   #guard(node: ts.Node): void {
@@ -207,14 +231,18 @@ class AffineAnalysis {
     )
   }
 
-  #rememberCall(state: State, node: ts.Node): State {
-    if (state.calls.length !== 0) {
-      if (state.witnessed) throw new Repeated([...state.calls, node])
-      this.#possibleRepeat ??= node
+  #rememberCall(state: State, node: ts.CallExpression): State {
+    const attempt = { site: node, via: state.via }
+    if (state.firstAttempt) {
+      if (state.openPremises.length === 0) throw new Repeated([state.firstAttempt.site, node])
+      this.#possibleRepeat ??= {
+        attempts: [state.firstAttempt, attempt],
+        openPremises: state.openPremises,
+      }
       return state
     }
     this.#used = true
-    return { ...state, calls: [node] }
+    return { ...state, firstAttempt: attempt }
   }
 
   /** Authenticated function declarations are resolved through a sealed set of lexical uses. */
@@ -316,7 +344,7 @@ class AffineAnalysis {
 
   #opaqueState(node: ts.Node, state: State): State {
     if (this.#containsAuthority(node, state.environment)) throw new Unknown(node)
-    return this.#uncertain(state)
+    return this.#uncertain(state, 'opaque-evaluation')
   }
 
   #hasLocalStatement(node: ts.Node, matches: (node: ts.Node) => boolean, depth = 0): boolean {
@@ -404,7 +432,7 @@ class AffineAnalysis {
       const value = symbol && state.environment.get(symbol)
       if (value) return result(value)
       const identified = this.#callee(node, state)
-      const abstract = this.#uncertain(state)
+      const abstract = this.#uncertain(state, 'opaque-evaluation')
       return [this.#normal(abstract, identified), this.#throw(abstract)]
     }
     if (ts.isObjectLiteralExpression(node)) {
@@ -431,7 +459,7 @@ class AffineAnalysis {
       return this.#expression(node.expression, state, true).flatMap((entry): Result[] => {
         if (entry.exit === 'throw') return [entry]
         if (this.#carries(entry.value, entry.state)) throw new Unknown(node)
-        const settled = this.#uncertain(entry.state)
+        const settled = this.#uncertain(entry.state, 'await-settlement')
         return [this.#normal(settled), this.#throw(settled)]
       })
     }
@@ -468,7 +496,7 @@ class AffineAnalysis {
       const { state, value } = entry
       if (this.#carries(value, state)) throw new Unknown(condition)
       if (value.kind === 'ordinary' && value.truth !== undefined) return execute(value.truth, state)
-      const branch = this.#uncertain(state)
+      const branch = this.#uncertain(state, 'branch-outcome')
       return [...execute(true, branch), ...execute(false, branch)]
     })
   }
@@ -490,7 +518,7 @@ class AffineAnalysis {
         ts.isFunctionExpression(callee) ||
         (name !== undefined && state.environment.has(name)))
     type Arguments = { exit: 'continue'; state: State; args: readonly Value[] }
-    const resolved = initialized ? state : this.#uncertain(state)
+    const resolved = initialized ? state : this.#uncertain(state, 'callee-initialization')
     let paths: (Arguments | Threw)[] = [{ exit: 'continue', state: resolved, args: [] }]
     if (!initialized) paths.push(this.#throw(resolved))
     for (const argument of node.arguments) {
@@ -513,7 +541,7 @@ class AffineAnalysis {
       if (target.kind === 'next') {
         if (borrowed) throw new Unknown(node)
         const attempted = this.#rememberCall(state, node)
-        return [this.#normal(attempted), this.#throw(this.#uncertain(attempted))]
+        return [this.#normal(attempted), this.#throw(this.#uncertain(attempted, 'forward-completion'))]
       }
       if (target.kind === 'closure' && (borrowed || this.#carries(target, state))) {
         const asynchronous = asyncFunction(target.body)
@@ -522,14 +550,15 @@ class AffineAnalysis {
         const entering = {
           ...state,
           environment: new Map([...target.environment, ...state.environment]),
+          via: [...state.via, node],
         }
         return this.#body(target.body, args, entering, joined).flatMap((exit): Result[] => {
-          const restored = { ...exit.state, environment: state.environment }
+          const restored = { ...exit.state, environment: state.environment, via: state.via }
           if (exit.exit === 'throw') {
             if (!asynchronous) return [this.#throw(restored)]
             // A rejected async helper returns a promise. At a joined call
             // site it may be returned or awaited by the surrounding code.
-            const pending = this.#uncertain(restored)
+            const pending = this.#uncertain(restored, 'helper-rejection')
             return [this.#normal(pending), this.#throw(pending)]
           }
           if (asynchronous && this.#carries(exit.value, exit.state)) throw new Unknown(node)
@@ -537,7 +566,7 @@ class AffineAnalysis {
         })
       }
       if (borrowed) throw new Unknown(node)
-      const abstract = this.#uncertain(state)
+      const abstract = this.#uncertain(state, 'opaque-evaluation')
       return [this.#normal(abstract), this.#throw(abstract)]
     })
   }
@@ -717,11 +746,11 @@ class AffineAnalysis {
     if (!ts.isArrowFunction(callback)) return { verdict: 'unknown', at: callback }
     try {
       const args = callback.parameters.length > 1 ? [ordinary, next] : [ordinary]
-      const initial = { environment: new Map<ts.Symbol, Value>(), calls: [], witnessed: true }
+      const initial: State = { environment: new Map(), via: [], openPremises: [] }
       const paths = this.#body(callback, args, initial, true)
       const escaped = paths.find(({ value, state }) => this.#carries(value, state))
       if (escaped || this.#possibleRepeat) {
-        return { verdict: 'unknown', at: this.#possibleRepeat ?? callback }
+        return this.#unknown(this.#possibleRepeat?.attempts[1].site ?? callback)
       }
       return {
         verdict: 'verified',
@@ -732,9 +761,14 @@ class AffineAnalysis {
       if (error instanceof Repeated) {
         return { verdict: 'refuted', witness: error.sites }
       }
-      if (error instanceof Unknown) return { verdict: 'unknown', at: error.at }
+      if (error instanceof Unknown) return this.#unknown(error.at)
       throw error
     }
+  }
+
+  #unknown(at: ts.Node): ContinuationAnalysis {
+    const candidate = this.#possibleRepeat
+    return { verdict: 'unknown', at, ...(candidate && { candidate }) }
   }
 
   #used = false

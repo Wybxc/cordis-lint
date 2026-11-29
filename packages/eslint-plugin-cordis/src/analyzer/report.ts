@@ -1,4 +1,5 @@
 import { diagnosticCode, type Diagnostic } from 'cordis-safe'
+import type { ContinuationOpenPremise } from './effects-continuation.js'
 import type { NativeFinding } from './native.ts'
 import type { NativeRecoveryEvidence } from './native-recovery.js'
 
@@ -196,11 +197,20 @@ type ElaborationEvidence =
   | { readonly kind: 'unverified-elaboration' }
   | { readonly kind: 'ambient-effect'; readonly operation: 'process' | 'global-write' }
 
+type ContinuationAttemptLocation = {
+  readonly site: AnalysisLocation
+  readonly via: readonly AnalysisLocation[]
+}
+
 type DirectEffectEvidence =
   | {
       readonly kind: 'direct-effect-source'
       readonly effectUpperBound?: number
       readonly effectLimit?: number
+      readonly continuationCandidate?: {
+        readonly attempts: readonly [ContinuationAttemptLocation, ContinuationAttemptLocation]
+        readonly openPremises: readonly ContinuationOpenPremise[]
+      }
       readonly runtimeGate?:
         | 'synchronous-activation'
         | 'one-shot-continuation'

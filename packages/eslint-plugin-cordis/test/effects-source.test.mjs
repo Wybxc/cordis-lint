@@ -2180,12 +2180,25 @@ defineComponent({ name: 'layers', requires: [Layers] }, ctx => {
   assert.equal(checks.get('object').evidence.continuationUpperBound, 1)
   checks.delete('object')
   assert.equal(checks.size, 9)
-  for (const obligation of checks.values()) {
+  for (const [name, obligation] of checks) {
     assert.equal(obligation.verdict, 'unknown')
-    assert.deepEqual(obligation.evidence, {
+    const { continuationCandidate, ...evidence } = obligation.evidence
+    assert.deepEqual(evidence, {
       kind: 'direct-effect-source',
       runtimeGate: 'one-shot-continuation',
     })
+    if (name === 'twice') {
+      assert.deepEqual(continuationCandidate.openPremises, ['await-settlement'])
+      assert.deepEqual(
+        continuationCandidate.attempts.map(({ site, via }) => [lines[site.line - 1].trim(), via]),
+        [
+          ['await next()', []],
+          ['return next()', []],
+        ],
+      )
+    } else {
+      assert.equal(continuationCandidate, undefined, name)
+    }
   }
   assert.ok(
     result.obligations

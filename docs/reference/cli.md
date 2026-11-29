@@ -101,6 +101,12 @@ path emits CL6007 and records the call sites. The JSON field
 handler body. For example, a registration rolled back during activation
 has no runtime invocation. An unresolved path, opaque forwarding, deferred
 references and reflective evaluation can leave the obligation Unknown.
+When the analysis follows the same continuation to two possible attempts,
+`continuationCandidate` records their source ranges and the helper calls that
+lead to each attempt. Helper paths run from the handler to the attempt, so two
+calls through one helper have distinct paths. `openPremises` records unresolved
+steps such as branch selection and settlement of an awaited result. The verdict
+stays Unknown until there is sufficient evidence for the applicable property.
 Middleware completion and external I/O have separate obligations.
 [Measured continuation cases](../research/lifecycle-analysis-design.md#first-measured-comparison)
 

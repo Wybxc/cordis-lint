@@ -157,6 +157,31 @@ export function makeReport(reports: readonly AnalysisReport[], strict: boolean, 
             },
           }
         }
+        if (
+          obligation.kind === 'direct-effects' &&
+          obligation.evidence.kind === 'direct-effect-source' &&
+          obligation.evidence.continuationCandidate
+        ) {
+          const evidence = obligation.evidence
+          const candidate = evidence.continuationCandidate!
+          const attemptLocation = ({ site, via }: (typeof candidate.attempts)[number]) => ({
+            site: relativeLocation(site),
+            via: via.map(relativeLocation),
+          })
+          return {
+            ...relativeLocation(obligation),
+            evidence: {
+              ...evidence,
+              continuationCandidate: {
+                ...candidate,
+                attempts: [
+                  attemptLocation(candidate.attempts[0]),
+                  attemptLocation(candidate.attempts[1]),
+                ],
+              },
+            },
+          }
+        }
         if (obligation.kind === 'native-recovery') {
           const evidence = obligation.evidence
           return {
