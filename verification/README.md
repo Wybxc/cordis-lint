@@ -290,6 +290,17 @@ the complete vector of resolved values. Separate tuple slots can name the same c
 The conformance gate rejects empty enrollment, projection substitution, reordered bindings or
 values, missing slots and a vector assembled across different cuts.
 
+`withPublication` records one attached member declaration and atomic open, member and close
+receipts. [PublicationReplay](rocq/JointLifecycle.v) checks the declared watch output, the
+parent's captured provider and grant, and the admitted draft. The accepted open holds both
+the reactive call and a local invocation. Each accepted member names that exact lease and
+must be allowed as a real operation and by the selected grant. Close requires the local
+invocation body and tracked work to have drained before releasing the draft. The scope
+tracker rejects a standalone acknowledgment that could drop the held draft early.
+The real SQLite replay exercises multiple calls through replacement and provider retirement,
+with forged scope, provider, projection, undeclared member and premature close receipts.
+[Publication lease conformance](conformance/publication-lease-evidence.mjs)
+
 `joint-complete` checks a full replay endpoint. [ReactiveFinalQuiet.v](rocq/ReactiveFinalQuiet.v)
 checks current active captures and rejects pending starts, sweeps and removals. A dormant root
 with no viable required view or a saved failure in the same view can stay dormant. The grouped

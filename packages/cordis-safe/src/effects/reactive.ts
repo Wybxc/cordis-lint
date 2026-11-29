@@ -2,6 +2,7 @@ import { AsyncLocalStorage } from 'node:async_hooks'
 import { types } from 'node:util'
 import { runRetirement } from './chronological-trace.js'
 import type { JsonValue } from '../model/program.js'
+import type { TracePublicationLease } from './chronological-trace.js'
 import type { PriorityObservation } from './data-catalog.js'
 import type { ResourceDriver } from './invocation.js'
 import type { RegistryKey } from './key-space.js'
@@ -156,7 +157,11 @@ type BuildInput =
 type WatchTrace = {
   readonly id: number
   readonly owner: number
-  readonly emit: (event: ReactiveTraceEvent, observations?: Observations) => void
+  readonly emit: (
+    event: ReactiveTraceEvent,
+    observations?: Observations,
+    standaloneOnly?: boolean,
+  ) => void
 } & (
   | {
       readonly source: { readonly provider: number; readonly service?: number }
@@ -221,9 +226,9 @@ export class ReactiveWatch {
     return this.#unfinished.size > (this.#published ? 1 : 0)
   }
 
-  #emit(event: ReactiveAction, observations?: Observations): void {
+  #emit(event: ReactiveAction, observations?: Observations, standaloneOnly?: boolean): void {
     if (this.options.trace)
-      this.options.trace.emit({ ...event, watch: this.options.trace.id }, observations)
+      this.options.trace.emit({ ...event, watch: this.options.trace.id }, observations, standaloneOnly)
   }
 
   #observe(): readonly Snapshot[] {
@@ -470,20 +475,43 @@ export class ReactiveWatch {
     })
   }
 
-  async call(member: string, args: readonly never[]): Promise<unknown> {
+  retain(standaloneOnly = false): {
+    readonly invoke: (member: string, args: readonly never[]) => unknown
+    readonly receipt?: TracePublicationLease
+    release(): void
+  } {
     const draft = this.#published
     if (!this.#open || !draft || !this.options.current()) {
       throw new TypeError('No current derivation has published an implementation.')
     }
-    const call = this.#nextCall++
+    const lease = this.#nextCall++
+    const trace = this.options.trace
+    const table = draft.table!
     draft.calls++
-    this.#emit({ kind: 'call', draft: draft.id, call })
+    this.#emit({ kind: 'call', draft: draft.id, call: lease }, undefined, standaloneOnly)
+    let live = true
+    return {
+      receipt: trace && { watch: trace.id, draft: draft.id, lease },
+      invoke: (member, args) => {
+        if (!live) throw new TypeError('The publication lease is closed.')
+        return Reflect.apply(table.get(member)!, undefined, args)
+      },
+      release: () => {
+        if (!live) return
+        live = false
+        draft.calls--
+        this.#emit({ kind: 'ack', draft: draft.id, call: lease }, undefined, standaloneOnly)
+        if (draft.retired && !draft.calls) this.#cleanup(draft)
+      },
+    }
+  }
+
+  async call(member: string, args: readonly never[]): Promise<unknown> {
+    const lease = this.retain()
     try {
-      return await Reflect.apply(draft.table!.get(member)!, undefined, args)
+      return await lease.invoke(member, args)
     } finally {
-      draft.calls--
-      this.#emit({ kind: 'ack', draft: draft.id, call })
-      if (draft.retired && !draft.calls) this.#cleanup(draft)
+      lease.release()
     }
   }
 }

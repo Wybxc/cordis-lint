@@ -26,6 +26,7 @@ import {
   physicalService,
   projectionMetadata,
   type AnyCapabilityProjection,
+  type CapabilityProjection,
   type ProjectionActivation,
   type ProjectionInvocation,
   type ProjectionStartup,
@@ -158,6 +159,25 @@ export interface EffectComponentDeclaration {
   readonly maxEffects?: number
 }
 
+type PublicationOperations<Reference> =
+  Reference extends CapabilityProjection<infer Protocol, infer Invoke, infer _Activate, infer _Startup>
+    ? [AsyncOperationProtocol<Protocol>] extends [never]
+      ? never
+      : [Invoke] extends [never]
+        ? never
+        : ProjectionInvocation<Reference>
+    : Reference extends AnyServiceProtocol
+      ? [AsyncOperationProtocol<Reference>] extends [never]
+        ? never
+        : ProtocolOperationsOf<Reference>
+      : never
+
+type PublicationReference<Reference> = Reference extends ServiceAccess
+  ? [PublicationOperations<Reference>] extends [never]
+    ? never
+    : Reference
+  : never
+
 export interface CallScope<
   Available extends ServiceAccess = EffectService,
   Resources extends EffectService = EffectService,
@@ -169,6 +189,10 @@ export interface CallScope<
   readonly signal: AbortSignal
   withScope<Result>(
     body: (child: CallScope<Available, Resources>) => Result | PromiseLike<Result>,
+  ): Promise<Result>
+  withPublication<Reference extends Available, Result>(
+    reference: Reference & PublicationReference<NoInfer<Reference>>,
+    body: (operations: PublicationOperations<NoInfer<Reference>>) => Result | PromiseLike<Result>,
   ): Promise<Result>
   use<Projection extends AnyCapabilityProjection & Available>(
     service: Projection,

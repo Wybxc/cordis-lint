@@ -76,7 +76,38 @@ export type ChronologicalReactiveEvent =
       readonly observations?: readonly TracePriorityObservation[]
     })
 
+export interface TracePublicationLease {
+  readonly watch: number
+  readonly draft: number
+  readonly lease: number
+}
+
 export type ChronologicalTraceEvent =
+  | {
+      readonly kind: 'publication-declare'
+      readonly watch: number
+      readonly lane: number
+      readonly provider: number
+      readonly members: readonly number[]
+    }
+  | (TracePublicationLease & {
+      readonly kind: 'publication-open'
+      readonly parent: number
+      readonly work: number
+      readonly scope: number
+      readonly lane: number
+      readonly provider: number
+      readonly projection?: number
+    })
+  | (TracePublicationLease & {
+      readonly kind: 'publication-member-start'
+      readonly scope: number
+      readonly work: number
+      readonly lane: number
+      readonly provider: number
+      readonly member: number
+    })
+  | (TracePublicationLease & { readonly kind: 'publication-close'; readonly scope: number })
   | { readonly kind: 'lifecycle'; readonly event: ChronologicalLifecycleEvent }
   | { readonly kind: 'reactive'; readonly event: ChronologicalReactiveEvent }
   | { readonly kind: 'close-origin'; readonly mode: 'sweep' }

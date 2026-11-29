@@ -76,6 +76,11 @@ an immutable alias or ESM export to a synchronous function that returns its sing
 parameter unchanged. Mutable bindings, CommonJS forwarders, and opaque function
 bodies remain outside this inference.
 
+A recognized `withPublication` call adds separate `publication-scope` obligations. The
+analyzer reports escapes of the callback's facade and methods through supported returns,
+assignments and aliases. The runtime checks the binding, the current publication, and exact
+facade access. Evidence of body termination and host operation behavior is still required.
+
 The source assembly inspector accepts placements such as
 `Object.freeze([Object.freeze({ component: Root, realm: Tenant })])`.
 It resolves recognized `defineRealm` declarations to their physical lanes and records

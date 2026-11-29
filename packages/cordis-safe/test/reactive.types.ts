@@ -1,4 +1,5 @@
 import {
+  callback,
   defineComponent,
   defineService,
   multicast,
@@ -177,6 +178,48 @@ void defineComponent(
         void value
       }
       return build()
+    })
+  },
+)
+
+const Published = defineService('versioned publication', {
+  summary: operation<(query: string) => Promise<number>>(),
+  details: operation<() => Promise<string>>(),
+})
+const SummaryOnly = select(Published, { invoke: ['summary'] })
+const DetailsOnly = select(Published, { invoke: ['details'] })
+const NoInvoke = select(Published, { invoke: [] })
+const Reader = defineService('publication reader', { run: callback<[], string, number>() })
+void defineComponent(
+  { name: 'reader', requires: [SummaryOnly, NoInvoke, SyncOutput, Mixed], exports: [Reader] },
+  (ctx) => {
+    ctx.provide(Reader)
+    // @ts-expect-error publication leases belong to invocation, rather than activation
+    void ctx.withPublication(SummaryOnly, () => 0)
+    ctx.use(Reader).run((query, scope) => {
+      const answer: Promise<number> = scope.withPublication(SummaryOnly, async (methods) => {
+        const result: number = await methods.summary(query)
+        // @ts-expect-error no invocation permission for details
+        void methods.details()
+        // @ts-expect-error operation argument types survive the publication lease
+        void methods.summary(1)
+        // @ts-expect-error publication facade cannot acquire other capabilities
+        methods.use(DetailsOnly)
+        // @ts-expect-error projected publication methods are readonly
+        methods.summary = async () => 0
+        return result
+      })
+      // @ts-expect-error the base service is outside this reader's declared grant
+      void scope.withPublication(Published, () => 0)
+      // @ts-expect-error this projection was never declared by the reader
+      void scope.withPublication(DetailsOnly, () => 0)
+      // @ts-expect-error a declared projection must authorize an invocation member
+      void scope.withPublication(NoInvoke, () => 0)
+      // @ts-expect-error synchronous methods cannot supply a derived publication
+      void scope.withPublication(SyncOutput, () => 0)
+      // @ts-expect-error mixed effect members cannot supply a derived publication
+      void scope.withPublication(Mixed, () => 0)
+      return answer
     })
   },
 )

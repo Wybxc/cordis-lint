@@ -457,17 +457,30 @@ let chron_command = function
   | ["reactive"; "complete"] -> Chronology.Reactive Managed.Complete
   | words -> Chronology.Lifecycle (command words)
 
+let publication_command = function
+  | ["publication-declare"; watch; lane; provider; members] ->
+      PublicationReplay.DeclarePublication (nat watch, nat lane, nat provider, csv nat members)
+  | ["publication-open"; watch; draft; lease; parent; work; scope; lane; provider; projection] ->
+      PublicationReplay.OpenPublication (nat watch, nat draft, nat lease, nat parent, nat work,
+        nat scope, nat lane, nat provider, optional nat projection)
+  | ["publication-member-start"; scope; work; watch; draft; lease; lane; provider; member] ->
+      PublicationReplay.StartPublicationMember (nat scope, nat work, nat watch, nat draft,
+        nat lease, nat lane, nat provider, nat member)
+  | ["publication-close"; scope; watch; draft; lease] ->
+      PublicationReplay.ClosePublication (nat scope, nat watch, nat draft, nat lease)
+  | words -> PublicationReplay.Ordinary (chron_command words)
+
 let print_catalog_rank state =
   let rows = JointReplay.D.declarations (JointReplay.direct state) in
   let sorted = JointReplay.R.fixed_catalog_order rows in
   Printf.printf "{\"ranked\":%b}\n%!" (Option.is_some sorted)
 
 let run_chronological () =
-  let state = ref ChronologicalReplay.initial in
+  let state = ref PublicationReplay.initial in
   for_lines (function
-    | ["ranked-catalog"] -> print_catalog_rank (Chronology.base !state)
+    | ["ranked-catalog"] -> print_catalog_rank (Chronology.base (PublicationReplay.timeline !state))
     | words ->
-      let accepted, next = ChronologicalReplay.replay_one !state (chron_command words) in
+      let accepted, next = PublicationReplay.replay_one !state (publication_command words) in
       state := next;
       print_accepted accepted)
 

@@ -54,6 +54,7 @@ import {
   InvocationScope,
   isBusinessInvocation,
   type InvocationOptions,
+  type InvocationOperations,
   type CleanupFailure,
   type InvocationOperation,
   type InvocationOperationTable,
@@ -164,6 +165,7 @@ interface Binding {
   operations: ProviderOperationTable
   published?: ReadonlyMap<string, JsonValue>
   readonly registry: CallbackRegistry<Episode, Callback>
+  publication?: ReactiveWatch
   data?: DataCatalog<Episode>
 }
 
@@ -1198,6 +1200,101 @@ class DirectRuntime implements LifecycleRuntime {
     }
   }
 
+  #withPublication(
+    scope: InvocationScope,
+    parent: number | undefined,
+    reference: ServiceAccess,
+    binding: Binding,
+    body: (operations: InvocationOperations) => unknown,
+  ): Promise<unknown> {
+    scope.assertOpen()
+    if (!scope.ownsExecution()) {
+      throw new TypeError('The invocation scope belongs to another actor.')
+    }
+    if (typeof body !== 'function' || types.isProxy(body) || types.isGeneratorFunction(body)) {
+      throw new TypeError('Expected a callable publication body.')
+    }
+    const watch = binding.publication
+    if (!watch) throw new TypeError('This service binding does not have a derived publication.')
+    const projection = projectionMetadata(reference)
+    const members = [...binding.operations.keys()].filter(
+      (name) => !projection || projection.invoke.has(name),
+    )
+    if (members.length === 0) throw new TypeError('The publication has no granted methods.')
+
+    const lifecycle = this.#lifecycle
+    const chronological = this.#chronological
+    const lane = lifecycle?.service(binding.lane)
+    const provider = binding.episode.id
+    const lease = watch.retain(true)
+    const operations = new Map(
+      members.map((name) => [name, async (...args: never[]) => lease.invoke(name, args)]),
+    )
+    let child: number | undefined
+    return scope.trackContinuation(
+      async () => {
+        const trace =
+          lifecycle &&
+          invocationTraceScope(
+            [
+              {
+                service: () => lane!,
+                emit: (action) =>
+                  lifecycle.invocation(child!, action, undefined, action.kind !== 'ack'),
+              },
+            ],
+            () => provider,
+          )
+        const invocation = new InvocationScope(() => undefined, { signal: scope.signal, trace })
+        try {
+          return await invocation.run((owned) =>
+            body(
+              owned.ownedOperations(operations, (name, work) => {
+                if (!lifecycle) return
+                const authority = projection && lifecycle.authority(reference, name, binding.lane)
+                lifecycle.invocation(
+                  child!,
+                  { kind: 'call-start', ticket: work, provider: [lane!, provider] },
+                  authority,
+                  false,
+                )
+                chronological?.emit({
+                  kind: 'publication-member-start',
+                  ...lease.receipt!,
+                  scope: child!,
+                  work,
+                  lane: lane!,
+                  provider,
+                  member: authority?.member ?? lifecycle.member(binding.lane, name),
+                })
+              }),
+            ),
+          )
+        } finally {
+          lifecycle?.record({ kind: 'ack', call: child! })
+          chronological?.emit({ kind: 'publication-close', ...lease.receipt!, scope: child! })
+          lease.release()
+        }
+      },
+      (work) => {
+        if (!lifecycle) return
+        child = this.#nextCall++
+        const authority = projection && lifecycle.authority(reference, members[0], binding.lane)
+        lifecycle.record({ kind: 'local-scope', parent: parent!, work, call: child })
+        chronological?.emit({
+          kind: 'publication-open',
+          ...lease.receipt!,
+          scope: child,
+          parent: parent!,
+          work,
+          lane: lane!,
+          provider,
+          ...(authority && { projection: authority.projection }),
+        })
+      },
+    )
+  }
+
   #callFacade(
     scope: InvocationScope,
     environment: InvocationEnvironment,
@@ -1217,6 +1314,8 @@ class DirectRuntime implements LifecycleRuntime {
         }
         return scope.fork(body)
       },
+      withPublication: (service: ServiceAccess, body: (operations: InvocationOperations) => unknown) =>
+        this.#withPublication(scope, call, service, available(service), body),
       use: (service: ServiceAccess) => {
         available(service)
         return scope.use(service)
@@ -2111,9 +2210,9 @@ class DirectRuntime implements LifecycleRuntime {
                       service: trace?.service(sources[0]!.binding.lane),
                     },
                   }),
-              emit: (event, observations) => {
+              emit: (event, observations, standaloneOnly) => {
                 this.#reactiveTrace!.push(event)
-                if (!chronological) return
+                if (!chronological || standaloneOnly) return
                 if (event.kind === 'attempt' && observations) {
                   const encoded = observations.map((observation) =>
                     observation.kind === 'value'
@@ -2140,7 +2239,15 @@ class DirectRuntime implements LifecycleRuntime {
           const intent =
             positions &&
             (grouped ? { watch: watchId!, sources: positions } : { watch: watchId!, ...positions[0]! })
-          provision(output, implementation, false, undefined, intent)
+          const binding = provision(output, implementation, false, undefined, intent)
+          binding.publication = watch
+          chronological?.emit({
+            kind: 'publication-declare',
+            watch: watchId!,
+            lane: trace!.service(binding.lane),
+            provider: episode.id,
+            members: [...target.members.keys()].map((name) => trace!.member(binding.lane, name)),
+          })
           const derivations = (episode.derivations ??= [])
           derivations.push({ bindings, watch })
         }),

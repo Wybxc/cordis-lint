@@ -271,8 +271,37 @@ An output protocol contains asynchronous business operations. Returned operation
 leases from their build. The acquisition scope closes when preparation returns and drains any
 admitted acquisition. A late result is held for compensation. Retirement waits for the selected
 table's calls and releases its leases in reverse order. A release failure is reported and the
-remaining leases are still processed. Use one output operation when several actions need the same
-table.
+remaining leases are still processed.
+
+### Using one publication for several operations
+
+Use `withPublication` inside a business callback when its methods must share one derived
+operation table. Pass the same service reference or invocation projection declared by the
+component.
+
+```ts
+const ReportReader = select(Report, { invoke: ['summary', 'details'] })
+
+// In a handler with ReportReader declared as a dependency.
+return scope.withPublication(ReportReader, async (report) => {
+  const summary = await report.summary(id)
+  const details = await report.details(id)
+  return { summary, details }
+})
+```
+
+Admission requires a current derived publication and a grant to at least one of its operations.
+The callback receives a frozen facade with just those methods. It selects the table once.
+Even if a replacement publishes between the two calls, both methods use the retained table.
+Fresh leases select the new table. When the body finishes or is cancelled, its facade closes.
+The runtime waits for every operation admitted by the body before releasing the table, even
+if the body dropped a returned promise. A copied method is valid only in its owning
+publication callback.
+
+Ordinary `scope.use` retains the component generation and selects a publication for each
+operation. The explicit lease adds consistency of the selected operation table. Other
+contribution reads and application data transactions follow their own contracts.
+[SQLite publication lease acceptance](../../tests/integration/publication-lease.test.mjs)
 
 Hosts can enable `traceChronological` to audit a revision against the owned data at its actual
 visibility cut. Read the ordered batches through `runtime.takeChronologicalTrace()` at the host

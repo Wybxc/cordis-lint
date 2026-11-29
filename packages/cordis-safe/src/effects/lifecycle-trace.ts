@@ -459,8 +459,13 @@ export class LifecycleTrace {
     return request
   }
 
-  invocation(call: number, action: InvocationAction, authority?: LifecycleProjectionAuthority): void {
-    this.emit({
+  invocation(
+    call: number,
+    action: InvocationAction,
+    authority?: LifecycleProjectionAuthority,
+    joined = true,
+  ): void {
+    const event: LifecycleTraceEvent = {
       kind: 'invocation',
       call,
       action:
@@ -469,7 +474,9 @@ export class LifecycleTrace {
           : action.kind === 'call-start' && authority
             ? { ...action, authority }
             : action,
-    })
+    }
+    if (joined) this.emit(event)
+    else this.record(event)
   }
 
   component(reference: Component, realm: Realm): number {
@@ -553,6 +560,11 @@ export class LifecycleTrace {
     return placed.get(reference)!
   }
 
+  /** Record the ordinary projection of an atomic chronological receipt. */
+  record(event: LifecycleTraceEvent): void {
+    this.#events.push(event)
+  }
+
   emit(event: LifecycleTraceEvent): void
   emit(
     event: Extract<LifecycleTraceEvent, { kind: 'own' }>,
@@ -566,7 +578,7 @@ export class LifecycleTrace {
     event: LifecycleTraceEvent,
     extension?: { readonly data?: TraceDataOwnership; readonly derive?: TraceDeriveProvision },
   ): void {
-    this.#events.push(event)
+    this.record(event)
     this.observe?.(extension ? { ...event, ...extension } : event)
   }
 

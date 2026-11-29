@@ -81,6 +81,10 @@ import { verifyGroupedManagedUpdates, verifyManagedUpdates } from './conformance
 import { runLocalScopeEvidence, verifyLocalScopeProbes } from './conformance/local-scope-evidence.mjs'
 import { runOrderedContinuationEvidence } from './conformance/ordered-continuation-evidence.mjs'
 import { runPublicationCutEvidence } from './conformance/publication-cut-evidence.mjs'
+import {
+  runPublicationLeaseEvidence,
+  verifyPublicationLeaseEvidence,
+} from './conformance/publication-lease-evidence.mjs'
 import { verifyPreparedReads } from './conformance/prepared-reads.mjs'
 import { runRealmDualEvidence } from './conformance/realm-dual-evidence.mjs'
 import {
@@ -228,6 +232,7 @@ await withRocqReference(
     verifyChronologicalGroupedObservations(chronologicalReplay, grouped)
     verifyGroupedManagedUpdates(managedUpdateReplay, grouped.dynamic, grouped.staticAssembly)
     verifyGroupedSettlementCompletion(chronologicalReplay, await runGroupedSettlementEvidence())
+    verifyPublicationLeaseEvidence(chronologicalReplay, await runPublicationLeaseEvidence(api))
     verifyReactiveProgress(chronologicalReplay, await runReactiveProgressEvidence(api))
     verifyCausalGenerationEvidence(
       chronologicalReplay,

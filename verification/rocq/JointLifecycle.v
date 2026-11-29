@@ -2867,6 +2867,504 @@ Qed.
 Definition initial := X.initial adapter.
 Definition replay_one := X.replay_one adapter.
 End ChronologicalReplay.
+
+(** A serving publication owns one actual managed-draft call for the full
+    lifetime of an ordinary checked local scope. The two admissions and the
+    two acknowledgments are atomic in this receipt language. *)
+Module PublicationReplay.
+Module Chron := ChronologicalReplay.
+Module X := Chron.X.
+Module J := Chron.J.
+Module D := J.D.
+Module I := J.I.
+Module C := J.C.
+Module A := J.A.
+Module M := X.M.
+
+Local Notation "'let?' x ':=' value 'in' body" :=
+  (D.then_check value (fun x => body))
+  (at level 10, x name, value at level 100, body at level 200).
+
+Definition Timeline := @X.State J.CombinedState.
+Record Schema := schema { output_lane : nat; output_provider : nat; output_members : list nat }.
+Record Lease := lease {
+  watch_id : nat;
+  draft_id : nat;
+  lease_id : nat;
+  parent_call : nat;
+  parent_work : nat;
+  lease_lane : nat;
+  lease_provider : nat;
+  lease_projection : option nat
+}.
+Record State := state {
+  timeline : Timeline;
+  schemas : D.Map Schema;
+  scopes : D.Map Lease;
+  immediately_derived : option (nat * (nat * nat))
+}.
+Definition initial := state Chron.initial [] [] None.
+Definition joint s := X.base (timeline s).
+Definition direct s := J.direct (joint s).
+
+Inductive Command :=
+| Ordinary (command : @X.Command J.Command)
+| DeclarePublication (watch lane provider : nat) (members : list nat)
+| OpenPublication (watch draft lease parent work scope lane provider : nat) (projection : option nat)
+| StartPublicationMember (scope work watch draft lease lane provider member : nat)
+| ClosePublication (scope watch draft lease : nat).
+
+Definition present {T : Type} (value : option T) :=
+  match value with Some _ => true | None => false end.
+Definition nat_at found wanted := C.lookup_matches Nat.eq_dec found wanted.
+
+Definition managed_draft (t : Timeline) l :=
+  let? watch := (D.get (X.managed t) (watch_id l)) in
+  D.get (M.drafts watch) (draft_id l).
+
+Definition draft_hold t l :=
+  match managed_draft t l with
+  | Some draft => D.member (lease_id l) (M.calls draft)
+  | None => false
+  end.
+
+Definition exact_link joint scope l :=
+  match D.get (J.child_parents (J.linkage (J.lifecycle joint))) scope with
+  | Some (parent, work) => Nat.eqb parent (parent_call l) && Nat.eqb work (parent_work l)
+  | None => false
+  end.
+
+Definition scope_hold t scope l :=
+  let joint := X.base t in
+  let s := J.direct joint in
+  let invocation := C.model (J.invocation (J.lifecycle joint)) in
+  match D.get (D.calls s) scope,
+        I.invocations invocation scope, I.invocations invocation (parent_call l) with
+  | Some call, Some (view, local), Some (_, parent) =>
+      J.inherited_scope_matches call view && C.liveb local &&
+      nat_at (D.get (D.captured_view call) (lease_lane l)) (lease_provider l) &&
+      D.member (lease_provider l) (D.pins call) &&
+      C.lookup_matches bool_dec (nth_error (I.running_work parent) (parent_work l)) true &&
+      exact_link joint scope l
+  | _, _, _ => false
+  end.
+
+Definition live_lease t scope l := draft_hold t l && scope_hold t scope l.
+Definition live_scopes s := forallb (fun '(scope, l) => live_lease (timeline s) scope l) (scopes s).
+
+Definition leased_scope s scope := D.has (scopes s) scope.
+Definition ordinary_local_allowed s scope event :=
+  if leased_scope s scope then
+    match event with I.Signal | I.BodyFinished | I.FinishWork _ => true | _ => false end
+  else true.
+Definition ordinary_caller_allowed s caller :=
+  match caller with Some scope => negb (leased_scope s scope) | None => true end.
+
+Definition ordinary_allowed s command :=
+  match command with
+  | X.Lifecycle c =>
+      match c with
+      | J.Local scope event => ordinary_local_allowed s scope event
+      | J.Lifecycle (D.Ack scope | D.LocalScope scope _ _ | D.ProviderCall scope _ _ _ _ _) =>
+          negb (leased_scope s scope)
+      | J.Route _ caller _ _ _ _ _ | J.ProjectedRoute _ caller _ _ _ _ _ _ _ =>
+          ordinary_caller_allowed s caller
+      | J.ProjectedStartCall scope _ _ _ _ _
+      | J.OrderedEnter _ _ scope | J.OrderedNext _ _ scope _ | J.OrderedDiscard _ _ scope =>
+          negb (leased_scope s scope)
+      | J.JointComplete => negb (D.nonempty (scopes s))
+      | _ => true
+      end
+  | X.Reactive (M.DraftEventAt watch _ (M.Ack id)) =>
+      negb (existsb (fun '(_, l) => Nat.eqb watch (watch_id l) && Nat.eqb id (lease_id l)) (scopes s))
+  | _ => true
+  end.
+
+Definition attached_derive (command : @X.Command J.Command) :=
+  match command with
+  | X.DeriveProvide provider lane watch _ => Some (watch, (lane, provider))
+  | _ => None
+  end.
+
+Definition declared_schema_is s watch lane provider :=
+  match D.get (schemas s) watch with
+  | Some declared => Nat.eqb (output_lane declared) lane && Nat.eqb (output_provider declared) provider
+  | None => false
+  end.
+Definition actual_watch_is s watch lane provider :=
+  match D.get (X.intents (timeline s)) watch with
+  | Some intent => Nat.eqb (X.output intent) lane && Nat.eqb (X.owner intent) provider
+  | None => false
+  end.
+
+Definition grant_for s call lane projection member :=
+  let joint := joint s in let direct := J.direct joint in
+  let? generation := (A.call_owner direct call) in
+  match projection with
+  | None => A.direct_allowed (J.projection_book joint) direct generation lane
+  | Some alias =>
+      A.projected_allowed (J.projection_book joint) direct generation A.Invoke (A.stamp alias member) lane
+  end.
+
+Definition opened_from s parent watch lane provider projection :=
+  let? call := (D.get (D.calls (direct s)) parent) in
+  let? schema := (D.get (schemas s) watch) in
+  D.guarded (negb (leased_scope s parent) &&
+    nat_at (D.get (D.captured_view call) lane) provider &&
+    declared_schema_is s watch lane provider && actual_watch_is s watch lane provider &&
+    existsb (fun member => present (grant_for s parent lane projection member)) (output_members schema)) tt.
+
+Definition receipt_matches l watch draft id :=
+  Nat.eqb watch (watch_id l) && Nat.eqb draft (draft_id l) && Nat.eqb id (lease_id l).
+Definition member_command scope work l member :=
+  match lease_projection l with
+  | None => J.Local scope (I.StartCall (lease_lane l) (lease_provider l) work)
+  | Some alias => J.ProjectedStartCall scope (lease_lane l) (lease_provider l) work alias member
+  end.
+
+Definition physical t command := X.next Chron.adapter t (X.Lifecycle command).
+Definition draft_event t watch draft event :=
+  X.next Chron.adapter t (X.Reactive (M.DraftEventAt watch draft event)).
+
+Definition candidate s command :=
+  let t := timeline s in
+  match command with
+  | Ordinary event =>
+      if ordinary_allowed s event then
+        let? after := (X.next Chron.adapter t event) in
+        Some (state after (schemas s) (scopes s) (attached_derive event))
+      else None
+  | DeclarePublication watch lane provider members =>
+      match immediately_derived s with
+      | Some (previous, (service, generation)) =>
+          D.guarded (Nat.eqb previous watch && Nat.eqb service lane && Nat.eqb generation provider &&
+            actual_watch_is s watch lane provider && negb (D.has (schemas s) watch) && D.unique_ids members)
+            (state t (D.put (schemas s) watch (schema lane provider members)) (scopes s) None)
+      | None => None
+      end
+  | OpenPublication watch draft id parent work scope lane provider projection =>
+      let? _ := (opened_from s parent watch lane provider projection) in
+      let? pinned := (draft_event t watch draft (M.Call id)) in
+      let? forked := (physical pinned (J.Lifecycle (D.LocalScope parent work scope))) in
+      Some (state forked (schemas s)
+        (D.put (scopes s) scope (lease watch draft id parent work lane provider projection)) None)
+  | StartPublicationMember scope work watch draft id lane provider member =>
+      let? l := (D.get (scopes s) scope) in
+      let? schema := (D.get (schemas s) watch) in
+      if receipt_matches l watch draft id && Nat.eqb lane (lease_lane l) &&
+        Nat.eqb provider (lease_provider l) && live_lease t scope l &&
+        D.member member (output_members schema) then
+        let? after := (physical t (member_command scope work l member)) in
+        Some (state after (schemas s) (scopes s) None)
+      else None
+  | ClosePublication scope watch draft id =>
+      let? l := (D.get (scopes s) scope) in
+      if receipt_matches l watch draft id && live_lease t scope l then
+        let? drained := (physical t (J.Local scope I.Acknowledge)) in
+        let? acknowledged := (physical drained (J.Lifecycle (D.Ack scope))) in
+        let? released := (draft_event acknowledged watch draft (M.Ack id)) in
+        Some (state released (schemas s) (D.drop (scopes s) scope) None)
+      else None
+  end.
+
+Definition next s command :=
+  let? after := (candidate s command) in D.guarded (live_scopes after) after.
+Definition replay_one s command :=
+  match next s command with Some after => (true, after) | None => (false, s) end.
+
+Lemma next_is_validated_candidate s command after :
+  next s command = Some after -> candidate s command = Some after /\ live_scopes after = true.
+Proof.
+  unfold next. destruct (candidate s command) as [checked|] eqn:Candidate; [|discriminate].
+  cbn [D.then_check]. intros Accepted. apply D.guarded_accept in Accepted as [Valid <-]. auto.
+Qed.
+
+Lemma tracked_scope_satisfies_pin_checks s scope l :
+  live_scopes s = true -> D.get (scopes s) scope = Some l -> live_lease (timeline s) scope l = true.
+Proof.
+  intros Live Found. apply D.get_recorded in Found.
+  unfold live_scopes in Live. rewrite forallb_forall in Live. exact (Live (scope, l) Found).
+Qed.
+
+Theorem accepted_tracked_lease_has_exact_managed_and_physical_pins s command after scope l :
+  next s command = Some after -> D.get (scopes after) scope = Some l ->
+  exists draft call,
+    managed_draft (timeline after) l = Some draft /\
+    In (lease_id l) (M.calls draft) /\
+    D.get (D.calls (direct after)) scope = Some call /\
+    D.get (D.captured_view call) (lease_lane l) = Some (lease_provider l) /\
+    In (lease_provider l) (D.pins call) /\
+    D.get (J.child_parents (J.linkage (J.lifecycle (joint after)))) scope =
+      Some (parent_call l, parent_work l).
+Proof.
+  intros Accepted At.
+  apply next_is_validated_candidate in Accepted as [_ Valid].
+  pose proof (tracked_scope_satisfies_pin_checks _ _ _ Valid At) as Held.
+  unfold live_lease in Held. apply andb_true_iff in Held as [Draft Scope].
+  unfold draft_hold in Draft. destruct (managed_draft (timeline after) l) as [draft|] eqn:Found;
+    [|discriminate]. apply D.member_spec in Draft.
+  unfold scope_hold in Scope. change
+    (match D.get (D.calls (direct after)) scope,
+      I.invocations (C.model (J.invocation (J.lifecycle (joint after)))) scope,
+      I.invocations (C.model (J.invocation (J.lifecycle (joint after)))) (parent_call l) with
+     | Some call, Some (view, local), Some (_, parent) =>
+        J.inherited_scope_matches call view && C.liveb local &&
+        nat_at (D.get (D.captured_view call) (lease_lane l)) (lease_provider l) &&
+        D.member (lease_provider l) (D.pins call) &&
+        C.lookup_matches bool_dec (nth_error (I.running_work parent) (parent_work l)) true &&
+        exact_link (joint after) scope l
+     | _, _, _ => false end = true) in Scope.
+  destruct (D.get (D.calls (direct after)) scope) as [call|] eqn:Call; [|discriminate].
+  destruct (I.invocations _ scope) as [[view local]|]; [|discriminate].
+  destruct (I.invocations _ (parent_call l)) as [[captured parent]|]; [|discriminate].
+  rewrite !andb_true_iff in Scope. destruct Scope as [[[[[_ _] Binding] Pins] _] Link].
+  unfold nat_at in Binding. apply C.lookup_matches_spec in Binding. apply D.member_spec in Pins.
+  unfold exact_link in Link.
+  destruct (D.get (J.child_parents _) scope) as [[actor ticket]|] eqn:Owner; [|discriminate].
+  apply andb_true_iff in Link as [Parent Ticket]. apply Nat.eqb_eq in Parent as ->.
+  apply Nat.eqb_eq in Ticket as ->. now exists draft, call.
+Qed.
+
+Theorem accepted_declaration_attaches_once_to_actual_output s watch lane provider members after :
+  next s (DeclarePublication watch lane provider members) = Some after ->
+  immediately_derived s = Some (watch, (lane, provider)) /\
+  actual_watch_is s watch lane provider = true /\
+  D.get (schemas s) watch = None /\ NoDup members /\
+  D.get (schemas after) watch = Some (schema lane provider members).
+Proof.
+  intro Accepted. apply next_is_validated_candidate in Accepted as [Candidate _].
+  cbn [candidate] in Candidate. destruct (immediately_derived s) as [[previous [service generation]]|] eqn:Prior;
+    [|discriminate].
+  apply D.guarded_accept in Candidate as [Guard ->].
+  rewrite !andb_true_iff in Guard. destruct Guard as [[[[[Watch Lane] Owner] Actual] Fresh] Unique].
+  apply Nat.eqb_eq in Watch as ->. apply Nat.eqb_eq in Lane as ->. apply Nat.eqb_eq in Owner as ->.
+  apply negb_true_iff in Fresh. unfold D.has in Fresh. destruct (D.get (schemas s) watch) as [old|]; [discriminate|].
+  apply D.unique_ids_spec in Unique. repeat split; try assumption; try reflexivity.
+  cbn [schemas]. apply D.get_put_same.
+Qed.
+
+Theorem accepted_open_joins_exact_draft_call_and_scope_fork
+    s watch draft id parent work scope lane provider projection after :
+  next s (OpenPublication watch draft id parent work scope lane provider projection) = Some after ->
+  opened_from s parent watch lane provider projection = Some tt /\
+  exists pinned,
+    draft_event (timeline s) watch draft (M.Call id) = Some pinned /\
+    physical pinned (J.Lifecycle (D.LocalScope parent work scope)) = Some (timeline after) /\
+    D.get (scopes after) scope = Some (lease watch draft id parent work lane provider projection).
+Proof.
+  intro Accepted. apply next_is_validated_candidate in Accepted as [Candidate _].
+  cbn [candidate] in Candidate.
+  destruct (opened_from s parent watch lane provider projection) as [[]|]; [|discriminate].
+  cbn [D.then_check] in Candidate.
+  destruct (draft_event (timeline s) watch draft (M.Call id)) as [pinned|] eqn:Pin; [|discriminate].
+  cbn [D.then_check] in Candidate.
+  destruct (physical pinned (J.Lifecycle (D.LocalScope parent work scope))) as [forked|] eqn:Fork;
+    [|discriminate]. cbn [D.then_check] in Candidate. injection Candidate as <-.
+  split; [reflexivity|]. exists pinned. repeat split; try reflexivity; try assumption. cbn [scopes]. apply D.get_put_same.
+Qed.
+
+Lemma opened_from_checks_exact_parent_watch_and_authority s parent watch lane provider projection :
+  opened_from s parent watch lane provider projection = Some tt ->
+  exists call schema member,
+    D.get (D.calls (direct s)) parent = Some call /\
+    D.get (D.captured_view call) lane = Some provider /\ D.get (schemas s) watch = Some schema /\
+    output_lane schema = lane /\ output_provider schema = provider /\
+    actual_watch_is s watch lane provider = true /\
+    In member (output_members schema) /\ grant_for s parent lane projection member = Some tt.
+Proof.
+  unfold opened_from.
+  destruct (D.get _ parent) as [call|] eqn:Call; [|discriminate].
+  cbn [D.then_check]. destruct (D.get _ watch) as [schema|] eqn:Schema; [|discriminate].
+  cbn [D.then_check]. intros Allowed. apply D.guarded_accept in Allowed as [Guard _].
+  rewrite !andb_true_iff in Guard. destruct Guard as [[[[_ Capture] Declaration] Output] Authority].
+  unfold nat_at in Capture. apply C.lookup_matches_spec in Capture.
+  unfold declared_schema_is in Declaration. rewrite Schema in Declaration.
+  apply andb_true_iff in Declaration as [Lane Provider].
+  apply Nat.eqb_eq in Lane, Provider.
+  apply existsb_exists in Authority as (member & Member & Grant).
+  destruct (grant_for _ _ _ _ _) as [[]|] eqn:Permit; [|discriminate].
+  now exists call, schema, member.
+Qed.
+
+Lemma exact_receipt_equal l watch draft id :
+  receipt_matches l watch draft id = true ->
+  watch = watch_id l /\ draft = draft_id l /\ id = lease_id l.
+Proof. unfold receipt_matches. rewrite !andb_true_iff, !Nat.eqb_eq. tauto. Qed.
+
+Theorem accepted_member_uses_only_exact_pinned_publication
+    s scope work watch draft id lane provider member after :
+  next s (StartPublicationMember scope work watch draft id lane provider member) = Some after ->
+  exists l schema,
+    D.get (scopes s) scope = Some l /\
+    watch = watch_id l /\ draft = draft_id l /\ id = lease_id l /\
+    lane = lease_lane l /\ provider = lease_provider l /\
+    D.get (schemas s) watch = Some schema /\ In member (output_members schema) /\
+    live_lease (timeline s) scope l = true /\
+    physical (timeline s) (member_command scope work l member) = Some (timeline after) /\
+    scopes after = scopes s.
+Proof.
+  intro Accepted. apply next_is_validated_candidate in Accepted as [Candidate _].
+  cbn [candidate] in Candidate. destruct (D.get (scopes s) scope) as [l|] eqn:Found; [|discriminate].
+  cbn [D.then_check] in Candidate. destruct (D.get (schemas s) watch) as [schema|] eqn:Declaration;
+    [|discriminate]. cbn [D.then_check] in Candidate.
+  destruct (receipt_matches l watch draft id && (lane =? lease_lane l) &&
+    (provider =? lease_provider l) && live_lease (timeline s) scope l &&
+    D.member member (output_members schema)) eqn:Guard; [|discriminate].
+  destruct (physical (timeline s) (member_command scope work l member)) as [taken|] eqn:Start;
+    [|discriminate]. cbn [D.then_check] in Candidate. injection Candidate as <-.
+  rewrite !andb_true_iff in Guard. destruct Guard as [[[[Receipt Lane] Provider] Held] Member].
+  apply exact_receipt_equal in Receipt as (Watch & Draft & Lease).
+  apply Nat.eqb_eq in Lane, Provider. apply D.member_spec in Member.
+  exists l, schema. tauto.
+Qed.
+
+Theorem accepted_close_joins_local_drain_outer_ack_and_exact_draft_ack s scope watch draft id after :
+  next s (ClosePublication scope watch draft id) = Some after ->
+  exists l drained acknowledged,
+    D.get (scopes s) scope = Some l /\
+    watch = watch_id l /\ draft = draft_id l /\ id = lease_id l /\
+    physical (timeline s) (J.Local scope I.Acknowledge) = Some drained /\
+    physical drained (J.Lifecycle (D.Ack scope)) = Some acknowledged /\
+    draft_event acknowledged watch draft (M.Ack id) = Some (timeline after) /\
+    D.get (scopes after) scope = None.
+Proof.
+  intro Accepted. apply next_is_validated_candidate in Accepted as [Candidate _].
+  cbn [candidate] in Candidate. destruct (D.get (scopes s) scope) as [l|] eqn:Found; [|discriminate].
+  cbn [D.then_check] in Candidate.
+  destruct (receipt_matches l watch draft id && live_lease (timeline s) scope l) eqn:Guard; [|discriminate].
+  destruct (physical _ (J.Local scope I.Acknowledge)) as [drained|] eqn:Drain; [|discriminate].
+  cbn [D.then_check] in Candidate.
+  destruct (physical drained (J.Lifecycle (D.Ack scope))) as [acknowledged|] eqn:Ack; [|discriminate].
+  cbn [D.then_check] in Candidate.
+  destruct (draft_event acknowledged watch draft (M.Ack id)) as [released|] eqn:Release; [|discriminate].
+  cbn [D.then_check] in Candidate. injection Candidate as <-.
+  apply andb_true_iff in Guard as [Receipt _]. apply exact_receipt_equal in Receipt as (Watch & Draft & Lease).
+  exists l, drained, acknowledged. repeat split; try assumption; try reflexivity.
+  cbn [scopes]. apply D.get_drop_same.
+Qed.
+
+Lemma nonclosing_local_physical_step_projects t command after :
+  Chron.physical_label command = None -> physical t command = Some after ->
+  J.next (X.base t) command = Some (X.base after).
+Proof.
+  intros Label. unfold physical, X.next.
+  cbn [X.physical_label X.physical_step Chron.adapter].
+  destruct (X.frame t); try rewrite Label; try discriminate.
+  - destruct (X.physical_guard Chron.adapter t command None); [|discriminate].
+    destruct (J.next (X.base t) command); [|discriminate].
+    cbn [D.then_check]. intros [= <-]. reflexivity.
+  - destruct remaining, retire as [[watch draft]|]; discriminate.
+Qed.
+
+Lemma concrete_local_transition s scope event after :
+  J.local_next s scope event = Some after ->
+  exists view status updated,
+    I.invocations (C.model (J.invocation s)) scope = Some (view, status) /\
+    I.local_step view status event updated.
+Proof.
+  unfold J.local_next. destruct (D.active_batch (D.routing_state (J.base s))); [discriminate|].
+  destruct (D.has (D.calls (J.base s)) scope); [|discriminate].
+  destruct (J.local_authority s scope event); [|discriminate].
+  destruct (J.advance_work (J.linkage s) scope event); [|discriminate].
+  cbn [D.then_check]. unfold J.checked. cbn [C.next].
+  destruct (I.invocations (C.model (J.invocation s)) scope) as [[view status]|] eqn:Before;
+    [|discriminate]. destruct (C.liveb status); [|discriminate].
+  destruct (C.local_next view status event) as [updated|] eqn:Local; [|discriminate].
+  intros _. exists view, status, updated. split; [reflexivity|now apply C.local_next_sound].
+Qed.
+
+Corollary accepted_close_needs_actual_body_and_work_drain s scope watch draft id after :
+  next s (ClosePublication scope watch draft id) = Some after ->
+  exists view status,
+    I.invocations (C.model (J.invocation (J.lifecycle (joint s)))) scope = Some (view, status) /\
+    I.phase status = I.Finishing /\ I.drained status.
+Proof.
+  intros Accepted.
+  apply accepted_close_joins_local_drain_outer_ack_and_exact_draft_ack in Accepted
+    as (l & drained & acknowledged & _ & _ & _ & _ & Local & _).
+  apply nonclosing_local_physical_step_projects in Local; [|reflexivity].
+  apply J.accepted_ordered_projection in Local as [Projected _].
+  change (J.local_next (J.lifecycle (joint s)) scope I.Acknowledge = Some (J.lifecycle (X.base drained))) in Projected.
+  apply concrete_local_transition in Projected as (view & status & updated & At & Local).
+  apply I.acknowledgment_requires_drain in Local as (Body & Work & _).
+  now exists view, status.
+Qed.
+
+Theorem raw_scope_ack_cannot_release_publication s scope l after :
+  D.get (scopes s) scope = Some l ->
+  next s (Ordinary (X.Lifecycle (J.Lifecycle (D.Ack scope)))) <> Some after.
+Proof.
+  intros Found Accepted. apply next_is_validated_candidate in Accepted as [Candidate _].
+  assert (Blocked : ordinary_allowed s (X.Lifecycle (J.Lifecycle (D.Ack scope))) = false).
+  { unfold ordinary_allowed, leased_scope, D.has. now rewrite Found. }
+  cbn [candidate] in Candidate. now rewrite Blocked in Candidate.
+Qed.
+
+Theorem held_publication_blocks_exact_managed_claim_and_finish s scope l ordinal :
+  live_scopes s = true -> D.get (scopes s) scope = Some l ->
+  M.next (X.managed (timeline s)) (M.DraftEventAt (watch_id l) (draft_id l) (M.Lease ordinal M.Claim)) = None /\
+  M.next (X.managed (timeline s)) (M.DraftEventAt (watch_id l) (draft_id l) M.Finish) = None.
+Proof.
+  intros Valid Found.
+  pose proof (tracked_scope_satisfies_pin_checks _ _ _ Valid Found) as Held.
+  unfold live_lease in Held. apply andb_true_iff in Held as [Pinned _].
+  unfold draft_hold, managed_draft in Pinned.
+  destruct (D.get (X.managed (timeline s)) (watch_id l)) as [watch|] eqn:Watch;
+    [|discriminate]. cbn [D.then_check] in Pinned.
+  destruct (D.get (M.drafts watch) (draft_id l)) as [draft|] eqn:Draft;
+    [|discriminate]. apply D.member_spec in Pinned.
+  pose proof (M.admitted_call_blocks_claim_and_finish watch (draft_id l) draft (lease_id l) ordinal Pinned)
+    as [NoClaim NoFinish].
+  cbn [M.next]. unfold M.modify. rewrite Watch. cbn [D.then_check].
+  rewrite Draft. cbn [D.then_check]. now rewrite NoClaim, NoFinish.
+Qed.
+
+Theorem accepted_member_starts_actual_scoped_work_on_captured_provider
+    s scope work watch draft id lane provider member after :
+  next s (StartPublicationMember scope work watch draft id lane provider member) = Some after ->
+  exists l view status updated,
+    D.get (scopes s) scope = Some l /\
+    I.invocations (C.model (J.invocation (J.lifecycle (joint s)))) scope = Some (view, status) /\
+    I.may_enter status /\ I.selected_provider view lane = Some provider /\
+    I.local_step view status (I.StartCall lane provider work) updated.
+Proof.
+  intro Accepted. apply accepted_member_uses_only_exact_pinned_publication in Accepted
+    as (l & declaration & Found & _ & _ & _ & Lane & Provider & _ & _ & _ & Work & _).
+  assert (Label : Chron.physical_label (member_command scope work l member) = None)
+    by (unfold member_command; now destruct (lease_projection l)).
+  apply (nonclosing_local_physical_step_projects _ _ _ Label) in Work.
+  apply J.accepted_ordered_projection in Work as [Local _].
+  assert (Exact : J.lifecycle_projection (joint s) (member_command scope work l member) =
+    J.local_next (J.lifecycle (joint s)) scope (I.StartCall (lease_lane l) (lease_provider l) work)).
+  { unfold member_command. now destruct (lease_projection l). }
+  fold (joint s) in Local. rewrite Exact in Local.
+  apply concrete_local_transition in Local as (view & status & updated & At & Step).
+  pose proof (I.new_work_requires_authority _ _ _ _ Step Logic.I) as Running.
+  pose proof (I.call_uses_captured_generation _ _ _ _ _ _ Step) as [Binding _].
+  exists l, view, status, updated. rewrite Lane, Provider. tauto.
+Qed.
+
+Corollary accepted_close_cannot_immediately_ack_a_second_time s scope watch draft id after :
+  next s (ClosePublication scope watch draft id) = Some after ->
+  next after (ClosePublication scope watch draft id) = None.
+Proof.
+  intro Closed. apply accepted_close_joins_local_drain_outer_ack_and_exact_draft_ack in Closed
+    as (_ & _ & _ & _ & _ & _ & _ & _ & _ & _ & Removed).
+  unfold next. cbn [candidate]. now rewrite Removed.
+Qed.
+
+End PublicationReplay.
+Print Assumptions PublicationReplay.accepted_tracked_lease_has_exact_managed_and_physical_pins.
+Print Assumptions PublicationReplay.accepted_declaration_attaches_once_to_actual_output.
+Print Assumptions PublicationReplay.accepted_open_joins_exact_draft_call_and_scope_fork.
+Print Assumptions PublicationReplay.opened_from_checks_exact_parent_watch_and_authority.
+Print Assumptions PublicationReplay.accepted_member_uses_only_exact_pinned_publication.
+Print Assumptions PublicationReplay.accepted_close_joins_local_drain_outer_ack_and_exact_draft_ack.
+Print Assumptions PublicationReplay.accepted_close_needs_actual_body_and_work_drain.
+Print Assumptions PublicationReplay.raw_scope_ack_cannot_release_publication.
+Print Assumptions PublicationReplay.held_publication_blocks_exact_managed_claim_and_finish.
+Print Assumptions PublicationReplay.accepted_member_starts_actual_scoped_work_on_captured_provider.
+Print Assumptions PublicationReplay.accepted_close_cannot_immediately_ack_a_second_time.
 Print Assumptions JointReplay.combined_complete_checks_exact_direct_quiet.
 Print Assumptions ChronologicalReplay.chronological_complete_checks_both_quiet_layers.
 Print Assumptions ChronologicalReplay.completed_joined_sweep_reaches_model_fixed_point.
@@ -2890,4 +3388,5 @@ Extraction "joint_reference.ml" JointReplay.initial JointReplay.replay_one Joint
   CatalogOptionalEndpoint.CatalogOptional.endpoint_view_status
   CatalogOptionalEndpoint.CatalogOptional.optional_endpoint_check
   CatalogOptionalEndpoint.CatalogOptional.optional_endpoint_agreement_check
-  ChronologicalReplay.initial ChronologicalReplay.replay_one.
+  ChronologicalReplay.initial ChronologicalReplay.replay_one
+  PublicationReplay.initial PublicationReplay.timeline PublicationReplay.replay_one.

@@ -218,7 +218,13 @@ interface ElaborationObligation extends AnalysisLocation {
 export interface DirectEffectObligation extends AnalysisLocation {
   readonly kind: 'direct-effects'
   readonly phase:
-    'activation' | 'handler' | 'operation' | 'local-scope' | 'startup-scope' | 'derivation-scope'
+    | 'activation'
+    | 'handler'
+    | 'operation'
+    | 'local-scope'
+    | 'startup-scope'
+    | 'derivation-scope'
+    | 'publication-scope'
   readonly check:
     | 'synchronous-activation'
     | 'scope-lifetime'

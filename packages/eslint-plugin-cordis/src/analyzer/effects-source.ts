@@ -28,6 +28,7 @@ interface Owner {
   readonly scope?: ts.ParameterDeclaration
   readonly providerScope?: boolean
   readonly localScope?: boolean
+  readonly publicationScope?: boolean
   readonly startupScope?: boolean
   readonly derivationScope?: boolean
 }
@@ -272,6 +273,7 @@ function methodsOf(
 function scopeSymbols(
   parameter: ts.ParameterDeclaration | undefined,
   provenance: NativeProvenance,
+  includeSignal = false,
 ): ReadonlySet<ts.Symbol> {
   const symbols = new Set<ts.Symbol>()
   const add = (name: ts.BindingName) => {
@@ -282,7 +284,12 @@ function scopeSymbols(
   if (parameter && ts.isObjectBindingPattern(parameter.name)) {
     for (const entry of parameter.name.elements) {
       const key = entry.propertyName ?? entry.name
-      if ((ts.isIdentifier(key) || ts.isStringLiteral(key)) && key.text !== 'signal') add(entry.name)
+      if (
+        (ts.isIdentifier(key) || ts.isStringLiteral(key)) &&
+        (includeSignal || key.text !== 'signal')
+      ) {
+        add(entry.name)
+      }
     }
   } else if (parameter) add(parameter.name)
   return symbols
@@ -330,7 +337,7 @@ function owned(
       ) {
         return false
       }
-      if (ts.isIdentifier(name) && name.text === 'signal') return false
+      if (!owner.publicationScope && ts.isIdentifier(name) && name.text === 'signal') return false
       return (
         ts.isVariableDeclaration(parent) &&
         !!parent.initializer &&
@@ -344,7 +351,7 @@ function owned(
   const accessed = member(value)
   if (accessed) {
     return (
-      !signalMember(accessed, provenance) &&
+      (owner.publicationScope || !signalMember(accessed, provenance)) &&
       !publishedFacade(accessed.base, owner, provenance)?.has(accessed.name) &&
       owned(accessed.base, owner, provenance, seen)
     )
@@ -750,6 +757,17 @@ function localScopeCall(call: ts.CallExpression, owner: Owner, provenance: Nativ
     officialMethod(call, provenance, 'CallScope') === 'withScope' ||
     (owner.providerScope === true && officialMethod(call, provenance, 'ProviderScope') === 'withScope')
   return authentic && methodFromParameter(call.expression, 'withScope', owner.scope, provenance)
+}
+
+function publicationScopeCall(
+  call: ts.CallExpression,
+  owner: Owner,
+  provenance: NativeProvenance,
+): boolean {
+  return (
+    officialMethod(call, provenance, 'CallScope') === 'withPublication' &&
+    methodFromParameter(call.expression, 'withPublication', owner.scope, provenance)
+  )
 }
 
 function fromActivationCapability(
@@ -1355,6 +1373,7 @@ function inspectComponent(
     Set<Phase | 'scoped-operation' | 'provider-local-scope' | 'continuation-handler'>
   >()
   let localCall: ts.CallExpression | undefined
+  let publicationCall: ts.CallExpression | undefined
   let scopedStartup: ts.CallExpression | undefined
   let scopedDerivation: ts.CallExpression | undefined
 
@@ -1510,6 +1529,7 @@ function inspectComponent(
         : phase !== 'local-scope' &&
           phase !== 'startup-scope' &&
           phase !== 'derivation-scope' &&
+          phase !== 'publication-scope' &&
           !providerScope &&
           !!(callback && callbacks.get(callback)?.complete)
     for (const obligation of tests) {
@@ -1600,12 +1620,13 @@ function inspectComponent(
       continuationIndex === undefined ? undefined : callback.parameters[continuationIndex]
     const owner = {
       symbols: new Set([
-        ...scopeSymbols(parameter, provenance),
+        ...scopeSymbols(parameter, provenance, phase === 'publication-scope'),
         ...scopeSymbols(continuation, provenance),
       ]),
       scope: parameter,
       providerScope,
       localScope: phase === 'local-scope',
+      publicationScope: phase === 'publication-scope',
       startupScope: phase === 'startup-scope',
       derivationScope: phase === 'derivation-scope',
     }
@@ -1754,6 +1775,14 @@ function inspectComponent(
         const child = callbackOf(node.arguments[0], provenance, undefined, false)
         if (child) inspect(child, 'local-scope', 0, undefined, owner.providerScope)
         else check('local-scope', node, new Set())
+      } else if (
+        (phase === 'handler' || phase === 'operation' || phase === 'local-scope') &&
+        publicationScopeCall(node, owner, provenance)
+      ) {
+        publicationCall ??= node
+        const body = callbackOf(node.arguments[1], provenance, undefined, false)
+        if (body) inspect(body, 'publication-scope', 0)
+        else check('publication-scope', node, new Set())
       }
       const host = hostProtocolCall(node, provenance)
       if (host) {
@@ -1890,6 +1919,8 @@ function inspectComponent(
           code: 'EFFECTS_INCOMPLETE',
           path: [],
           message:
+            (publicationCall &&
+              'Publication scope work requires separate evidence. The runtime checks the selected binding and revokes its operation facade.') ??
             (localCall &&
               'Local scope body work requires separate evidence, including detached promises.') ??
             (scopedDerivation &&

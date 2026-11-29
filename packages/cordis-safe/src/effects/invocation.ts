@@ -113,6 +113,7 @@ export class InvocationScope {
   readonly #capabilities = new WeakMap<object, InvocationOperations>()
   readonly #operations = new Map<number, InvocationOperation>()
   #nextOperation = 0
+  #ownedOperationStart?: (member: string, work: number) => void
   #nextWorkTicket = 0
   readonly #pending = new Set<Promise<void>>()
   readonly #resources: OwnedResource[] = []
@@ -158,6 +159,15 @@ export class InvocationScope {
     this.#requireOpen()
     this.#capabilities.set(service, capability)
     return capability
+  }
+
+  ownedOperations(
+    operations: OperationTable,
+    start: (member: string, work: number) => void,
+  ): InvocationOperations {
+    this.#requireOpen()
+    this.#ownedOperationStart = start
+    return this.#facade(operations, undefined, true)
   }
 
   assertOpen(): void {
@@ -248,7 +258,11 @@ export class InvocationScope {
     }
   }
 
-  #facade(operations: InvocationOperationTable, providers?: TracedProviders): InvocationOperations {
+  #facade(
+    operations: InvocationOperationTable,
+    providers?: TracedProviders,
+    ownerOnly = false,
+  ): InvocationOperations {
     const facade: Record<string, Operation> = Object.create(null)
     for (const [name, operation] of operations) {
       if (
@@ -260,7 +274,18 @@ export class InvocationScope {
       }
       const reference = this.#nextOperation++
       this.#operations.set(reference, operation)
-      facade[name] = (...args: never[]) => this.#call(this.#operations.get(reference), args, providers)
+      facade[name] = (...args: never[]) => {
+        if (ownerOnly && !this.ownsExecution()) {
+          throw new TypeError('The publication operation belongs to another invocation scope.')
+        }
+        const start = ownerOnly ? this.#ownedOperationStart : undefined
+        return this.#call(
+          this.#operations.get(reference),
+          args,
+          providers,
+          start && ((work) => start(name, work)),
+        )
+      }
     }
     return Object.freeze(facade)
   }
@@ -412,6 +437,7 @@ export class InvocationScope {
     } finally {
       this.#resources.length = 0
       this.#operations.clear()
+      this.#ownedOperationStart = undefined
       this.#bindingOf = undefined
       this.#resourceOf = undefined
       this.#cleanupFailures.clear()

@@ -53,6 +53,14 @@ export function wireChronological(receipt) {
         return `reactive attempt ${watch} ${revision} ${draft} ${observation.kind} ${observationValue(observation)}`
       }
       return 'reactive ' + wireManagedUpdate(event)
+    case 'publication-declare':
+      return `publication-declare ${receipt.watch} ${receipt.lane} ${receipt.provider} ${list(receipt.members)}`
+    case 'publication-open':
+      return `publication-open ${receipt.watch} ${receipt.draft} ${receipt.lease} ${receipt.parent} ${receipt.work} ${receipt.scope} ${receipt.lane} ${receipt.provider} ${receipt.projection ?? '-'}`
+    case 'publication-member-start':
+      return `publication-member-start ${receipt.scope} ${receipt.work} ${receipt.watch} ${receipt.draft} ${receipt.lease} ${receipt.lane} ${receipt.provider} ${receipt.member}`
+    case 'publication-close':
+      return `publication-close ${receipt.scope} ${receipt.watch} ${receipt.draft} ${receipt.lease}`
     case 'close-origin':
       assert.equal(receipt.mode, 'sweep')
       return 'close-origin sweep -'

@@ -98,6 +98,14 @@ Every acquired ordinal reaches exactly one recorded terminal outcome at an accep
 Cleanup waits for that draft's calls and checks reverse-order withdrawal independently of other
 drafts. The running application checks SQLite withdrawal against its still-held file and verifies
 output parity across late updates and fresh assembly.
+
+The publication checker in [JointLifecycle.v](../../verification/rocq/JointLifecycle.v)
+connects the exact granted operations of a `withPublication` scope to one managed draft.
+Accepted opens hold the parent work and reactive call. Member starts preserve the same draft
+association. Close checks local drain before acknowledging the draft. The runtime supplies
+the operation receipt at the retained table, and SQLite conformance checks actual method
+selection across replacement. External transaction isolation has its own application contract.
+[Publication scope conformance](../../verification/conformance/publication-lease-evidence.mjs)
 [ChronologicalBucketCut.v](../../verification/rocq/ChronologicalBucketCut.v)
 derives each slot's exact membership from its captured physical provider, canonical
 position and active ownership at one checked cut. A grouped watch advances one revision for

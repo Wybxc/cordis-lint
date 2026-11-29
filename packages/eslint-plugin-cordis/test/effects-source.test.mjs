@@ -2352,3 +2352,52 @@ export const asyncForward = async <Value>(value: Value): Promise<Value> => value
   )
   assert.equal(result.obligations.filter(({ phase }) => phase === 'handler').length, 27)
 })
+
+test('publication bodies cannot carry leased methods beyond the callback', (context) => {
+  const item = fixture(
+    context,
+    `
+import { callback, defineComponent, defineService, operation, select } from 'cordis-safe'
+import { forward } from './alias.js'
+const Output = defineService('publication', {
+  read: operation<() => Promise<number>>(),
+  signal: operation<() => Promise<string>>(),
+})
+const View = select(Output, { invoke: ['read', 'signal'] })
+const Routes = defineService('routes', { request: callback<[string], unknown, unknown>() })
+let saved: (() => Promise<number>) | undefined
+defineComponent({ name: 'reader', requires: [Routes, View] }, ctx => {
+  const routes = ctx.use(Routes)
+  routes.request('assign', (_, scope) => scope.withPublication(View, operations => {
+    saved = operations.read
+    return operations.read()
+  }))
+  routes.request('return', (_, scope) => scope.withPublication(View, ({ signal }) => forward(signal)))
+  routes.request('query', (_, scope) => scope.withPublication(View, async ({ read }) => {
+    return { value: await read() }
+  }))
+})
+void saved
+`,
+    { 'alias.ts': 'export const forward = <T>(value: T): T => value' },
+  )
+  assert.deepEqual(ts.getPreEmitDiagnostics(item.program), [])
+  const result = analyzeEffectsSource(item.program, item.source)
+  assert.deepEqual(
+    refused(result).map(({ stableCode, line }) => [
+      stableCode,
+      item.contents.split('\n')[line - 1].trim(),
+    ]),
+    [
+      ['CL6002', 'saved = operations.read'],
+      [
+        'CL6002',
+        "routes.request('return', (_, scope) => scope.withPublication(View, ({ signal }) => forward(signal)))",
+      ],
+    ],
+  )
+  const publication = result.obligations.filter(({ phase }) => phase === 'publication-scope')
+  assert.equal(publication.length, 9)
+  assert.equal(publication.filter(({ verdict }) => verdict === 'refuted').length, 2)
+  assert.equal(publication.filter(({ verdict }) => verdict === 'verified').length, 0)
+})
