@@ -20,6 +20,8 @@ const sourceCodes = {
   EFFECTS_AMBIENT: 'CL6003',
   EFFECTS_STARTUP_AUTHORITY: 'CL6004',
   EFFECTS_DERIVATION_AUTHORITY: 'CL6005',
+  EFFECTS_MODULE_INITIALIZATION: 'CL6006',
+  EFFECTS_CONTINUATION_REUSE: 'CL6007',
 } as const
 
 export const sourceDiagnosticCatalog: Readonly<Record<string, { title: string; description: string }>> =
@@ -111,6 +113,15 @@ export const sourceDiagnosticCatalog: Readonly<Record<string, { title: string; d
       description:
         'Watch a permitted data member through an exact dependency and publish an operation service declared by the component.',
     },
+    CL6006: {
+      title: 'Module initialization needs separate effect evidence',
+      description:
+        'The direct callback audit encountered a host effect during module initialization. Establish its lifecycle ownership separately.',
+    },
+    CL6007: {
+      title: 'Ordered continuation reused',
+      description: 'Call each ordered continuation at most once along a single invocation path.',
+    },
   }
 
 export function sourceDiagnosticCode(rawCode: string): string {
@@ -175,6 +186,8 @@ type ElaborationEvidence =
 type DirectEffectEvidence =
   | {
       readonly kind: 'direct-effect-source'
+      readonly effectUpperBound?: number
+      readonly effectLimit?: number
       readonly runtimeGate?:
         | 'synchronous-activation'
         | 'one-shot-continuation'
@@ -190,15 +203,31 @@ type DirectEffectEvidence =
         | 'return-convention'
         | 'closed-callback'
         | 'call-local-continuation'
+        | 'compositional-affine-continuation'
         | 'declared-startup-observation'
         | 'declared-derivation-observation'
       readonly effectUpperBound?: number
       readonly continuationUpperBound?: 0 | 1
+      readonly helperCalls?: number
       readonly effectLimit?: number
     }
+  | {
+      readonly kind: 'direct-effect-witness'
+      readonly property: 'one-shot-continuation'
+      readonly sites: readonly AnalysisLocation[]
+    }
+
+type ModuleInitializationEvidence = {
+  readonly kind: 'module-initialization-effect'
+  readonly operation: string
+}
 
 export type AnalysisEvidence =
-  PlanEvidence | NativeEvidence | ElaborationEvidence | DirectEffectEvidence
+  | PlanEvidence
+  | NativeEvidence
+  | ElaborationEvidence
+  | DirectEffectEvidence
+  | ModuleInitializationEvidence
 
 interface PlanObligation extends AnalysisLocation {
   readonly kind: 'plan-admission'
@@ -240,8 +269,18 @@ export interface DirectEffectObligation extends AnalysisLocation {
   readonly evidence: DirectEffectEvidence
 }
 
+export interface ModuleInitializationObligation extends AnalysisLocation {
+  readonly kind: 'module-initialization'
+  readonly verdict: 'unknown'
+  readonly evidence: ModuleInitializationEvidence
+}
+
 export type AnalysisObligation =
-  PlanObligation | NativeObligation | ElaborationObligation | DirectEffectObligation
+  | PlanObligation
+  | NativeObligation
+  | ElaborationObligation
+  | DirectEffectObligation
+  | ModuleInitializationObligation
 
 export interface AnalysisCoverage {
   readonly sources: number
@@ -360,6 +399,9 @@ function freezeObligation(item: AnalysisObligation): AnalysisObligation {
     return Object.freeze({ ...item, evidence: Object.freeze({ ...item.evidence }) })
   }
   if (item.kind === 'native-lifecycle') {
+    return Object.freeze({ ...item, evidence: Object.freeze({ ...item.evidence }) })
+  }
+  if (item.kind === 'module-initialization') {
     return Object.freeze({ ...item, evidence: Object.freeze({ ...item.evidence }) })
   }
   return Object.freeze({ ...item, evidence: Object.freeze({ ...item.evidence }) })

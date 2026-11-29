@@ -54,6 +54,8 @@ export interface Row {
   readonly realm?: Reference
   readonly name: string
   readonly budget: number
+  /** Includes charged registrations and startup reservations during activation. */
+  readonly activationEffectUpperBound?: number
   readonly requirements: readonly {
     readonly service: Reference
     readonly local: boolean
@@ -104,6 +106,7 @@ export interface EffectsAssembly {
   }[]
   readonly rows: readonly Row[]
   readonly lexical?: LexicalAssembly
+  /** Bound on the structural provide, provideAsync and spawn projection. */
   readonly programBound?: number
   readonly ranks?: readonly (readonly [component: string, rank: number])[]
   readonly checks: Readonly<Record<Check, Judgment>>
@@ -724,14 +727,23 @@ export function inspectEffectsAssembly(
         stages.add(step.service.id)
       }
     }
+    const activationEffectUpperBound = proof.effectUpperBound
+    if (activationEffectUpperBound === undefined || activationEffectUpperBound > budget) {
+      addUnknown(
+        'bounds',
+        new Unknown(
+          proof.obstruction?.node ?? call,
+          activationEffectUpperBound === undefined
+            ? 'No upper bound was established for all charged activation effects.'
+            : 'The bound of ' +
+                activationEffectUpperBound +
+                ' charged activation effects exceeds maxEffects ' +
+                budget +
+                '.',
+        ),
+      )
+    }
     if (word) {
-      if (word.length > budget)
-        issues.push({
-          check: 'bounds',
-          verdict: 'refused',
-          at: component,
-          message: 'The word is longer than the activation effect limit.',
-        })
       for (const { service } of provisions)
         if (!stages.has(service.id)) {
           issues.push({
@@ -747,6 +759,7 @@ export function inspectEffectsAssembly(
       ...(realm && { realm: realm.reference }),
       name: name.text,
       budget,
+      activationEffectUpperBound,
       requirements,
       provisions,
       declaredChildren,
@@ -811,7 +824,7 @@ export function inspectEffectsAssembly(
         : 'unknown'
   const checks = {
     source: judge('source', complete),
-    bounds: judge('bounds', complete),
+    bounds: judge('bounds', allRows),
     totalProvision: judge('totalProvision', complete),
     kAbove: judge('kAbove', complete),
     globalInheritance: judge('globalInheritance', complete),

@@ -43,6 +43,18 @@ Use `check --effects` with a TypeScript project to analyze components written wi
 managed effects and effect bounds. The typed ESLint `cordis.configs.effects` preset may also
 report definite refusals as you edit.
 
+The immediate host-effect scan skips branches ruled out by literal conditions, including
+short-circuited expressions. Coverage of other conditions and full function reachability
+depends on the supported analysis fragment.
+
+Known host operations directly in module code, such as installing a process listener,
+produce a separate CL6006 `module-initialization` Unknown obligation at the operation
+site. An imported project source can contribute this obligation even when the component
+callbacks verify. Strict CLI checks fail while that obligation is Unknown. The ESLint
+direct-effects rule reports Refused diagnostics, so CL6006 does not add an editor error.
+Calls through opaque initializers and dependencies outside the TypeScript source audit
+still require separate evidence.
+
 The static checker follows genuine Cordis imports, immutable method and service aliases,
 plain literal data, branches and acyclic helpers whose bodies it can inspect. The closed
 callback fragment covers scope-owned registry calls, registry provisions, and spawns with

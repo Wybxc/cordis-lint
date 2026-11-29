@@ -1,0 +1,73 @@
+import ts from 'typescript'
+
+export function unwrap(input: ts.Expression): ts.Expression {
+  let value = input
+  while (
+    ts.isParenthesizedExpression(value) ||
+    ts.isSatisfiesExpression(value) ||
+    ts.isAsExpression(value) ||
+    ts.isTypeAssertionExpression(value) ||
+    ts.isNonNullExpression(value)
+  )
+    value = value.expression
+  return value
+}
+
+export function literalTruth(expression: ts.Expression): boolean | undefined {
+  const value = unwrap(expression)
+  if (value.kind === ts.SyntaxKind.TrueKeyword) return true
+  if (value.kind === ts.SyntaxKind.FalseKeyword || value.kind === ts.SyntaxKind.NullKeyword) {
+    return false
+  }
+  if (ts.isStringLiteralLike(value)) return value.text !== ''
+  if (ts.isNumericLiteral(value)) {
+    const number = Number(value.text)
+    return Number.isNaN(number) ? undefined : number !== 0
+  }
+  if (ts.isPrefixUnaryExpression(value) && value.operator === ts.SyntaxKind.ExclamationToken) {
+    const operand = literalTruth(value.operand)
+    if (operand !== undefined) return !operand
+  }
+}
+
+export function immediateNodes(root: ts.Node, visit: (node: ts.Node) => void): void {
+  function walk(node: ts.Node): void {
+    if (ts.isFunctionLike(node) || ts.isClassLike(node)) return
+    visit(node)
+    if (ts.isIfStatement(node) || ts.isConditionalExpression(node)) {
+      const condition = ts.isIfStatement(node) ? node.expression : node.condition
+      const whenTrue = ts.isIfStatement(node) ? node.thenStatement : node.whenTrue
+      const whenFalse = ts.isIfStatement(node) ? node.elseStatement : node.whenFalse
+      walk(condition)
+      const value = literalTruth(condition)
+      if (value !== false) walk(whenTrue)
+      if (value !== true && whenFalse) walk(whenFalse)
+      return
+    }
+    if (ts.isBinaryExpression(node)) {
+      const operator = node.operatorToken.kind
+      const truth = literalTruth(node.left)
+      const skip =
+        (operator === ts.SyntaxKind.AmpersandAmpersandToken && truth === false) ||
+        (operator === ts.SyntaxKind.BarBarToken && truth === true) ||
+        (operator === ts.SyntaxKind.QuestionQuestionToken &&
+          truth !== undefined &&
+          unwrap(node.left).kind !== ts.SyntaxKind.NullKeyword)
+      if (skip) {
+        walk(node.left)
+        return
+      }
+    }
+    if (ts.isWhileStatement(node) && literalTruth(node.expression) === false) {
+      walk(node.expression)
+      return
+    }
+    if (ts.isForStatement(node) && node.condition && literalTruth(node.condition) === false) {
+      if (node.initializer) walk(node.initializer)
+      walk(node.condition)
+      return
+    }
+    ts.forEachChild(node, walk)
+  }
+  walk(root)
+}

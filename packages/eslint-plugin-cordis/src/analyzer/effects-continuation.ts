@@ -1,124 +1,552 @@
 import ts from 'typescript'
 import type { Callback } from './effects-fragment.js'
-import type { NativeProvenance } from './native-provenance.js'
+import { constInitializer, type NativeProvenance } from './native-provenance.js'
 
-interface Occurrence {
-  readonly node: ts.Identifier
-  readonly symbol: ts.Symbol
-  readonly repeated: boolean
+export type ContinuationAnalysis =
+  | { readonly verdict: 'verified'; readonly upperBound: 0 | 1; readonly helperCalls: number }
+  | {
+      readonly verdict: 'refuted'
+      readonly witness: readonly ts.Node[]
+    }
+  | { readonly verdict: 'unknown'; readonly at?: ts.Node }
+
+type Callable = ts.ArrowFunction | ts.FunctionExpression | ts.FunctionDeclaration
+type Value =
+  | { readonly kind: 'next' }
+  | { readonly kind: 'ordinary'; readonly truth?: boolean }
+  | {
+      readonly kind: 'closure'
+      readonly body: Callable
+      readonly environment: ReadonlyMap<ts.Symbol, Value>
+    }
+
+type State = {
+  readonly environment: ReadonlyMap<ts.Symbol, Value>
+  readonly calls: readonly ts.Node[]
+  readonly witnessed: boolean
+}
+type Result = { readonly state: State; readonly value: Value }
+type Exit = Result & { readonly exit: 'continue' | 'return' | 'throw' }
+
+const ordinary: Value = { kind: 'ordinary' }
+const next: Value = { kind: 'next' }
+
+class Unknown extends Error {
+  constructor(readonly at: ts.Node) {
+    super()
+  }
 }
 
-function immutableAlias(
-  expression: ts.Expression,
-  provenance: NativeProvenance,
-): ts.Symbol | undefined {
-  const declaration = expression.parent
+class Repeated extends Error {
+  constructor(readonly sites: readonly ts.Node[]) {
+    super()
+  }
+}
+
+function asyncFunction(node: Callable): boolean {
+  return !!ts.getModifiers(node)?.some((modifier) => modifier.kind === ts.SyntaxKind.AsyncKeyword)
+}
+
+function callable(node: ts.Node | undefined): node is Callable {
+  return (
+    !!node &&
+    (ts.isArrowFunction(node) || ts.isFunctionExpression(node) || ts.isFunctionDeclaration(node))
+  )
+}
+
+function esModule(node: ts.Node): boolean {
+  return node.getSourceFile().impliedNodeFormat === ts.ModuleKind.ESNext
+}
+
+function constLocal(node: ts.Node | undefined): node is ts.VariableDeclaration {
+  return (
+    !!node &&
+    ts.isVariableDeclaration(node) &&
+    ts.isVariableDeclarationList(node.parent) &&
+    (node.parent.flags & ts.NodeFlags.BlockScoped) === ts.NodeFlags.Const
+  )
+}
+
+function within(node: ts.Node, scope: ts.Node): boolean {
+  for (let current: ts.Node | undefined = node; current; current = current.parent) {
+    if (current === scope) return true
+  }
+  return false
+}
+
+/** TypeScript classifies the runtime base of a class as a type node. */
+function classBase(node: ts.Node): ts.Expression | undefined {
   if (
-    ts.isVariableDeclaration(declaration) &&
-    declaration.initializer === expression &&
-    ts.isIdentifier(declaration.name) &&
-    ts.isVariableDeclarationList(declaration.parent) &&
-    (declaration.parent.flags & ts.NodeFlags.BlockScoped) === ts.NodeFlags.Const
+    ts.isExpressionWithTypeArguments(node) &&
+    ts.isHeritageClause(node.parent) &&
+    node.parent.token === ts.SyntaxKind.ExtendsKeyword &&
+    ts.isClassLike(node.parent.parent)
   ) {
-    const symbol = provenance.symbol(declaration.name)
-    if (symbol?.valueDeclaration === declaration) return symbol
+    return node.expression
   }
 }
 
-function lexicalUse(identifier: ts.Identifier, unwrap: (node: ts.Expression) => ts.Expression) {
-  let expression: ts.Expression = identifier
-  while (ts.isExpression(expression.parent) && unwrap(expression.parent) === identifier) {
-    expression = expression.parent
-  }
-  return expression
-}
+class AffineAnalysis {
+  readonly #active = new Set<Callable>()
+  readonly #helpers = new Set<ts.CallExpression>()
+  readonly #functionBindings = new Map<ts.Symbol, boolean>()
+  #budget = 8192
+  #possibleRepeat?: ts.Node
 
-/** Bound direct uses of this callback's Next, including aliases. Business work stays opaque. */
-export function orderedContinuationBound(
-  callback: Callback,
-  provenance: NativeProvenance,
-  unwrap: (node: ts.Expression) => ts.Expression,
-): 0 | 1 | undefined {
-  // Arrows have no arguments object carrying the continuation independently of its parameter.
-  if (
-    !ts.isArrowFunction(callback) ||
-    callback.parameters.some(
-      ({ name, initializer, dotDotDotToken }) =>
-        !ts.isIdentifier(name) || initializer !== undefined || dotDotDotToken !== undefined,
-    )
-  ) {
-    return
-  }
-  const parameter = callback.parameters[1]
-  const next = parameter && provenance.symbol(parameter.name)
-  if (parameter && !next) return
+  constructor(
+    readonly provenance: NativeProvenance,
+    readonly unwrap: (node: ts.Expression) => ts.Expression,
+  ) {}
 
-  const uses: Occurrence[] = []
-  const aliases = new Map<ts.Symbol, ts.Symbol[]>()
-  const aliasReads = new Set<ts.Identifier>()
-  const pending: { node: ts.Node; repeated: boolean }[] = [{ node: callback.body, repeated: false }]
-  let visited = 0
-  while (pending.length) {
-    const { node, repeated } = pending.pop()!
-    if (++visited > 4096) return
-    if (ts.isTypeNode(node)) continue
+  #tick(node: ts.Node): void {
+    if (--this.#budget < 0) throw new Unknown(node)
+  }
+
+  #symbol(node: ts.Identifier): ts.Symbol | undefined {
+    const parent = node.parent
+    return ts.isShorthandPropertyAssignment(parent) && parent.name === node
+      ? this.provenance.checker.getShorthandAssignmentValueSymbol(parent)
+      : this.provenance.symbol(node)
+  }
+
+  #bind(state: State, name: ts.Identifier, value: Value): State {
+    const target = this.#symbol(name)
+    if (!target) throw new Unknown(name)
+    return { ...state, environment: new Map(state.environment).set(target, value) }
+  }
+
+  #uncertain(state: State): State {
+    return state.witnessed ? { ...state, witnessed: false } : state
+  }
+
+  #guard(node: ts.Node): void {
     if (
       ts.isWithStatement(node) ||
       ts.isJsxElement(node) ||
       ts.isJsxSelfClosingElement(node) ||
-      ts.isJsxFragment(node)
+      ts.isJsxFragment(node) ||
+      (ts.isIdentifier(node) && (node.text === 'eval' || node.text === 'arguments'))
     ) {
-      return
+      throw new Unknown(node)
     }
+  }
+
+  #containsAuthority(
+    node: ts.Node,
+    environment: ReadonlyMap<ts.Symbol, Value>,
+    scanned = new Set<ts.Node>(),
+    depth = 0,
+  ): boolean {
+    if (scanned.has(node)) return false
+    const base = classBase(node)
+    if (base) return this.#containsAuthority(base, environment, scanned)
+    if (ts.isTypeNode(node)) return false
+    if (depth > 128) throw new Unknown(node)
+    scanned.add(node)
+    this.#tick(node)
+    this.#guard(node)
     if (ts.isIdentifier(node)) {
-      // A direct evaluator can bypass lexical occurrences of the continuation.
-      if (node.text === 'eval') return
-      const parent = node.parent
-      if (ts.isVariableDeclaration(parent) && node === parent.name) continue
-      const symbol =
-        ts.isShorthandPropertyAssignment(parent) && node === parent.name
-          ? provenance.checker.getShorthandAssignmentValueSymbol(parent)
-          : provenance.symbol(node)
-      if (symbol) {
-        uses.push({ node, symbol, repeated })
-        if (!repeated) {
-          const alias = immutableAlias(lexicalUse(node, unwrap), provenance)
-          if (alias) {
-            const children = aliases.get(symbol)
-            if (children) children.push(alias)
-            else aliases.set(symbol, [alias])
-            aliasReads.add(node)
-          }
-        }
+      const symbol = this.#symbol(node)
+      const value = symbol && environment.get(symbol)
+      if (value?.kind === 'next') return true
+      if (value?.kind === 'closure') {
+        return this.#containsAuthority(
+          value.body,
+          new Map([...value.environment, ...environment]),
+          scanned,
+        )
+      }
+      const declaration = symbol?.valueDeclaration
+      if (!value && declaration && [...this.#active].some((active) => within(declaration, active))) {
+        const initial = constInitializer(symbol)
+        if (initial && this.#containsAuthority(initial, environment, scanned, depth + 1)) return true
+        if (
+          ts.isFunctionDeclaration(declaration) &&
+          declaration.body &&
+          this.#containsAuthority(declaration.body, environment, scanned, depth + 1)
+        )
+          return true
       }
     }
-    const deferred =
-      repeated ||
-      ts.isIterationStatement(node, false) ||
-      ts.isFunctionLike(node) ||
-      ts.isClassLike(node)
-    ts.forEachChild(node, (child) => {
-      pending.push({ node: child, repeated: deferred })
+    return (
+      ts.forEachChild(node, (child) =>
+        this.#containsAuthority(child, environment, scanned, depth + 1) ? true : undefined,
+      ) ?? false
+    )
+  }
+
+  #carries(value: Value, state: State): boolean {
+    return (
+      value.kind === 'next' ||
+      (value.kind === 'closure' &&
+        this.#containsAuthority(value.body, new Map([...value.environment, ...state.environment])))
+    )
+  }
+
+  #rememberCall(state: State, node: ts.Node): State {
+    if (state.calls.length !== 0) {
+      if (state.witnessed) throw new Repeated([...state.calls, node])
+      this.#possibleRepeat ??= node
+      return state
+    }
+    this.#used = true
+    return { ...state, calls: [node] }
+  }
+
+  /** Authenticated function declarations are resolved through a sealed set of lexical uses. */
+  #fixedBinding(symbol: ts.Symbol, declaration: ts.FunctionDeclaration): boolean {
+    const prior = this.#functionBindings.get(symbol)
+    if (prior !== undefined) return prior
+    const source = declaration.getSourceFile()
+    if (!esModule(declaration) || symbol.declarations?.length !== 1) return false
+    function erased(node: ts.Node): ts.Expression | undefined {
+      return ts.isExpression(node) ? node : undefined
+    }
+    const inspect = (node: ts.Node): boolean => {
+      this.#tick(node)
+      const base = classBase(node)
+      if (base) return inspect(base)
+      if (ts.isTypeNode(node)) return true
+      if (ts.isIdentifier(node)) {
+        if (node.text === 'eval') return false
+        const value = this.#symbol(node)
+        if (value === symbol && node !== declaration.name) {
+          let expression: ts.Expression = node
+          for (
+            let parent = erased(expression.parent);
+            parent && this.unwrap(parent) === node;
+            parent = erased(expression.parent)
+          ) {
+            expression = parent
+          }
+          if (
+            (!ts.isCallExpression(expression.parent) || expression.parent.expression !== expression) &&
+            !ts.isExportSpecifier(expression.parent) &&
+            !(constLocal(expression.parent) && expression.parent.initializer === expression)
+          )
+            return false
+        }
+      }
+      return !ts.forEachChild(node, (child) => (inspect(child) ? undefined : true))
+    }
+    const fixed = inspect(source)
+    this.#functionBindings.set(symbol, fixed)
+    return fixed
+  }
+
+  #callee(expression: ts.Expression, state: State): Value {
+    let input = this.unwrap(expression)
+    const checker = this.provenance.checker
+    const seen = new Set<ts.Symbol>()
+    while (ts.isIdentifier(input) && seen.size < 64) {
+      let symbol = checker.getSymbolAtLocation(input)
+      while (symbol && (symbol.flags & ts.SymbolFlags.Alias) !== 0) {
+        const [binding] = symbol.declarations ?? []
+        if (
+          !binding ||
+          !esModule(binding) ||
+          (!ts.isImportSpecifier(binding) && !ts.isExportSpecifier(binding)) ||
+          seen.has(symbol) ||
+          seen.size >= 64
+        )
+          return ordinary
+        seen.add(symbol)
+        symbol = checker.getImmediateAliasedSymbol(symbol)
+      }
+      if (!symbol || seen.has(symbol)) break
+      seen.add(symbol)
+      const local = state.environment.get(symbol)
+      if (local) return local
+      const declaration = symbol.valueDeclaration
+      if (!declaration || declaration.getSourceFile().isDeclarationFile) break
+      if (
+        declaration.getSourceFile() !== input.getSourceFile() &&
+        (!esModule(input) || !esModule(declaration))
+      )
+        break
+      if (
+        ts.isFunctionDeclaration(declaration) &&
+        declaration.body &&
+        this.#fixedBinding(symbol, declaration)
+      ) {
+        return { kind: 'closure', body: declaration, environment: state.environment }
+      }
+      if (!constLocal(declaration)) break
+      // Active-region consts enter the environment only as their initializer runs.
+      if ([...this.#active].some((active) => within(declaration, active))) break
+      if (!declaration.initializer) break
+      input = this.unwrap(declaration.initializer)
+    }
+    return callable(input) && input.body
+      ? { kind: 'closure', body: input, environment: state.environment }
+      : ordinary
+  }
+
+  #opaque(node: ts.Node, state: State): Result[] {
+    if (this.#containsAuthority(node, state.environment)) throw new Unknown(node)
+    return [{ state: this.#uncertain(state), value: ordinary }]
+  }
+
+  #expression(input: ts.Expression, state: State, joined = false): Result[] {
+    const node = this.unwrap(input)
+    this.#tick(node)
+    this.#guard(node)
+    const result = (value: Value, current = state): Result[] => [{ state: current, value }]
+    if (ts.isIdentifier(node)) {
+      const symbol = this.#symbol(node)
+      const value = symbol && state.environment.get(symbol)
+      if (value) return result(value)
+      const identified = this.#callee(node, state)
+      return result(identified, this.#uncertain(state))
+    }
+    if (ts.isArrowFunction(node) || ts.isFunctionExpression(node)) {
+      return result({ kind: 'closure', body: node, environment: state.environment })
+    }
+    if (node.kind === ts.SyntaxKind.TrueKeyword) return result({ kind: 'ordinary', truth: true })
+    if (node.kind === ts.SyntaxKind.FalseKeyword || node.kind === ts.SyntaxKind.NullKeyword) {
+      return result({ kind: 'ordinary', truth: false })
+    }
+    if (ts.isStringLiteralLike(node)) return result({ kind: 'ordinary', truth: !!node.text })
+    if (ts.isNumericLiteral(node)) return result({ kind: 'ordinary', truth: !!Number(node.text) })
+    if (ts.isVoidExpression(node)) {
+      return this.#expression(node.expression, state).map(({ state }) => ({
+        state,
+        value: { kind: 'ordinary', truth: false },
+      }))
+    }
+    if (ts.isAwaitExpression(node)) {
+      return this.#expression(node.expression, state, true).map(({ state, value }) => {
+        if (this.#carries(value, state)) throw new Unknown(node)
+        return { state: this.#uncertain(state), value: ordinary }
+      })
+    }
+    if (ts.isConditionalExpression(node)) {
+      return this.#branch(node.condition, state, (yes, branch) =>
+        this.#expression(yes ? node.whenTrue : node.whenFalse, branch, joined),
+      )
+    }
+    if (ts.isPrefixUnaryExpression(node) && node.operator === ts.SyntaxKind.ExclamationToken) {
+      return this.#expression(node.operand, state).map(({ state, value }) => ({
+        state,
+        value: {
+          kind: 'ordinary',
+          truth: value.kind === 'ordinary' && value.truth !== undefined ? !value.truth : undefined,
+        },
+      }))
+    }
+    if (ts.isCallExpression(node) && !ts.isOptionalChain(node)) return this.#call(node, state, joined)
+    return this.#opaque(node, state)
+  }
+
+  #branch<T>(
+    condition: ts.Expression,
+    state: State,
+    execute: (yes: boolean, state: State) => readonly T[],
+  ): T[] {
+    return this.#expression(condition, state).flatMap(({ state, value }) => {
+      if (this.#carries(value, state)) throw new Unknown(condition)
+      if (value.kind === 'ordinary' && value.truth !== undefined) return execute(value.truth, state)
+      const branch = this.#uncertain(state)
+      return [...execute(true, branch), ...execute(false, branch)]
     })
   }
 
-  if (!next) return 0
-  const authority = new Set([next])
-  const queue = [next]
-  for (let index = 0; index < queue.length; index++) {
-    for (const alias of aliases.get(queue[index]!) ?? []) {
-      if (authority.has(alias)) continue
-      authority.add(alias)
-      queue.push(alias)
+  #call(node: ts.CallExpression, state: State, joined: boolean): Result[] {
+    const target = this.#callee(node.expression, state)
+    if (target.kind === 'ordinary' && this.#containsAuthority(node.expression, state.environment)) {
+      throw new Unknown(node.expression)
+    }
+    const callee = this.unwrap(node.expression)
+    const name = ts.isIdentifier(callee) ? this.#symbol(callee) : undefined
+    const initialized =
+      target.kind !== 'ordinary' &&
+      (ts.isArrowFunction(callee) ||
+        ts.isFunctionExpression(callee) ||
+        (name !== undefined && state.environment.has(name)))
+    let paths: { state: State; args: readonly Value[] }[] = [
+      { state: initialized ? state : this.#uncertain(state), args: [] },
+    ]
+    for (const argument of node.arguments) {
+      paths = paths.flatMap(({ state, args }) =>
+        this.#expression(argument, state).map(({ state, value }) => ({
+          state,
+          args: [...args, value],
+        })),
+      )
+    }
+    return paths.flatMap(({ state, args }) => {
+      if (args.some((value) => value.kind === 'closure' && this.#carries(value, state)))
+        throw new Unknown(node)
+      const borrowed = args.some((value) => value.kind === 'next')
+      if (target.kind === 'next') {
+        if (borrowed) throw new Unknown(node)
+        return [{ state: this.#rememberCall(state, node), value: ordinary }]
+      }
+      if (target.kind === 'closure' && (borrowed || this.#carries(target, state))) {
+        if (asyncFunction(target.body) && !joined) throw new Unknown(node)
+        this.#helpers.add(node)
+        const entering = {
+          ...state,
+          environment: new Map([...target.environment, ...state.environment]),
+        }
+        return this.#body(target.body, args, entering, joined).flatMap((exit) => {
+          if (exit.exit === 'throw') return []
+          if (asyncFunction(target.body) && this.#carries(exit.value, exit.state))
+            throw new Unknown(node)
+          return [
+            {
+              state: { ...exit.state, environment: state.environment },
+              value: exit.exit === 'return' ? exit.value : ordinary,
+            },
+          ]
+        })
+      }
+      if (borrowed) throw new Unknown(node)
+      return [{ state: this.#uncertain(state), value: ordinary }]
+    })
+  }
+
+  #block(statements: readonly ts.Statement[], state: State, joined: boolean): Exit[] {
+    let paths: Exit[] = [{ exit: 'continue', state, value: ordinary }]
+    for (const statement of statements) {
+      paths = paths.flatMap((path) =>
+        path.exit === 'continue' ? this.#statement(statement, path.state, joined) : [path],
+      )
+      if (paths.length > 64) throw new Unknown(statement)
+    }
+    return paths
+  }
+
+  #statement(node: ts.Statement, state: State, joined: boolean): Exit[] {
+    this.#tick(node)
+    this.#guard(node)
+    const continued = (state: State, value = ordinary): Exit => ({ exit: 'continue', state, value })
+    if (ts.isBlock(node)) return this.#block(node.statements, state, joined)
+    if (ts.isIfStatement(node)) {
+      return this.#branch(node.expression, state, (yes, branch) => {
+        const selected = yes ? node.thenStatement : node.elseStatement
+        return selected ? this.#statement(selected, branch, joined) : [continued(branch)]
+      })
+    }
+    if (ts.isReturnStatement(node) || ts.isThrowStatement(node)) {
+      const exit = ts.isReturnStatement(node) ? 'return' : 'throw'
+      if (!node.expression) return [{ exit, state, value: ordinary }]
+      return this.#expression(node.expression, state, exit === 'return' && joined).map(
+        ({ state, value }) => {
+          if ((exit === 'throw' || value.kind === 'closure') && this.#carries(value, state))
+            throw new Unknown(node)
+          return { exit, state, value }
+        },
+      )
+    }
+    if (ts.isExpressionStatement(node)) {
+      return this.#expression(node.expression, state).map(({ state }) => continued(state))
+    }
+    if (
+      ts.isVariableStatement(node) &&
+      (node.declarationList.flags & ts.NodeFlags.BlockScoped) === ts.NodeFlags.Const
+    ) {
+      let paths = [state]
+      for (const declaration of node.declarationList.declarations) {
+        const { name, initializer } = declaration
+        if (!ts.isIdentifier(name) || !initializer) throw new Unknown(declaration)
+        paths = paths.flatMap((path) =>
+          this.#expression(initializer, path).map(({ state, value }) => this.#bind(state, name, value)),
+        )
+      }
+      return paths.map((path) => continued(path))
+    }
+    if (ts.isTryStatement(node) && !node.catchClause && node.finallyBlock) {
+      // A finally observing the token would also need implicit exceptional edges from opaque I/O.
+      if (this.#containsAuthority(node.finallyBlock, state.environment))
+        throw new Unknown(node.finallyBlock)
+      return this.#block(node.tryBlock.statements, state, joined).map((exit) => ({
+        ...exit,
+        state: this.#uncertain(exit.state),
+      }))
+    }
+    if (
+      ts.isEmptyStatement(node) ||
+      ts.isTypeAliasDeclaration(node) ||
+      ts.isInterfaceDeclaration(node) ||
+      ts.isFunctionDeclaration(node)
+    )
+      return [continued(state)]
+    // Loops, switches, and exception handlers may alter control flow. A token-free
+    // statement cannot use the token, but only a possible continuation is carried.
+    return this.#opaque(node, state).map(({ state }) => continued(state))
+  }
+
+  #body(body: Callable, args: readonly Value[], state: State, joined: boolean): Exit[] {
+    if (
+      !body.body ||
+      this.#active.has(body) ||
+      this.#active.size >= 24 ||
+      (!ts.isArrowFunction(body) && !esModule(body)) ||
+      ('asteriskToken' in body && body.asteriskToken) ||
+      body.parameters.some(
+        ({ name, initializer, dotDotDotToken }) =>
+          !ts.isIdentifier(name) || initializer !== undefined || dotDotDotToken !== undefined,
+      ) ||
+      args.slice(body.parameters.length).some((value) => value.kind === 'next')
+    ) {
+      throw new Unknown(body)
+    }
+    this.#active.add(body)
+    try {
+      if (ts.isFunctionExpression(body) && body.name) {
+        // The inner name refers to the same closure even when its outer alias is different.
+        state = this.#bind(state, body.name, {
+          kind: 'closure',
+          body,
+          environment: state.environment,
+        })
+      }
+      for (const [index, parameter] of body.parameters.entries()) {
+        state = this.#bind(state, parameter.name as ts.Identifier, args[index] ?? ordinary)
+      }
+      if (ts.isBlock(body.body)) return this.#block(body.body.statements, state, joined)
+      return this.#expression(body.body, state, joined).map(({ state, value }) => {
+        if (value.kind === 'closure' && this.#carries(value, state)) throw new Unknown(body)
+        return { exit: 'return', state, value }
+      })
+    } finally {
+      this.#active.delete(body)
     }
   }
-  let called = false
-  for (const { node, symbol, repeated } of uses) {
-    if (!authority.has(symbol) || aliasReads.has(node)) continue
-    const expression = lexicalUse(node, unwrap)
-    const call = expression.parent
-    if (repeated || called || !ts.isCallExpression(call) || call.expression !== expression) return
-    called = true
+
+  analyze(callback: Callback): ContinuationAnalysis {
+    if (!ts.isArrowFunction(callback)) return { verdict: 'unknown', at: callback }
+    try {
+      const args = callback.parameters.length > 1 ? [ordinary, next] : [ordinary]
+      const initial = { environment: new Map<ts.Symbol, Value>(), calls: [], witnessed: true }
+      const paths = this.#body(callback, args, initial, true)
+      const escaped = paths.find(({ value, state }) => this.#carries(value, state))
+      if (escaped || this.#possibleRepeat) {
+        return { verdict: 'unknown', at: this.#possibleRepeat ?? callback }
+      }
+      return {
+        verdict: 'verified',
+        upperBound: this.#used ? 1 : 0,
+        helperCalls: this.#helpers.size,
+      }
+    } catch (error) {
+      if (error instanceof Repeated) {
+        return { verdict: 'refuted', witness: error.sites }
+      }
+      if (error instanceof Unknown) return { verdict: 'unknown', at: error.at }
+      throw error
+    }
   }
-  return called ? 1 : 0
+
+  #used = false
+}
+
+/** Analyze the exact invocation continuation through its authenticated source callback. */
+export function analyzeOrderedContinuation(
+  callback: Callback,
+  provenance: NativeProvenance,
+  unwrap: (node: ts.Expression) => ts.Expression,
+): ContinuationAnalysis {
+  return new AffineAnalysis(provenance, unwrap).analyze(callback)
 }

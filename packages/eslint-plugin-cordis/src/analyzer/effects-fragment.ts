@@ -3,15 +3,20 @@ import ts from 'typescript'
 import { constInitializer, type NativeProvenance } from './native-provenance.js'
 
 import {
-  appendWord,
   emptyWord,
-  joinWord,
-  prependWord,
   unknownWord,
-  type StructuralFlow,
   type StructuralStep,
   type StructuralWord,
 } from './effects-structural.js'
+import { immediateNodes, literalTruth } from './effects-reachability.js'
+import {
+  joinEffects,
+  noEffects,
+  prefixEffects,
+  sequenceEffects,
+  type EffectExits,
+  type EffectSummary,
+} from './effects-summary.js'
 
 export type Callback =
   ts.ArrowFunction | ts.FunctionExpression | ts.FunctionDeclaration | ts.MethodDeclaration
@@ -232,18 +237,14 @@ function synchronousReturn(callback: Callback, syntax: Syntax): boolean {
   if (explicitAsync(callback) || generator(callback) || !callback.body) return false
   if (!ts.isBlock(callback.body)) return undefinedValue(callback.body, syntax)
   let known = true
-  function visit(node: ts.Node): void {
-    if (!known || ts.isFunctionLike(node) || ts.isClassLike(node)) return
+  immediateNodes(callback.body, (node) => {
     if (
       ts.isAwaitExpression(node) ||
       (ts.isReturnStatement(node) && node.expression && !undefinedValue(node.expression, syntax))
     ) {
       known = false
-      return
     }
-    ts.forEachChild(node, visit)
-  }
-  visit(callback.body)
+  })
   return known
 }
 
@@ -300,8 +301,7 @@ class Fragment {
   readonly #resolving = new Set<ts.Symbol>()
   readonly #checkedCleanups = new Set<ts.Symbol>()
   #fuel = 4096
-  #word = emptyWord
-  count = 0
+  #effects = noEffects
 
   constructor(syntax: Syntax, activation: boolean) {
     this.#syntax = syntax
@@ -324,23 +324,27 @@ class Fragment {
     }
   }
 
-  get structural(): StructuralWord {
-    return this.#word
+  get effects(): EffectSummary {
+    return this.#effects
   }
 
-  #appendWord(word: StructuralWord): void {
-    this.#word = appendWord(this.#word, word)!
+  #appendEffects(effect: EffectSummary): void {
+    this.#effects = sequenceEffects(this.#effects, effect)
   }
 
-  #capture<T>(operation: () => T): { value: T; word: StructuralWord } {
-    const outer = this.#word
-    this.#word = emptyWord
+  #capture<T>(operation: () => T): { value: T; effects: EffectSummary } {
+    const outer = this.#effects
+    this.#effects = noEffects
     try {
       const value = operation()
-      return { value, word: this.#word }
+      return { value, effects: this.#effects }
     } finally {
-      this.#word = outer
+      this.#effects = outer
     }
+  }
+
+  #charge(structural: StructuralWord = emptyWord): void {
+    this.#appendEffects({ upperBound: 1, structural })
   }
 
   #structuralEffect(
@@ -348,7 +352,7 @@ class Fragment {
     site: ts.Node,
     reference: Extract<Value, { kind: 'reference' }>,
   ): void {
-    this.#appendWord(
+    this.#charge(
       reference.identity
         ? { kind: 'word', steps: [{ op, identity: reference.identity, site }] }
         : unknownWord(site, 'The structural effect needs a singleton constructor identity.'),
@@ -384,10 +388,9 @@ class Fragment {
       const returns: Value[] = []
       const flow = this.#statements(node.body.statements, environment, returns)
       if (flow.continuing) returns.push(data('undefined'))
-      this.#appendWord(
-        joinWord(flow.continuing, flow.returning, node) ??
-          unknownWord(node, 'No supported normal completion path.'),
-      )
+      const effects = joinEffects(flow.continuing, flow.returning, node)
+      if (!effects) outside(node, 'No supported normal completion path.')
+      this.#appendEffects(effects)
       const [first, ...rest] = returns
       if (rest.every((value) => same(first, value))) return first
       if (returns.every((value) => value.kind === 'data')) return data('plain', this.#owner)
@@ -398,6 +401,8 @@ class Fragment {
   }
 
   #member(value: Value, name: string, node: ts.Node): Value {
+    const property = value.kind === 'data' && value.properties?.get(name)
+    if (property) return property
     if (value.kind === 'scope' || value.kind === 'registration') {
       if (value.owner !== this.#owner)
         outside(node, 'This callback would use authority from a different scope.')
@@ -409,7 +414,10 @@ class Fragment {
           : (this.#activation ? activationFields : handlerFields).has(name)
       if (known) return { kind: 'method', name, target: value }
     }
-    return outside(node, 'Property reads require a genuine scope facade in this fragment.')
+    return outside(
+      node,
+      'Property reads require an inspectable own data field or a genuine scope facade.',
+    )
   }
 
   #bind(name: ts.BindingName, value: Value, environment: Map<ts.Symbol, Value>): void {
@@ -429,7 +437,7 @@ class Fragment {
         entry.dotDotDotToken ||
         (value.kind === 'registration' && value.optional)
       ) {
-        outside(entry, 'Only direct scope method aliases are supported in destructuring.')
+        outside(entry, 'Destructuring requires known own data fields or direct scope methods.')
       }
       this.#bind(entry.name, this.#member(value, property, entry), environment)
     }
@@ -439,53 +447,61 @@ class Fragment {
     statements: readonly ts.Statement[],
     environment: Map<ts.Symbol, Value>,
     returns: Value[],
-  ): StructuralFlow {
-    let continuing: StructuralWord | undefined = emptyWord
-    let returning: StructuralWord | undefined
+  ): EffectExits {
+    let continuing: EffectSummary | undefined = noEffects
+    let returning: EffectSummary | undefined
     for (const statement of statements) {
       if (!continuing) break
-      const flow = prependWord(continuing, this.#statement(statement, environment, returns))
-      returning = joinWord(returning, flow.returning, statement)
+      const flow = prefixEffects(continuing, this.#statement(statement, environment, returns))
+      returning = joinEffects(returning, flow.returning, statement)
       continuing = flow.continuing
     }
     return { continuing, returning }
   }
 
-  #statement(node: ts.Statement, environment: Map<ts.Symbol, Value>, returns: Value[]): StructuralFlow {
+  #statement(node: ts.Statement, environment: Map<ts.Symbol, Value>, returns: Value[]): EffectExits {
     this.#work(node)
     if (ts.isBlock(node)) return this.#statements(node.statements, new Map(environment), returns)
     if (ts.isFunctionDeclaration(node) && this.#localFunctionBody(node))
-      return { continuing: emptyWord }
+      return { continuing: noEffects }
     if (ts.isEmptyStatement(node) || ts.isTypeAliasDeclaration(node) || ts.isInterfaceDeclaration(node))
-      return { continuing: emptyWord }
+      return { continuing: noEffects }
     if (ts.isExpressionStatement(node)) {
-      const { word } = this.#capture(() => this.#expression(node.expression, environment))
-      return { continuing: word }
+      const { effects } = this.#capture(() => this.#expression(node.expression, environment))
+      return { continuing: effects }
     }
     if (ts.isReturnStatement(node)) {
       const expression = node.expression
-      const { value, word } = this.#capture(() =>
+      const { value, effects } = this.#capture(() =>
         expression ? this.#expression(expression, environment) : data('undefined'),
       )
       returns.push(value)
-      return { returning: word }
+      return { returning: effects }
     }
     if (ts.isIfStatement(node)) {
-      const { word } = this.#capture(() => this.#expression(node.expression, environment))
+      const { effects } = this.#capture(() => this.#expression(node.expression, environment))
+      const truth = literalTruth(node.expression)
+      if (truth !== undefined) {
+        const branch = truth ? node.thenStatement : node.elseStatement
+        return prefixEffects(
+          effects,
+          branch ? this.#statement(branch, new Map(environment), returns) : { continuing: noEffects },
+        )
+      }
       const left = this.#statement(node.thenStatement, new Map(environment), returns)
       const right = node.elseStatement
         ? this.#statement(node.elseStatement, new Map(environment), returns)
-        : { continuing: emptyWord }
-      return prependWord(word, {
-        continuing: joinWord(left.continuing, right.continuing, node),
-        returning: joinWord(left.returning, right.returning, node),
+        : { continuing: noEffects }
+      return prefixEffects(effects, {
+        continuing: joinEffects(left.continuing, right.continuing, node),
+        returning: joinEffects(left.returning, right.returning, node),
       })
     }
     if (
       ts.isVariableStatement(node) &&
       (node.declarationList.flags & ts.NodeFlags.BlockScoped) === ts.NodeFlags.Const
     ) {
-      const { word } = this.#capture(() => {
+      const { effects } = this.#capture(() => {
         for (const declaration of node.declarationList.declarations) {
           if (!declaration.initializer)
             outside(declaration, 'A local constant must have an initializer.')
@@ -496,7 +512,7 @@ class Fragment {
           )
         }
       })
-      return { continuing: word }
+      return { continuing: effects }
     }
     return outside(node, 'This statement is outside the closed callback fragment.')
   }
@@ -673,7 +689,6 @@ class Fragment {
       }
       this.startup.push({ node: callback.node, authority, projection: name === 'operations' })
     }
-    this.count++
     return data('undefined')
   }
 
@@ -681,7 +696,10 @@ class Fragment {
     const node = this.#syntax.unwrap(input)
     this.#work(node)
     if (this.#activation && ts.isOptionalChain(node)) {
-      this.#appendWord(unknownWord(node, 'Optional chaining can skip structural effects.'))
+      this.#appendEffects({
+        upperBound: 0,
+        structural: unknownWord(node, 'Optional chaining can skip structural effects.'),
+      })
     }
     const literal = this.#literal(node)
     if (literal) return literal
@@ -825,7 +843,7 @@ class Fragment {
           )
         }
         this.orderedHandlers.push(handler)
-        this.count++
+        this.#charge()
         return data('undefined')
       }
       if (registration === 'cataloged') {
@@ -842,7 +860,7 @@ class Fragment {
             'Data contributions require closed tuple keys and an admissible plain JSON payload.',
           )
         }
-        this.count++
+        this.#charge()
         return data('undefined')
       }
       if (
@@ -860,7 +878,7 @@ class Fragment {
         )
       }
       this.handlers.push(tail)
-      this.count++
+      this.#charge()
       return data('undefined')
     }
     const [first, second, third] = args
@@ -887,7 +905,7 @@ class Fragment {
         return outside(node, 'Registration needs a plain key or topic and an inspectable callback.')
       }
       this.handlers.push(second)
-      this.count++
+      this.#charge()
       return data('undefined')
     }
     if (
@@ -899,7 +917,9 @@ class Fragment {
       return { ...first, scoped: true }
     }
     if (method.name === 'start' && first?.kind === 'startup-driver' && args.length === 1) {
-      return this.#effectStartup(node, first, false)
+      const result = this.#effectStartup(node, first, false)
+      this.#charge()
+      return result
     }
     if (
       method.name === 'provideAsync' &&
@@ -938,7 +958,6 @@ class Fragment {
       }
       for (const operation of provided) this.providers.push(operation)
       this.#structuralEffect('provide', node, first)
-      this.count++
       return data('undefined')
     }
     if (
@@ -961,7 +980,6 @@ class Fragment {
           )
             return outside(node, 'A protocol provider needs implementation evidence for its members.')
           this.#structuralEffect('provide', node, first)
-          this.count++
           return data('undefined')
       }
     }
@@ -975,7 +993,6 @@ class Fragment {
       args.length === 2
     ) {
       this.#structuralEffect('spawn', node, first)
-      this.count++
       return data('undefined')
     }
     return outside(node, 'This operation needs separate resource, service or declaration evidence.')
@@ -1028,9 +1045,9 @@ export function proveActivation(
   return {
     ...activation,
     synchronous: activation.complete || synchronousReturn(callback, syntax),
-    effectUpperBound: activation.complete ? fragment.count : undefined,
+    effectUpperBound: activation.complete ? fragment.effects.upperBound : undefined,
     effectLimit: declaration && declaredLimit(declaration, syntax),
-    structural: activation.complete ? fragment.structural : undefined,
+    structural: activation.complete ? fragment.effects.structural : undefined,
     handlers,
     orderedHandlers,
     startup: fragment.startup,

@@ -49,6 +49,26 @@ The resulting candidate assumes a consistent module instantiation and normal ret
 those source identities to runtime references and Rocq trace identities requires additional
 evidence. [CLI reference](../reference/cli.md)
 
+The activation analysis joins effect counts and the structural projection over the same paths.
+It adds counts in sequence and takes the maximum over alternatives, keeping early returns
+separate from paths that continue. For example, a helper registering a route on either side
+of a branch can consume one effect even when both sites appear in the source. Each branch
+may still project to an empty structural word. The assembly inspector's `bounds` check
+compares the charged activation bound with `maxEffects`. Its `programBound` describes the
+separate structural projection. Startup jobs and driver behavior still need their own evidence.
+
+For ordered middleware, the analyzer follows one continuation through immutable aliases and
+borrowed helper parameters. It can verify use through inspectable helper bodies, including
+supported awaited or returned async calls. It reports a repeat only when it has a concrete
+supported call sequence. Opaque forwarding, unsupported control flow and detached work with
+access to the continuation can leave this obligation Unknown. The result concerns the
+continuation's use and escape. Handler behavior and completion have separate obligations.
+
+The [Rocq summary model](../../verification/rocq/AffineEffectSummary.v) proves bounds and affine
+safety for its finite internal semantics, with separate outcomes for normal, borrowed return
+and abrupt exit. It is a target for a checked TypeScript frontend. Source lowering, JavaScript
+scheduling and the correspondence to upstream lifecycle premises still need proofs.
+
 Dynamic keys can share a business position. The runtime resolves that position using the declared
 key semantics and reports a tie as a conflict. The analyzer certifies only the obligations it can
 establish for the actual source.
@@ -67,3 +87,31 @@ graph. Its construction imports are authenticated against the installed model. A
 built-ins delegate to the same service, capability and plan construction code as the
 runtime API. The interpreter ties writes to the current invocation and bounds computation.
 The emitted artifact is the ordinary admitted lifecycle IR.
+
+## Matched corpus recheck
+
+The [baseline study](../research/linter-status.md) freezes the original reports. To compare
+the current analyzer against those reports at the level of individual obligations, build
+the packages and run the recheck from the workspace root.
+
+```sh
+pnpm build
+node evaluation/linter-status/recheck-direct.mjs
+```
+
+The recheck matches by obligation, phase and source span and lists new and missing reports.
+The DSH projects use the [locked fixtures](../research/linter-measurements.md#reproduction).
+The first recheck after the summary changes found these differences.
+
+| Project             | Verified change | Unknown change | Matched finding                                       |
+| ------------------- | --------------: | -------------: | ----------------------------------------------------- |
+| Notebook            |         17 → 17 |        14 → 14 | All prior verdicts matched.                           |
+| Agent Harness       |         70 → 71 |      119 → 118 | A helper borrows and calls the ordered continuation.  |
+| Agent Harness (all) |         89 → 90 |      148 → 147 | The same obligation in the expanded project.          |
+| HTTP and SQLite     |         16 → 16 |        53 → 55 | Two shutdown listeners are installed at module scope. |
+| DSH Tool migration  |           9 → 9 |          6 → 7 | Benchmark initialization schedules host work.         |
+| DSH publication     |         17 → 17 |        43 → 43 | All prior verdicts matched.                           |
+
+The Agent Harness result establishes at most one call through `enforce`. Business policy and
+handler completion remain separate claims. All six projects retained their prior obligations,
+with no refusals. The new module obligations identify coverage gaps in the host code.

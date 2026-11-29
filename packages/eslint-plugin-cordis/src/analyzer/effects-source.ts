@@ -1,5 +1,5 @@
 import ts from 'typescript'
-import { orderedContinuationBound } from './effects-continuation.js'
+import { analyzeOrderedContinuation } from './effects-continuation.js'
 import {
   proveActivation,
   type ActivationProof,
@@ -8,6 +8,7 @@ import {
   type ProtocolShape,
   type ProtocolSignature,
 } from './effects-fragment.js'
+import { immediateNodes, unwrap } from './effects-reachability.js'
 import { inInstalledPackage } from './model-origin.js'
 import { constInitializer, NativeProvenance } from './native-provenance.js'
 import {
@@ -17,6 +18,7 @@ import {
   type AnalysisLocation,
   type AnalysisReport,
   type DirectEffectObligation,
+  type ModuleInitializationObligation,
   type SourceOccurrence,
   type StructuralWordReceipt,
 } from './report.js'
@@ -74,19 +76,6 @@ function range(node: ts.Node): AnalysisLocation {
     endLine: end.line + 1,
     endColumn: end.character + 1,
   }
-}
-
-function unwrap(input: ts.Expression): ts.Expression {
-  let value = input
-  while (
-    ts.isParenthesizedExpression(value) ||
-    ts.isSatisfiesExpression(value) ||
-    ts.isAsExpression(value) ||
-    ts.isTypeAssertionExpression(value) ||
-    ts.isNonNullExpression(value)
-  )
-    value = value.expression
-  return value
 }
 
 function inside(node: ts.Node | undefined, ancestor: ts.Node): boolean {
@@ -376,12 +365,7 @@ function owned(
 }
 
 function directNodes(callback: Callback, visit: (node: ts.Node) => void): void {
-  function walk(node: ts.Node): void {
-    if (ts.isFunctionLike(node) || ts.isClassLike(node)) return
-    visit(node)
-    ts.forEachChild(node, walk)
-  }
-  if (callback.body) walk(callback.body)
+  if (callback.body) immediateNodes(callback.body, visit)
 }
 
 function constCallbackIn(
@@ -586,7 +570,7 @@ function writeTarget(node: ts.Node): ts.Expression | undefined {
 
 function ambientCall(
   call: ts.CallExpression,
-  phase: Phase,
+  phase: Phase | 'module-initialization',
   program: ts.Program,
   provenance: NativeProvenance,
 ): string | undefined {
@@ -601,7 +585,13 @@ function ambientCall(
   if (!name || !ambientFunctions.has(name) || !declaration) return
   const source = declaration.getSourceFile()
   if (!nodeOrigin && !program.isSourceFileDefaultLibrary(source)) return
-  if (phase === 'activation' || phase === 'startup-scope' || phase === 'derivation-scope') return name
+  if (
+    phase === 'module-initialization' ||
+    phase === 'activation' ||
+    phase === 'startup-scope' ||
+    phase === 'derivation-scope'
+  )
+    return name
   // A directly installed repeating timer persists beyond the call. A timer
   // iterator and ordinary awaited business I/O stay within the callback contract.
   if (name === 'setInterval' && !/(^|[/\\])promises\.d\.ts$/.test(source.fileName)) {
@@ -1377,6 +1367,7 @@ function inspectComponent(
   let publicationCall: ts.CallExpression | undefined
   let scopedStartup: ts.CallExpression | undefined
   let scopedDerivation: ts.CallExpression | undefined
+  let continuationObstruction: ts.Node | undefined
 
   const declaredServices = declaredServiceReferences(
     call.arguments[0],
@@ -1579,7 +1570,15 @@ function inspectComponent(
                   : { effectUpperBound: 0 }
                 : {}),
             }
-          : { kind: 'direct-effect-source', ...(runtimeGate ? { runtimeGate } : {}) }
+          : {
+              kind: 'direct-effect-source',
+              ...(runtimeGate && { runtimeGate }),
+              ...(obligation === 'bounded-effects' &&
+                phase === 'activation' && {
+                  effectUpperBound: proof.effectUpperBound,
+                  effectLimit: proof.effectLimit,
+                }),
+            }
       obligations.push({
         kind: 'direct-effects',
         phase,
@@ -1903,20 +1902,44 @@ function inspectComponent(
     }
     check(phase, callback, issues, callback, providerScope || continuationIndex !== undefined)
     if (continuationIndex !== undefined) {
-      const continuationUpperBound = orderedContinuationBound(callback, provenance, unwrap)
+      const result = analyzeOrderedContinuation(callback, provenance, unwrap)
+      let evidence: DirectEffectObligation['evidence']
+      if (result.verdict === 'refuted') {
+        const sites = Object.freeze(result.witness.map((node) => Object.freeze(range(node))))
+        const finalCall = sites.at(-1)
+        const location =
+          finalCall?.file === callback.getSourceFile().fileName ? finalCall : range(callback)
+        diagnostics.push(
+          sourceIssue(
+            {
+              code: 'EFFECTS_CONTINUATION_REUSE',
+              path: [],
+              message: 'This invocation path attempts to use the same continuation twice.',
+            },
+            'refusal',
+            location,
+          ),
+        )
+        evidence = { kind: 'direct-effect-witness', property: 'one-shot-continuation', sites }
+      } else if (result.verdict === 'verified') {
+        evidence = {
+          kind: 'static-effect-proof',
+          fragment: result.helperCalls
+            ? 'compositional-affine-continuation'
+            : 'call-local-continuation',
+          continuationUpperBound: result.upperBound,
+          ...(result.helperCalls && { helperCalls: result.helperCalls }),
+        }
+      } else {
+        continuationObstruction ??= result.at
+        evidence = { kind: 'direct-effect-source', runtimeGate: 'one-shot-continuation' }
+      }
       obligations.push({
         kind: 'direct-effects',
         phase,
         check: 'ordered-continuation',
-        verdict: continuationUpperBound === undefined ? 'unknown' : 'verified',
-        evidence:
-          continuationUpperBound === undefined
-            ? { kind: 'direct-effect-source', runtimeGate: 'one-shot-continuation' }
-            : {
-                kind: 'static-effect-proof',
-                fragment: 'call-local-continuation',
-                continuationUpperBound,
-              },
+        verdict: result.verdict,
+        evidence,
         ...range(callback),
       })
     }
@@ -1967,6 +1990,7 @@ function inspectComponent(
             scopedStartup ??
             incomplete?.node ??
             driver?.node ??
+            continuationObstruction ??
             ordered?.node ??
             activation ??
             call,
@@ -2045,7 +2069,45 @@ export function analyzeEffectsSource(program: ts.Program, source: ts.SourceFile)
     ts.forEachChild(node, visit)
   }
   visit(source)
-  const result = report(components, diagnostics, obligations, 1, 'effects', structuralWords)
+  const moduleInitialization: ModuleInitializationObligation[] = []
+  immediateNodes(source, (node) => {
+    const written = writeTarget(node)
+    const ambient = ts.isCallExpression(node)
+      ? ambientCall(node, 'module-initialization', program, provenance)
+      : undefined
+    const target = written && globalTarget(written, provenance) ? written : undefined
+    if (!ambient && !target) return
+    const operation = ambient ?? 'globalThis write'
+    const location = range(target ?? node)
+    diagnostics.push(
+      sourceIssue(
+        {
+          code: 'EFFECTS_MODULE_INITIALIZATION',
+          path: [],
+          message:
+            'Module initialization contains ' +
+            operation +
+            '. This effect needs separate ownership evidence outside the audited callbacks.',
+        },
+        'unknown',
+        location,
+      ),
+    )
+    moduleInitialization.push({
+      kind: 'module-initialization',
+      verdict: 'unknown',
+      evidence: { kind: 'module-initialization-effect', operation },
+      ...location,
+    })
+  })
+  const result = report(
+    components,
+    diagnostics,
+    [...obligations, ...moduleInitialization],
+    1,
+    'effects',
+    structuralWords,
+  )
   reports.set(source, result)
   return result
 }

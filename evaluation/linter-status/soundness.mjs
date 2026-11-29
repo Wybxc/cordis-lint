@@ -7,6 +7,10 @@ import parser from '@typescript-eslint/parser'
 import { ESLint } from 'eslint'
 import plugin from '../../packages/eslint-plugin-cordis/lib/eslint/index.js'
 
+const args = process.argv.slice(2)
+assert.ok(args.length === 0 || (args.length === 1 && args[0] === '--baseline'))
+const baseline = args[0] === '--baseline'
+
 const root = fileURLToPath(new URL('../../', import.meta.url))
 const cli = join(root, 'packages/eslint-plugin-cordis/bin/cordis-lint.mjs')
 const safe =
@@ -351,10 +355,32 @@ try {
   expect('native-unowned-listener', 'unknown', 'CL4002')
   expect('direct-closed', 'admitted')
   expect('direct-ambient-leak', 'refused', 'CL6003')
-  expect('direct-dead-ambient', 'refused', 'CL6003')
   expect('direct-opaque-startup', 'unknown')
   expect('direct-missing-provision', 'admitted')
-  expect('direct-uninspected-module-effect', 'admitted')
+  if (baseline) {
+    expect('direct-dead-ambient', 'refused', 'CL6003')
+    expect('direct-uninspected-module-effect', 'admitted')
+  } else {
+    // The observation harness explicitly removes the test listener at module scope.
+    // Its cleanup is independent of the callback effect being tested.
+    expect('direct-dead-ambient', 'unknown', 'CL6006')
+    expect('direct-uninspected-module-effect', 'unknown', 'CL6006')
+    const dead = summary.get('direct-dead-ambient')
+    assert.ok(dead.check.json.diagnostics.every(({ code }) => code !== 'CL6003'))
+    assert.deepEqual(dead.lint, [])
+    for (const [id, operations] of [
+      ['direct-dead-ambient', ['process.off']],
+      ['direct-uninspected-module-effect', ['process.on', 'process.off']],
+    ]) {
+      const row = summary.get(id)
+      const found = row.check.json.obligations
+        .filter(({ kind }) => kind === 'module-initialization')
+        .map(({ evidence }) => evidence.operation)
+      assert.deepEqual(found, operations, id)
+      assert.equal(row.check.status, 0, id)
+      assert.equal(row.strict.status, 1, id)
+    }
+  }
   for (const row of reports) {
     assert.ok(!row.check.json.diagnostics.some(({ rule }) => /^TS\d+/.test(rule)), row.id)
   }

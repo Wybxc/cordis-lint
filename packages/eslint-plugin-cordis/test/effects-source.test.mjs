@@ -2651,3 +2651,146 @@ void saved
   assert.equal(publication.filter(({ verdict }) => verdict === 'refuted').length, 2)
   assert.equal(publication.filter(({ verdict }) => verdict === 'verified').length, 0)
 })
+
+test('branch-local registrations compose through helpers without inflating the activation budget', (context) => {
+  const item = fixture(
+    context,
+    `
+import { callback, defineComponent, defineService } from 'cordis-safe'
+const Routes = defineService('routes', { get: callback<[path: string], null, string>() })
+const Provider = defineComponent({ name: 'provider', exports: [Routes] }, ctx => ctx.provide(Routes))
+const RoutesPlugin = defineComponent({
+  name: 'one registration per path', requires: [Routes], maxEffects: 1,
+}, (ctx, healthy: boolean) => {
+  const routes = ctx.use(Routes)
+  const config = { health: '/health', fallback: { path: '/status' } }
+  const { health, fallback: { path } } = config
+  const add = (capability: typeof routes, key: string) => {
+    capability.get(key, () => 'ready')
+  }
+  if (healthy) {
+    add(routes, health)
+    return
+  }
+  add(routes, path)
+})
+const NoBudget = defineComponent({ name: 'no budget', requires: [Routes], maxEffects: 0 }, ctx => {
+  ctx.use(Routes).get('/unavailable', () => 'unexpected')
+})
+export const roots = Object.freeze([Provider, RoutesPlugin])
+export const overBudget = Object.freeze([Provider, NoBudget])
+`,
+  )
+  assert.deepEqual(ts.getPreEmitDiagnostics(item.program), [])
+  const report = analyzeEffectsSource(item.program, item.source)
+  const [provider, registration, overBudget] = report.obligations.filter(
+    ({ phase, check }) => phase === 'activation' && check === 'bounded-effects',
+  )
+  assert.equal(provider.verdict, 'verified')
+  assert.equal(registration.verdict, 'verified')
+  assert.equal(registration.evidence.effectUpperBound, 1)
+  assert.equal(overBudget.verdict, 'unknown')
+  assert.equal(overBudget.evidence.effectLimit, 0)
+  assert.equal(overBudget.evidence.effectUpperBound, 1)
+
+  const inspect = (exportName) =>
+    inspectEffectsAssembly(item.config, { entry: 'effects.ts', exportName })
+  assert.equal(inspect('roots').checks.bounds, 'verified')
+  const assembly = inspect('overBudget')
+  assert.equal(assembly.status, 'unknown')
+  assert.equal(assembly.checks.bounds, 'unknown')
+  assert.equal(assembly.rows[1].activationEffectUpperBound, 1)
+  assert.deepEqual(assembly.rows[1].word, [])
+  assert.equal(assembly.programBound, 1)
+  assert.match(assembly.issues.find(({ check }) => check === 'bounds').message, /exceeds maxEffects 0/)
+})
+
+test('literal-unreachable host operations do not cause direct refusals', (context) => {
+  const item = fixture(
+    context,
+    preamble +
+      `
+const listener = () => {}
+component({ name: 'unreachable effects' }, () => {
+  if (false) process.on('beforeExit', listener)
+  if (!false) {} else process.on('beforeExit', listener)
+  false && process.on('beforeExit', listener)
+  true || process.on('beforeExit', listener)
+  true ? 0 : process.on('beforeExit', listener)
+  while (false) process.on('beforeExit', listener)
+  for (; false; process.on('beforeExit', listener)) process.on('beforeExit', listener)
+})
+component({ name: 'reachable effect' }, () => {
+  if (true) process.on('beforeExit', listener)
+})
+`,
+  )
+  assert.deepEqual(
+    ts.getPreEmitDiagnostics(item.program).map(({ code }) => code),
+    [],
+  )
+  const result = analyzeEffectsSource(item.program, item.source)
+  const [reachable] = refused(result)
+  assert.equal(refused(result).length, 1)
+  assert.equal(reachable.stableCode, 'CL6003')
+  assert.match(item.contents.split('\n')[reachable.line - 1], /if \(true\) process\.on/)
+})
+
+test('module initialization gaps stay distinct from direct callback judgments', (context) => {
+  const item = fixture(
+    context,
+    preamble +
+      `
+import './registered.js'
+export const Plugin = component({ name: 'closed activation' }, () => {})
+`,
+    {
+      'registered.ts': `
+const listener = () => {}
+process.on('beforeExit', listener)
+if (false) process.on('beforeExit', listener)
+export function deferred() { process.on('beforeExit', listener) }
+`,
+    },
+  )
+  assert.deepEqual(
+    ts.getPreEmitDiagnostics(item.program).map(({ code }) => code),
+    [],
+  )
+  const callbackReport = analyzeEffectsSource(item.program, item.source)
+  assert.equal(callbackReport.verdict, 'admitted')
+  assert.ok(callbackReport.obligations.every(({ verdict }) => verdict === 'verified'))
+
+  const project = analyzeProject(item.config, { mode: 'effects' })
+  assert.equal(project.verdict, 'unknown')
+  assert.equal(project.coverage.unknown, 1)
+  const [moduleInitialization] = project.obligations.filter(
+    ({ kind }) => kind === 'module-initialization',
+  )
+  assert.equal(moduleInitialization.verdict, 'unknown')
+  assert.deepEqual(moduleInitialization.evidence, {
+    kind: 'module-initialization-effect',
+    operation: 'process.on',
+  })
+  assert.equal(moduleInitialization.file, join(item.root, 'registered.ts'))
+  assert.equal(moduleInitialization.line, 3)
+  assert.deepEqual(
+    project.diagnostics.map(({ stableCode, category }) => [stableCode, category]),
+    [['CL6006', 'unknown']],
+  )
+
+  const args = [bin, 'check', '--effects', '--project', item.config, '--format', 'json']
+  for (const strict of [false, true]) {
+    const run = spawnSync(process.execPath, strict ? [...args, '--strict'] : args, {
+      cwd: item.root,
+      encoding: 'utf8',
+    })
+    assert.equal(run.status, strict ? 1 : 0, run.stderr)
+    const output = JSON.parse(run.stdout)
+    assert.equal(output.verdict, 'unknown')
+    assert.deepEqual(
+      output.diagnostics.map(({ code, file, line }) => [code, file, line]),
+      [['CL6006', 'registered.ts', 3]],
+    )
+  }
+})

@@ -100,6 +100,32 @@ separately. Make finite inputs, host reentry, async settlement and cleanup premi
 Move from finite trace bounds to well-foundedness and convergence. General upstream review proceeds
 alongside downstream implementation, migration and verification.
 
+## Compositional lifecycle effect analysis
+
+Give ordinary TypeScript functions summaries that compose across calls, closures, modules and
+asynchronous work. Track required phase, provenance and authority, immediate and deferred effects,
+structural actions, effect bounds, ownership and escapes, and outcomes on return or throw.
+Instantiate borrowed authority at each call site. An unsupported identity, path or external
+contract leaves the corresponding obligation Unknown.
+
+Prioritize phase-aware control flow, alias and record domains, and affine analysis of middleware
+continuations. Distinguish outstanding unowned work from work joined by the runtime.
+Use an analysis language for control flow while application components continue to run as
+ordinary TypeScript. Keep the closed plan checker, recorded elaboration and native migration audit
+available through their existing interfaces.
+
+State each result as a property of a defined subject and scope. A semantic refusal requires a
+feasible violation witness. A source policy finding and a runtime admission failure have their own
+meaning. Report which module initialization, deferred work and dependencies were assessed, and
+keep inferred, constructed, proved and assumed evidence distinguishable. ESLint and CLI
+consume the same analysis, with stricter evidence requirements available in the CLI.
+
+Prove soundness for the internal summary semantics, then establish TypeScript lowering and
+connect checked certificates to actual activation, ownership and upstream assembly premises.
+Evaluate changes against matched obligations on Notebook, Agent Harness, HTTP/SQLite and DSH.
+Track unsound verification, spurious refusal and omitted regions using separate regressions.
+Report the reason for each evidence change alongside any aggregate counts.
+
 ## Acceptance criteria
 
 - Establish the abstraction from actual TypeScript execution to Rocq transitions. Explain local

@@ -70,6 +70,14 @@ proof identifies exactly the managed contributions and child spawns in the lower
 Each contribution can use a required or present optional key, or a key provided earlier in
 that recording. Acquisition keeps its accounting tag in the managed operation.
 
+[AffineEffectSummary.v](rocq/AffineEffectSummary.v) proves summary soundness for a finite
+analysis language parameterized by phase, effect metric and borrowed authority aliases.
+An accepted affine check bounds the use of a designated continuation and excludes explicit
+escape and outward borrowed return. For every reported maximum, the model has an internal
+path with that cost. TypeScript lowering, source path feasibility and asynchronous scheduling
+sit outside these theorems. The verification build compiles the module and audits its theorem
+assumptions.
+
 The [constructed-effect scenarios](conformance/constructed-effects.mjs) replay a plan
 from trusted public authoring and the checked IR produced by compiling the shipped TypeScript
 example. They exercise optional presence changes, child teardown, and failure rollback. The

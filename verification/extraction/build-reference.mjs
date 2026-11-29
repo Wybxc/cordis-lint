@@ -135,6 +135,7 @@ export async function withRocqReference(
       'TokenErasureTrace.v',
       'FailureConfluence.v',
       'EffectElaboration.v',
+      'AffineEffectSummary.v',
       'InvocationLifetime.v',
       'InvocationReplay.v',
       'StartupLifetime.v',

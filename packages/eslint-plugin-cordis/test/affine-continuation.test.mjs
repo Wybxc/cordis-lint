@@ -1,0 +1,269 @@
+import assert from 'node:assert/strict'
+import { spawnSync } from 'node:child_process'
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { join } from 'node:path'
+import test from 'node:test'
+import { fileURLToPath } from 'node:url'
+import { analyzeEffectsSource } from 'eslint-plugin-cordis/analyzer'
+import ts from 'typescript'
+
+const testDirectory = fileURLToPath(new URL('.', import.meta.url))
+const setup = `
+import {
+  createLifecycleRuntime, defineComponent, defineService, executable, orderedContinuations, select,
+  type Continuation, type DispatchResult,
+} from 'cordis-safe'
+const Pipeline = defineService('pipeline', {
+  route: executable<[], string, string>(orderedContinuations()),
+})
+const Register = select(Pipeline, { activate: ['route'] })
+const empty = { kind: 'absent' } as const
+`
+
+function fixture(context, source, files = {}) {
+  const root = mkdtempSync(join(testDirectory, '.cordis-test-affine-'))
+  context.after(() => rmSync(root, { recursive: true, force: true }))
+  for (const [name, contents] of Object.entries({ 'main.ts': source, ...files })) {
+    writeFileSync(join(root, name), contents)
+  }
+  const file = join(root, 'main.ts')
+  const program = ts.createProgram([file], {
+    module: ts.ModuleKind.NodeNext,
+    target: ts.ScriptTarget.ES2022,
+    types: ['node'],
+    strict: true,
+  })
+  assert.deepEqual(
+    ts.getPreEmitDiagnostics(program).map((d) => d.messageText),
+    [],
+  )
+  const report = analyzeEffectsSource(program, program.getSourceFile(file))
+  const obligations = report.obligations.filter(({ check }) => check === 'ordered-continuation')
+  return { root, file, report, obligations }
+}
+
+test('ordered capability analysis composes local and ESM helpers, aliases, and control-flow exits', (context) => {
+  const source =
+    setup +
+    `
+import { forward } from './barrel.js'
+import { unsafe } from './cjs.cjs'
+declare function opaque<T>(value: T): T
+declare function allowed(): boolean
+function aliased(next: Continuation<string, string>) { return next() }
+const consume = aliased
+function mutable(next: Continuation<string, string>) { return next() }
+// @ts-expect-error Function bindings are mutable at the JavaScript layer.
+mutable = (next) => { void next(); return next() }
+declare function getTarget(): { inspect(a: PromiseLike<DispatchResult<string>>, b: PromiseLike<DispatchResult<string>>): DispatchResult<string> }
+const twice = (one: Continuation<string, string>, two: Continuation<string, string>) => {
+  void one()
+  return two()
+}
+defineComponent({ name: 'leases', requires: [Register] }, ctx => {
+  const { route } = ctx.use(Register)
+  route({ key: 'helpers' }, async (job, next) => {
+    const alias = <T>(value: T) => value
+    const borrowed = alias(next)
+    const bridge = (n: typeof borrowed) => forward(job, n)
+    return bridge(borrowed)
+  })
+  route({ key: 'named helper alias' }, (_job, next) => consume(next))
+  route({ key: 'mutated helper' }, (_job, next) => mutable(next))
+  route({ key: 'alternatives' }, (job, next) => {
+    if (job.length > 1) return next('branch A')
+    return next('branch B')
+  })
+  route({ key: 'early throw' }, (job, next) => {
+    if (job.length === 0) throw new Error('early exit')
+    return next()
+  })
+  route({ key: 'false prefix' }, (_job, next) => {
+    if (false) { void next(); void next() }
+    return next()
+  })
+  route({ key: 'duplicate shared formal' }, (_job, next) => {
+    const invoke = (one: typeof next, two: typeof next) => {
+      void one()
+      return two()
+    }
+    return invoke(next, next)
+  })
+  route({ key: 'unproven module lookup' }, (_job, next) => twice(next, next))
+  route({ key: 'helper local tdz' }, (_job, next) => {
+    const first = () => duplicate(next)
+    first()
+    const duplicate = (n: typeof next) => {
+      void n()
+      return n()
+    }
+    return empty
+  })
+  route({ key: 'class base' }, (_job, next) => {
+    class Wrapper extends (next(), Object) {}
+    return next()
+  })
+  route({ key: 'deferred class base' }, (_job, next) => {
+    const build = () => class Wrapper extends (next(), Object) {}
+    queueMicrotask(build)
+    return empty
+  })
+  route({ key: 'unknown path' }, (_job, next) => {
+    if (allowed()) void next()
+    return next()
+  })
+  route({ key: 'after awaiting unknown completion' }, async (_job, next) => {
+    await next()
+    return next()
+  })
+  route({ key: 'unknown selected callee' }, (_job, next) =>
+    getTarget().inspect(next(), next()))
+  route({ key: 'named self recursion' }, (_job, next) => {
+    const attempt = function again(repeat: boolean): void {
+      void next()
+      if (repeat) again(false)
+    }
+    attempt(true)
+    return empty
+  })
+  route({ key: 'named self alias' }, (_job, next) => {
+    const attempt = function again(repeat: boolean): void {
+      const retry = again
+      void next()
+      if (repeat) retry(false)
+    }
+    attempt(true)
+    return empty
+  })
+  route({ key: 'named self deferred' }, (_job, next) => {
+    const attempt = function again(repeat: boolean): void {
+      void next()
+      if (repeat) queueMicrotask(() => again(false))
+    }
+    attempt(true)
+    return empty
+  })
+  route({ key: 'detached known helper' }, (job, next) => {
+    void forward(job, next)
+    return empty
+  })
+  route({ key: 'detached local closure' }, (_job, next) => {
+    const callback = () => continuation()
+    queueMicrotask(callback)
+    const continuation = next
+    return empty
+  })
+  route({ key: 'opaque forward' }, (_job, next) => opaque(next)())
+  route({ key: 'mutable re-export bridge' }, (job, next) => unsafe(job, next))
+})
+`
+  const item = fixture(context, source, {
+    'barrel.ts': "export { relay as forward } from './helper.js'",
+    'helper.ts': `
+import type { Continuation, DispatchResult } from 'cordis-safe'
+export const relay = async (job: string, next: Continuation<string, string>): Promise<DispatchResult<string>> => {
+  const actual = next
+  if (job.length) return actual(job)
+  return { kind: 'absent' }
+}
+`,
+    'cjs.cts': "export { relay as unsafe } from './helper.js'",
+  })
+  const lines = source.split('\n')
+  const byKey = Object.fromEntries(
+    item.obligations.map((entry) => [/key: '([^']+)'/.exec(lines[entry.line - 1])[1], entry]),
+  )
+  for (const name of ['helpers', 'named helper alias', 'alternatives', 'early throw', 'false prefix']) {
+    assert.equal(byKey[name].verdict, 'verified', name)
+    assert.equal(byKey[name].evidence.continuationUpperBound, 1, name)
+  }
+  assert.equal(byKey.helpers.evidence.fragment, 'compositional-affine-continuation')
+  assert.ok(byKey.helpers.evidence.helperCalls >= 3)
+  for (const name of [
+    'class base',
+    'deferred class base',
+    'unknown path',
+    'mutated helper',
+    'unproven module lookup',
+    'helper local tdz',
+    'after awaiting unknown completion',
+    'unknown selected callee',
+    'named self recursion',
+    'named self alias',
+    'named self deferred',
+    'detached known helper',
+    'detached local closure',
+    'opaque forward',
+    'mutable re-export bridge',
+  ]) {
+    assert.equal(byKey[name].verdict, 'unknown', name)
+  }
+  const duplicate = byKey['duplicate shared formal']
+  assert.equal(duplicate.verdict, 'refuted')
+  assert.equal(duplicate.evidence.kind, 'direct-effect-witness')
+  const refusals = item.report.diagnostics.filter(({ stableCode }) => stableCode === 'CL6007')
+  assert.equal(refusals.length, 1)
+})
+
+test('a direct two-use witness matches the same actor runtime rejection', (context) => {
+  const item = fixture(
+    context,
+    setup +
+      `
+const Host = defineComponent({ name: 'host', exports: [Pipeline] }, ctx => ctx.provide(Pipeline))
+const Layer = defineComponent({ name: 'layer', requires: [Register] }, ctx => {
+  ctx.use(Register).route({ key: 'twice' }, (_job, next) => {
+    const alias = next
+    void alias()
+    return next()
+  })
+})
+const runtime = createLifecycleRuntime({ roots: [Host, Layer] })
+const host = runtime.install(Host, undefined)
+const layer = runtime.install(Layer, undefined)
+try {
+  await runtime.settle()
+  await runtime.bind(Pipeline).route('job')
+  throw new Error('unexpected duplicate continuation success')
+} catch (error) {
+  console.log(String(error))
+} finally {
+  await runtime.dispose(layer)
+  await runtime.dispose(host)
+}
+`,
+  )
+  assert.equal(item.obligations[0].verdict, 'refuted')
+  assert.equal(item.obligations[0].evidence.kind, 'direct-effect-witness')
+  const run = spawnSync(process.execPath, [item.file], {
+    cwd: item.root,
+    encoding: 'utf8',
+    timeout: 5_000,
+  })
+  assert.ifError(run.error)
+  assert.equal(run.status, 0, run.stderr)
+  assert.match(run.stdout, /Continuation has already been used/)
+
+  writeFileSync(
+    join(item.root, 'tsconfig.json'),
+    JSON.stringify({
+      compilerOptions: { module: 'NodeNext', target: 'es2022', types: ['node'], strict: true },
+      files: ['main.ts'],
+    }),
+  )
+  const cli = fileURLToPath(new URL('../bin/cordis-lint.mjs', import.meta.url))
+  const check = spawnSync(
+    process.execPath,
+    [cli, 'check', '--effects', '--project', 'tsconfig.json', '--format', 'json'],
+    { cwd: item.root, encoding: 'utf8', timeout: 30_000 },
+  )
+  assert.ifError(check.error)
+  assert.equal(check.status, 1, check.stdout + check.stderr)
+  const { diagnostics, obligations } = JSON.parse(check.stdout)
+  assert.ok(diagnostics.some(({ code }) => code === 'CL6007'))
+  const witness = obligations.find(({ check }) => check === 'ordered-continuation').evidence
+  assert.deepEqual(
+    witness.sites.map(({ file }) => file),
+    ['main.ts', 'main.ts'],
+  )
+})

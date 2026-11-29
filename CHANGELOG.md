@@ -12,6 +12,11 @@
 - Execute typed TypeScript components directly, including registered async handlers, generation-pinned
   calls, optional and private service views, and owned resource cleanup.
 - Analyze direct component source through `check --effects`, the standalone analyzer, and the typed ESLint preset.
+- Compose direct activation effect bounds across branches and helper calls. Assembly `bounds`
+  uses charged activation effects, and `programBound` still describes structural projection.
+- Track ordered continuations through inspectable helpers and report evidenced repeat calls.
+- Report known module-initialization effects as separate Unknown obligations and prune literal
+  unreachable branches in the direct callback audit.
 - Adopt upstream scoped instance identities and verify dynamic confluence and static assembly from checked reference runs.
 - Add typed domain callback services and shared registration and dispatch projectors. Separate the
   callback registry algebra from component scheduling.

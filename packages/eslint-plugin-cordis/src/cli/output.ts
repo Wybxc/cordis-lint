@@ -125,12 +125,27 @@ export function makeReport(reports: readonly AnalysisReport[], strict: boolean, 
         comparable(JSON.stringify(a.path), JSON.stringify(b.path)) ||
         comparable(a.message, b.message),
     )
+  const relativeLocation = <Location extends { readonly file?: string }>(location: Location) => ({
+    ...location,
+    file: fileLocation(cwd, location.file).file,
+  })
   const obligations = reports
     .flatMap((report) =>
-      report.obligations.map((obligation) => ({
-        ...obligation,
-        file: fileLocation(cwd, obligation.file).file,
-      })),
+      report.obligations.map((obligation): AnalysisReport['obligations'][number] => {
+        if (
+          obligation.kind === 'direct-effects' &&
+          obligation.evidence.kind === 'direct-effect-witness'
+        ) {
+          return {
+            ...relativeLocation(obligation),
+            evidence: {
+              ...obligation.evidence,
+              sites: obligation.evidence.sites.map(relativeLocation),
+            },
+          }
+        }
+        return relativeLocation(obligation)
+      }),
     )
     .sort(
       (a, b) =>
