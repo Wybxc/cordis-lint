@@ -106,6 +106,13 @@ association. Close checks local drain before acknowledging the draft. The runtim
 the operation receipt at the retained table, and SQLite conformance checks actual method
 selection across replacement. External transaction isolation has its own application contract.
 [Publication scope conformance](../../verification/conformance/publication-lease-evidence.mjs)
+
+[PublicationProjection.v](../../verification/rocq/PublicationProjection.v)
+expands an entire checked publication trace to the same chronological endpoint.
+[PublicationProjectionBounds.v](../../verification/rocq/PublicationProjectionBounds.v)
+keeps the accepted physical starts, visibility cuts, and each watch's attempted revisions
+under that expansion. The fixed-ranked-catalog bounds apply to the expanded model
+even when the runtime uses publication leases.
 [ChronologicalBucketCut.v](../../verification/rocq/ChronologicalBucketCut.v)
 derives each slot's exact membership from its captured physical provider, canonical
 position and active ownership at one checked cut. A grouped watch advances one revision for
@@ -147,6 +154,10 @@ activation and host-readiness premises.
 [DirectRetirementPotential.v](../../verification/rocq/DirectRetirementPotential.v)
 proves that every such accepted retirement step strictly lowers a physical work measure.
 The relation restricted to these retirement steps is well-founded.
+[SweptRetirementDrain.v](../../verification/rocq/SweptRetirementDrain.v)
+shows the checked retirement actions preserve the swept boundary. If at least one
+frontier is ready whenever a reachable draining state still needs work, a
+bounded suffix reaches a state without retiring episodes.
 [ProgressStutter.v](../../verification/rocq/ProgressStutter.v)
 exhibits authorized repeated startup reads and proves that they can be erased from an
 accepted trace while preserving the exact endpoint.

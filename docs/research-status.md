@@ -47,6 +47,12 @@
 替换后可读取刚提交的设置。宿主 HTTP 监听器在此期间保持运行。
 [设置迁移与复现](../examples/dsh-free-search-settings)
 
+同一真实 profile 中的认证设置写入也已经连接到工具执行。原生 DSH 保留原插件 fiber 和配置引用，
+工具目录随 `promptLanguage` 持久写入切到中文。受管路径接收真实设置事件，用原发布包的工具定义构建新版本。
+新调用的目录与查询结果对照原生中文路径，持有英文租约的旧调用完成 SQLite 查询后仍读取英文目录，
+两次调用共享同一组件代际。
+[同一 profile 的组合验收](../examples/dsh-free-search-settings#one-profile-from-settings-edit-to-tool-invocation)
+
 使用 `cordis-lint check --effects --project examples/agent-harness/tsconfig.json --format json`
 可复验静态分析覆盖。改为目录与执行共用登记后，重新测得 29 个声明、184 项义务，其中 60 项有证据、124 项为 Unknown，0 项被拒绝。
 启动读取站点的声明权限已获得证据。主要缺口包括有序中间件的顺序与回调、子作用域中的异步工作和不透明宿主资源，
@@ -188,6 +194,10 @@ Agent Harness 中的目录与执行现在直接观察同一份回调登记。真
 这六类退役步骤各自严格降低一个由状态表、启动和撤销记录决定的自然数度量。
 仅由这些步骤组成的执行长度受初始度量约束。
 [退役度量](../verification/rocq/DirectRetirementPotential.v)
+
+六类退役步骤还保持失效扫描的固定点、无激活和无正在处理的路由准入批次。只要每个仍有退役代际的
+可达中间状态至少存在一个宿主就绪的退役前沿，就能构造一条实际检查器接受的有界排空后缀。
+[保守退役排空](../verification/rocq/SweptRetirementDrain.v)
 其余事件的联合进展、公平性、宿主最终完成和任意 TypeScript 执行的精化仍需分别建立。
 [良基性](../verification/rocq/RankedComputationProgress.v) · [退役进展](../verification/rocq/SweptRetirementProgress.v)
 · [读取自环](../verification/rocq/ProgressStutter.v)

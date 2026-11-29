@@ -301,6 +301,15 @@ The real SQLite replay exercises multiple calls through replacement and provider
 with forged scope, provider, projection, undeclared member and premature close receipts.
 [Publication lease conformance](conformance/publication-lease-evidence.mjs)
 
+[PublicationProjection.v](rocq/PublicationProjection.v) expands each accepted compound
+receipt into the original chronological kernel's actual steps. Rejected receipts keep
+the previous state and add no step. The projected word reaches the exact underlying
+endpoint. [PublicationProjectionBounds.v](rocq/PublicationProjectionBounds.v) preserves
+the accepted generation identifiers, root-input counts, visibility sources and cut markers,
+and the list of attempt revisions for each watch. With the existing ranked catalog or
+checked completion premises, the publication checker therefore inherits the same bounds
+on generations and grouped derivation attempts.
+
 `joint-complete` checks a full replay endpoint. [ReactiveFinalQuiet.v](rocq/ReactiveFinalQuiet.v)
 checks current active captures and rejects pending starts, sweeps and removals. A dormant root
 with no viable required view or a saved failure in the same view can stay dormant. The grouped
@@ -440,6 +449,13 @@ actual accepted retirement step decreases this measure. Any execution segment
 consisting of these steps has length at most its initial measure. To conclude
 that a mixed execution drains, the scheduler and the host must keep enabling
 retirement across successive boundaries.
+
+[SweptRetirementDrain.v](rocq/SweptRetirementDrain.v) proves that the six checked
+retirement commands preserve this swept boundary. If every reachable state with a
+retiring episode has at least one structurally ready frontier with its needed host
+reports, the model constructs a finite accepted suffix with no draining or cleaning
+episode. The suffix spends at most the initial retirement measure. Host fairness
+and mixed lifecycle and invocation work remain separate.
 
 The rank recurrence divides actual starts by placement. Roots at a given rank charge each
 installation and restart once overall. Each lower-rank generation contributes at most two
