@@ -70,7 +70,10 @@ export async function runScopedReactionEvidence(api = cordisSafe) {
       })
     },
   )
-  const runtime = createLifecycleRuntime({ roots: [AgentScope, Plugin], traceLifecycle: true })
+  const runtime = createLifecycleRuntime({
+    roots: [AgentScope, Plugin],
+    traceRetirementScheduling: true,
+  })
   const host = await openScopedTools()
 
   function instanceIn(slot) {
@@ -218,7 +221,7 @@ export async function runScopedReactionEvidence(api = cordisSafe) {
       const begin = trace.find(({ kind, instance }) => kind === 'begin' && instance === effect.instance)
       assert.deepEqual(begin?.view, [[attachment.service, subject]])
     }
-    return { trace, audit, attachments }
+    return { trace, chronology: runtime.takeChronologicalTrace(), audit, attachments }
   } finally {
     for (const barrier of barriers) barrier.resolve()
     try {

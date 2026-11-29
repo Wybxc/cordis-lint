@@ -26,7 +26,8 @@ to the runtime that issued them. A disposed instance cannot be restarted.
 Each activation creates a generation. A changed captured view retires the
 current generation before the instance reactivates. Closing removes its
 availability for fresh work and retains holds for admitted calls, dependents
-and cleanup. Activation failures are available through `inspect()`. A failed
+and cleanup. Visibility changes are complete before abort listeners or native
+microtask hooks can reenter through host orchestration. Activation failures are available through `inspect()`. A failed
 instance can remain stable with the same view.
 
 ## Attach an effect to a live subject

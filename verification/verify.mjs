@@ -143,9 +143,11 @@ import {
   runReactionReplayEvidence,
   runRealmReactionEvidence,
   verifyReactionReplay,
+  verifyReactionChronology,
   verifyReactionTrace,
 } from './conformance/reaction-replay-evidence.mjs'
 import { verifyReactionStartupReplay } from './conformance/reaction-startup-evidence.mjs'
+import { verifyReactionSweepReplay } from './conformance/reaction-sweep-evidence.mjs'
 import { kernelProtocol, rocqRevision, withRocqReference } from './extraction/build-reference.mjs'
 
 const packagePath = new URL('../packages/cordis-safe/lib/index.js', import.meta.url)
@@ -175,6 +177,7 @@ await withRocqReference(
       retirementSchedulingReplay,
       retirementBlockReplay,
       reactionReplay,
+      reactionRetirementReplay,
     },
   ) => {
     const version = JSON.parse(run('version\n'))
@@ -250,9 +253,17 @@ await withRocqReference(
     )
     const realmReaction = verifyReactionTrace(reactionReplay, await runRealmReactionEvidence(api))
     console.log(`Rocq Realm reaction: ${realmReaction} receipts with separate own and captured lanes.`)
-    const reactionStartup = await verifyReactionStartupReplay(api, reactionReplay)
+    const reactionStartup = await verifyReactionStartupReplay(
+      api,
+      reactionReplay,
+      reactionRetirementReplay,
+    )
     console.log(
-      `Rocq reaction startup: ${reactionStartup.counts.join('/')} receipts for success, late compensation and retry, ${reactionStartup.refusals} refused changes.`,
+      `Rocq reaction startup: ${reactionStartup.counts.join('/')} direct and ${reactionStartup.chronologicalCounts.join('/')} chronological receipts for success, late compensation and retry, ${reactionStartup.refusals} refused changes.`,
+    )
+    const reactionSweep = await verifyReactionSweepReplay(api, reactionRetirementReplay)
+    console.log(
+      `Rocq dual-endpoint sweep: ${reactionSweep.sweepReceipts} nested-sweep receipts, ${reactionSweep.reentryReceipts} microtask-reentry receipts and ${reactionSweep.rejected} refused mutations.`,
     )
     const liveBarrier = verifyLiveRetirementBarrier(
       retirementSchedulingReplay,
@@ -358,15 +369,19 @@ await withRocqReference(
     verifyGroupedManagedUpdates(managedUpdateReplay, grouped.dynamic, grouped.staticAssembly)
     verifyGroupedSettlementCompletion(chronologicalReplay, await runGroupedSettlementEvidence())
     verifyPublicationLeaseEvidence(chronologicalReplay, await runPublicationLeaseEvidence(api))
+    verifyPublicationLeaseEvidence(
+      reactionRetirementReplay,
+      await runPublicationLeaseEvidence(api, { attached: true }),
+    )
     if (process.env.CORDIS_VERIFY_DSH === '1') {
       const { verifyCoupledChronology } =
         await import('../examples/dsh-free-search-settings/fixture/verify-coupled.mjs')
       verifyCoupledChronology(chronologicalReplay)
       const { runScopedReactionEvidence } =
         await import('../examples/dsh-free-search-settings/fixture/scoped-reactions.mjs')
-      const { trace, attachments } = await runScopedReactionEvidence(api)
+      const { trace, chronology, attachments } = await runScopedReactionEvidence(api)
       console.log(
-        `Rocq DSH scoped reactions: ${verifyReactionTrace(reactionReplay, trace)} real receipts, ${attachments.length} exact subject attachments.`,
+        `Rocq DSH scoped reactions: ${verifyReactionTrace(reactionReplay, trace)} direct and ${verifyReactionChronology(reactionRetirementReplay, chronology)} chronological receipts, ${attachments.length} exact subject attachments.`,
       )
     }
     if (process.env.CORDIS_VERIFY_WHALE === '1') {

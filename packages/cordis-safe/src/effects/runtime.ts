@@ -368,6 +368,7 @@ class DirectRuntime implements LifecycleRuntime {
   #startupTrace?: StartupTraceEvent[]
   #reactiveTrace?: ReactiveTraceEvent[]
   #reactiveWatches?: Map<Binding, Set<ReactiveSubscription>>
+  #reactiveVisibilityTasks?: (() => void)[]
   #reactiveLanes?: WeakMap<Lane, number>
   #nextReactiveLane = 0
   #nextWatch = 0
@@ -1780,21 +1781,51 @@ class DirectRuntime implements LifecycleRuntime {
       this.#startupTrace?.push({ kind: 'publish', generation: episode.id })
     this.#trace?.emit({ kind: 'publish', generation: episode.id })
     this.#chronological?.emit({ kind: 'visibility-cut', action: 'publish', generations: [episode.id] })
-    if (episode.derivations) {
-      const index = (this.#reactiveWatches ??= new Map())
-      for (const subscription of episode.derivations) {
-        for (const binding of subscription.bindings) {
-          let entries = index.get(binding)
-          if (!entries) index.set(binding, (entries = new Set()))
-          entries.add(subscription)
-        }
-        subscription.watch.open()
-      }
+    this.#completeVisibility(
+      episode.derivations || (episode.dataUpdates && this.#reactiveWatches?.size)
+        ? () => {
+            if (episode.derivations) {
+              const index = (this.#reactiveWatches ??= new Map())
+              for (const subscription of episode.derivations) {
+                for (const binding of subscription.bindings) {
+                  let entries = index.get(binding)
+                  if (!entries) index.set(binding, (entries = new Set()))
+                  entries.add(subscription)
+                }
+                subscription.watch.open()
+              }
+            }
+            if (episode.dataUpdates) {
+              this.#refreshReactive(
+                episode.dataUpdates,
+                episode.derivations && new Set(episode.derivations),
+              )
+            }
+          }
+        : undefined,
+    )
+  }
+
+  #completeVisibility(updateWatches?: () => void): void {
+    if (!updateWatches) {
+      this.#chronological?.emit({ kind: 'visibility-end' })
+      return
     }
-    if (episode.dataUpdates) {
-      this.#refreshReactive(episode.dataUpdates, episode.derivations && new Set(episode.derivations))
+    const tasks: (() => void)[] = []
+    this.#reactiveVisibilityTasks = tasks
+    try {
+      updateWatches()
+    } finally {
+      this.#reactiveVisibilityTasks = undefined
+      this.#chronological?.emit({ kind: 'visibility-end' })
+      // A native async hook can reenter synchronously as each microtask is submitted.
+      for (const task of tasks) queueMicrotask(task)
     }
-    this.#chronological?.emit({ kind: 'visibility-end' })
+  }
+
+  #scheduleReactive(task: () => void): void {
+    if (this.#reactiveVisibilityTasks) this.#reactiveVisibilityTasks.push(task)
+    else queueMicrotask(task)
   }
 
   #reactiveLane(lane: Lane): number {
@@ -2293,6 +2324,7 @@ class DirectRuntime implements LifecycleRuntime {
             build: (observation, scope) => Reflect.apply(build, undefined, [observation, scope]),
             normalize: (raw) => operationTable(output, raw),
             context: (body) => startupWork.run({ episode }, body),
+            schedule: (task) => this.#scheduleReactive(task),
             change: () => this.#pump(),
             failure: (error) =>
               this.#cleanupFailures.push({
@@ -2520,23 +2552,26 @@ class DirectRuntime implements LifecycleRuntime {
       generations: closed.map(({ id }) => id),
     })
     const index = this.#reactiveWatches
-    if (index?.size) {
-      const changed = new Set<Binding>()
-      for (const episode of closed) {
-        for (const subscription of episode.derivations ?? []) {
-          subscription.watch.close()
-          this.#unsubscribeReactive(subscription, index)
-        }
-        for (const binding of episode.provided.values()) {
-          if (index.has(binding)) changed.add(binding)
-        }
-        for (const binding of episode.dataUpdates ?? []) {
-          if (index.has(binding)) changed.add(binding)
-        }
-      }
-      this.#refreshReactive(changed)
-    }
-    this.#chronological?.emit({ kind: 'visibility-end' })
+    this.#completeVisibility(
+      index?.size
+        ? () => {
+            const changed = new Set<Binding>()
+            for (const episode of closed) {
+              for (const subscription of episode.derivations ?? []) {
+                subscription.watch.close()
+                this.#unsubscribeReactive(subscription, index)
+              }
+              for (const binding of episode.provided.values()) {
+                if (index.has(binding)) changed.add(binding)
+              }
+              for (const binding of episode.dataUpdates ?? []) {
+                if (index.has(binding)) changed.add(binding)
+              }
+            }
+            this.#refreshReactive(changed)
+          }
+        : undefined,
+    )
     runRetirement(() => {
       for (const current of closed) {
         const controller = current.startup?.controller

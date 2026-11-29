@@ -62,10 +62,10 @@ function checkPin(checkout) {
   }
 }
 
-function buildReplay(scratch, name, source, modules) {
+function buildReplay(scratch, name, source, modules, compiler = 'ocamlopt') {
   copyFileSync(join(verification, 'conformance', source), join(scratch, name + '.ml'))
   const executable = join(scratch, process.platform === 'win32' ? name + '.exe' : name)
-  run('ocamlopt', ['-o', executable, ...modules, name + '.ml'], { cwd: scratch })
+  run(compiler, ['-o', executable, ...modules, name + '.ml'], { cwd: scratch })
   return executable
 }
 
@@ -180,12 +180,12 @@ export async function withRocqReference(
       'reference.ml',
       'revision.ml',
     ])
-    const extensionReplay = (proofs, driver, library, target) => {
+    const extensionReplay = (proofs, driver, library, target, compiler) => {
       for (const proof of proofs) {
         copyFileSync(join(verification, 'rocq', proof), join(scratch, proof))
         run('rocq', ['compile', '-Q', '.', '', ...namespaces, proof], { cwd: scratch })
       }
-      const binary = buildReplay(scratch, target, driver, [`${library}.mli`, `${library}.ml`])
+      const binary = buildReplay(scratch, target, driver, [`${library}.mli`, `${library}.ml`], compiler)
       return (input, args = []) => run(binary, args, { input })
     }
     const queueReplay = queue
@@ -340,6 +340,10 @@ export async function withRocqReference(
               'RoutedCleanupDelivery.v',
               'RoutingBlockParser.v',
               'ReactionStartupReplay.v',
+              'ReactionChronology.v',
+              'ReactionSweepProjection.v',
+              'ReactionPublication.v',
+              'ReactionRetirement.v',
               'JointLifecycleExtract.v',
               'GuardedLocalDischarge.v',
               'RankedGuardedChronology.v',
@@ -356,6 +360,7 @@ export async function withRocqReference(
             'direct-lifecycle-replay.ml',
             'joint_reference',
             'direct_lifecycle_replay',
+            'ocamlc',
           )
         : undefined
     return await verify((input) => run(executable, [], { input }), {
@@ -373,6 +378,8 @@ export async function withRocqReference(
         chronological && ((input) => directReplay(input, ['retirement-scheduling'])),
       retirementBlockReplay: chronological && ((input) => directReplay(input, ['retirement-blocks'])),
       reactionReplay: directReplay && ((input) => directReplay(input, ['reactions'])),
+      reactionRetirementReplay:
+        chronological && ((input) => directReplay(input, ['reaction-retirement'])),
     })
   } finally {
     rmSync(scratch, { recursive: true, force: true })

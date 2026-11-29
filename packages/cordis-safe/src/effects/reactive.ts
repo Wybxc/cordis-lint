@@ -179,6 +179,7 @@ interface WatchOptions {
   readonly build: (input: BuildInput, scope: DerivationScope) => unknown
   readonly normalize: (raw: unknown) => Table
   readonly context: <Result>(body: () => Result) => Result
+  readonly schedule: (task: () => void) => void
   readonly change: () => void
   readonly failure: (error: unknown) => void
   readonly trace?: WatchTrace
@@ -309,7 +310,9 @@ export class ReactiveWatch {
     const draft = this.#latest
     this.#latest = undefined
     if (draft)
-      queueMicrotask(() => this.options.context(() => runRetirement(() => draft.controller.abort())))
+      this.options.schedule(() =>
+        this.options.context(() => runRetirement(() => draft.controller.abort())),
+      )
   }
 
   #schedule(): void {
@@ -322,7 +325,7 @@ export class ReactiveWatch {
     }
     this.#latest = draft
     const observations = this.#snapshot!.map(({ observation }) => observation)
-    queueMicrotask(() => {
+    this.options.schedule(() => {
       if (!this.#current(draft)) return
       void this.#run(draft, observations)
     })
@@ -455,7 +458,7 @@ export class ReactiveWatch {
   }
 
   #cleanup(draft: Draft): void {
-    queueMicrotask(async () => {
+    this.options.schedule(async () => {
       try {
         const leases = draft.leases
         if (leases) {

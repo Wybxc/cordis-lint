@@ -128,6 +128,15 @@ function components(api) {
     },
   )
 
+  const PublisherOwner = defineComponent(
+    {
+      name: 'publisher owner',
+      requires: [PolicyRead],
+      reactions: [{ component: Publisher, subject: DocumentRead }],
+    },
+    () => {},
+  )
+
   const Reader = defineComponent(
     { name: 'reader', requires: [Visible, NoInvoke, Plain], exports: [Client] },
     (ctx) => {
@@ -161,7 +170,19 @@ function components(api) {
       })
     },
   )
-  return { Source, Publisher, Reader, Update, Client, Plain, Published, Visible, Lookalike, NoInvoke }
+  return {
+    Source,
+    Publisher,
+    PublisherOwner,
+    Reader,
+    Update,
+    Client,
+    Plain,
+    Published,
+    Visible,
+    Lookalike,
+    NoInvoke,
+  }
 }
 
 export function createPublicationFixture(
@@ -171,12 +192,13 @@ export function createPublicationFixture(
     holdNextAcquisition = false,
     lateReleaseFailure,
     traceRetirementScheduling = false,
+    attached = false,
   } = {},
 ) {
   const references = components(api)
-  const { Source, Publisher, Reader, Update, Client } = references
+  const { Source, Publisher, PublisherOwner, Reader, Update, Client } = references
   const runtime = api.createLifecycleRuntime({
-    roots: [Source, Publisher, Reader, Update],
+    roots: [Source, attached ? PublisherOwner : Publisher, Reader, Update],
     traceReactive: true,
     traceLifecycle: true,
     traceChronological: true,
@@ -195,8 +217,17 @@ export function createPublicationFixture(
   const late = holdNextAcquisition
     ? { acquire: pause(), release: pause(), prepared: false, failure: lateReleaseFailure }
     : undefined
-  const handles = [runtime.install(Source, undefined)]
-  const publisher = runtime.install(Publisher, { directory, actions, initial, late })
+  const source = runtime.install(Source, undefined)
+  const handles = [source]
+  const config = { directory, actions, initial, late }
+  let publisher
+  if (attached) {
+    const owner = runtime.install(PublisherOwner, undefined)
+    handles.push(owner)
+    publisher = runtime.react(owner, Publisher, source, config)
+  } else {
+    publisher = runtime.install(Publisher, config)
+  }
   const reader = runtime.install(Reader, undefined)
   handles.push(publisher, reader)
   return {
@@ -208,7 +239,7 @@ export function createPublicationFixture(
     references,
     run: runtime.bind(Client).run,
     update: () => handles.push(runtime.install(Update, undefined)),
-    retirePublisher: () => runtime.dispose(publisher),
+    retirePublisher: () => runtime.dispose(attached ? source : publisher),
     retireReader: () => runtime.dispose(reader),
     async close() {
       for (const gate of pauses) gate.resume.resolve()
@@ -228,8 +259,8 @@ export const oldPublication = { summary: [0, 'old overview'], details: [0, 'old 
 export const newPublication = { summary: [1, 'new overview'], details: [1, 'new public citation'] }
 const value = (result) => ({ kind: 'value', value: result })
 
-export async function runPublicationLeaseEvidence(api) {
-  const rig = createPublicationFixture(api)
+export async function runPublicationLeaseEvidence(api, { attached = false } = {}) {
+  const rig = createPublicationFixture(api, { attached, traceRetirementScheduling: attached })
   const { runtime, run, pause, actions } = rig
   const leased = pause()
   const pending = pause()
@@ -248,6 +279,7 @@ export async function runPublicationLeaseEvidence(api) {
     void detached.catch(() => {})
     await Promise.race([pending.entered.promise, detached])
     assert.equal(await late.promise, false)
+    if (attached) await runtime.drainRetired()
 
     rig.update()
     await runtime.settle()

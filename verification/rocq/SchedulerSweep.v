@@ -368,3 +368,138 @@ Print Assumptions Sweep.accepted_close_reports_reach_exact_fixed_point.
 Print Assumptions Sweep.unique_canonical_groups_replay_as_actual_direct_closes.
 Print Assumptions Sweep.RescanWitness.new_export_requires_rescan_after_the_original_cursor_finishes.
 Print Assumptions Sweep.accepted_root_itinerary_reaches_exact_fixed_point.
+
+(** A joined extension may hold additional immutable edges and may use a
+    different notion of a current capture. A planned mark uses that same
+    model's exact close tree and update. Planning refuses an incomplete pass. *)
+Module StatefulSweep.
+Import Sweep.
+Section Plan.
+Context {Physical : Type}.
+Variable inspect : Physical -> D.State.
+Variable current : Physical -> D.Episode -> bool.
+Variable tree : Physical -> nat -> option (list nat).
+Variable mark : Physical -> list nat -> Physical.
+
+Definition stale s instance :=
+  D.then_check (D.get (D.instances (inspect s)) instance) (fun row =>
+  D.then_check (D.current_generation row) (fun generation =>
+  D.then_check (D.episode_at (inspect s) generation) (fun episode =>
+    D.guarded (sweeping episode && negb (current s episode)) generation))).
+
+Fixpoint scan (instances : list nat) (s : Physical) : option (Physical * list Close) :=
+  match instances with
+  | [] => Some (s, [])
+  | instance :: rest =>
+      match stale s instance with
+      | None => scan rest s
+      | Some generation =>
+          D.then_check (tree s generation) (fun closed =>
+            if D.member generation closed then
+              option_map (fun '(after, moves) => (after, (generation, closed) :: moves))
+                (scan rest (mark s closed))
+            else None)
+      end
+  end.
+
+Fixpoint passes fuel instances (s : Physical) : option (Physical * list Close) :=
+  match fuel with
+  | 0 => None
+  | S remaining =>
+      D.then_check (scan instances s) (fun '(after, moves) =>
+        match moves with
+        | [] => Some (after, [])
+        | _ => option_map (fun '(final, later) => (final, moves ++ later))
+            (passes remaining instances after)
+        end)
+  end.
+
+Definition schedule s := passes (S (sweep_bound (inspect s))) (order (inspect s)) s.
+Definition plan s := option_map snd (schedule s).
+Definition itinerary s := option_map (map fst) (plan s).
+
+Inductive Marking : Physical -> list Close -> Physical -> Prop :=
+| finished s : Marking s [] s
+| marked s instance generation closed rest after :
+    stale s instance = Some generation ->
+    tree s generation = Some closed ->
+    In generation closed ->
+    Marking (mark s closed) rest after ->
+    Marking s ((generation, closed) :: rest) after.
+
+Lemma marking_app s first middle rest after :
+  Marking s first middle -> Marking middle rest after -> Marking s (first ++ rest) after.
+Proof. intros First Rest. induction First; cbn [app]; [exact Rest|]. econstructor; eauto. Qed.
+
+Lemma accepted_scan_only_marks_current_stale_roots instances s after moves :
+  scan instances s = Some (after, moves) -> Marking s moves after.
+Proof.
+  revert s moves after. induction instances as [|id rest IH]; intros s moves after Step;
+    cbn [scan] in Step.
+  - intros. inversion Step; subst. constructor.
+  - destruct (stale s id) as [generation|] eqn:Stale; [|now apply IH].
+    destruct (tree s generation) as [closed|] eqn:Tree; cbn [D.then_check] in Step; [|discriminate].
+    destruct (D.member generation closed) eqn:Present; [|discriminate].
+    destruct (scan rest (mark s closed)) as [[middle later]|] eqn:Tail; cbn [option_map] in Step;
+      [|discriminate].
+    inversion Step; subst. econstructor; try eassumption.
+    + now apply D.member_spec.
+    + exact (IH (mark s closed) _ _ Tail).
+Qed.
+
+Lemma accepted_passes_only_mark_current_stale_roots fuel instances s after moves :
+  passes fuel instances s = Some (after, moves) -> Marking s moves after.
+Proof.
+  revert s moves after. induction fuel as [|fuel IH]; intros s moves after Step; cbn [passes] in Step;
+    [discriminate|].
+  destruct (scan instances s) as [[middle [|first_move rest]]|] eqn:Scan; cbn [D.then_check] in Step;
+    [| |discriminate].
+  - inversion Step; subst. eapply accepted_scan_only_marks_current_stale_roots; eassumption.
+  - destruct (passes fuel instances middle) as [[final later]|] eqn:Tail; cbn [option_map] in Step;
+      [|discriminate].
+    inversion Step; subst. eapply (marking_app s (first_move :: rest) middle later after).
+    + exact (accepted_scan_only_marks_current_stale_roots _ _ _ _ Scan).
+    + exact (IH _ _ _ Tail).
+Qed.
+
+Lemma empty_scan_is_fixed instances s after :
+  scan instances s = Some (after, []) ->
+  after = s /\ forall instance, In instance instances -> stale s instance = None.
+Proof.
+  revert s after. induction instances as [|id rest IH]; intros s after Step; cbn [scan] in Step.
+  - inversion Step. split; [reflexivity|contradiction].
+  - destruct (stale s id) as [generation|] eqn:Found.
+    + destruct (tree s generation) as [closed|]; cbn [D.then_check] in Step; [|discriminate].
+      destruct (D.member generation closed); [|discriminate].
+      destruct (scan rest (mark s closed)) as [[middle later]|]; discriminate.
+    + destruct (IH _ _ Step) as [-> Clear].
+      split; [reflexivity|]. intros instance [<-|Other]; auto.
+Qed.
+
+Lemma accepted_passes_end_with_no_stale_rows fuel instances s after moves :
+  passes fuel instances s = Some (after, moves) ->
+  forall instance, In instance instances -> stale after instance = None.
+Proof.
+  revert s moves after. induction fuel as [|fuel IH]; intros s moves after Step; cbn [passes] in Step;
+    [discriminate|].
+  destruct (scan instances s) as [[middle [|first_move rest]]|] eqn:Scan; cbn [D.then_check] in Step;
+    [| |discriminate].
+  - inversion Step; subst. now apply empty_scan_is_fixed in Scan as [-> Clear].
+  - destruct (passes fuel instances middle) as [[final later]|] eqn:Tail; cbn [option_map] in Step;
+      [|discriminate].
+    inversion Step; subst. eapply IH. exact Tail.
+Qed.
+
+Theorem accepted_schedule_marks_and_stabilizes_original_order s after moves :
+  schedule s = Some (after, moves) ->
+  Marking s moves after /\
+  forall instance, In instance (order (inspect s)) -> stale after instance = None.
+Proof.
+  unfold schedule. intro Accepted. split.
+  - eapply accepted_passes_only_mark_current_stale_roots. exact Accepted.
+  - eapply accepted_passes_end_with_no_stale_rows. exact Accepted.
+Qed.
+End Plan.
+End StatefulSweep.
+
+Print Assumptions StatefulSweep.accepted_schedule_marks_and_stabilizes_original_order.

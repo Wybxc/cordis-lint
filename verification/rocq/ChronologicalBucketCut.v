@@ -90,17 +90,19 @@ Definition touched_by (s : D.State) known contributor (input : Source) :=
       (D.journal episode)
   end.
 
-Definition active_watch (s : D.State) (w : Watch) :=
+Definition active_watch_with (current : D.Episode -> bool) (s : D.State) (w : Watch) :=
   match D.episode_at s (owner w) with
-  | Some e => D.active e && forallb (fun input => D.active_id s (provider input)) (inputs w) && D.current s e
+  | Some e => D.active e && forallb (fun input => D.active_id s (provider input)) (inputs w) && current e
   | None => false
   end.
 
-Definition expected_for s known managed cut '(id, w) :=
+Definition active_watch s w := active_watch_with (D.current s) s w.
+
+Definition expected_for_with current s known managed cut '(id, w) :=
   let contents := read_buckets s known (inputs w) in
   let touched g := existsb (touched_by s known g) (inputs w) in
   let refresh accepted :=
-    if active_watch s w then
+    if active_watch_with current s w then
       if M.same_buckets (M.tokens accepted) contents then []
       else [Refreshed id (S (M.revision accepted)) contents]
     else [Retired id] in
@@ -117,8 +119,10 @@ Definition expected_for s known managed cut '(id, w) :=
         existsb touched owners then refresh accepted else []
   end.
 
-Definition expected s positions declared managed cut :=
-  flat_map (expected_for s positions managed cut) declared.
+Definition expected_for s := expected_for_with (D.current s) s.
+Definition expected_with current s positions declared managed cut :=
+  flat_map (expected_for_with current s positions managed cut) declared.
+Definition expected s := expected_with (D.current s) s.
 
 Definition announcement_eq (x y : Announcement) : {x = y} + {x <> y}.
 Proof.
@@ -182,7 +186,7 @@ Qed.
 Theorem a_watch_announces_at_most_once_per_physical_cut s positions managed cut id intent :
   length (expected_for s positions managed cut (id, intent)) <= 1.
 Proof.
-  unfold expected_for. destruct cut; destruct (D.get managed id) as [registered|]; cbn [fst snd].
+  unfold expected_for, expected_for_with. destruct cut; destruct (D.get managed id) as [registered|]; cbn [fst snd].
   all: repeat match goal with |- context [if ?guard then _ else _] => destruct guard end;
     cbn [length]; auto with arith.
 Qed.
@@ -190,15 +194,17 @@ Qed.
 
 Definition visibility_eq (x y : VisibilityCut) : {x = y} + {x <> y}.
 Proof. decide equality; try apply list_eq_dec; apply Nat.eq_dec. Defined.
-Definition watch_allowed s owner target :=
+Definition watch_allowed_with (current : D.Episode -> bool) s owner target :=
   match D.episode_at s owner with
   | Some a =>
       match D.phase a, D.get (D.view a) (lane target) with
-      | D.Activating, Some g => Nat.eqb g (provider target) && D.active_id s g && D.current s a
+      | D.Activating, Some g => Nat.eqb g (provider target) && D.active_id s g && current a
       | _, _ => false
       end
   | None => false
   end.
+
+Definition watch_allowed s := watch_allowed_with (D.current s) s.
 
 (** Outgoing announcements are complete as a multiset. The sole additional
     synchronous event is retirement of a closed watch's published draft. *)
@@ -210,16 +216,82 @@ Inductive Frame :=
 
 Section Compose.
 Context {Physical PhysicalCommand : Type}.
-Record Adapter := adapter {
-  physical_start : Physical;
-  physical_state : Physical -> D.State;
-  physical_step : Physical -> PhysicalCommand -> option Physical;
-  physical_label : PhysicalCommand -> option D.Command;
-  physical_complete : PhysicalCommand -> bool;
-  physical_own : nat -> nat -> Source -> option (nat * nat) -> PhysicalCommand;
-  physical_provide : nat -> nat -> PhysicalCommand;
-  can_watch : Physical -> nat -> nat -> option (nat * nat) -> bool
-}.
+(** The original constructor remains the direct/lexical policy. The policy
+    constructor supplies an extension's exact current and stale planner. *)
+Inductive Adapter :=
+| adapter (physical_start : Physical)
+    (physical_state : Physical -> D.State)
+    (physical_step : Physical -> PhysicalCommand -> option Physical)
+    (physical_label : PhysicalCommand -> option D.Command)
+    (physical_complete : PhysicalCommand -> bool)
+    (physical_own : nat -> nat -> Source -> option (nat * nat) -> PhysicalCommand)
+    (physical_provide : nat -> nat -> PhysicalCommand)
+    (can_watch : Physical -> nat -> nat -> option (nat * nat) -> bool)
+| policy_adapter (physical_start : Physical)
+    (physical_state : Physical -> D.State)
+    (physical_step : Physical -> PhysicalCommand -> option Physical)
+    (physical_label : PhysicalCommand -> option D.Command)
+    (physical_complete : PhysicalCommand -> bool)
+    (physical_own : nat -> nat -> Source -> option (nat * nat) -> PhysicalCommand)
+    (physical_provide : nat -> nat -> PhysicalCommand)
+    (can_watch : Physical -> nat -> nat -> option (nat * nat) -> bool)
+    (physical_current : Physical -> D.Episode -> bool)
+    (physical_sweep : Physical -> option (list nat)).
+
+Definition physical_start model :=
+  match model with
+  | adapter field _ _ _ _ _ _ _ | policy_adapter field _ _ _ _ _ _ _ _ _ => field
+  end.
+
+Definition physical_state model :=
+  match model with
+  | adapter _ field _ _ _ _ _ _ | policy_adapter _ field _ _ _ _ _ _ _ _ => field
+  end.
+
+Definition physical_step model :=
+  match model with
+  | adapter _ _ field _ _ _ _ _ | policy_adapter _ _ field _ _ _ _ _ _ _ => field
+  end.
+
+Definition physical_label model :=
+  match model with
+  | adapter _ _ _ field _ _ _ _ | policy_adapter _ _ _ field _ _ _ _ _ _ => field
+  end.
+
+Definition physical_complete model :=
+  match model with
+  | adapter _ _ _ _ field _ _ _ | policy_adapter _ _ _ _ field _ _ _ _ _ => field
+  end.
+
+Definition physical_own model :=
+  match model with
+  | adapter _ _ _ _ _ field _ _ | policy_adapter _ _ _ _ _ field _ _ _ _ => field
+  end.
+
+Definition physical_provide model :=
+  match model with
+  | adapter _ _ _ _ _ _ field _ | policy_adapter _ _ _ _ _ _ field _ _ _ => field
+  end.
+
+Definition can_watch model :=
+  match model with
+  | adapter _ _ _ _ _ _ _ field | policy_adapter _ _ _ _ _ _ _ field _ _ => field
+  end.
+
+Definition physical_current model physical :=
+  match model with
+  | adapter _ inspect _ _ _ _ _ _ => D.current (inspect physical)
+  | policy_adapter _ _ _ _ _ _ _ _ current _ => current physical
+  end.
+
+Definition physical_sweep model physical :=
+  match model with
+  | adapter _ inspect _ _ _ _ _ _ => Some (Sweep.itinerary (inspect physical))
+  | policy_adapter _ _ _ _ _ _ _ _ _ plan => plan physical
+  end.
+
+Definition planned_roots model physical :=
+  match physical_sweep model physical with Some roots => roots | None => [] end.
 
 Record State := state {
   base : Physical;
@@ -263,7 +335,7 @@ Definition watch_at s id :=
 
 Definition current_intent model s id :=
   match D.get (intents s) id with
-  | Some plan => active_watch (physical_state model (base s)) plan
+  | Some plan => active_watch_with (physical_current model (base s)) (physical_state model (base s)) plan
   | None => false
   end.
 
@@ -296,21 +368,24 @@ Definition active_watch_drained (s : State) generation :=
       end
     else true) (intents s).
 
-Definition root_begin_guard d instance :=
+Definition root_begin_guard_with d (plan : option (list nat)) instance :=
   match D.get (D.instances d) instance with
   | Some x =>
       match D.root_scope x with
-      | Some _ => match Sweep.itinerary d with [] => true | _ => false end
+      | Some _ => match plan with Some [] => true | _ => false end
       | None => true
       end
   | None => true
   end.
 
+Definition root_begin_guard d := root_begin_guard_with d (Some (Sweep.itinerary d)).
+
 Definition physical_guard model s command label :=
   negb (is_data_label label) &&
   (negb (physical_complete model command) || M.complete (managed s)) &&
   match label with
-  | Some (D.Begin i _ _) => root_begin_guard (physical_state model (base s)) i
+  | Some (D.Begin i _ _) => root_begin_guard_with (physical_state model (base s))
+      (physical_sweep model (base s)) i
   | Some (D.Clean g) => active_watch_drained s g
   | _ => true
   end.
@@ -363,7 +438,7 @@ Definition after_idle_event d (event : option D.Command) :=
   end.
 
 Definition source_allowed model s actor (input : AuthorizedSource) :=
-  watch_allowed (physical_state model (base s)) actor (fst input) &&
+  watch_allowed_with (physical_current model (base s)) (physical_state model (base s)) actor (fst input) &&
   can_watch model (base s) actor (lane (fst input)) (snd input).
 
 Definition next (model : Adapter) (s : State) command :=
@@ -379,9 +454,9 @@ Definition next (model : Adapter) (s : State) command :=
           else None
       end
   | Idle, StartSweep =>
-      match Sweep.itinerary (physical_state model (base s)) with
-      | root :: rest => Some (reopen s (Closing root rest []))
-      | [] => None
+      match physical_sweep model (base s) with
+      | Some (root :: rest) => Some (reopen s (Closing root rest []))
+      | _ => None
       end
   | Closing root rest seen, Lifecycle c =>
       match physical_label model c with
@@ -394,7 +469,7 @@ Definition next (model : Adapter) (s : State) command :=
       end
   | Pending boundary, VisibilityBegin reported =>
       if visibility_eq boundary reported then
-        Some (reopen s (Enclosed (expected (physical_state model (base s))
+        Some (reopen s (Enclosed (expected_with (physical_current model (base s)) (physical_state model (base s))
           (positions s) (intents s) (managed s) boundary) None))
       else None
   | Enclosed [] None, VisibilityEnd => Some (reopen s Idle)
@@ -435,14 +510,15 @@ Theorem accepted_root_begin_requires_an_idle_swept_view model s command after i 
   D.get (D.instances (physical_state model (base s))) i = Some x ->
   D.root_scope x = Some slot ->
   next model s (Lifecycle command) = Some after ->
-  frame s = Idle /\ Sweep.itinerary (physical_state model (base s)) = [].
+  frame s = Idle /\ planned_roots model (base s) = [].
 Proof.
   intros Label Instance Root Accepted. unfold next in Accepted.
   destruct (frame s) as [|root rest seen|cut|events retiring] eqn:Frame;
     rewrite ?Label in Accepted; try discriminate.
-  - unfold physical_guard, root_begin_guard in Accepted. rewrite Instance, Root in Accepted.
-    destruct (Sweep.itinerary (physical_state model (base s))) as [|root rest] eqn:Plan.
-    + now split.
+  - unfold physical_guard, root_begin_guard_with in Accepted. rewrite Instance, Root in Accepted.
+    destruct (physical_sweep model (base s)) as [[|root rest]|] eqn:Plan.
+    + split; [reflexivity|now unfold planned_roots; rewrite Plan].
+    + rewrite andb_false_r in Accepted. discriminate.
     + rewrite andb_false_r in Accepted. discriminate.
   - destruct events, retiring as [[id draft]|]; discriminate.
 Qed.
@@ -498,7 +574,7 @@ Theorem accepted_derive_is_an_authorized_physical_provision model s actor target
   next model s (DeriveProvide actor target id supplied) = Some after ->
   supplied <> [] /\
   (forall coordinate auth, In (coordinate, auth) supplied ->
-    watch_allowed (physical_state model (base s)) actor coordinate = true /\
+    watch_allowed_with (physical_current model (base s)) (physical_state model (base s)) actor coordinate = true /\
     can_watch model (base s) actor (lane coordinate) auth = true) /\
   physical_step model (base s) (physical_provide model actor target) = Some (base after) /\
   D.get (intents after) id = Some (watch actor (map fst supplied) target).
@@ -543,7 +619,7 @@ Proof.
 Qed.
 
 Definition cut_opened s boundary model :=
-  Enclosed (expected (physical_state model (base s))
+  Enclosed (expected_with (physical_current model (base s)) (physical_state model (base s))
     (positions s) (intents s) (managed s) boundary) None.
 
 Theorem cut_starts_only_after_exact_accepted_physical_group model s boundary after :
@@ -620,7 +696,7 @@ Lemma sweep_origin_preserves_base model s after :
   next model s StartSweep = Some after -> base after = base s.
 Proof.
   unfold next. destruct (frame s) as [|g rest seen|cue|[|event pending] [[id draft]|]]; try discriminate.
-  destruct (Sweep.itinerary (physical_state model (base s))); [discriminate|].
+  destruct (physical_sweep model (base s)) as [[|root rest]|]; try discriminate.
   intros [= <-]. reflexivity.
 Qed.
 
@@ -655,13 +731,14 @@ Theorem accepted_sweep_consumes_exact_recomputed_roots model s started commands 
   frame before = Pending (Closed reported) ->
   exists marks,
     close_marks model commands = Some marks /\
-    map fst marks = Sweep.itinerary (physical_state model (base s)) /\
+    map fst marks = planned_roots model (base s) /\
     reported = concat (map snd marks).
 Proof.
   intros Origin Marks Cut. unfold next in Origin.
   destruct (frame s) as [|root rest seen|cue|[|event pending] [[id draft]|]]; try discriminate.
-  destruct (Sweep.itinerary (physical_state model (base s))) as [|g rest] eqn:Plan; [discriminate|].
+  destruct (physical_sweep model (base s)) as [[|g rest]|] eqn:Plan; try discriminate.
   inversion Origin; subst started.
+  unfold planned_roots. rewrite Plan.
   eapply closing_word_consumes_scheduler_plan with (seen := []); try eassumption. reflexivity.
 Qed.
 
@@ -721,7 +798,7 @@ Theorem completed_visibility_cut_has_every_and_only_required_announcement
   next model s (VisibilityBegin boundary) = Some entered ->
   run model entered (map inside_command events) = Some before_end ->
   next model before_end VisibilityEnd = Some after ->
-  Permutation (expected (physical_state model (base s)) (positions s) (intents s)
+  Permutation (expected_with (physical_current model (base s)) (physical_state model (base s)) (positions s) (intents s)
     (managed s) boundary) (reports events) /\ frame after = Idle.
 Proof.
   intros Begin Word EndCut.

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { DatabaseSync } from 'node:sqlite'
 import { setImmediate as nextTurn } from 'node:timers/promises'
-import { verifyReactionTrace } from './reaction-replay-evidence.mjs'
+import { verifyReactionChronology, verifyReactionTrace } from './reaction-replay-evidence.mjs'
 
 const gate = () => Promise.withResolvers()
 const absent = { kind: 'absent' }
@@ -35,6 +35,7 @@ function openGraph(api, mode) {
   const Completion = defineService('reaction artifact', { read: operation() })
   const Ingress = defineService('reaction output', { inspect: callback() })
   const trace = []
+  const chronology = []
   const audit = []
   const databases = new Map()
   const acquireEntered = gate()
@@ -139,7 +140,7 @@ function openGraph(api, mode) {
       ctx.acquire(endpoint('plugin'))
     },
   )
-  const runtime = createLifecycleRuntime({ roots: [Plugin, Agent], traceLifecycle: true })
+  const runtime = createLifecycleRuntime({ roots: [Plugin, Agent], traceRetirementScheduling: true })
   const plugin = runtime.install(Plugin, undefined)
   const subject = runtime.install(Agent, 'chosen agent')
   const alternate = runtime.install(Agent, 'same-priority other agent')
@@ -152,6 +153,7 @@ function openGraph(api, mode) {
 
   function capture() {
     trace.push(...runtime.takeLifecycleTrace())
+    chronology.push(...runtime.takeChronologicalTrace())
     return trace.length
   }
 
@@ -172,6 +174,7 @@ function openGraph(api, mode) {
   function evidence() {
     return {
       trace,
+      chronology,
       audit,
       plugin: pluginRow,
       subject: subjectRow,
@@ -436,7 +439,7 @@ async function runReactionStartupRetry(api) {
   return { ...result, restarted }
 }
 
-export async function verifyReactionStartupReplay(api, replay) {
+export async function verifyReactionStartupReplay(api, replay, chronologicalReplay) {
   const evidence = {
     success: await runReactionStartupSuccess(api),
     late: await runReactionStartupLateCompensation(api),
@@ -533,5 +536,8 @@ export async function verifyReactionStartupReplay(api, replay) {
     trace.splice(index, 0, receipt)
     verifyReactionTrace(replay, trace, index)
   }
-  return { counts, refusals: probes.length }
+  const chronologicalCounts = Object.values(evidence).map(({ chronology }) =>
+    verifyReactionChronology(chronologicalReplay, chronology),
+  )
+  return { counts, chronologicalCounts, refusals: probes.length }
 }

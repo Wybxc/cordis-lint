@@ -553,6 +553,21 @@ let run_reactions () =
     state := next;
     print_accepted accepted)
 
+let reaction_scheduling_command = function
+  | ["cleanup-queued"; generation] -> ReactionRetirement.EnqueueClean (nat generation)
+  | ["retirement-pump-end"] -> ReactionRetirement.PumpEnd
+  | ["retirement-drained"] -> ReactionRetirement.DrainBarrier
+  | (("declare-reactions" | "attach-reaction") :: _) as words ->
+      ReactionRetirement.Receipt (ReactionPublication.Ordinary (Chronology.Lifecycle (reaction_command words)))
+  | words -> ReactionRetirement.Receipt (ReactionPublication.lift (publication_command words))
+
+let run_reaction_retirement () =
+  let state = ref ReactionRetirement.initial in
+  for_lines (fun words ->
+    let accepted, next = ReactionRetirement.replay_one !state (reaction_scheduling_command words) in
+    state := next;
+    print_accepted accepted)
+
 let () =
   match Array.to_list Sys.argv with
   | [_] -> run_joint ()
@@ -561,4 +576,5 @@ let () =
   | [_; "retirement-scheduling"] -> run_retirement_scheduling ()
   | [_; "retirement-blocks"] -> run_retirement_blocks ()
   | [_; "reactions"] -> run_reactions ()
-  | _ -> invalid_arg "expected joint, shadow, reactive, retirement-scheduling, retirement-blocks or reactions replay"
+  | [_; "reaction-retirement"] -> run_reaction_retirement ()
+  | _ -> invalid_arg "expected joint, shadow, reactive, retirement-scheduling, retirement-blocks, reactions or reaction-retirement replay"

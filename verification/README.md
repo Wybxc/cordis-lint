@@ -9,7 +9,9 @@ node verification/build-kernel.mjs
 ```
 
 Full conformance uses Node.js 24, matching CI. The proof build uses Git, tar, Rocq 9.3
-and OCaml with `ocamlopt`. The conformance gate
+and OCaml with `ocamlc` and `ocamlopt`. The joint lifecycle driver uses
+bytecode to keep its large extracted module out of native optimization.
+The standalone kernel uses native code. The conformance gate
 compares the submodule gitlink against [rocq.lock.json](rocq.lock.json) and checks the submodule's
 checked-out revision. For reproduction, `CORDIS_ROCQ` can point at another checkout containing the
 locked commit. Extraction always reads an archive of that commit. Each invocation builds in its
@@ -99,10 +101,33 @@ the parent's physical episode before committing. The SQLite fixture checks
 atomic publication, compensation of a late acquisition without exposing it
 to the obsolete startup body, and retry of the same attachment instance with
 a new generation. A changed snapshot provider, premature publication, early
-cleanup, and forged retry are among the rejected receipts. Chronological
-sweeps still require a combined transition proof and checker.
+cleanup, and forged retry are among the rejected receipts.
 [Startup checker](rocq/ReactionStartupReplay.v) ·
 [SQLite conformance](conformance/reaction-startup-evidence.mjs)
+
+Chronological replay plans stale roots in instance allocation order using
+reaction-aware current views. Each accepted close must report the exact
+augmented closure, including subject-owned attachments. The following
+visibility cut accounts for every marked generation before host reentry.
+An accepted sweep reaches exactly the planner's direct state and attachment
+map, with no stale instance left in the scanned allocation order.
+Reactive watches use the same current-view decision. The publication and
+retirement checkers reuse the original lease guards and require cleanup at
+the FIFO head. They check a live drain barrier even while an active
+attachment continues serving its current publication.
+[Chronological adapter](rocq/ReactionChronology.v) ·
+[Exact sweep endpoint](rocq/ReactionSweepProjection.v) ·
+[Publication leases](rocq/ReactionPublication.v) ·
+[FIFO and drain](rocq/ReactionRetirement.v)
+
+The fixtures exercise an optional dependency tie, nested reactions, a real
+Node microtask hook, and a two-input SQLite publication with an old call held
+across new publication and subject retirement. The same ordered checker
+replays the DSH restrictions and the three asynchronous startup paths.
+The scheduler submits reactive microtasks after each visibility cut, since
+submitting a microtask can synchronously invoke an async hook.
+[Sweep and reentry evidence](conformance/reaction-sweep-evidence.mjs) ·
+[Publication evidence](conformance/publication-lease-evidence.mjs)
 
 The separate `Intersect` lemma derives an exact captured subject PID from accepted
 `IReact` and `LBegin` steps when the handler requires its visible provider key.
@@ -300,7 +325,7 @@ fixed application and Cordis package snapshot. The verifier pins the
 transitive module graph and expected emitted bytes, then reads runtime
 ordinals from the exact exported reference objects. Replies from the raw
 and Scoped checkers validate the resulting traces. Source words cover
-catalog rows with no observed begin. The native extension checker refuses an
+catalog rows with no observed begin. The extracted extension checker refuses an
 altered old dormant word, and the loader refuses altered JavaScript before
 evaluating the module. This verification profile uses a trusted verifier
 process and toolchain. It supports one explicit Realm and inline

@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import { setImmediate as nextTurn } from 'node:timers/promises'
 import { wireDirectLifecycle } from './direct-lifecycle.mjs'
+import { wireChronological } from './chronological-managed.mjs'
 
 export async function runReactionReplayEvidence(api) {
   const Policy = api.defineService('agent policy', { view: api.priorityRegister() })
@@ -143,13 +144,21 @@ function replayLines(replay, commands) {
   return rows.map(({ accepted }) => accepted)
 }
 
-export function verifyReactionTrace(replay, trace, refusedAt = -1) {
-  const commands = [...trace.map(wireDirectLifecycle), 'joint-complete']
+function verifyTrace(replay, trace, wire, refusedAt) {
+  const commands = [...trace.map(wire), 'joint-complete']
   const accepted = replayLines(replay, commands)
   for (const [index, command] of commands.entries()) {
     assert.equal(accepted[index], index !== refusedAt, `Reaction receipt ${index + 1}: ${command}`)
   }
   return trace.length
+}
+
+export function verifyReactionTrace(replay, trace, refusedAt = -1) {
+  return verifyTrace(replay, trace, wireDirectLifecycle, refusedAt)
+}
+
+export function verifyReactionChronology(replay, trace, refusedAt = -1) {
+  return verifyTrace(replay, trace, wireChronological, refusedAt)
 }
 
 export function verifyReactionReplay(replay, { trace, ownerRow, subjectRow, alternateRow }) {

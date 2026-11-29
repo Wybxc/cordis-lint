@@ -60,10 +60,7 @@ Proof.
   - intro Accepted. exact (proj1 (X.accepted_data_keeps_joint_step_position_and_payload _ _ _ _ _ _ _ _ Accepted)).
   - intro Accepted. destruct (X.accepted_derive_is_an_authorized_physical_provision _ _ _ _ _ _ _ Accepted)
       as (_ & _ & Step & _). exact Step.
-  - unfold X.next. destruct (X.frame s) as [|root passed seen|[g|closing]|[|e rest] [[w d]|]];
-      try discriminate.
-    destruct (X.Sweep.itinerary (X.physical_state Joined.adapter (X.base s))); [discriminate|].
-    intros [= <-]. reflexivity.
+  - apply X.sweep_origin_preserves_base.
   - unfold X.next. destruct (X.frame s) as [|root passed seen|pending|[|e rest] [[w d]|]];
       try discriminate.
     destruct pending; destruct (X.visibility_eq _ boundary); try discriminate; intros [= <-]; reflexivity.

@@ -79,7 +79,7 @@ Proof.
     destruct (X.physical_step model (X.base s) (X.physical_provide model owner output)); [|discriminate].
     intros [= <-]. reflexivity.
   - unfold X.next. destruct (X.frame s) as [|root passed seen|[g|closing]|[|e rest] [[w d]|]]; try discriminate.
-    destruct (SchedulerSweep.Sweep.itinerary (X.physical_state model (X.base s))); [discriminate|].
+    destruct (X.physical_sweep model (X.base s)) as [[|root rest]|]; try discriminate.
     intros [= <-]. reflexivity.
   - unfold X.next. destruct (X.frame s) as [|root passed seen|pending|[|e rest] [[w d]|]]; try discriminate.
     destruct pending; destruct (X.visibility_eq _ boundary); try discriminate; intros [= <-]; reflexivity.
@@ -141,11 +141,11 @@ Lemma announcement_credit_app watcher left right :
   announcement_credit watcher left + announcement_credit watcher right.
 Proof. induction left; cbn [announcement_credit app]; lia. Qed.
 
-Lemma expected_watch_spends_one watcher s positions managed bucket id watch :
-  announcement_credit watcher (X.expected_for s positions managed bucket (id, watch)) <=
+Lemma expected_watch_spends_one_with current watcher s positions managed bucket id watch :
+  announcement_credit watcher (X.expected_for_with current s positions managed bucket (id, watch)) <=
     if Nat.eqb watcher id then 1 else 0.
 Proof.
-  unfold X.expected_for.
+  unfold X.expected_for_with.
   destruct (watcher =? id) eqn:Counts;
     destruct bucket; destruct (D.get managed id) as [record|]; cbn [fst snd].
   all: repeat match goal with |- context [if ?flag then _ else _] =>
@@ -154,19 +154,29 @@ Proof.
        rewrite ?Counts; lia.
 Qed.
 
-Theorem expected_cut_credit_counts_unique_watch_intents watcher s positions intents managed boundary :
-  announcement_credit watcher (X.expected s positions intents managed boundary) <=
+Lemma expected_watch_spends_one watcher s positions managed bucket id watch :
+  announcement_credit watcher (X.expected_for s positions managed bucket (id, watch)) <=
+    if Nat.eqb watcher id then 1 else 0.
+Proof. apply expected_watch_spends_one_with. Qed.
+
+Theorem expected_cut_credit_counts_unique_watch_intents_with current watcher s positions intents managed boundary :
+  announcement_credit watcher (X.expected_with current s positions intents managed boundary) <=
     count_occ Nat.eq_dec (map fst intents) watcher.
 Proof.
-  unfold X.expected.
+  unfold X.expected_with.
   induction intents as [|[id watch] rest IH]; cbn [announcement_credit flat_map count_occ map fst]; [lia|].
   rewrite announcement_credit_app.
-  pose proof (expected_watch_spends_one watcher s positions managed boundary id watch) as Head.
+  pose proof (expected_watch_spends_one_with current watcher s positions managed boundary id watch) as Head.
   destruct (Nat.eq_dec id watcher) as [->|Different].
   - rewrite Nat.eqb_refl in Head. lia.
   - assert (Reverse : watcher <> id) by congruence.
     apply Nat.eqb_neq in Reverse. rewrite Reverse in Head. lia.
 Qed.
+
+Theorem expected_cut_credit_counts_unique_watch_intents watcher s positions intents managed boundary :
+  announcement_credit watcher (X.expected s positions intents managed boundary) <=
+    count_occ Nat.eq_dec (map fst intents) watcher.
+Proof. apply expected_cut_credit_counts_unique_watch_intents_with. Qed.
 
 Lemma credit_word_concatenation watcher left right :
   R.credit_word watcher (left ++ right) =
@@ -242,7 +252,7 @@ Proof.
     destruct (X.physical_step model (X.base s) (X.physical_provide model owner output)); [|discriminate].
     intros [= <-]. unfold unique_intents; cbn [X.intents]. now apply put_unique.
   - unfold X.next. destruct (X.frame s) as [|root rest seen|cut|[|e rest] [[w d]|]]; try discriminate.
-    destruct (SchedulerSweep.Sweep.itinerary (X.physical_state model (X.base s))); [discriminate|].
+    destruct (X.physical_sweep model (X.base s)) as [[|root rest]|]; try discriminate.
     intros [= <-]; exact Unique.
   - unfold X.next. destruct (X.frame s) as [|root rest seen|cut|[|e rest] [[w d]|]]; try discriminate.
     destruct cut; destruct (X.visibility_eq _ boundary); try discriminate; intros [= <-]; exact Unique.
@@ -292,7 +302,7 @@ Lemma begun_cut_grants_at_most_one_credit (model : Adapter) s boundary after wat
 Proof.
   intros Unique Step. apply X.cut_starts_only_after_exact_accepted_physical_group in Step as [_ Opened].
   unfold pending_credit. rewrite Opened. cbn [X.cut_opened].
-  eapply Nat.le_trans; [apply expected_cut_credit_counts_unique_watch_intents|].
+  eapply Nat.le_trans; [apply expected_cut_credit_counts_unique_watch_intents_with|].
   now apply NoDup_count_occ.
 Qed.
 
@@ -335,7 +345,7 @@ Proof.
           [|discriminate].
         destruct (X.physical_step model (X.base s) (X.physical_provide model owner output));
           cbn [D.then_check] in Step; inversion Step; repeat split; reflexivity.
-      * destruct (SchedulerSweep.Sweep.itinerary (X.physical_state model (X.base s))); inversion Step; repeat split; reflexivity.
+      * destruct (X.physical_sweep model (X.base s)) as [[|root rest]|]; inversion Step; repeat split; reflexivity.
       * unfold X.checked_attempt, X.watch_at in Step.
         destruct (D.get (X.intents s) watch); [|discriminate]. cbn [D.then_check] in Step.
         destruct (D.get (X.managed s) watch); [|discriminate]. cbn [D.then_check] in Step.
