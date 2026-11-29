@@ -94,8 +94,13 @@ For genuine ordered protocol members, the checker counts one managed activation
 effect when it can inspect a closed tuple key, admissible order descriptor, and
 local handler declaration. The `ordered-continuation` obligation checks direct
 uses of an authentic handler's `next` parameter, including immutable local
-aliases. For the supported callback fragment it reports
-`continuationUpperBound: 0` or `1`. A repeated attempt with a feasible source
+aliases. The checker evaluates closed primitive comparisons and follows
+`&&` and `||` in JavaScript evaluation order. A runtime `typeof value === 'number'`
+guard allows it to relate subsequent comparisons of the same immutable value
+against the same numeric threshold. It accounts for `NaN` as unordered.
+A TypeScript annotation alone leaves relational coercion open.
+For the supported callback fragment it reports `continuationUpperBound: 0`
+or `1`. A repeated attempt with a feasible source
 path emits CL6007 and records the call sites. The JSON field
 `conditionalOn: "admitted-invocation"` scopes the obligation to an admitted
 handler body. For example, a registration rolled back during activation

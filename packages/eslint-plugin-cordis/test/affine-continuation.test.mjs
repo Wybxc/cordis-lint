@@ -594,3 +594,179 @@ try {
   assert.equal(execution.status, 0, execution.stderr)
   assert.match(execution.stdout, /Continuation has already been used/)
 })
+
+test('primitive comparison and short circuit preserve numeric paths and operand effects', (context) => {
+  const cases = [
+    {
+      name: 'closed values',
+      body: `
+        const word = 'a'
+        const pivot = -1
+        false && next()
+        true || next()
+        if (word < 'b' && pivot === -1) return next()
+        void next()
+        return next()
+      `,
+      input: '1',
+      verdict: 'verified',
+    },
+    {
+      name: 'guarded immutable aliases',
+      body: `
+        const number = job
+        const zero = 0
+        const numeric = 'number' === typeof number
+        if (!numeric) return empty
+        if (number > zero) void next()
+        return zero >= job ? next() : empty
+      `,
+      input: '1, 0, -1, NaN, alternating()',
+      verdict: 'verified',
+    },
+    {
+      name: 'an opaque read can be captured once and guarded',
+      body: `
+        const captured = job.valueOf()
+        if (typeof captured !== 'number') return empty
+        if (captured > 0) void next()
+        if (captured <= 0) return next()
+        return empty
+      `,
+      input: 'alternating()',
+      verdict: 'verified',
+    },
+    {
+      name: 'NaN is unordered on both paths',
+      body: `
+        if (typeof job === 'number' && !(job > 0)) void next()
+        if (typeof job === 'number' && !(job <= 0)) return next()
+        return empty
+      `,
+      input: 'NaN',
+      verdict: 'unknown',
+    },
+    {
+      name: 'a TypeScript annotation permits changing coercions',
+      body: `
+        if (job > 0) void next()
+        if (job <= 0) return next()
+        return empty
+      `,
+      input: 'alternating()',
+      verdict: 'unknown',
+    },
+    {
+      name: 'a comparison operand calls the continuation before short circuit',
+      body: `
+        const gate = () => { void next(); return false }
+        if (gate() === true && typeof next() === 'object') return empty
+        return next()
+      `,
+      input: '1',
+      verdict: 'refuted',
+    },
+    {
+      name: 'an opaque callee still governs right operand reachability',
+      body: `
+        const gate = () => { void next(); return true }
+        if (unknownTarget()(gate()) === false) return empty
+        return next()
+      `,
+      input: '1',
+      verdict: 'unknown',
+    },
+    {
+      name: 'primitive facts do not discharge await settlement',
+      body: `
+        await next()
+        return 0 < 1 && true ? next() : empty
+      `,
+      input: '1',
+      verdict: 'unknown',
+      async: true,
+    },
+  ]
+  const components = cases.map(
+    ({ name, body, async: asynchronous }, index) => `
+const Layer${index} = defineComponent({ name: ${JSON.stringify(name)}, requires: [NumericRegister] }, ctx => {
+  ctx.use(NumericRegister).route({ key: '${index}' }, ${asynchronous ? 'async ' : ''}(job, next) => {
+    ${body}
+  })
+})
+`,
+  )
+  const item = fixture(
+    context,
+    setup +
+      `
+const Numeric = defineService('numeric', {
+  route: executable<[], number, string>(orderedContinuations()),
+})
+const NumericRegister = select(Numeric, { activate: ['route'] })
+const Host = defineComponent({ name: 'host', exports: [Numeric] }, ctx => ctx.provide(Numeric))
+function unknownTarget(): (flag: boolean) => boolean {
+  throw new Error('callee never returns')
+}
+function alternating(): number {
+  let calls = 0
+  return { valueOf: () => ++calls === 1 ? 1 : 0 } as unknown as number
+}
+${components.join('\n')}
+const subjects = [${cases.map((_, i) => `Layer${i}`).join(', ')}]
+const inputs = [${cases.map(({ input }) => `[${input}]`).join(', ')}]
+const runtime = createLifecycleRuntime({ roots: [Host, ...subjects] })
+const host = runtime.install(Host, undefined)
+try {
+  for (const [index, subject] of subjects.entries()) {
+    const layer = runtime.install(subject, undefined)
+    try {
+      await runtime.settle()
+      for (const input of inputs[index]) {
+        try {
+          await runtime.bind(Numeric).route(input)
+          console.log('ok')
+        } catch (error) {
+          console.log(String(error))
+        }
+      }
+    } finally {
+      await runtime.dispose(layer)
+    }
+  }
+} finally {
+  await runtime.dispose(host)
+}
+`,
+  )
+  assert.deepEqual(
+    item.obligations.map(({ verdict }) => verdict),
+    cases.map(({ verdict }) => verdict),
+  )
+  assert.deepEqual(
+    item.obligations.slice(0, 3).map(({ evidence }) => evidence.continuationUpperBound),
+    [1, 1, 1],
+  )
+  assert.ok(item.obligations[3].evidence.continuationCandidate.openPremises.includes('branch-outcome'))
+  assert.ok(
+    item.obligations[7].evidence.continuationCandidate.openPremises.includes('await-settlement'),
+  )
+  assert.equal(item.report.diagnostics.filter(({ stableCode }) => stableCode === 'CL6007').length, 1)
+
+  const result = spawnSync(process.execPath, [item.file], {
+    cwd: item.root,
+    encoding: 'utf8',
+    timeout: 5000,
+  })
+  assert.ifError(result.error)
+  assert.equal(result.status, 0, result.stderr)
+  const duplicate = 'TypeError: Continuation has already been used.'
+  assert.deepEqual(result.stdout.trim().split('\n'), [
+    ...Array(7).fill('ok'),
+    duplicate,
+    duplicate,
+    duplicate,
+    'Error: callee never returns',
+    duplicate,
+  ])
+})

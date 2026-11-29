@@ -41,7 +41,27 @@ type ContinuationCandidate = {
 }
 
 type Callable = ts.ArrowFunction | ts.FunctionExpression | ts.FunctionDeclaration
-type RecordField = { readonly kind: 'next' } | { readonly kind: 'ordinary'; readonly truth?: boolean }
+type Primitive = string | number | boolean | null | undefined
+type Subject = object
+type Probe =
+  | { readonly kind: 'number-type'; readonly subject: Subject }
+  | {
+      readonly kind: 'number-order'
+      readonly subject: Subject
+      readonly pivot: number
+      readonly mask: number
+    }
+type Knowledge =
+  | { readonly kind: 'literal'; readonly value: Primitive }
+  | { readonly kind: 'subject'; readonly subject: Subject }
+  | { readonly kind: 'type-query'; readonly subject: Subject }
+  | { readonly kind: 'probe'; readonly probe: Probe; readonly negated?: boolean }
+type RecordField =
+  { readonly kind: 'next' } | { readonly kind: 'ordinary'; readonly knowledge?: Knowledge }
+type Constraint = {
+  readonly numeric?: boolean
+  readonly orders?: ReadonlyMap<number, number>
+}
 type Value =
   | RecordField
   | PlainRecord<RecordField>
@@ -53,6 +73,7 @@ type Value =
 
 type State = {
   readonly environment: ReadonlyMap<ts.Symbol, Value>
+  readonly constraints: ReadonlyMap<Subject, Constraint>
   readonly firstAttempt?: Attempt
   readonly via: readonly ts.CallExpression[]
   readonly openPremises: readonly ContinuationOpenPremise[]
@@ -69,6 +90,55 @@ type Exit = Result | Completion<'return'>
 
 const ordinary: Value = { kind: 'ordinary' }
 const next: Value = { kind: 'next' }
+
+const below = 1
+const equal = 2
+const above = 4
+const unordered = 8
+const allOrders = below | equal | above | unordered
+const comparisons = new Map([
+  [ts.SyntaxKind.LessThanToken, below],
+  [ts.SyntaxKind.LessThanEqualsToken, below | equal],
+  [ts.SyntaxKind.GreaterThanToken, above],
+  [ts.SyntaxKind.GreaterThanEqualsToken, above | equal],
+  [ts.SyntaxKind.EqualsEqualsEqualsToken, equal],
+  [ts.SyntaxKind.ExclamationEqualsEqualsToken, allOrders ^ equal],
+])
+
+function known(knowledge: Knowledge): RecordField {
+  return { kind: 'ordinary', knowledge }
+}
+
+function literal(value: Primitive): RecordField {
+  return known({ kind: 'literal', value })
+}
+
+function subject(): RecordField {
+  return known({ kind: 'subject', subject: {} })
+}
+
+function literalValue(node: ts.Expression): RecordField | undefined {
+  if (node.kind === ts.SyntaxKind.TrueKeyword) return literal(true)
+  if (node.kind === ts.SyntaxKind.FalseKeyword) return literal(false)
+  if (node.kind === ts.SyntaxKind.NullKeyword) return literal(null)
+  if (ts.isStringLiteralLike(node)) return literal(node.text)
+  if (ts.isNumericLiteral(node)) return literal(Number(node.text))
+  if (ts.isPrefixUnaryExpression(node)) {
+    if (node.operator === ts.SyntaxKind.ExclamationToken) {
+      const truth = literalTruth(node)
+      if (truth !== undefined) return literal(truth)
+    }
+    if (ts.isNumericLiteral(node.operand)) {
+      const value = Number(node.operand.text)
+      if (node.operator === ts.SyntaxKind.MinusToken) return literal(-value)
+      if (node.operator === ts.SyntaxKind.PlusToken) return literal(value)
+    }
+  }
+}
+
+function orderOf(left: number | string, right: number | string): number {
+  return left === right ? equal : left < right ? below : left > right ? above : unordered
+}
 
 class Unknown extends Error {
   constructor(readonly at: ts.Node) {
@@ -389,9 +459,9 @@ class AffineAnalysis {
         if (value?.kind !== 'next') return
         fields.set(key, value)
       } else {
-        const truth = literalTruth(initializer)
-        if (truth === undefined) return
-        fields.set(key, { kind: 'ordinary', truth })
+        const value = literalValue(initializer)
+        if (!value) return
+        fields.set(key, value)
       }
     }
     return { kind: 'record', fields }
@@ -411,7 +481,9 @@ class AffineAnalysis {
   }
 
   #constBinding(name: ts.BindingName, value: Value, state: State): State {
-    if (ts.isIdentifier(name)) return this.#bind(state, name, value)
+    if (ts.isIdentifier(name)) {
+      return this.#bind(state, name, value.kind === 'ordinary' && !value.knowledge ? subject() : value)
+    }
     const parts = simpleBindings(name)
     if (!parts || value.kind !== 'record') throw new Unknown(name)
     for (const part of parts) {
@@ -444,15 +516,45 @@ class AffineAnalysis {
     if (ts.isArrowFunction(node) || ts.isFunctionExpression(node)) {
       return result({ kind: 'closure', body: node, environment: state.environment })
     }
-    if (node.kind === ts.SyntaxKind.TrueKeyword) return result({ kind: 'ordinary', truth: true })
-    if (node.kind === ts.SyntaxKind.FalseKeyword || node.kind === ts.SyntaxKind.NullKeyword) {
-      return result({ kind: 'ordinary', truth: false })
+    const constant = literalValue(node)
+    if (constant) return result(constant)
+    if (ts.isTypeOfExpression(node)) {
+      return this.#expression(node.expression, state).map((entry) => {
+        if (entry.exit === 'throw') return entry
+        const { state, value } = entry
+        const knowledge = value.kind === 'ordinary' ? value.knowledge : undefined
+        return this.#normal(
+          state,
+          knowledge?.kind === 'literal'
+            ? literal(typeof knowledge.value)
+            : knowledge?.kind === 'subject'
+              ? known({ kind: 'type-query', subject: knowledge.subject })
+              : ordinary,
+        )
+      })
     }
-    if (ts.isStringLiteralLike(node)) return result({ kind: 'ordinary', truth: !!node.text })
-    if (ts.isNumericLiteral(node)) return result({ kind: 'ordinary', truth: !!Number(node.text) })
+    if (ts.isBinaryExpression(node)) {
+      const operator = node.operatorToken.kind
+      const comparison = comparisons.get(operator)
+      if (comparison !== undefined) return this.#comparison(node, state, comparison)
+      if (
+        operator === ts.SyntaxKind.AmpersandAmpersandToken ||
+        operator === ts.SyntaxKind.BarBarToken
+      ) {
+        return this.#expression(node.left, state).flatMap((entry): Result[] =>
+          entry.exit === 'throw'
+            ? [entry]
+            : this.#truth<Result>(node.left, entry, (truth, state) =>
+                truth === (operator === ts.SyntaxKind.AmpersandAmpersandToken)
+                  ? this.#expression(node.right, state, joined)
+                  : [this.#normal(state, entry.value)],
+              ),
+        )
+      }
+    }
     if (ts.isVoidExpression(node)) {
       return this.#expression(node.expression, state).map((entry) =>
-        entry.exit === 'throw' ? entry : this.#normal(entry.state, { kind: 'ordinary', truth: false }),
+        entry.exit === 'throw' ? entry : this.#normal(entry.state, literal(undefined)),
       )
     }
     if (ts.isAwaitExpression(node)) {
@@ -475,10 +577,15 @@ class AffineAnalysis {
       return this.#expression(node.operand, state).map((entry) => {
         if (entry.exit === 'throw') return entry
         const { state, value } = entry
-        return this.#normal(state, {
-          kind: 'ordinary',
-          truth: value.kind === 'ordinary' && value.truth !== undefined ? !value.truth : undefined,
-        })
+        const knowledge = value.kind === 'ordinary' ? value.knowledge : undefined
+        return this.#normal(
+          state,
+          knowledge?.kind === 'literal'
+            ? literal(!knowledge.value)
+            : knowledge?.kind === 'probe'
+              ? known({ ...knowledge, negated: !knowledge.negated })
+              : ordinary,
+        )
       })
     }
     if (ts.isCallExpression(node) && !ts.isOptionalChain(node)) return this.#call(node, state, joined)
@@ -491,13 +598,107 @@ class AffineAnalysis {
     execute: (yes: boolean, state: State) => readonly T[],
     onThrow: (completion: Threw) => T,
   ): T[] {
-    return this.#expression(condition, state).flatMap((entry) => {
-      if (entry.exit === 'throw') return [onThrow(entry)]
-      const { state, value } = entry
-      if (this.#carries(value, state)) throw new Unknown(condition)
-      if (value.kind === 'ordinary' && value.truth !== undefined) return execute(value.truth, state)
-      const branch = this.#uncertain(state, 'branch-outcome')
-      return [...execute(true, branch), ...execute(false, branch)]
+    return this.#expression(condition, state).flatMap((entry) =>
+      entry.exit === 'throw' ? [onThrow(entry)] : this.#truth(condition, entry, execute),
+    )
+  }
+
+  #truth<T>(
+    at: ts.Expression,
+    { state, value }: Evaluated,
+    execute: (yes: boolean, state: State) => readonly T[],
+  ): T[] {
+    if (this.#carries(value, state)) throw new Unknown(at)
+    const knowledge = value.kind === 'ordinary' ? value.knowledge : undefined
+    if (knowledge?.kind === 'literal') return [...execute(!!knowledge.value, state)]
+    if (knowledge?.kind === 'type-query') return [...execute(true, state)]
+    if (knowledge?.kind === 'probe') {
+      const yes = this.#refine(state, knowledge.probe, !knowledge.negated)
+      const no = this.#refine(state, knowledge.probe, !!knowledge.negated)
+      if (!yes) return no ? [...execute(false, no)] : []
+      if (!no) return [...execute(true, yes)]
+      return [
+        ...execute(true, this.#uncertain(yes, 'branch-outcome')),
+        ...execute(false, this.#uncertain(no, 'branch-outcome')),
+      ]
+    }
+    const branch = this.#uncertain(state, 'branch-outcome')
+    return [...execute(true, branch), ...execute(false, branch)]
+  }
+
+  #refine(state: State, probe: Probe, truth: boolean): State | undefined {
+    const previous = state.constraints.get(probe.subject)
+    let constraint: Constraint
+    if (probe.kind === 'number-type') {
+      if (previous?.numeric !== undefined) return previous.numeric === truth ? state : undefined
+      constraint = { numeric: truth }
+    } else {
+      const old = previous?.orders?.get(probe.pivot) ?? allOrders
+      const mask = old & (truth ? probe.mask : allOrders ^ probe.mask)
+      if (!mask) return
+      if (mask === old) return state
+      constraint = { numeric: true, orders: new Map(previous?.orders).set(probe.pivot, mask) }
+    }
+    return { ...state, constraints: new Map(state.constraints).set(probe.subject, constraint) }
+  }
+
+  #comparison(node: ts.BinaryExpression, state: State, mask: number): Result[] {
+    const operator = node.operatorToken.kind
+    const strict =
+      operator === ts.SyntaxKind.EqualsEqualsEqualsToken ||
+      operator === ts.SyntaxKind.ExclamationEqualsEqualsToken
+    return this.#expression(node.left, state).flatMap((left): Result[] => {
+      if (left.exit === 'throw') return [left]
+      return this.#expression(node.right, left.state).flatMap((right): Result[] => {
+        if (right.exit === 'throw') return [right]
+        const { state } = right
+        if (this.#carries(left.value, state) || this.#carries(right.value, state))
+          throw new Unknown(node)
+        const a = left.value.kind === 'ordinary' ? left.value.knowledge : undefined
+        const b = right.value.kind === 'ordinary' ? right.value.knowledge : undefined
+        if (a?.kind === 'literal' && b?.kind === 'literal') {
+          if (strict) {
+            return [this.#normal(state, literal((a.value === b.value) === (mask === equal)))]
+          }
+          if (
+            (typeof a.value === 'number' && typeof b.value === 'number') ||
+            (typeof a.value === 'string' && typeof b.value === 'string')
+          ) {
+            return [this.#normal(state, literal(!!(orderOf(a.value, b.value) & mask)))]
+          }
+        }
+        // Normalize the tested binding to the left. The operands were still
+        // evaluated above in their original JavaScript order.
+        const reversed = a?.kind === 'literal'
+        const subject = reversed ? b : a
+        const threshold = reversed ? a : b
+        if (threshold?.kind === 'literal') {
+          if (strict && subject?.kind === 'type-query' && threshold.value === 'number') {
+            const probe: Probe = { kind: 'number-type', subject: subject.subject }
+            return [this.#normal(state, known({ kind: 'probe', probe, negated: mask !== equal }))]
+          }
+          if (
+            subject?.kind === 'subject' &&
+            typeof threshold.value === 'number' &&
+            state.constraints.get(subject.subject)?.numeric === true
+          ) {
+            const direction = reversed
+              ? (mask & (equal | unordered)) | ((mask & below) << 2) | ((mask & above) >> 2)
+              : mask
+            const probe: Probe = {
+              kind: 'number-order',
+              subject: subject.subject,
+              pivot: threshold.value,
+              mask: direction,
+            }
+            return [this.#normal(state, known({ kind: 'probe', probe }))]
+          }
+        }
+        if (strict) return [this.#normal(state)]
+        // Relational coercion can invoke user JavaScript for unknown values.
+        const opaque = this.#uncertain(state, 'opaque-evaluation')
+        return [this.#normal(opaque), this.#throw(opaque)]
+      })
     })
   }
 
@@ -745,8 +946,14 @@ class AffineAnalysis {
   analyze(callback: Callback): ContinuationAnalysis {
     if (!ts.isArrowFunction(callback)) return { verdict: 'unknown', at: callback }
     try {
-      const args = callback.parameters.length > 1 ? [ordinary, next] : [ordinary]
-      const initial: State = { environment: new Map(), via: [], openPremises: [] }
+      const input = subject()
+      const args = callback.parameters.length > 1 ? [input, next] : [input]
+      const initial: State = {
+        environment: new Map(),
+        constraints: new Map(),
+        via: [],
+        openPremises: [],
+      }
       const paths = this.#body(callback, args, initial, true)
       const escaped = paths.find(({ value, state }) => this.#carries(value, state))
       if (escaped || this.#possibleRepeat) {
