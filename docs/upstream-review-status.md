@@ -1,6 +1,6 @@
 # Cordis Rocq upstream review status
 
-This record follows eight contributions from `Wybxc/cordis-lint` to `alpha-beta-eta/cordis-rocq`. It records the reviewed branch, the response, the evidence available for that revision, and any downstream reuse. GitHub statuses reflect the 2026-11-29 review round. [Upstream pull requests](https://github.com/alpha-beta-eta/cordis-rocq/pulls) · [Downstream theorem mapping](guarantees/theorem-mapping.md)
+This record follows contributions across eight research topics from `Wybxc/cordis-lint` to `alpha-beta-eta/cordis-rocq`. It records the reviewed branch, the response, the evidence available for that revision, and any downstream reuse. GitHub statuses reflect the 2026-11-29 review round. [Upstream pull requests](https://github.com/alpha-beta-eta/cordis-rocq/pulls) · [Downstream theorem mapping](guarantees/theorem-mapping.md)
 
 The original submissions branched from `4c4726c4976ad8b6399b82e594d6a8b07803112d`. Upstream `main` had reached `87c8ef0e7fd2f97076a8c393ed1778bad206dd39` when checked. The downstream verification lock identifies the exact upstream revision used for downstream proofs. [Upstream main at review time](https://github.com/alpha-beta-eta/cordis-rocq/commit/87c8ef0e7fd2f97076a8c393ed1778bad206dd39) · [Downstream lock](../verification/rocq.lock.json)
 
@@ -11,11 +11,12 @@ The original submissions branched from `4c4726c4976ad8b6399b82e594d6a8b07803112d
 | [#3 Lexical dependency rank](https://github.com/alpha-beta-eta/cordis-rocq/pull/3)        | `scoped-lexical-rank`                 | `2637ad4bcd1ef365f29378224a6d86f24fbc36de` (merge) | Merged                                         |
 | [#4 Conservative catalog extension](https://github.com/alpha-beta-eta/cordis-rocq/pull/4) | `conservative-core-catalogs`          | `8c4d2d487af01bfa85b23a4f4f29dbeea90b1e82` (merge) | Merged                                         |
 | [#5 Observation revisions](https://github.com/alpha-beta-eta/cordis-rocq/pull/5)          | `observation-revisions`               | `fb988fdab2b0e00128d57d6494e3946c4903f4ba`         | Closed without merge. Retained downstream      |
-| [#6 Asynchronous acquisition](https://github.com/alpha-beta-eta/cordis-rocq/pull/6)       | `async-resource-ledger`               | `7bf885460a5b09e728ea3e7012bf3ccc7363ab59`         | Draft. Native transition boundary              |
+| [#6 Asynchronous acquisition](https://github.com/alpha-beta-eta/cordis-rocq/pull/6)       | `async-resource-ledger`               | `fc4f39e15813eefa6738a979a0ed67c3aed4fdb4`         | Draft. Native transition boundary              |
 | [#7 Optional view failure](https://github.com/alpha-beta-eta/cordis-rocq/pull/7)          | `optional-view-failure`               | `4c9c199b8f2f33149b84a76a589d9f5dd43d2e82` (merge) | Merged. Downstream proof reuse described below |
 | [#8 Invocation lifetime](https://github.com/alpha-beta-eta/cordis-rocq/pull/8)            | `invocation-admission-drain`          | `7999cf85bd63dcb3f4641bddb11acbef2ba362f2`         | Draft. Guarded Intersect expiry                |
+| [#11 Exact resource outcomes](https://github.com/alpha-beta-eta/cordis-rocq/pull/11)      | `exact-resource-outcomes`             | `3a09e5fbd72c1c7f175fbabfcbd6f55720d5170f`         | Open. Native exact outcome theorem             |
 
-The four merges are included in downstream's `8a88372` pin. The maintainer built the
+The merged contributions above are included in the current downstream pin. The maintainer built the
 merged lexical change against Rocq 9.1 with all 25 audit commands closed and asked
 future submissions to target that version.
 [Maintainer compatibility note](https://github.com/alpha-beta-eta/cordis-rocq/pull/3#issuecomment-7251221633)
@@ -80,6 +81,16 @@ Core, keys and errors built with Rocq 9.1.1 and OCaml 4.14.2. The three changed 
 passed independent kernel checks. The 17 bridge audits and 10 ledger audits closed.
 [Compatibility commit](https://github.com/Wybxc/cordis-rocq/commit/7bf885460a5b09e728ea3e7012bf3ccc7363ab59) ·
 [Upstream validation reply](https://github.com/alpha-beta-eta/cordis-rocq/pull/6#issuecomment-7251430007)
+
+The maintainer requested a separate non-draft PR for the two completed exact-outcome
+proof modules. [#11](https://github.com/alpha-beta-eta/cordis-rocq/pull/11) contains those
+modules and the endpoint documentation. Its Core, keys and errors build and independent
+kernel check passed with Rocq 9.1.1, and all six assumption audits closed. The draft
+dropped the standalone ledger and its introductory documentation in `fc4f39e`. Its
+three remaining native modules passed the same build and independent checks with 17
+closed audits. Post-diversion compensation remains open.
+[Maintainer request](https://github.com/alpha-beta-eta/cordis-rocq/pull/6#issuecomment-7251428833) ·
+[Response](https://github.com/alpha-beta-eta/cordis-rocq/pull/6#issuecomment-7251982555)
 
 An accepted native run that uninstalls every fiber has exactly one release or leak record per journaled `IsAcq` token. The proof excludes duplicate outcomes and revival of a consumed undo token. It uses bounded bodies, total provisioning, well-behaved operations, uniform inverses and the contextual inverse compatibility of `StateInv.sinv_step`. This result establishes accounting for committed operations. [Exact outcome theorem](https://github.com/Wybxc/cordis-rocq/blob/faeb7e94abdc872cdb6f2e4bdf502528c4dde64f/errors/theories/ResourceExactness.v)
 
