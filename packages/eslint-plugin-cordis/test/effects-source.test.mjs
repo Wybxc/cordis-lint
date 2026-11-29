@@ -2187,12 +2187,14 @@ defineComponent({ name: 'layers', requires: [Layers] }, ctx => {
   assert.equal(checks.get('object').evidence.continuationUpperBound, 1)
   checks.delete('object')
   assert.equal(checks.size, 9)
+  const unresolved = new Set(['twice', 'deferred', 'argument'])
   for (const [name, obligation] of checks) {
     assert.equal(obligation.verdict, 'unknown')
     const { continuationCandidate, ...evidence } = obligation.evidence
     assert.deepEqual(evidence, {
       kind: 'direct-effect-source',
       runtimeGate: 'one-shot-continuation',
+      unknownReason: unresolved.has(name) ? 'precision-limitation' : 'outside-profile',
     })
     if (name === 'twice') {
       assert.deepEqual(continuationCandidate.openPremises, ['await-settlement'])
