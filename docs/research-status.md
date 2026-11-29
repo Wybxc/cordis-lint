@@ -12,6 +12,7 @@ Each migration comparison keeps the business functionality constant and measures
 and relationships developers track by hand, the findings available from source analysis,
 actual retirement behavior, and runtime overhead.
 [Engineering goal](GOAL.md) ·
+[Upstream review status](upstream-review-status.md) ·
 [Acceptance scenarios from the dsh report](guarantees/limitations.md#practical-acceptance-from-the-dsh-report)
 
 ## Evidence at a glance

@@ -20,6 +20,16 @@ The TypeScript reference implementation has bounded transition conformance evide
 proof requires refinement of every runtime transition. Error and extension proofs apply to
 their stated models and conditions.
 
+## Lexical and exported provisions
+
+Cordis Safe currently requires each service identity to appear only once in a component's
+`provides` and `exports` declarations. The upstream Scoped semantics allow a single
+provision to be available both through the lexical environment and through public
+priority selection. The downstream lexical assembly result uses the disjoint declaration
+profile. Supporting dual visibility for one binding also requires a correspondence for
+Realm resolution, capability projection, and generation pinning.
+[Upstream lexical rank review](../upstream-review-status.md#3-lexical-dependency-rank)
+
 ## Practical acceptance from the dsh report
 
 The [dsh lifecycle report](https://github.com/alpha-beta-eta/cordis-rocq/blob/003066a393b666154855f7b101f4223e067fc6d3/checker/REPORT.md)
