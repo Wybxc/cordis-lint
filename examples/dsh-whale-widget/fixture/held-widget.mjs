@@ -1,9 +1,8 @@
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
-import { cp, mkdir, readFile, writeFile } from 'node:fs/promises'
+import { mkdir, readFile, writeFile } from 'node:fs/promises'
 import { createRequire } from 'node:module'
 import { join } from 'node:path'
-import { pathToFileURL } from 'node:url'
 
 import { callback, createLifecycleRuntime, defineComponent, defineService } from 'cordis-safe'
 import { createHost } from '../../dsh-free-search-settings/fixture/published-host.mjs'
@@ -17,20 +16,56 @@ assert.equal(
   sha(await readFile(pluginPath)),
   '9f7ec013f56fc4f102ad4f739bd254ad247c66f023ae6f7e00bb0ff425c79485',
 )
-// Preserve the upstream CommonJS package boundary inside the temporary profile.
-const upstream = new URL('../../../formal/cordis-rocq/edsl/', import.meta.url)
-const adapter = join(work, 'whale-edsl')
-await mkdir(join(adapter, 'dsh'), { recursive: true })
-await writeFile(join(adapter, 'package.json'), '{"type":"commonjs"}')
-await cp(new URL('runtime/', upstream), join(adapter, 'runtime'), { recursive: true })
-await cp(new URL('dsh/whale/', upstream), join(adapter, 'dsh', 'whale'), { recursive: true })
+// Read the exact f4874d3 recorder sources. The fixture supplies its own
+// declaration of the registration shapes that the real plugin must produce.
+const recorderSources = new URL('../../../formal/cordis-rocq/edsl/dsh/whale/', import.meta.url)
+const recorderHashes = {
+  'engine.cjs': 'd430376f85757fbae5fca960827c582c7f55702405b2a38ff6f01d0e20d3326a',
+  'root.cjs': '4492fca5de2588c2632f3b0840e46439ca17fa55827d3dbd1cf6edf86a529e51',
+  'core.cjs': '2bf74dba1791cb69070b49957b1f49e64fac3e61fd7b504cbf853ef33e158f3b',
+}
+const recorder = join(work, 'whale-recorder')
+await mkdir(recorder)
+for (const [file, expected] of Object.entries(recorderHashes)) {
+  const bytes = await readFile(new URL(file, recorderSources))
+  assert.equal(sha(bytes), expected, `Unexpected upstream Whale recorder ${file}; expected f4874d3.`)
+  await writeFile(join(recorder, file), bytes)
+}
 process.env.WHALE_ORIG = pluginPath
 const plugin = require(pluginPath)
 const native = plugin.default ?? plugin
-const engine = require(join(adapter, 'dsh', 'whale', 'engine.cjs'))
-const { PATHS, EVENTS, ROOT_EVENTS } = await import(
-  pathToFileURL(join(adapter, 'dsh', 'whale', 'index.mjs')).href
-)
+const recordRoot = require(join(recorder, 'root.cjs'))
+const recordCore = require(join(recorder, 'core.cjs'))
+const indexEvent = 'webserver/index-inject'
+const coreEvents = ['subagent/start', 'subagent/end', 'session/event', 'session/disposed']
+const corePaths = [
+  'image.png',
+  'rua.gif',
+  'balance.json',
+  'last-turn.json',
+  'size.json',
+  'wait.json',
+  'about.json',
+  'update-check.json',
+  'usage-records.json',
+  'balance-adjustments.json',
+  'usage-settings.json',
+  'api-models.json',
+  'roles.json',
+  'role-pin.json',
+  'role-delete.json',
+  'role-image.png',
+  'audio.json',
+  'audio-fragment',
+  'audio-fragment.wav',
+  'sound/press.mp3',
+  'sound/release.mp3',
+  'bubble.json',
+  'bubble-imgs.json',
+  'bubble-img-upload.json',
+  'bubble-img.png',
+  'widget.js',
+].map((path) => '/dsh-whale/' + path)
 const widget = '/dsh-whale/widget.js'
 async function within(promise) {
   let timeout
@@ -68,7 +103,7 @@ async function client(host) {
 
 function indexRows(host) {
   const table = []
-  host.root.emit('webserver/index-inject', table, { principal: { kind: 'owner' } })
+  host.root.emit(indexEvent, table, { principal: { kind: 'owner' } })
   return table.filter(({ text, src }) => text?.includes(widget) || src === widget)
 }
 
@@ -80,7 +115,7 @@ try {
   const request = await client(stock)
   baseline = await within(request())
   assert.equal(baseline.status, 200)
-  assert.ok(baseline.bytes.length > 1_000)
+  assert.equal(sha(baseline.bytes), '7b9ac4808896b68f835d2924217193ecf57f840f872fb4ea84ca028ae7172deb')
   const stockRows = indexRows(stock)
   assert.equal(stockRows.length, 1)
   stockRow = stockRows[0]
@@ -90,21 +125,20 @@ try {
 
 const host = await createHost(work, 'whale-managed')
 const Routes = defineService('Whale HTTP', { get: callback() })
-const OuterAlive = defineService('Whale index and record', {})
+const OuterAlive = defineService('Whale index listener', {})
 const Router = defineComponent({ name: 'Whale ingress', exports: [Routes] }, (ctx) =>
   ctx.provide(Routes),
 )
 const started = Promise.withResolvers()
 const finish = Promise.withResolvers()
 const effects = []
-let record
 const Outer = defineComponent({ name: 'Whale outer resource', exports: [OuterAlive] }, (ctx) => {
-  record = ctx.acquire({
-    acquire: () => engine.root.acquire(ROOT_EVENTS),
-    release: (value) => engine.root.release(value),
+  const recording = ctx.acquire({
+    acquire: () => recordRoot.acquire([indexEvent]),
+    release: (value) => recordRoot.release(value),
   })
   ctx.acquire({
-    acquire: () => ({ remove: host.root.on(ROOT_EVENTS[0], record.listeners.get(ROOT_EVENTS[0])[0]) }),
+    acquire: () => ({ remove: host.root.on(indexEvent, recording.listeners.get(indexEvent)[0]) }),
     release: ({ remove }) => remove(),
   })
   ctx.provide(OuterAlive)
@@ -112,18 +146,17 @@ const Outer = defineComponent({ name: 'Whale outer resource', exports: [OuterAli
 const Core = defineComponent({ name: 'Whale core', requires: [Routes, OuterAlive] }, (ctx, label) => {
   const resource = ctx.acquire({
     acquire() {
-      return engine.core.acquire(
-        record,
+      return recordCore.acquire(
         {
           credentials: host.root.credentials,
           connection: host.root.connection,
         },
-        PATHS,
-        EVENTS,
+        corePaths,
+        coreEvents,
       )
     },
     release(value) {
-      engine.core.release(value)
+      recordCore.release(value)
       effects.push('release:' + label)
     },
   })
@@ -197,6 +230,14 @@ try {
     'release:old',
     'release:fresh',
   ])
+  assert.deepEqual(effects, [
+    'enter:old',
+    'enter:fresh',
+    'leave:fresh',
+    'leave:old',
+    'release:old',
+    'release:fresh',
+  ])
   assert.deepEqual(indexRows(host), [stockRow])
   await runtime.dispose(outer)
   assert.equal(indexRows(host).length, 0)
@@ -219,6 +260,7 @@ try {
   await host.close()
 }
 
+assert.deepEqual(runtime.inspect(), { instances: [], cleanupFailures: [] })
 assert.deepEqual(runtime.inspect(), { instances: [], cleanupFailures: [] })
 if (traceFile) {
   await writeFile(traceFile, JSON.stringify({ trace: runtime.takeChronologicalTrace(), oldGeneration }))

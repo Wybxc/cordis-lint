@@ -47,13 +47,16 @@ listeners, and index HTML tap remain outside this comparison. The test uses temp
 local credentials and invokes no account or search endpoint.
 
 The published script and handler are loaded from the locked npm artifact, and the
-fixture checks the SHA-256 of its entry module. The pinned upstream adapter records
-the original plugin's registrations and exposes its original cleanup callback.
+fixture checks the SHA-256 of its entry module, served widget asset, and upstream
+recorder sources.
+The root and core recorders recreate their own published closures using the pinned
+upstream API. The fixture supplies the expected registration shapes and runs the
+original cleanup callback for each installed core.
 The fixture wraps the handler only to add the barrier and record its completion.
 The managed profile supplies the pinned DSH credentials and connection services
 to the adapter. The host is responsible for their behavior.
 [Dependency lock](fixture/package-lock.json) ·
-[Upstream Whale adapter](https://github.com/alpha-beta-eta/cordis-rocq/tree/3ef271f502dc05329f513477690982c3aafcfd58/edsl/dsh/whale) ·
+[Upstream Whale adapter](https://github.com/alpha-beta-eta/cordis-rocq/tree/f4874d33c8fc21db15afa709bbe4119fa2bb6f05/edsl/dsh/whale) ·
 [Comparison source](fixture/held-widget.mjs)
 
 ## Check the recorded retirement
