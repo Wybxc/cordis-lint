@@ -9,7 +9,7 @@ Require DirectScopedPremises DirectScopedEndpoint DirectScopedAgreement CatalogR
 From Stdlib Require Extraction ExtrOcamlBasic ExtrOcamlNatInt.
 From Stdlib Require Import PeanoNat.
 
-Require SourceForkMarks.
+Require SourceForkMarks ProviderForkMarks.
 
 Module SourceAttemptWire.
 Definition Position := (nat * nat * nat * nat)%type.
@@ -28,6 +28,14 @@ Definition refusal := @OrderedSourceMarks.MarkedOrdered.before_refusal nat Posit
 Definition fork_anchor := @SourceForkMarks.MarkedFork.anchor nat Position.
 Definition fork_mark := @SourceForkMarks.MarkedFork.mark nat Position.
 Definition fork := @SourceForkMarks.MarkedFork.marked_fork nat Position Nat.eq_dec position_eq.
+Definition provider_origin := ProviderForkMarks.ProviderFork.origin.
+Definition provider_fork state origin parent work child observed_site observed_path
+    anchor_parent anchor_site expected_path bindings receiver :=
+  let synthetic := ProviderForkMarks.ProviderFork.provider_scope_origin origin in
+  let anchor := fork_anchor anchor_parent anchor_site synthetic expected_path bindings receiver in
+  let observed := fork_mark parent work child observed_site synthetic observed_path in
+  @ProviderForkMarks.ProviderFork.marked_provider_fork nat Position Nat.eq_dec position_eq
+    state origin anchor observed.
 End SourceAttemptWire.
 
 Extraction Language OCaml.
@@ -38,6 +46,7 @@ Extraction "joint_reference.ml" JointReplay.initial JointReplay.replay_one Joint
   SourceAttemptWire.site SourceAttemptWire.path SourceAttemptWire.candidate SourceAttemptWire.mark
   SourceAttemptWire.first SourceAttemptWire.refusal
   SourceAttemptWire.fork_anchor SourceAttemptWire.fork_mark SourceAttemptWire.fork
+  SourceAttemptWire.provider_origin SourceAttemptWire.provider_fork
   DirectScopedBegin.initial DirectScopedBegin.replay_one DirectScopedBegin.observe
   DirectScopedBegin.binding_pid DirectScopedBegin.observed_binding DirectScopedBegin.observe_failure
   DirectScopedBegin.observe_optional_view

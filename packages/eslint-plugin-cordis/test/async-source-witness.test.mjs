@@ -7,6 +7,7 @@ import test from 'node:test'
 import { fileURLToPath } from 'node:url'
 import {
   analyzeEffectsSource,
+  inspectAsyncProviderSourcePaths,
   inspectAsyncSourcePaths,
   inspectAsyncSourceWitness,
 } from 'eslint-plugin-cordis/analyzer'
@@ -516,4 +517,107 @@ const later = true
   assert.match(results[2].reason, /terminate/)
   assert.match(results[3].reason, /before the fork/)
   assert.match(results[4].reason, /guard requires/)
+})
+
+test('provider source paths start at the exact declared implementation’s first formal', (context) => {
+  const text =
+    setup +
+    `
+import { operation } from 'cordis-safe'
+const Notes = defineService('same display title', {
+  read: operation<(full: boolean) => Promise<string>>(),
+  plain: operation<() => Promise<string>>(),
+})
+export const Store = defineComponent({ name: 'store', exports: [Routes, Notes], maxEffects: 2 }, (ctx) => {
+  ctx.provide(Routes)
+  ctx.provide(Notes, {
+    read: ctx.implement(async (provider, full) => {
+      const holder = { start: provider.withScope }
+      const { start } = holder
+      const relay = async (fork: typeof start, task: () => string) => await fork(task)
+      if (full) {
+        return relay(start, () => 'full')
+      }
+      return relay(start, () => 'summary')
+    }),
+    plain: async () => 'plain operation',
+  })
+})
+`
+  const { program, source } = fixture(context, text)
+  const query = (provision, member) =>
+    inspectAsyncProviderSourcePaths(program, source, { component: 'Store', provision, member })
+  const evidence = query(1, 'read')
+  assert.equal(evidence.status, 'candidate', evidence.reason)
+  assert.equal(evidence.paths.length, 2)
+  const [first, second] = evidence.paths
+  assert.equal(first.profile, 'cordis-provider-async-source-v1')
+  assert.equal(first.provisionCount, 2)
+  assert.deepEqual(first.provider, second.provider)
+  assert.equal(first.provider.ordinal, 1)
+  assert.equal(first.provider.member, 'read')
+  assert.equal(first.componentExport, 'Store')
+  assert.equal(first.sourceSha256, createHash('sha256').update(text).digest('hex'))
+  const at = (occurrence) => text.slice(occurrence.offset)
+  assert.match(at(first.provider.at), /^ctx\.provide\(Notes,/)
+  assert.match(at(first.provider.implementation), /^ctx\.implement\(async \(provider, full\)/)
+  assert.match(at(first.provider.callback), /^async \(provider, full\)/)
+  assert.match(at(first.provider.scopeParameter), /^provider, full\)/)
+  assert.match(at(first.site), /^fork\(task\)/)
+  assert.deepEqual(first.site, second.site)
+  assert.notDeepEqual(first.helpers, second.helpers)
+  assert.deepEqual(
+    evidence.paths.map(({ guards }) => guards[0].outcome),
+    [true, false],
+  )
+  assert.deepEqual(
+    first.word.bindings.map(({ kind }) => kind),
+    ['with-scope', 'alias', 'alias'],
+  )
+
+  for (const [provision, member] of [
+    [0, 'read'],
+    [1, 'plain'],
+    [1, 'missing'],
+    [2, 'read'],
+    [-1, 'read'],
+  ]) {
+    assert.equal(query(provision, member).status, 'unknown')
+  }
+  const ordinary = { component: 'Store', registration: 0, provision: 1, member: 'read' }
+  assert.equal(inspectAsyncSourcePaths(program, source, ordinary).status, 'unknown')
+  assert.equal(inspectAsyncSourceWitness(program, source, ordinary).status, 'unknown')
+})
+
+test('provider source paths require the exact declared provision grant', (context) => {
+  const { program, source } = fixture(
+    context,
+    setup +
+      `
+import { operation } from 'cordis-safe'
+const Notes = defineService('missing grant', { read: operation<() => Promise<string>>() })
+const Ungranted = defineComponent({ name: 'ungranted', requires: [Notes] }, ctx => {
+  // @ts-expect-error The provider has no declared right to provision Notes.
+  ctx.provide(Notes, { read: ctx.implement(async (scope) => scope.withScope(() => 'never installed')) })
+})
+const Duplicate = defineComponent({ name: 'duplicate', exports: [Notes] }, ctx => {
+  ctx.provide(Notes, { read: ctx.implement(async (scope) => scope.withScope(() => 'first')) })
+  ctx.provide(Notes, { read: ctx.implement(async (scope) => scope.withScope(() => 'second')) })
+})
+const Conditional = defineComponent({ name: 'conditional', exports: [Notes] }, ctx => {
+  if (ctx.has(Notes)) {
+    ctx.provide(Notes, { read: ctx.implement(async (scope) => scope.withScope(() => 'guarded activation')) })
+  }
+})
+`,
+  )
+  const inspect = (component) =>
+    inspectAsyncProviderSourcePaths(program, source, { component, provision: 0, member: 'read' })
+  const ungranted = inspect('Ungranted')
+  assert.equal(ungranted.status, 'unknown')
+  assert.match(ungranted.reason, /declared provision/)
+  assert.equal(inspect('Conditional').status, 'unknown')
+  const duplicate = inspect('Duplicate')
+  assert.equal(duplicate.status, 'unknown')
+  assert.match(duplicate.reason, /only once/)
 })

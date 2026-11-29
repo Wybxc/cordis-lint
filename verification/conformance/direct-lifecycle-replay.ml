@@ -337,6 +337,18 @@ let run_joint () =
              | None -> (false, state)
              | Some next -> (true, next)
            with Invalid_argument _ | Failure _ -> (false, state))
+      | ["source-mark-provider-fork"; parent; ticket; child; caller; caller_work; lane; generation;
+         observed_site; observed_path; anchor_parent; anchor_site; expected_path; receiver; bindings] ->
+          (try
+             let origin = SourceAttemptWire.provider_origin
+               (nat caller) (nat caller_work) (nat lane) (nat generation) in
+             match SourceAttemptWire.provider_fork state origin (nat parent) (nat ticket) (nat child)
+               (marked_source_site observed_site) (marked_source_path observed_path)
+               (nat anchor_parent) (marked_source_site anchor_site) (marked_source_path expected_path)
+               (csv source_binding bindings) (nat receiver) with
+             | None -> (false, state)
+             | Some next -> (true, next)
+           with Invalid_argument _ | Failure _ -> (false, state))
       | words -> JointReplay.replay_one state (command words) in
   for_lines (fun words ->
     let accepted, next = replay_with_ordered_refusal Fun.id replay !state words in

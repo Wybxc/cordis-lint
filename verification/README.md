@@ -1206,6 +1206,21 @@ and preserves its parent-work guarantee. Anchoring the mark to loaded source and
 real selection remains a host premise.
 [Branching HTTP evidence](conformance/async-path-http-evidence.mjs)
 
+The provider source profile starts at the first scope parameter of an authenticated
+`ctx.implement` member. The HTTP request calls that member through its captured Notes
+binding. The member's `withScope` child uses a SQLite dependency that the HTTP
+handler itself does not hold. During retirement, a replacement handles a fresh
+request while the old request still uses its original SQLite connection.
+
+The host checks the loaded code, the authored member and caller locations, and
+the provider and child receipts. `source-mark-provider-fork` additionally checks that
+the provider still owns the exact lane and generation selected by the outer call's
+consumed work ticket. A local descendant with matching synthetic owner and token
+cannot satisfy that check. The Rocq result preserves the exact provider link and
+keeps parent work from finishing until the child acknowledges. A separate
+chronological replay checks the cleanup order and refuses early SQLite cleanup.
+[Provider source proof](rocq/ProviderForkMarks.v) · [HTTP provider evidence](conformance/provider-source-http-evidence.mjs)
+
 [DirectScopedBegin.v](rocq/DirectScopedBegin.v) advances a reference state with the pinned
 `Scoped.kstep` while replaying required dependencies, publication, failure, and retirement. The
 manifest records each declaration's order of provisions and spawns and its terminal outcome. Each root slot

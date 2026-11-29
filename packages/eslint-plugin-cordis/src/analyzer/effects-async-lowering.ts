@@ -54,6 +54,27 @@ export interface AsyncScopePathEvidence extends AsyncScopeSourceEvidence {
 export type AsyncScopeSourcePathsCandidate =
   { readonly status: 'candidate'; readonly paths: readonly AsyncScopePathEvidence[] } | UnknownSource
 
+export interface AsyncProviderScopePathEvidence extends Omit<
+  AsyncScopePathEvidence,
+  'profile' | 'registrationCount' | 'registration'
+> {
+  readonly profile: 'cordis-provider-async-source-v1'
+  readonly provisionCount: number
+  readonly provider: {
+    readonly ordinal: number
+    readonly member: string
+    readonly service: SourceOccurrence
+    readonly at: SourceOccurrence
+    readonly implementation: SourceOccurrence
+    readonly callback: SourceOccurrence
+    readonly scopeParameter: SourceOccurrence
+  }
+}
+
+export type AsyncProviderScopePathsCandidate =
+  | { readonly status: 'candidate'; readonly paths: readonly AsyncProviderScopePathEvidence[] }
+  | UnknownSource
+
 class Unsupported extends Error {
   constructor(
     readonly node: ts.Node,
@@ -326,22 +347,121 @@ function directMember(input: ts.Expression, receiver: ts.Symbol, provenance: Nat
 }
 
 type SourceSelection = { readonly component: string; readonly registration: number }
+type ProviderSelection = {
+  readonly component: string
+  readonly provision: number
+  readonly member: string
+}
+
+type Provision = { readonly site: ts.CallExpression; readonly service: ts.CallExpression }
+type Declarations = ReturnType<typeof effectDeclarations>
+
+function declaredProvision(
+  factory: ts.CallExpression,
+  service: ts.CallExpression,
+  declarations: Declarations,
+): boolean {
+  const metadata = factory.arguments[0] && unwrap(factory.arguments[0])
+  if (!metadata || !ts.isObjectLiteralExpression(metadata)) return false
+  const seen = new Set<string>()
+  let found = false
+  for (const property of metadata.properties) {
+    const name = property.name && nameOf(property.name)
+    if (!name || name === '__proto__' || seen.has(name)) return false
+    seen.add(name)
+    if (name !== 'provides' && name !== 'exports') continue
+    if (!ts.isPropertyAssignment(property)) return false
+    const list = unwrap(property.initializer)
+    if (!ts.isArrayLiteralExpression(list)) return false
+    if (list.elements.some(ts.isSpreadElement)) return false
+    found ||= list.elements.some((reference) => declarations.singleton(reference) === service)
+  }
+  return found
+}
+
+function scopedProvider(
+  selection: ProviderSelection,
+  provision: Provision | undefined,
+  factory: ts.CallExpression,
+  activationScope: ts.Symbol,
+  declarations: Declarations,
+  proof: ReturnType<Declarations['activation']>,
+  provenance: NativeProvenance,
+) {
+  if (!provision) throw new Unsupported(factory, 'No service is provided at this source ordinal.')
+  const { site, service } = provision
+  const protocol = declarations.kind(service)
+  if (
+    typeof protocol !== 'object' ||
+    !protocol.operations.has(selection.member) ||
+    !declaredProvision(factory, service, declarations)
+  ) {
+    throw new Unsupported(
+      site,
+      'Expected a declared provision of the exact operational protocol member.',
+    )
+  }
+  const table = site.arguments[1] && unwrap(site.arguments[1])
+  if (!table || !ts.isObjectLiteralExpression(table))
+    throw new Unsupported(site, 'Expected an inline provider operation table.')
+  const members = new Map<string, ts.Expression>()
+  for (const field of table.properties) {
+    const name = field.name && nameOf(field.name)
+    if (!name || name === '__proto__' || members.has(name) || !ts.isPropertyAssignment(field)) {
+      throw new Unsupported(field, 'Provider members must be unique own data fields.')
+    }
+    members.set(name, field.initializer)
+  }
+  const value = members.get(selection.member)
+  const implementation = value && unwrap(value)
+  if (
+    !implementation ||
+    !ts.isCallExpression(implementation) ||
+    ts.isOptionalChain(implementation) ||
+    implementation.arguments.length !== 1 ||
+    directMember(implementation.expression, activationScope, provenance) !== 'implement'
+  ) {
+    throw new Unsupported(value ?? table, 'Expected a direct ctx.implement of this provision member.')
+  }
+  const handler = unwrap(implementation.arguments[0])
+  if (!ts.isArrowFunction(handler) || proof.providers.get(handler)?.scoped !== true) {
+    throw new Unsupported(handler, 'Expected the callback proven to receive the provider scope.')
+  }
+  return { site, service, handler, implementation }
+}
 
 function inspectCandidates(
   program: ts.Program,
   source: ts.SourceFile,
-  { component, registration }: SourceSelection,
+  selection: SourceSelection,
   conditional: boolean,
-): AsyncScopeSourcePathsCandidate {
+): AsyncScopeSourcePathsCandidate
+function inspectCandidates(
+  program: ts.Program,
+  source: ts.SourceFile,
+  selection: ProviderSelection,
+  conditional: true,
+): AsyncProviderScopePathsCandidate
+function inspectCandidates(
+  program: ts.Program,
+  source: ts.SourceFile,
+  selection: SourceSelection | ProviderSelection,
+  conditional: boolean,
+): AsyncScopeSourcePathsCandidate | AsyncProviderScopePathsCandidate {
+  const { component } = selection
+  const providerSelection = 'provision' in selection ? selection : undefined
+  const ordinal = 'provision' in selection ? selection.provision : selection.registration
   try {
     if (
       program.getSourceFile(source.fileName) !== source ||
-      !Number.isSafeInteger(registration) ||
-      registration < 0
+      !Number.isSafeInteger(ordinal) ||
+      ordinal < 0
     ) {
       throw new Unsupported(
         source,
-        'Expected an exact Program source and nonnegative registration ordinal.',
+        providerSelection
+          ? 'Expected an exact Program source and nonnegative provision ordinal.'
+          : 'Expected an exact Program source and nonnegative registration ordinal.',
       )
     }
     const error = ts
@@ -396,6 +516,7 @@ function inspectCandidates(
     const activationScope = checker.getSymbolAtLocation(input.parameters[0].name)
     if (!activationScope) throw new Unsupported(input, 'The activation scope could not be resolved.')
     const registrations = []
+    const provisions: Provision[] = []
     for (const statement of input.body.statements) {
       const expression = ts.isExpressionStatement(statement) && unwrap(statement.expression)
       if (!expression || !ts.isCallExpression(expression) || ts.isOptionalChain(expression)) {
@@ -405,11 +526,22 @@ function inspectCandidates(
         )
       }
       if (directMember(expression.expression, activationScope, provenance) === 'provide') {
-        if (expression.arguments.length !== 1 || !declarations.singleton(expression.arguments[0])) {
+        const service = expression.arguments[0] && declarations.singleton(expression.arguments[0])
+        if (
+          !service ||
+          (expression.arguments.length !== 1 &&
+            !(providerSelection && expression.arguments.length === 2))
+        ) {
           throw new Unsupported(expression, 'Expected provisioning of an immutable protocol.')
         }
+        if (providerSelection && provisions.some((provision) => provision.service === service)) {
+          throw new Unsupported(expression, 'A service can be provided only once by this activation.')
+        }
+        provisions.push({ site: expression, service })
         continue
       }
+      if (providerSelection)
+        throw new Unsupported(expression, 'Expected unconditional direct provisions.')
       const method = unwrap(expression.expression)
       const use = ts.isPropertyAccessExpression(method) && unwrap(method.expression)
       const service =
@@ -440,13 +572,27 @@ function inspectCandidates(
       }
       registrations.push({ site: expression, member: method.name.text, service, handler })
     }
-    const selected = registrations[registration]
+    const provider =
+      providerSelection &&
+      scopedProvider(
+        providerSelection,
+        provisions[ordinal],
+        factory,
+        activationScope,
+        declarations,
+        proof,
+        provenance,
+      )
+    const registration = registrations[ordinal]
+    const selected = provider ?? registration
     if (!selected) throw new Unsupported(input, 'No callback is registered at this source ordinal.')
-    const scope = selected.handler.parameters[1]
+    const scope = selected.handler.parameters[provider ? 0 : 1]
     if (!scope || !plainParameters(selected.handler)) {
       throw new Unsupported(
         selected.handler,
-        'Expected a simple handler with its invocation scope at argument two.',
+        provider
+          ? 'Expected a simple provider callback with its scope at argument one.'
+          : 'Expected a simple handler with its invocation scope at argument two.',
       )
     }
     const values = new Map<ts.Expression, ResolvedAsyncValue[]>()
@@ -454,6 +600,7 @@ function inspectCandidates(
       program,
       provenance,
       typedWithScope: () => false,
+      providerScope: !!provider,
       onResolvedValue(value) {
         const entries = values.get(value.node)
         if (entries) entries.push(value)
@@ -499,40 +646,72 @@ function inspectCandidates(
       ? component
       : undefined
     const common = {
-      profile: 'cordis-async-source-v1' as const,
       sourceSha256: createHash('sha256').update(source.text).digest('hex'),
       component: at(factory),
       ...(componentExport && { componentExport }),
       activation: at(input),
-      registrationCount: registrations.length,
-      registration: Object.freeze({
-        ordinal: registration,
-        member: selected.member,
-        service: at(selected.service),
-        at: at(selected.site),
-        handler: at(selected.handler),
-        scopeParameter: at(scope),
-      }),
     }
+    const paths = forks.map(({ fact, guards }) => {
+      const bindings = fact.authority.steps.map(({ kind }, index) =>
+        Object.freeze({ kind, target: index + 1, source: index }),
+      )
+      return {
+        site: at(fact.node),
+        helpers: Object.freeze(fact.helpers.map(at)),
+        word: Object.freeze({ bindings: Object.freeze(bindings), receiver: bindings.length }),
+        guards: Object.freeze(
+          guards.map(({ node, outcome, helperDepth }) =>
+            Object.freeze({ site: at(node), outcome, helperDepth }),
+          ),
+        ),
+      }
+    })
+    if (provider && providerSelection) {
+      const member = Object.freeze({
+        ordinal,
+        member: providerSelection.member,
+        service: at(provider.service),
+        at: at(provider.site),
+        implementation: at(provider.implementation),
+        callback: at(provider.handler),
+        scopeParameter: at(scope),
+      })
+      return {
+        status: 'candidate',
+        paths: Object.freeze(
+          paths.map((path): AsyncProviderScopePathEvidence =>
+            Object.freeze({
+              profile: 'cordis-provider-async-source-v1',
+              ...common,
+              provisionCount: provisions.length,
+              provider: member,
+              ...path,
+            }),
+          ),
+        ),
+      }
+    }
+    if (!registration) throw new Unsupported(input, 'No callback is registered at this source ordinal.')
+    const member = Object.freeze({
+      ordinal,
+      member: registration.member,
+      service: at(registration.service),
+      at: at(registration.site),
+      handler: at(registration.handler),
+      scopeParameter: at(scope),
+    })
     return {
       status: 'candidate',
       paths: Object.freeze(
-        forks.map(({ fact, guards }): AsyncScopePathEvidence => {
-          const bindings = fact.authority.steps.map(({ kind }, index) =>
-            Object.freeze({ kind, target: index + 1, source: index }),
-          )
-          return Object.freeze({
+        paths.map((path): AsyncScopePathEvidence =>
+          Object.freeze({
+            profile: 'cordis-async-source-v1',
             ...common,
-            site: at(fact.node),
-            helpers: Object.freeze(fact.helpers.map(at)),
-            word: Object.freeze({ bindings: Object.freeze(bindings), receiver: bindings.length }),
-            guards: Object.freeze(
-              guards.map(({ node, outcome, helperDepth }) =>
-                Object.freeze({ site: at(node), outcome, helperDepth }),
-              ),
-            ),
-          })
-        }),
+            registrationCount: registrations.length,
+            registration: member,
+            ...path,
+          }),
+        ),
       ),
     }
   } catch (error) {
@@ -546,9 +725,9 @@ function inspectCandidates(
 export function inspectAsyncSourceWitness(
   program: ts.Program,
   source: ts.SourceFile,
-  selection: SourceSelection,
+  { component, registration }: SourceSelection,
 ): AsyncScopeSourceCandidate {
-  const candidate = inspectCandidates(program, source, selection, false)
+  const candidate = inspectCandidates(program, source, { component, registration }, false)
   if (candidate.status === 'unknown') return candidate
   const { guards: _guards, ...evidence } = candidate.paths[0]
   return { status: 'candidate', evidence: Object.freeze(evidence) }
@@ -558,7 +737,16 @@ export function inspectAsyncSourceWitness(
 export function inspectAsyncSourcePaths(
   program: ts.Program,
   source: ts.SourceFile,
-  selection: SourceSelection,
+  { component, registration }: SourceSelection,
 ): AsyncScopeSourcePathsCandidate {
-  return inspectCandidates(program, source, selection, true)
+  return inspectCandidates(program, source, { component, registration }, true)
+}
+
+/** Inspect a scoped provider callback conditional on its exact provision and invocation. */
+export function inspectAsyncProviderSourcePaths(
+  program: ts.Program,
+  source: ts.SourceFile,
+  { component, provision, member }: ProviderSelection,
+): AsyncProviderScopePathsCandidate {
+  return inspectCandidates(program, source, { component, provision, member }, true)
 }

@@ -227,7 +227,7 @@ function authenticateRegistration(program, source, claim, expected, contract) {
   assert.deepEqual(claim.registration.service, occurrence(source, protocol.initializer))
 }
 
-export function captureInvocation(events, actor, lane, realm) {
+export function captureSelectedInvocation(events, actor, lane, realm) {
   const routed = one(
     events.filter(
       (event) =>
@@ -251,11 +251,17 @@ export function captureInvocation(events, actor, lane, realm) {
   )
   assert.equal(selection.result, 'value')
   assert.deepEqual(selection.registrations, [selected.registration])
+  return { actor, lane, realm, selected, selection }
+}
+
+export function captureInvocation(events, actor, lane, realm) {
+  const invocation = captureSelectedInvocation(events, actor, lane, realm)
+  const { selected } = invocation
   const child = one(
     events.filter(({ kind, parent }) => kind === 'local-scope' && parent === selected.call),
     'One actual parent-born child between request checkpoints.',
   )
-  return { actor, lane, realm, selected, selection, child }
+  return { ...invocation, child }
 }
 
 export function physicalInvocation(trace, captured, claim) {

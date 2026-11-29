@@ -391,6 +391,15 @@ In the branching HTTP fixture, a Node observer supplies authenticated script pos
 and the exact fork tuple for each of two invocations of one registration.
 [Branching source and replay evidence](../../verification/conformance/async-path-http-evidence.mjs)
 
+[ProviderForkMarks.v](../../verification/rocq/ProviderForkMarks.v) checks that the
+authored fork starts inside the exact admitted provider call. The caller's
+consumed service work identifies the lane and generation. The source mark erases
+to the existing joint fork, and the parent ticket remains held across any
+accepted suffix before the child's outer acknowledgment. The host still
+authenticates the operation member and helper path. The HTTP fixture also checks
+old and new SQLite pins and replays their chronological release.
+[Provider source and retirement evidence](../../verification/conformance/provider-source-http-evidence.mjs)
+
 [StructuralKeys.v](../../verification/rocq/StructuralKeys.v) proves injective tree-key encoding over
 distinct abstract atoms, namespace disjointness, independent withdrawal at equal keys, and a pointwise
 product observation for owned registrations. The mixed protocol replay observes one provider generation
