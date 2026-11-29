@@ -56,6 +56,7 @@ export interface ActivationProof extends CallbackProof {
   readonly effectLimit?: number
   readonly structural?: StructuralWord
   readonly handlers: ReadonlyMap<Callback, CallbackProof>
+  readonly orderedHandlers: ReadonlyMap<Callback, DeferredCallback>
   readonly startup: readonly StartupCallback[]
   readonly providers: ReadonlyMap<Callback, ProviderProof>
 }
@@ -82,6 +83,7 @@ interface DataValue {
   readonly allocationOwner?: object
   readonly json: boolean
   readonly safePriority?: boolean
+  readonly nonemptyString?: boolean
   readonly properties?: ReadonlyMap<string, DataValue>
 }
 
@@ -158,6 +160,32 @@ function priorityInput(value: Value | undefined): boolean {
     (!priority || priority.shape === 'undefined' || !!priority.safePriority) &&
     [...value.properties.keys()].every((key) => key === 'value' || key === 'priority')
   )
+}
+
+function executableOrderInput(value: Value | undefined): boolean {
+  if (value?.kind !== 'data' || !value.properties) return false
+  const key = value.properties.get('key')
+  const priority = value.properties.get('priority')
+  return (
+    !!key?.nonemptyString &&
+    (!priority || priority.shape === 'undefined' || !!priority.safePriority) &&
+    [...value.properties.keys()].every((name) => name === 'key' || name === 'priority')
+  )
+}
+
+// Arrays get tuple shape only when no descendant is a plain object or undefined.
+function tupleKey(value: Value): boolean {
+  return value.kind === 'data' && value.json && value.shape !== 'plain'
+}
+
+function capturedAuthorities(closure: Closure, previous?: ReadonlySet<ts.Symbol>): Set<ts.Symbol> {
+  const result = new Set(previous)
+  for (const [symbol, value] of closure.environment) {
+    if (value.kind === 'scope' || value.kind === 'registration' || value.kind === 'method') {
+      result.add(symbol)
+    }
+  }
+  return result
 }
 
 function outside(node: ts.Node, reason: string): never {
@@ -248,6 +276,7 @@ function same(left: Value, right: Value): boolean {
       left.allocationOwner === right.allocationOwner &&
       left.json === right.json &&
       left.safePriority === right.safePriority &&
+      left.nonemptyString === right.nonemptyString &&
       left.properties === right.properties
     )
   }
@@ -261,6 +290,7 @@ function same(left: Value, right: Value): boolean {
  */
 class Fragment {
   readonly handlers: Closure[] = []
+  readonly orderedHandlers: Closure[] = []
   readonly providers: Closure[] = []
   readonly startup: StartupCallback[] = []
   readonly #syntax: Syntax
@@ -528,7 +558,9 @@ class Fragment {
   }
 
   #literal(node: ts.Expression): Value | undefined {
-    if (ts.isStringLiteralLike(node)) return data('string')
+    if (ts.isStringLiteralLike(node)) {
+      return { ...data('string'), nonemptyString: node.text.length > 0 }
+    }
     if (ts.isNumericLiteral(node)) {
       const value = Number(node.text)
       return {
@@ -780,10 +812,21 @@ class Fragment {
     }
     if (protocol) {
       if (registration === 'executable') {
-        return outside(
-          node,
-          'Ordered continuation registration requires separate order and body evidence.',
-        )
+        const handler = args.at(-1)
+        if (
+          handler?.kind !== 'callback' ||
+          handler.scoped ||
+          !executableOrderInput(args.at(-2)) ||
+          !args.slice(0, -2).every(tupleKey)
+        ) {
+          return outside(
+            node,
+            'Ordered registration requires closed tuple keys, a nonempty order key, a natural priority and an inspectable handler.',
+          )
+        }
+        this.orderedHandlers.push(handler)
+        this.count++
+        return data('undefined')
       }
       if (registration === 'cataloged') {
         return outside(node, 'Cataloged registration requires separate metadata and handler evidence.')
@@ -793,10 +836,7 @@ class Fragment {
       if (contributesData) {
         const matchesPayload =
           registration === 'priority' ? priorityInput(tail) : tail?.kind === 'data' && tail.json
-        if (
-          !matchesPayload ||
-          keys.some((value) => value.kind !== 'data' || !value.json || value.shape === 'plain')
-        ) {
+        if (!matchesPayload || !keys.every(tupleKey)) {
           return outside(
             node,
             'Data contributions require closed tuple keys and an admissible plain JSON payload.',
@@ -949,14 +989,23 @@ export function proveActivation(
 ): ActivationProof {
   const callback = immutableCallback(input, syntax)
   const handlers = new Map<Callback, CallbackProof>()
+  const orderedHandlers = new Map<Callback, DeferredCallback>()
   const providers = new Map<Callback, ProviderProof>()
-  if (!callback) return { complete: false, synchronous: false, handlers, startup: [], providers }
+  if (!callback)
+    return { complete: false, synchronous: false, handlers, orderedHandlers, startup: [], providers }
   const fragment = new Fragment(syntax, true)
   const activation = fragment.check({ kind: 'callback', node: callback, environment: new Map() }, 0)
   for (const closure of fragment.handlers) {
     const proof = new Fragment(syntax, false).check(closure, 1)
     const previous = handlers.get(closure.node)
     if (!previous || previous.complete) handlers.set(closure.node, proof)
+  }
+  for (const closure of fragment.orderedHandlers) {
+    const { node } = closure
+    orderedHandlers.set(node, {
+      node,
+      authority: capturedAuthorities(closure, orderedHandlers.get(node)?.authority),
+    })
   }
   for (const closure of fragment.providers) {
     const proof = closure.scoped
@@ -969,16 +1018,10 @@ export function proveActivation(
         }
       : new Fragment(syntax, false).check(closure, undefined)
     const previous = providers.get(closure.node)
-    const authority = new Set(previous?.authority)
-    for (const [symbol, value] of closure.environment) {
-      if (value.kind === 'scope' || value.kind === 'registration' || value.kind === 'method') {
-        authority.add(symbol)
-      }
-    }
     providers.set(closure.node, {
       ...(!previous || previous.complete ? proof : previous),
       node: closure.node,
-      authority,
+      authority: capturedAuthorities(closure, previous?.authority),
       scoped: !!closure.scoped || !!previous?.scoped,
     })
   }
@@ -989,6 +1032,7 @@ export function proveActivation(
     effectLimit: declaration && declaredLimit(declaration, syntax),
     structural: activation.complete ? fragment.structural : undefined,
     handlers,
+    orderedHandlers,
     startup: fragment.startup,
     providers,
   }

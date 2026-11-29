@@ -1378,6 +1378,147 @@ component({ name: 'middleware', requires: [Pipeline, Host] }, (ctx) => {
   )
 })
 
+test('ordered registration proves a closed activation effect, independently of the handler', (context) => {
+  const item = fixture(
+    context,
+    `
+import {
+  defineComponent, defineService, executable, orderedContinuations, select, type RegistryKey,
+} from 'cordis-safe'
+
+const Pipeline = defineService('pipeline', {
+  route: executable<[key: RegistryKey], string, string>(orderedContinuations()),
+})
+const Activate = select(Pipeline, { activate: ['route'] })
+const Invoke = select(Pipeline, { invoke: ['route'] })
+
+defineComponent({ name: 'closed orders', requires: [Activate], maxEffects: 2 }, ctx => {
+  const { route } = ctx.use(Activate)
+  const order = { key: 'audit', priority: 40 }
+  route(['tool', [1, null]], order, async (input, next) => await next(input))
+  route('tool', { key: 'terminal' }, () => ({ kind: 'absent' }))
+})
+defineComponent({ name: 'wrong budget', requires: [Activate], maxEffects: 0 }, ctx => {
+  ctx.use(Activate).route('tool', { key: 'bounded' }, () => ({ kind: 'absent' }))
+})
+defineComponent({ name: 'expired activation capture', requires: [Activate] }, ctx => {
+  const addLayer = (active: typeof ctx) => {
+    active.use(Activate).route('tool', { key: 'capture' }, (_, next) => {
+      active.has(Activate)
+      return next()
+    })
+  }
+  addLayer(ctx)
+})
+defineComponent({ name: 'invocation only', requires: [Activate, Invoke] }, ctx => {
+  ctx.use(Activate).route('tool', { key: 'call again' }, (input, _, scope) =>
+    scope.use(Invoke).route('other', input))
+})
+`,
+  )
+  assert.deepEqual(ts.getPreEmitDiagnostics(item.program), [])
+  const result = analyzeEffectsSource(item.program, item.source)
+  const activation = result.obligations.filter(({ phase }) => phase === 'activation')
+  const declarations = item.contents.split('\n')
+  const active = (name, check) =>
+    activation.find(
+      ({ line, check: actual }) => actual === check && declarations[line - 1].includes(name),
+    )
+  assert.equal(active("'closed orders'", 'managed-effects').verdict, 'verified')
+  assert.deepEqual(active("'closed orders'", 'bounded-effects').evidence, {
+    kind: 'static-effect-proof',
+    fragment: 'closed-callback',
+    effectUpperBound: 2,
+    effectLimit: 2,
+  })
+  assert.equal(active("'closed orders'", 'scope-lifetime').verdict, 'unknown')
+  assert.equal(active("'wrong budget'", 'managed-effects').verdict, 'verified')
+  assert.equal(active("'wrong budget'", 'bounded-effects').verdict, 'unknown')
+  assert.equal(active("'expired activation capture'", 'managed-effects').verdict, 'verified')
+  assert.equal(active("'invocation only'", 'bounded-effects').evidence.effectUpperBound, 1)
+
+  const handlers = result.obligations.filter(({ phase }) => phase === 'handler')
+  assert.equal(handlers.length, 15)
+  assert.equal(handlers.filter(({ verdict }) => verdict === 'unknown').length, 14)
+  assert.equal(handlers.filter(({ verdict }) => verdict === 'refuted').length, 1)
+  assert.deepEqual(
+    refused(result).map(({ stableCode, line }) => [stableCode, declarations[line - 1].trim()]),
+    [['CL6002', 'active.has(Activate)']],
+  )
+})
+
+test('ordered registration leaves nonlocal keys, invalid order data and forged receivers unknown', (context) => {
+  const item = fixture(
+    context,
+    `
+import {
+  defineComponent, defineService, executable, orderedContinuations, select,
+  type ActivationOf, type ExecutableOrder, type RegistryKey,
+} from 'cordis-safe'
+
+const Pipeline = defineService('pipeline', {
+  route: executable<[key: RegistryKey], string, string>(orderedContinuations()),
+})
+const Activate = select(Pipeline, { activate: ['route'] })
+const stop = () => ({ kind: 'absent' } as const)
+let escaped: unknown
+
+defineComponent({ name: 'unknown key', requires: [Activate] }, (ctx, key: string) => {
+  ctx.use(Activate).route(key, { key: 'literal' }, stop)
+})
+defineComponent({ name: 'nested plain object', requires: [Activate] }, ctx => {
+  ctx.use(Activate).route([[{ id: 1 }]] as unknown as RegistryKey, { key: 'bad tuple' }, stop)
+})
+defineComponent({ name: 'nonfinite key', requires: [Activate] }, ctx => {
+  ctx.use(Activate).route([1e308 + 1e308], { key: 'overflow' }, stop)
+})
+defineComponent({ name: 'unknown order', requires: [Activate] }, (ctx, order: ExecutableOrder) => {
+  ctx.use(Activate).route('tool', order, stop)
+})
+defineComponent({ name: 'empty order key', requires: [Activate] }, ctx => {
+  ctx.use(Activate).route('tool', { key: '' }, stop)
+})
+defineComponent({ name: 'fractional priority', requires: [Activate] }, ctx => {
+  ctx.use(Activate).route('tool', { key: 'literal', priority: 1.5 }, stop)
+})
+defineComponent({ name: 'unsafe priority', requires: [Activate] }, ctx => {
+  ctx.use(Activate).route('tool', { key: 'literal', priority: 9007199254740992 }, stop)
+})
+defineComponent({ name: 'negative priority', requires: [Activate] }, ctx => {
+  ctx.use(Activate).route('tool', { key: 'literal', priority: -1 }, stop)
+})
+defineComponent({ name: 'getter', requires: [Activate] }, ctx => {
+  ctx.use(Activate).route('tool', { get key() { return 'not own data' } }, stop)
+})
+defineComponent({ name: 'extra property', requires: [Activate] }, ctx => {
+  const order = { key: 'literal', extra: true }
+  ctx.use(Activate).route('tool', order, stop)
+})
+defineComponent({ name: 'forged receiver', requires: [Activate] }, (_ctx, fake: ActivationOf<typeof Pipeline>) => {
+  fake.route('tool', { key: 'literal' }, (_, next) => {
+    escaped = next
+    return next()
+  })
+})
+`,
+  )
+  assert.deepEqual(ts.getPreEmitDiagnostics(item.program), [])
+  const result = analyzeEffectsSource(item.program, item.source)
+  for (const check of ['managed-effects', 'bounded-effects', 'scope-lifetime']) {
+    const obligations = result.obligations.filter(
+      ({ phase, check: actual }) => phase === 'activation' && actual === check,
+    )
+    assert.equal(obligations.length, 11)
+    assert.ok(obligations.every(({ verdict }) => verdict === 'unknown'))
+  }
+  assert.deepEqual(refused(result), [])
+  const lines = item.contents.split('\n')
+  const handlers = result.obligations.filter(({ phase }) => phase === 'handler')
+  assert.equal(handlers.length, 10 * 3)
+  assert.ok(handlers.every(({ verdict }) => verdict === 'unknown'))
+  assert.ok(result.diagnostics.every(({ line }) => !lines[line - 1].includes('escaped = next')))
+})
+
 test('startup observation evidence follows grants while allowing immutable data to outlive the facade', (context) => {
   const { program, source } = fixture(
     context,

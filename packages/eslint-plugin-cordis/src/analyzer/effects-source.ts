@@ -1516,7 +1516,7 @@ function inspectComponent(
     target: ts.Node,
     issues: ReadonlySet<Check>,
     callback?: Callback,
-    providerScope = false,
+    deferredScope = false,
   ): void {
     const tests: readonly Check[] =
       phase === 'activation'
@@ -1530,7 +1530,7 @@ function inspectComponent(
           phase !== 'startup-scope' &&
           phase !== 'derivation-scope' &&
           phase !== 'publication-scope' &&
-          !providerScope &&
+          !deferredScope &&
           !!(callback && callbacks.get(callback)?.complete)
     for (const obligation of tests) {
       let verified = complete
@@ -1540,6 +1540,7 @@ function inspectComponent(
         verified =
           complete &&
           proof.startup.length === 0 &&
+          proof.orderedHandlers.size === 0 &&
           [...proof.handlers.values(), ...proof.providers.values()].every(
             (deferred) => deferred.complete,
           )
@@ -1652,10 +1653,13 @@ function inspectComponent(
     )
       synchronous(callback)
     if (outer) {
-      const operation = phase === 'operation' ? proof.providers.get(callback) : undefined
-      const sources = operation
-        ? { symbols: new Set([...outer.symbols, ...operation.authority]) }
-        : outer
+      const deferred =
+        phase === 'operation'
+          ? proof.providers.get(callback)
+          : continuationIndex !== undefined
+            ? proof.orderedHandlers.get(callback)
+            : undefined
+      const sources = deferred ? { symbols: new Set([...outer.symbols, ...deferred.authority]) } : outer
       const retained = captures(
         callback,
         sources,
@@ -1896,13 +1900,14 @@ function inspectComponent(
         )
       }
     }
-    check(phase, callback, issues, callback, providerScope)
+    check(phase, callback, issues, callback, providerScope || continuationIndex !== undefined)
   }
 
   if (activation) {
     inspect(activation, 'activation', 0)
     const owner = { symbols: scopeSymbols(activation.parameters[0], provenance) }
     for (const handler of proof.handlers.keys()) inspect(handler, 'handler', 1, owner)
+    for (const handler of proof.orderedHandlers.keys()) inspect(handler, 'handler', 2, owner, false, 1)
     for (const [method, provider] of proof.providers) {
       inspect(method, 'operation', provider.scoped ? 0 : undefined, owner, provider.scoped)
     }
@@ -1913,6 +1918,7 @@ function inspectComponent(
       [...proof.handlers.values(), ...proof.providers.values()].find((deferred) => !deferred.complete)
         ?.obstruction
     const driver = proof.startup[0]
+    const ordered = proof.orderedHandlers.values().next().value
     diagnostics.push(
       sourceIssue(
         {
@@ -1930,12 +1936,22 @@ function inspectComponent(
             incomplete?.reason ??
             (driver
               ? 'Managed startup driver termination and host effects require independent evidence.'
-              : activation
-                ? 'Some direct effect obligations need evidence beyond the closed callback fragment.'
-                : 'The activation callback could not be resolved for direct effect auditing.'),
+              : ordered
+                ? 'Ordered handler and continuation behavior require separate effect evidence.'
+                : activation
+                  ? 'Some direct effect obligations need evidence beyond the closed callback fragment.'
+                  : 'The activation callback could not be resolved for direct effect auditing.'),
         },
         'unknown',
-        range(localCall ?? scopedStartup ?? incomplete?.node ?? driver?.node ?? activation ?? call),
+        range(
+          localCall ??
+            scopedStartup ??
+            incomplete?.node ??
+            driver?.node ??
+            ordered?.node ??
+            activation ??
+            call,
+        ),
       ),
     )
   }

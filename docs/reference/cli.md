@@ -71,10 +71,11 @@ The bounded-effects obligation records the per-attempt lease limit as a runtime 
 The guard caps admitted starts. Whether a builder stays within the limit, its drivers honor
 their contracts and its work terminates can still be Unknown.
 
-For genuine ordered protocol members, the checker resolves the middleware's
-continuation and invocation scope separately. It reports definite authority
-escape or host facade calls from managed code. Opaque ordering and handler
-behavior remain unknown.
+For genuine ordered protocol members, the checker counts one managed activation
+effect when it can inspect a closed tuple key, admissible order descriptor, and
+local handler declaration. Middleware invocation and its continuation have
+separate obligations. The checker reports definite authority escape or host
+facade calls from managed code. Opaque ordering inputs and handler behavior remain Unknown.
 
 Recognized literal capability projections retain separate activation, invocation and startup masks.
 Source assembly ranks their single physical dependency and includes the distinct grants in
