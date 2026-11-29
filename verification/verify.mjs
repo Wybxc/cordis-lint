@@ -175,7 +175,10 @@ import {
   runPendingReactionEvidence,
   runReentrantPendingReactionEvidence,
 } from './conformance/reaction-pending-evidence.mjs'
+import { checkNativeFixtureDependencies } from './native-fixture-dependencies.mjs'
 import { kernelProtocol, rocqRevision, withRocqReference } from './extraction/build-reference.mjs'
+
+checkNativeFixtureDependencies()
 
 const packagePath = new URL('../packages/cordis-safe/lib/index.js', import.meta.url)
 let api

@@ -19,6 +19,7 @@ own temporary directory.
 
 The coupled DSH migration can reuse the chronological checker built by this gate.
 Install its pinned fixture dependencies first and run `CORDIS_VERIFY_DSH=1 pnpm verify`.
+The gate checks the selected native fixture dependencies before starting Rocq compilation.
 The run checks actual HTTP and tool publication receipts plus three altered receipts.
 It also replays the DSH Scope and Tools fixture's actual reaction attachments.
 [DSH fixture setup and scope](../examples/dsh-free-search-settings/README.md#replay-the-coupled-lifecycle)
