@@ -186,10 +186,13 @@ the grant. [RealmRankBoundary.v](rocq/RealmRankBoundary.v) gives executable
 upstream traces where private lexical branches resolve safely, but using
 one unsplit name creates a cycle in the stronger `KAbove` relation. The
 witness also checks a lexical key split preserving exact captures and
-recovering an upstream rank. [LexicalRealmRank.v](rocq/LexicalRealmRank.v)
-derives bounded upstream `KAbove` for valid contextual clones from an
-accepted prospective Realm catalog. It connects local names to the nearest
-ancestor's exact Scoped key. The correspondence assumes valid contextual rows,
+recovering an upstream rank. The Realm private-frame projection uses the upstream
+nearest-provider lookup and its exact scope theorem. The downstream proof derives bounded
+`KAbove` for valid contextual clones from an accepted prospective Realm catalog.
+It connects local names to the nearest ancestor's exact Scoped key.
+[Realm rank and scope](rocq/LexicalRealmRank.v) · [Upstream lexical lookup](https://github.com/alpha-beta-eta/cordis-rocq/blob/8a88372292083dd047953a3c746b0ac990178577/keys/theories/ScopedLexicalRank.v)
+
+The correspondence assumes valid contextual rows,
 their membership in the fixed program, and translated spawn targets drawn
 from the original declaration.
 

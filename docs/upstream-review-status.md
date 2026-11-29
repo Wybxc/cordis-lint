@@ -46,6 +46,11 @@ The selected revision strategy keeps one binding and gives it `PublicName y` whe
 
 The `Scoped.krun` regressions preserve the private false cycle and nearest-ancestor shadowing. A dual-visibility ancestor creates one binding and one undo entry. A lexical consumer captures the ancestor while a global consumer captures a higher-priority competitor. Candidate transport assumes corresponding enumerated fibers, scopes, and visible PIDs. Whole-run simulation and the resulting transfer of confluence and static assembly remain open. Core, keys, and errors built against `87c8ef0`, both changed modules passed recursive kernel checks, and 25 audits closed. [Revision and validation reply](https://github.com/alpha-beta-eta/cordis-rocq/pull/3#issuecomment-7250464640)
 
+The Realm private-frame projection now uses the merged lexical lookup and its exact
+nearest-scope theorem. The checked Realm catalog still supplies the context and the
+downstream proof checks rank for its translated bodies and handlers.
+[Upstream lexical proof](https://github.com/alpha-beta-eta/cordis-rocq/blob/8a88372292083dd047953a3c746b0ac990178577/keys/theories/ScopedLexicalRank.v)
+
 Downstream `cordis-safe` currently enforces disjoint `provides` and `exports` declarations. Its lexical assembly check uses that profile. Supporting both visibilities on one physical binding is a downstream design gap that also affects Realm lanes, permission projection and generation pinning. [Downstream lexical rank](../verification/rocq/LexicalRealmRank.v) · [Paired lexical assembly regression](../tests/integration/lexical-assembly.test.mjs)
 
 ## #4 Conservative catalog extension

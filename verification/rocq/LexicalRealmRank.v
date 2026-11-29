@@ -16,7 +16,8 @@
     the separate Scoped transition and optional-view checks. *)
 From Stdlib Require Import List Bool PeanoNat Lia.
 From Cordis Require Import Service Calculus Progress.
-From CordisKeys Require Import Scoped ScopedTerm.
+From Cordis Require Import Services.Listeners.
+From CordisKeys Require Import Scoped ScopedTerm ScopedLexicalRank.
 Require DirectLifecycle RealmReplay JointLifecycle.
 Import ListNotations.
 
@@ -24,9 +25,12 @@ Module LexicalRank.
 Module D := DirectLifecycle.DirectReplay.
 Module R := RealmReplay.RealmCheck.
 
-Inductive Name := Public (lane : nat) | Private (provider lane : nat) | Vacant (lane : nat).
-Definition name_eq : forall a b : Name, {a = b} + {a <> b}.
-Proof. decide equality; apply Nat.eq_dec. Defined.
+Module U := ScopedLexicalRank.
+Definition Name := U.LexicalName nat nat.
+Local Notation Public := (@U.PublicName nat nat).
+Local Notation Private := (@U.PrivateName nat nat).
+Local Notation Vacant := (@U.VacantName nat nat).
+Definition name_eq := U.lexical_name_eq_dec Nat.eq_dec Nat.eq_dec.
 
 Theorem feasible_order_has_bounded_rank table nodes order :
   R.FeasibleOrder table nodes order ->
@@ -55,7 +59,13 @@ Definition children_at table p := D.children (row_at table p).
 Definition exports_at table p :=
   let provisions := D.provisions (row_at table p) in
   filter (fun lane => match D.get provisions lane with Some (Some _) => true | _ => false end) (map fst provisions).
-Definition nearest table lane ancestors := find (fun p => D.member lane (private_at table p)) ancestors.
+(** Project the actual private declarations into the upstream lexical
+    signature. Realm public export selection uses its own provider graph. *)
+Local Definition signature_service := Listeners nat Nat.eq_dec.
+Local Definition private_view table p : @Scoped.XComponent nat signature_service nat :=
+  @Scoped.mkX nat signature_service nat
+    [] (private_at table p) [] (fun _ => 0) PDone [] 0.
+Definition nearest table := U.nearest_private Nat.eq_dec signature_service (private_view table).
 Definition dep_name table ancestors dep :=
   if D.local dep then
     match nearest table (D.service dep) ancestors with
@@ -89,8 +99,8 @@ Theorem found_private_provider_is_a_declared_lexical_ancestor table nodes roots 
   ContextOf table nodes roots source ancestors -> nearest table lane ancestors = Some provider ->
   In provider nodes /\ In lane (private_at table provider) /\ SpawnPath table provider source.
 Proof.
-  intros Context Found. unfold nearest in Found. apply find_some in Found as [Ancestor Provides].
-  apply D.member_spec in Provides. split; [|split; [exact Provides|]];
+  intros Context Found. apply U.nearest_private_declares_name in Found as [Ancestor Provides].
+  split; [|split; [exact Provides|]];
     induction Context as [source _ _|parent earlier source Parent IH InNodes Child]; cbn [In] in Ancestor;
     try contradiction; destruct Ancestor as [<-|Member]; try (now apply IH).
   - eapply context_source_in_nodes. exact Parent.
@@ -102,54 +112,43 @@ Definition Frame := (nat * Scoped.Scope)%type.
 Definition scoped_bindings table (frame : Frame) : @Scoped.Env Name :=
   map (fun lane => (Private (fst frame) lane, snd frame)) (private_at table (fst frame)).
 Definition rekeyed_env table frames : @Scoped.Env Name := flat_map (scoped_bindings table) frames.
-Definition nearest_frame table lane (frames : list Frame) :=
-  find (fun frame => D.member lane (private_at table (fst frame))) frames.
+Definition nearest_frame table := U.nearest_frame Nat.eq_dec signature_service (private_view table).
 
-Lemma scoped_assoc_app name front rest :
-  Scoped.assoc name_eq name (front ++ rest) =
-  match Scoped.assoc name_eq name front with Some value => Some value | None => Scoped.assoc name_eq name rest end.
+Lemma rekeyed_private_name table provider lane :
+  In lane (private_at table provider) ->
+  U.own_name Nat.eq_dec signature_service (private_view table) provider lane = Private provider lane.
 Proof.
-  induction front as [|[key value] tail IH]; [reflexivity|]. cbn [app Scoped.assoc].
-  destruct (Scoped.neqb name_eq name key); [reflexivity|exact IH].
+  intro Found. apply (U.name_membership Nat.eq_dec) in Found. unfold U.own_name.
+  change ((if Scoped.nmem Nat.eq_dec lane (private_at table provider)
+    then Private provider lane else Public lane) = Private provider lane).
+  now rewrite Found.
 Qed.
 
-Lemma private_names_compare_exact_placement_and_lane left provider right lane :
-  Scoped.neqb name_eq (Private left right) (Private provider lane) =
-    (Nat.eqb left provider && Nat.eqb right lane).
+Lemma rekeyed_env_is_upstream table frames :
+  rekeyed_env table frames =
+  U.rekey_environment Nat.eq_dec signature_service (private_view table) frames.
 Proof.
-  unfold Scoped.neqb. destruct (name_eq (Private left right) (Private provider lane)) as [Same|Other].
-  - injection Same as -> ->. now rewrite !Nat.eqb_refl.
-  - symmetry. apply Bool.not_true_iff_false. rewrite andb_true_iff, !Nat.eqb_eq.
-    intros [-> ->]; contradiction.
-Qed.
-
-Lemma scoped_lookup_in_frame names origin scope provider lane :
-  Scoped.assoc name_eq (Private provider lane) (map (fun name => (Private origin name, scope)) names) =
-  if Nat.eqb provider origin && D.member lane names then Some scope else None.
-Proof.
-  unfold D.member. induction names as [|key rest IH].
-  - cbn [map Scoped.assoc existsb]. now rewrite andb_false_r.
-  - cbn [map Scoped.assoc existsb]. rewrite private_names_compare_exact_placement_and_lane, IH.
-    destruct (Nat.eqb provider origin), (Nat.eqb lane key), (existsb (Nat.eqb lane) rest); reflexivity.
+  unfold rekeyed_env, U.rekey_environment.
+  induction frames as [|[provider scope] later IH]; [reflexivity|].
+  cbn [flat_map]. rewrite IH. f_equal.
+  unfold scoped_bindings. cbn [fst snd private_view Scoped.xprivs].
+  apply map_ext_in. intros lane Declared. now rewrite rekeyed_private_name.
 Qed.
 
 Lemma nearest_placement_is_projected_frame table lane frames :
   nearest table lane (map fst frames) = option_map fst (nearest_frame table lane frames).
-Proof.
-  induction frames as [|[provider scope] rest IH]; [reflexivity|].
-  cbn [nearest nearest_frame map find fst]. destruct (D.member lane (private_at table provider)); [reflexivity|exact IH].
-Qed.
+Proof. apply U.nearest_owner_projection. Qed.
 
 Theorem rekeyed_scoped_environment_keeps_the_exact_nearest_binding_scope table lane frames provider scope :
   nearest_frame table lane frames = Some (provider, scope) ->
   Scoped.assoc name_eq (Private provider lane) (rekeyed_env table frames) = Some scope.
 Proof.
-  induction frames as [|[origin current_scope] rest IH]; [discriminate|].
-  cbn [nearest_frame find fst rekeyed_env flat_map].
-  rewrite scoped_assoc_app. unfold scoped_bindings. cbn [fst snd]. rewrite scoped_lookup_in_frame.
-  destruct (D.member lane (private_at table origin)) eqn:Has.
-  - intros [= <- <-]. now rewrite Nat.eqb_refl.
-  - rewrite andb_false_r. apply IH.
+  intro Found. assert (Declared : In lane (private_at table provider)).
+  { unfold nearest_frame, U.nearest_frame in Found. apply find_some in Found as [_ Has].
+    cbn [fst private_view Scoped.xprivs] in Has. now apply U.name_membership in Has. }
+  rewrite rekeyed_env_is_upstream, <- (rekeyed_private_name _ _ _ Declared).
+  exact (U.nearest_provider_scope Nat.eq_dec signature_service (private_view table)
+    Nat.eq_dec lane frames provider scope Found).
 Qed.
 
 Theorem compiled_local_dependency_addresses_exact_scoped_key
@@ -159,7 +158,7 @@ Theorem compiled_local_dependency_addresses_exact_scoped_key
   Scoped.dkey name_eq fiber (split_dep table (map fst frames) dep) = (owner_scope, Private provider (D.service dep)).
 Proof.
   intros Local Found Environment. unfold split_dep, dep_name. rewrite Local, nearest_placement_is_projected_frame, Found.
-  cbn [option_map fst Scoped.dkey]. rewrite Environment. unfold Scoped.assoc_or.
+  cbn [option_map fst Scoped.dkey]. unfold Name in Environment. rewrite Environment. unfold Scoped.assoc_or.
   now rewrite (rekeyed_scoped_environment_keeps_the_exact_nearest_binding_scope _ _ _ _ _ Found).
 Qed.
 
@@ -220,7 +219,7 @@ Definition scoped_table c : @Scoped.XComponent Name Sigma Clone :=
     (map (Private (source c)) (private_at table (source c)))
     (map Public (exports_at table (source c)))
     (fun name => match name with
-      | Public lane => match D.get (D.provisions (row_at table (source c))) lane with
+      | U.PublicName lane => match D.get (D.provisions (row_at table (source c))) lane with
                        | Some (Some priority) => priority | _ => 0 end
       | _ => 0 end) (translated_body c) (translated_reacts c) (root_slot c).
 
@@ -238,7 +237,7 @@ Proof.
     + apply in_map_iff in PrivateProvided as (lane & <- & DeclaredPrivate).
       unfold dep_name in Key. destruct (D.local dep) eqn:Local; [|discriminate].
       destruct (nearest table (D.service dep) (ancestry b)) as [provider|] eqn:Nearest; [|discriminate].
-      injection Key as -> _. unfold nearest in Nearest. apply find_some in Nearest as [Ancestor _].
+      injection Key as -> _. apply U.nearest_private_declares_name in Nearest as [Ancestor _].
       eapply lexical_ancestor_increases_rank; [apply valid_clone|exact Ancestor].
     + apply in_map_iff in PublicProvided as (lane & <- & Exported).
       unfold dep_name in Key. destruct (D.local dep) eqn:Local.
