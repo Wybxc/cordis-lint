@@ -1,0 +1,22 @@
+# Generation pinning
+
+A long-running request can overlap a provider restart. A global lookup after an `await` could select the replacement even if the request opened work against the old connection. A call scope instead retains the bindings selected when the request entered.
+
+1. Admission selects the handler and captures its authorized provider generations.
+2. Retirement prevents fresh work from entering the old view and can send a cooperative cancellation signal.
+3. Accepted work retains its original generations until the body, tracked operations, child scopes, and cleanup finish.
+4. The runtime releases the holds. A replacement can become available according to the new dependency view.
+
+At the host boundary, each call on a bound facade selects the current public provider. A change can leave an interval where no provider is eligible. Old requests can still hold the preceding one. Wait for lifecycle completion from the host, and distinguish cancellation from confirmation that the work has ended. [Handle hot reload](../how-to/handle-hot-reload.md)
+
+Several consistency boundaries matter within a generation.
+
+| Boundary                 | What stays fixed                                                                  |
+| ------------------------ | --------------------------------------------------------------------------------- |
+| Captured binding         | `scope.use` selects a generation for the invocation.                              |
+| One contribution read    | A data member observes eligible contributions at that read.                       |
+| Grouped derivation input | A builder reads its input tuple at one visibility cut.                            |
+| Publication lease        | `scope.withPublication` selects a derived operation table once for several calls. |
+| Business transaction     | The storage or external service defines atomicity, visibility, and durability.    |
+
+A derived service can publish several operation tables during one provider generation. A lease keeps one table and its resources until the scoped body and admitted work finish. It expires with that scope. Capturing a component generation alone leaves separately invoked methods free to choose newer publications. [Derive a service](../how-to/derive-a-service.md) · [Invocation scope reference](../reference/scopes.md)

@@ -3,9 +3,12 @@
 Run TypeScript components directly with `defineService`, `defineComponent` and
 `createLifecycleRuntime`. A protocol combines business methods, owned callback registrations and
 multicast listeners in one provider generation. Its interfaces are inferred for providers,
-activation and business calls. [Direct effects guide](../../docs/guide/direct-effects.md)
+activation and business calls.
+[Notebook tutorial](../../docs/tutorials/getting-started.md) · [API reference](../../docs/reference/api.md)
 
-The reference runtime below also exposes the admitted instruction model used in verification.
+## Recorded-plan authoring and reference runtime
+
+The reference runtime exposes the admitted instruction model used in verification.
 
 Write effects with `defineRenderService` and `createComponentAuthoring`. Component functions
 use typed domain capabilities and ordinary TypeScript helpers, and an explicit elaboration
@@ -121,7 +124,7 @@ driver. The driver receives an immutable request and returns that instance's rel
 function. Installation, teardown, and other mutating operations are asynchronous and
 serialized within the runtime. A release failure still retracts the managed contribution
 and appears in `inspect().leaked` and `inspect().resourceFailures`. See the
-[resource guide](../../docs/guide/lifecycle.md#own-external-resources) for the host contract.
+[recorded-plan resource guide](../../docs/guide/lifecycle.md#own-external-resources) for the host contract.
 
 Use `defineScopedPlan` and `createScopedRuntime` for private per-instance keys and public
 exports. Local dependencies select the nearest private ancestor. Global dependencies

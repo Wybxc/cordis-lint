@@ -1,7 +1,11 @@
 # cordis-lint
 
-`eslint-plugin-cordis` installs the `cordis-lint` executable. It checks whether a closed lifecycle plan meets the Cordis model's admission conditions.
-Its TypeScript mode reads compiler bindings and inline declarations without executing the project's modules.
+`eslint-plugin-cordis` installs the `cordis-lint` executable. It checks finite lifecycle plans,
+analyzes direct effects, and audits migration candidates. TypeScript checks read compiler bindings
+and inline declarations without loading the project's modules. See the [API reference](api.md) for
+programmatic entry points.
+
+## Commands
 
 ```sh
 cordis-lint init
@@ -18,8 +22,11 @@ cordis-lint explain CL1012
 cordis-lint inspect cordis.plan.json --format json
 ```
 
+## Check JSON or TypeScript plans
+
 `check` takes one or more explicit JSON plan files or a single TypeScript configuration. With no
-explicit input it checks `tsconfig.json` if present, then `cordis.plan.json`. In a TypeScript plan
+explicit input it checks `tsconfig.json` if present, then `cordis.plan.json`. With `--scoped`, the
+default input is `cordis.plan.json`. In a TypeScript plan
 declaration, import `definePlan` or `defineScopedPlan` directly from `cordis-safe` and call it with inline data in
 a top-level `const`. A project scope that includes sources without a recognized plan can produce
 unknown coverage. Pass a TypeScript configuration scoped to plan declarations for a strict plan check. For JSON, pass `--scoped` to check or inspect a scoped declaration
@@ -29,8 +36,10 @@ global dependency that its child must inherit. A component function requires its
 The checker reports CL5001 when that evidence is missing, and reports CL5002 or CL5003
 for recognized ambient operations in the render source.
 
-With `--effects`, analyze TypeScript components written against the direct `defineComponent`
-API. Reports contain separate source obligations for synchronous activation, scope lifetime,
+## Check direct effects
+
+Use `check --effects` with a TypeScript project to analyze components written with the direct
+[`defineComponent` API](components.md). Reports contain separate source obligations for synchronous activation, scope lifetime,
 managed effects and effect bounds. The typed ESLint `cordis.configs.effects` preset may also
 report definite refusals as you edit.
 
@@ -49,8 +58,8 @@ driver contracts unknown.
 The `startup-read-authority` obligation follows immutable aliases to the exact
 declared service or projection and checks that it has published startup members.
 `CL6004` identifies known authority violations. Opaque identities and uncertain
-declarations remain Unknown. A verified read site establishes its declared grant;
-optional availability and termination of the whole job have separate obligations.
+declarations remain Unknown. A verified read site establishes its declared grant.
+Optional availability and termination of the whole job have separate obligations.
 The analysis distinguishes the expiring startup facade from a copied immutable value.
 
 The `derivation-authority` obligation checks the exact declared references and readable
@@ -90,14 +99,6 @@ on a recognized runtime are host operations. CL6003 also reports recognized life
 inside business callbacks and directly resolved resource release bodies. A business callback
 can request retirement with `runtime.requestDispose(handle)` and let the host wait for teardown.
 
-Use `cordis-lint inspect --effects --lexical --project tsconfig.json --entry app.ts`
-to inspect a contextual candidate for the fixed source catalog. Private names
-are resolved to their nearest lexical providers. A component that appears under
-different ancestors gets one row per relevant context. Exported lanes keep their
-physical names. This profile checks required-only assemblies and returns exit 1
-for a refused candidate or Unknown. JSON includes the contextual rows and ranks,
-and records the original inspection status as `rawStatus`.
-
 A verified obligation reports the named property under runtime declaration admission and
 ordinary JavaScript semantics. Startup success, graph admission, and arbitrary captured
 configuration remain separate from these source facts. Unknown callees, property access on
@@ -111,6 +112,8 @@ and `spawn` projection of normally returning activations. A word is exact when t
 agree on order and immutable reference origins. Disagreeing paths and unresolved operations
 report an unknown word with its source location.
 
+## Inspect a direct-effects assembly
+
 `inspect --effects` takes a TypeScript project and an entry relative to its configuration file.
 Export the root references with `export const roots = Object.freeze([Root, ...])`, or select a
 different export with `--export`. The report gives each declaration a project-relative source
@@ -120,17 +123,29 @@ endpoint profile. A `candidate` exits 0. A refused or unknown candidate exits 1.
 describes a consistent module instantiation and normally returning activation paths. Runtime
 admission and the Rocq endpoint comparison require their own evidence.
 
+Use `cordis-lint inspect --effects --lexical --project tsconfig.json --entry app.ts`
+to inspect a contextual candidate for the fixed source catalog. Private names
+are resolved to their nearest lexical providers. A component that appears under
+different ancestors gets one row per relevant context. Exported lanes keep their
+physical names. This profile checks required-only assemblies and returns exit 1
+for a refused candidate or Unknown. JSON includes the contextual rows and ranks,
+and records the original inspection status as `rawStatus`.
+
+## Audit native Cordis code
+
 With `--native`, run a migration audit on a TypeScript project. The audit uses its
 own scope and reports exact ranges for supported service and resource findings. Its
 report has `mode: "native"`, and the coverage obligation remains unknown, even in
 the absence of findings. Findings exit 1. An audit with no findings exits 0 unless
 `--strict` is enabled.
 
+## Exit codes and report formats
+
 | Exit | Meaning                                              |
 | ---- | ---------------------------------------------------- |
 | 0    | Admitted, or unknown without `--strict`              |
 | 1    | Refused, native findings, or unknown with `--strict` |
-| 2    | Invalid invocation or an input could not be opened   |
+| 2    | Invalid invocation or an input I/O error             |
 
 `--format json` writes a report to stdout with format version, verdict, whether strict mode was
 requested, plan count, analyzer coverage, admission obligations with evidence, and diagnostics. The
@@ -139,6 +154,8 @@ diagnostic `code` is a stable `CL` identifier and `rule` names its underlying ch
 rule identifiers and source locations. A JSON plan diagnosis without a source coordinate links to
 the document's first line and carries the semantic key path in its properties.
 [SARIF 2.1.0 standard](https://docs.oasis-open.org/sarif/sarif/v2.1.0/os/sarif-v2.1.0-os.html)
+
+## Compile an authored plan
 
 `compile` interprets a named export from a TypeScript project and admits the recorded IR.
 The default export name to look up is `plan`. Its JSON report contains the verdict,
@@ -154,7 +171,14 @@ input exits 1 and leaves the destination untouched. JSON diagnostics use the sam
 stable `code` and underlying `rule` fields as `check`. The paths supplied to
 `--project`, `--entry`, `--config` and `--output` resolve from the current directory.
 
-`explain` prints a diagnostic's meaning and remedy. With no code it lists the catalog. `inspect`
-reports startup bounds, per-component ranks and extension eligibility for an admitted JSON plan. It also lists
-prepared read outcomes and required host drivers with their declaration paths. Both accept `--format json`. `init` writes a starter JSON plan to
-`cordis.plan.json` or the supplied file path, using exclusive creation to preserve existing files.
+## Explain a diagnostic or inspect a plan
+
+`explain` prints a diagnostic's meaning and remedy. With no code it lists the catalog.
+`inspect` reports startup bounds, component ranks and extension eligibility for an admitted
+JSON plan. It also lists prepared read outcomes and required host drivers with their declaration
+paths. Both accept `--format json`. Pass `--scoped` to inspect a scoped JSON declaration.
+
+## Create a starter plan
+
+`init` writes a starter JSON plan to `cordis.plan.json` or the supplied path. It creates the file
+exclusively to preserve any existing contents.

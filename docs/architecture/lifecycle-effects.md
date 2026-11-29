@@ -1,145 +1,178 @@
-# 直接执行的生命周期效果系统
+# Direct lifecycle effects
 
-本文规定目标架构及其验收条件。已可运行的 TypeScript 接口见[直接效果指南](../guide/direct-effects.md)。固定版本 Rocq 的证明、
-回放和参考运行时提供语义来源，直接执行的通用精化需要独立证据。
+The runtime executes TypeScript components in a guarded lifecycle environment. The architecture
+below describes the interfaces between activation, scheduling, service algebras and verification.
+The notebook tutorial is the quickest way to see those interfaces at work.
+[Build a plugin-based notebook](../tutorials/getting-started.md)
 
-## 组件、服务与准入
+## Components, protocols and admission
 
-`defineComponent` 创建带配置类型的组件引用。组件元数据声明所需、可选及提供的服务，还有可能创建的子组件。
-服务标识和组件引用由运行时辨认。同名服务可独立存在，名称用于诊断。`spawn(Component, config)` 为每个实例
-绑定自己的配置，重复调用产生独立所有权。实例标识由编排输入分配并在重载中保持，运行时分配序列独立演进。
-组件图提供覆盖所有实际依赖、启动子组件和反应目标的 rank 检查。
-静态推导可补足显式边界，运行时仍按已准入边界检查每次效果，动态子组件必须落在允许的集合内。
+`defineComponent` creates a reference with a configuration type and declares the services it
+requires, may use, or provides. Its metadata also bounds the children it may create. Component
+and service names appear in diagnostics. The runtime resolves identities by reference. Two
+calls to `spawn(Component, config)` create independently owned instances with their own
+configuration. Restart preserves the instance identity and creates a new activation and service
+generation.
 
-`defineService` 提供类型化标识、构造 capability、业务接口与宿主实现的组合点。可逆贡献由服务代数接受，
-每项效果绑定到组件或调用、服务代际和分配的操作标识。实例、代际、操作及语义标识分别承担作用域、
-引用有效期、精确撤销与观察等价。第三方服务可以用组合代数构建领域操作，也可以随自定义代数提交自己的契约与证据。
+Admission checks the dependency rank, including possible child and reaction edges. Whenever
+component code requests an effect, the runtime checks the applicable boundary and budget. Source
+analysis can establish that additional preconditions hold for the TypeScript computation.
+[Component reference](../reference/components.md) · [Static analysis](../explanation/static-analysis.md)
 
-| 构造器       | 工程用途与证明目标                                           |
-| ------------ | ------------------------------------------------------------ |
-| 令牌注册表   | 路由、命令和工具。撤销指定令牌，保留其他相同条目。           |
-| 多重集       | 监听器和扩展项。观察保留重数，撤销归属明确的一项。           |
-| 优先级寄存器 | 配置覆盖和公共服务竞争。观察对注册顺序稳定。                 |
-| 乘积代数     | 组合彼此独立的状态和操作。证明各个分量及跨分量的交换条件。   |
-| 作用域资源   | 文件、连接和后台任务。规定获取、取消、释放与泄漏记录的契约。 |
+`defineService` describes the members of a protocol. The provider implements business operations.
+Activation has access to registration methods, and invocation has access to scoped service
+methods. The scheduler handles ownership and generations, while each member algebra controls
+registration, observation and withdrawal.
 
-直接运行库将协议元数据、成员代数和生命周期调度分开。业务操作、选择回调、广播、优先级寄存器和多重集
-可组合到同一个服务代际。提供者只实现业务方法，激活门面拥有注册权限，调用门面沿同一个依赖视图使用业务方法和托管成员。
-选择型回调默认用领域参数元组做结构化键，并按成员身份隔离。运行时用独立令牌记录每次注册及撤销。
-宿主 `runtime.bind` 每次调用重新选择公开代际。已进入的业务调用沿固定视图分发，异步上下文检查阻止
-业务代码直接借用宿主门面调度。协议扩展创建独立引用，继承已有成员定义并新增显式成员。
+| Algebra                | Examples                                  | Semantic boundary                                                                                              |
+| ---------------------- | ----------------------------------------- | -------------------------------------------------------------------------------------------------------------- |
+| Indexed selection      | Routes, commands and tools                | Each registration has an independent withdrawal token. Competing executable candidates can produce a conflict. |
+| Multiset and broadcast | Listeners and extension entries           | Observations preserve multiplicity. Each withdrawal removes one owned entry.                                   |
+| Priority register      | Configuration overrides and contributions | The observation follows declared priorities and equality.                                                      |
+| Product                | Composition of independent member state   | Cross-member independence is a premise of the corresponding algebraic arguments.                               |
+| Scoped resource        | Files, connections and tasks              | The host driver supplies the acquisition, cancellation and release contract.                                   |
 
-数据成员的激活门面追加不可变贡献，调用门面观察当前固定代际中仍活跃的所有者。一次读取返回可保留的快照。
-优先级寄存器合并同优先级等值贡献，多重集保留等值贡献的次数。成员存储由代数解释，内核统一检查权限和效果预算，
-为每次写入记录撤销，并在对应所有者退役后从观察中排除它。激活门面只提供写入能力。
+Callback members normally index by their domain argument tuple in a member-specific namespace.
+Data members accept immutable contributions and expose a snapshot of the current observation from
+the pinned generation. A shared namespace is explicit. Each write records its own inverse. The
+algebra specifies the equality of keys and observations, and proof obligations include
+`WellBehaved`, `RevertIndep`, `UniformInv`, `RevAfter`, `TokIrr` and `ComG` where applicable.
+An irreversible business operation such as a database transaction follows its application
+contract. That transaction can use lifecycle-managed dependencies.
+[Service protocols](../reference/service-protocols.md) · [Contribution algebras](../explanation/contribution-algebras.md)
 
-逐项检查 `WellBehaved`、`RevertIndep`、`UniformInv`、`RevAfter`、`TokIrr` 与 `ComG` 的前提和组合条件。
-不可逆宿主业务操作拥有独立接口，例如提交用户注册事务。其结果服从应用的业务契约。
+## Realms and dependency resolution
 
-## Realm 与解析环境
+A Realm determines the physical lane in which a protocol is resolved. Imports resolve to the
+source lane and retain an allowance for exact capability references. An import chain preserves
+or attenuates permissions. Component placement and service lookup carry the Realm explicitly.
+Children inherit their parent's Realm and committed view. The runtime deduplicates holds on the
+same physical generation and resolves a private self-reference separately from an imported
+dependency.
 
-Realm 将协议标识解析为物理通道。私有提供使用声明所在 Realm 的通道，导入在构造时解析到来源通道，
-并保存精确能力引用的许可集合。多跳导入继承或衰减许可。组件放置与运行实例分别记录 Realm，子组件继承
-父组件的 Realm 与已提交视图。持有关系按真实代际去重；同协议的私有自引用和导入依赖各自解析。
+Catalog admission checks the possible dependency graph formed by the old catalog and the entire
+new batch, including inherited child views and private ancestor conditions. The catalog changes
+only after admission succeeds. New providers can affect subsequent service selection after
+installation. Existing calls retain their already committed bindings.
+[Realm reference](../reference/realms.md) · [Runtime reference](../reference/runtime.md)
 
-宿主增量准入检查旧目录和整个新批次形成的可能依赖图、子组件继承和私有祖先条件。准入成功才提交新目录。
-目录扩展本身无需重新解析已接纳调用。具体提供者安装后，运行时再按发布规则切换未来选择。
+## Activation, publication and retirement
 
-## 激活、发布和退役
+Activation pins the configuration and dependency view. Ordinary synchronous TypeScript control
+flow drives capability operations directly. Effects remain private to the activation until it
+commits. The runtime withdraws partially initialized effects in reverse order on failure.
 
-组件激活时固定配置和依赖视图。同步组件函数直接通过受控 capability 作用于当前代际，运行时记录逆操作。
-激活期间的内部变更在提交前对其他组件和业务调度保持私有。失败沿逆序撤销，成功后才发布该代际。
-同步激活期间，`ctx.start` 和 `ctx.provideAsync` 向同一队列登记任务。激活结束后，运行时按登记顺序
-运行异步 `StartupScope` 和单项驱动。每次真正开始获取资源时才建立租约与撤销记录。
-`startup.acquire` 顺序获取资源，`startup.provide` 准备组件已声明的服务，二者共用该代际的效果预算。
-运行时保持 `starting`，直到全部任务成功、所声明服务已准备完毕、依赖视图仍然有效，然后一起发布服务。
-退役先关闭发布和授权，再发出停止信号。已接纳的获取结清后，运行时按实际获取的逆序释放租约，再释放依赖。
-驱动在交付租约前管理内部资源，交付后的迟到租约获得一次释放机会。外部宿主的获取、取消响应和释放遵循驱动契约。
-[启动作用域指南](../guide/direct-effects.md#managed-startup-resources) · [联合回放](../../verification/README.md)
+During synchronous activation, `ctx.start` and `ctx.provideAsync` enqueue startup work. The
+runtime then runs those jobs in registration order. A resource reservation records ownership at
+acquisition. `startup.acquire` and `startup.provide` spend the same activation effect budget.
+Publication requires successful startup jobs, all required provisions, and a current dependency
+view. It makes the prepared provisions visible together.
 
-公开的依赖视图由已提交代际组成。可选依赖变化或选中代际过时后，先退役旧 episode 再激活新的视图。
-共享服务的优先级处理保留冲突，私有服务按祖先作用域解析。启动和反应子组件继承父组件已提交的全局选择，
-当前选择不一致时阻止旧子组件开始。组件、子组件、业务调用和临时资源使用同一套所有权与退役关系。
+Retirement closes publication and admission before signaling cancellation. It waits for accepted
+acquisitions to settle, releases leases in reverse acquisition order and then releases
+dependencies. A driver owns partial allocations until it delivers the lease. A late delivery
+after closure triggers one compensation attempt. The driver's contract determines whether
+external work completes and whether release succeeds. The same ownership and retirement
+mechanisms cover component episodes, their children, invocations and temporary resources.
+[Manage resources](../how-to/manage-resources.md)
 
-有序中间件也是服务协议成员。它使用同一套令牌登记与撤销机制，按优先级和稳定键排序。
-运行时在第一个处理器开始前接纳全部层并持有各自的代际。处理器的 `next()` 只能推进一次已接纳的下一层，
-后续工作排空前不能释放相关持有权。短路的尾部释放预留代际，无需执行业务回调。
-[有序中间件指南](../guide/direct-effects.md#ordered-middleware)
+A committed view includes optional bindings. Losing one or selecting a different generation
+can retire an episode and start a replacement. Global selection preserves explicitly represented
+priority conflicts. Private services resolve through the lexical ancestor chain. An inherited
+child view must still match the selected public generations when the child starts.
+[Handle hot reload](../how-to/handle-hot-reload.md)
 
-同步 TypeScript 局部计算可使用普通控制流，条件和循环内均可调用能力。运行时执行并记录实际发生的效果，
-激活开始时只解析当前依赖视图。
-准入能限制效果数；启动函数本身是否终止、是否依赖未托管状态需要独立证明。动态效果拒绝、异常和部分启动失败
-都必须清理已获得的托管所有权。
+## Invocation and draining
 
-## 调用作用域
+For a route, the application contributes a handler at activation. Dispatch chooses a currently
+published candidate. The host facade created by `runtime.bind` reselects on every call. An
+already admitted handler uses the invocation scope and its pinned permissions. Async-context
+checks guard the host entry point against use from managed computation.
 
-以 Router 为例，组件在激活时通过 `router.get(path, handler)` 拥有一条注册。分发时根据已发布的观察选择处理器。
-接纳一次调用会原子地检查路由、所属组件和权限视图仍可接纳，并固定每个获准使用的服务代际。关闭接纳的状态变化
-先于通知取消，防止取消监听器重入时接纳新请求。已经接纳的调用继续使用已固定的引用，完成后释放。回调直接接收请求和
-作用域，可以运行普通异步 TypeScript，通过 `scope.use(Database)` 查询或执行持久业务事务。
+| Phase      | Effect                                                                                                                                       |
+| ---------- | -------------------------------------------------------------------------------------------------------------------------------------------- |
+| Admission  | Check the route, component and complete allowed dependency view together. Take holds on the owner and required physical generations.         |
+| Execution  | Expose a limited facade and a cancellation signal. Record acquired temporary resources under this invocation.                                |
+| Draining   | Close new admission before notification. Retain generations until admitted callbacks and their recorded work finish.                         |
+| Completion | Clean up call-local resources and then release holds. Repeated completion observes the prior result.                                         |
+| Retirement | Release component resources and bindings after child scopes and holders have exited. Record failed cleanup according to the driver contract. |
 
-| 状态 | 接纳与资源行为                                                               |
-| ---- | ---------------------------------------------------------------------------- |
-| 接纳 | 同一步检查活性、关闭标记和代际，再为组件与全部所需代际获取持有权。           |
-| 执行 | 向作用域提供限权、代际固定的引用及取消信号，所有临时资源记录在该调用下。     |
-| 排空 | 关闭新调用，可发送协作取消。继续持有旧代际，直到回调和已登记的宿主操作结束。 |
-| 结束 | 完成或确认取消后，清理临时资源，再释放持有权。重复结束只观察已完成的结果。   |
-| 退役 | 组件和被依赖代际在子作用域与持有者全部退出后释放。失败清理按驱动契约记录。   |
+The operation facade checks scope lifetime and permissions on entry. Immutable business values
+can be returned from a scope. Live handles require a valid owner, and the analyzer tracks escapes
+through captures, aliases, returns and calls. A cancellation request alone releases no hold.
+Shutdown can remain pending while an admitted handler or driver has yet to acknowledge
+completion. [Scope reference](../reference/scopes.md) · [Generation pinning](../explanation/generation-pinning.md)
 
-引用的操作通过有生命周期检查的门面进入服务。应区分可带出作用域的不可变业务数据与只能在作用域内使用的句柄。
-运行时在调用入口验证存活及权限，静态分析跟踪捕获、别名、返回和跨调用传播。长期后台任务同样绑定所有者和代际，
-给出结束协议。异步获取在调用宿主驱动前预留清理所有权，关闭后收到迟到的成功结果时仍然执行一次释放。
-卸载进度依赖回调最终结束或确认取消及驱动清理契约。
+Middleware uses the same per-registration tokens. The runtime resolves the order by priority and
+stable key, admits the full snapshot before the first handler runs and pins all its generations.
+Each `next()` advances at most once to the next admitted layer. Short-circuited tail layers
+release their reserved holds without running. Started work drains before its holds are released.
+[Write middleware](../how-to/write-middleware.md)
 
-## 观察与合流
+## Observation and confluence
 
-数据贡献通过其代数声明等价。函数贡献可携带不透明的调用对象，其操作令牌用于撤销。
-同一路径存在多个最高优先级可执行贡献时报告冲突。执行引用、函数名、源码字符串和应用标签都只提供
-各自的标识信息；函数语义等价需要领域证据及固定捕获环境。路由可观察结果包括缺失、唯一候选和冲突。
-配置合流的定理范围包含经证明的服务观察。业务查询、网络及数据库事务的结果另有前提。
+A member algebra defines equivalence for data observations. Executable registrations use opaque
+callable values and independent undo tokens. If distinct executable candidates share the
+highest priority at one position, the runtime reports a conflict. Establishing equivalence of
+functions would require domain-specific evidence about their behavior and captured environment.
+Route configuration can expose absence, one selected registration, or a conflict. Business I/O
+and database results remain subject to separate assumptions.
+[Contribution algebras](../explanation/contribution-algebras.md) · [Formal guarantees](../explanation/formal-guarantees.md)
 
-## 静态分析和形式化边界
+## Static analysis and Rocq boundaries
 
-分析器处理实际执行的 TypeScript。跟踪服务和组件身份、调用目标、传递效果、所有权与逃逸，分析可达子组件、
-路径供给、执行有限性、环境读取、未托管操作以及配置和依赖视图固定时的确定性。第三方摘要需要与当前实现绑定。
-反例给出可定位证据，证据不足返回 `Unknown`。运行时独立落实结构性的构造约束。
+The analyzer examines the TypeScript that the runtime executes. It tracks service and
+component provenance, authority, call targets, effects, ownership and escapes. Additional
+obligations concern provisions, possible children, finite execution and determinism under a
+fixed configuration and view. A confirmed failure carries source evidence. An unresolved
+obligation yields `Unknown`. Runtime checks enforce structural obligations independently.
+[Static analysis](../explanation/static-analysis.md) · [CLI reference](../reference/cli.md)
 
-`traceLifecycle` 记录基础内核实际执行的事件。声明、实例、代际、绑定和逆操作使用彼此独立的数字身份。
-回放从声明重新计算依赖视图和提供者选择，跟踪子组件、调用和持有关系，并重放关闭批次及清理顺序。
-回调回放以运行时记录的规范位置为输入，从所有权日志推导仍可持有全部所需代际的注册项。
-选择和广播分别检查唯一最高优先级和完整的接纳批次。调用资源与调度事件共用轨迹顺序和调用身份。
-回放从组件声明和选中的代际重建调用权限，并区分本地作用域关闭与调度器释放代际持有。
-父调用的工作票据要等所有已接纳的子调用释放持有后才能结束。异步启动也使用同一条轨迹。
-回放从依赖视图和撤销日志推导启动依赖与票据次序，并将迟到租约的补偿结果与原撤销令牌对应。
-键投影、业务代码及宿主操作结果各有独立的证明义务。
+An abstraction relates runtime instances, generations, bindings and inverses to Rocq states.
+Ordinary local evaluation can stutter. A synchronous activation can correspond to several
+formal steps. The relevant observation boundaries include commit, rollback and the return of
+business results. Closures, key projectors, operation implementations and driver outcomes
+each need an explicit host or source-level contract.
 
-用抽象映射 `α` 把宿主的代际、作用域、绑定、托管贡献和撤销记录映射到参考状态。一般局部运算对应停顿，
-一次同步激活可对应若干 Rocq 转换。证明或检查逐操作的前提，给出提交、失败回滚和对业务可见的观察边界。
-闭包、业务操作与驱动 I/O 的抽象需要明确环境契约。形式化证明和运行对照都记录适用范围。
+`traceLifecycle` records actual events with distinct identities for declarations, instances,
+generations, bindings and inverse operations. Replay reconstructs dependency selection, child
+ownership, invocation authority and close batches. It checks selection and multicast admission
+against visible candidates and live holds. It distinguishes local completion from scheduler
+release, checks that a parent's work lasts through its admitted children, and matches late
+startup compensation to the original undo token.
 
-必需依赖的启动、提供者切换和退役回放逐步运行上游的 `Scoped.kstep`。根槽位和创建子组件时的槽位重建作用域，
-每项服务绑定的 PID 取自上游创建绑定的步骤。同一代际提供的多个服务仍然拥有独立 PID。
-回放用这些身份核对 `LBegin` 的加载视图，并在 `LUndo` 中核对准确撤销的绑定。
-一次子树关闭对应一段上游转移。生成的子组件 `ODispose` 可用于 `Scoped.krun` 的可达性证明。
-可选依赖先由作用域选择确定物理键，再由 `Optional.xstep` 核对完整视图和只因可选绑定改变而触发的退役。
-子组件读取父代已提交的可选视图，调用排空仍使用完整的代际持有关系。
-当前启动失败以 `PFail` 进入退役。`ViewFail` 保存包含必需和可选依赖的完整 PID 视图，并用重新选择后的视图检查自动重试。
-仅可选绑定过时的启动也会执行 `Optional.LDivert`，随后拒绝的旧驱动只参与排空。
-显式重启失败根组件对应上游 `OReset`。如果清理还在进行，先完成 `LUnloaded` 再清除失败。
-静态装配等价使用上游的端点定理。回放验证稳定的组件体、供给和秩，确认隔离的两条轨迹都已静止且排空，
-并按稳定根槽位比较规范化状态。该认证要求清单只有必需依赖、端点无失败。已核验的公开服务名还会比较获选作用域和平局。
-联合回放同时检查在途调用的持有、排空与托管效果的清理。静态装配端点之外的观察由各自的语义和工程用例核对。
+The following reference connections state the main boundaries of the checked profiles.
 
-`Ext.Intersect` 已刻画父组件与已提交依赖交集中的子生命周期，以及持有依赖时的卸载阻塞。
-调用扩展已给出原子接纳、代际持有、排空、取消确认及宿主操作结束的模型。适用范围和证明见
-[调用验证](../../verification/README.md)。`Resource.rstep` 提供释放结果的
-已有记账规则。组合模型应证明调用持有的代际继续存活、关闭后拒绝新调用、每次清理与解绑定恰好一次，
-并在有限、rank 和结束前提下收敛。为作用域、可选依赖、排队、资源和失败语义的支持组合建立新的对应证据。
+- Required-dependency startup, replacement and retirement replay use upstream `Scoped.kstep`.
+  Stable root and child slots reconstruct scopes. Separate PID identities cover distinct
+  services even when they share a runtime generation. `LBegin` checks the captured view,
+  `LUndo` checks the precise binding removed, and a subtree close expands into an upstream run.
+- Optional replay uses scoped selection for the physical key and `Optional.xstep` for the full
+  captured view. Children inherit the parent's committed optional view. `Optional.LDivert`
+  handles a startup superseded solely by an optional binding change.
+- A current startup failure enters retirement through `PFail`. `ViewFail` records all required
+  and optional PIDs and can invalidate a failure when selection changes. Explicit restart uses
+  `OReset` after `LUnloaded` if cleanup is still in progress.
+- The static assembly certificate checks the supported declaration catalog and rank, decides
+  whether traces are settled and drained, then compares normalized endpoints by stable root
+  slot. Its original upstream profile uses required dependencies and failure-free endpoints.
+  Separate optional endpoint evidence checks complete physical captures in the supported profile.
+- `Ext.Intersect` describes lifetime intersection and dependency holds. The invocation
+  model adds atomic admission, closure, draining and completion. Its physical-hold
+  correspondence has explicit premises. `Resource.rstep` supplies abstract resource result
+  accounting. Driver completion remains a host contract.
 
-## 验收证据
+These results support specific reference relations and checked executions. A general transition
+refinement for arbitrary TypeScript would require proving all relevant runtime steps and
+combinations against their abstract semantics. The verification guide identifies which
+connections are proved and which are tested or conditional.
+[Verification procedure](../../verification/README.md) · [Guarantee matrix](../guarantees/theorem-mapping.md)
 
-以同一个综合应用展示独立配置的插件、私有与可选服务、数据库事务、HTTP 回调、事件及后台任务。
-在可控屏障下让请求跨越卸载和提供者热替换，检查旧请求存活、新请求接纳和后续新代际绑定。
-验证部分初始化失败、重复清理、竞争与嵌套所有权，运行报告中的真实迁移反例及正向对照。
-以相同负载和明确测量边界比较原生 Cordis 的生命周期、分发与分析成本。API、迁移、保证、分析能力和
-复现实验应当能追到对应的工程及证明入口。 [工程目标](../GOAL.md)
+## Engineering acceptance
+
+Acceptance exercises independent configuration, private and optional services, database
+transactions, HTTP handlers, events and background work. Tests hold calls across withdrawal and
+replacement and inspect old work, new admission and subsequent binding. They also cover partial
+startup failure, exact cleanup, competition and nested ownership. Migration experiments compare
+equivalent behavior, lifecycle outcomes and overhead under declared workloads.
+[Project goals](../GOAL.md) · [Research record](../research-status.md)

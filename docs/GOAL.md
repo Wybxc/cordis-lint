@@ -1,91 +1,122 @@
-# 工程目标
+# Engineering goals
 
-以原始上游 [cordis-rocq](https://github.com/alpha-beta-eta/cordis-rocq) 的机械化生命周期语义为基础，
-交付可在实际 Cordis 应用中采用的 TypeScript 生命周期效果系统。`cordis-safe` 提供构造 API 与统一运行时，
-`eslint-plugin-cordis` 提供独立程序分析器、ESLint 规则和 CLI。`cordis-research` 维护研究与复现实验，
-`cordis-lint` 通过固定版本的子模块使用形式化，并持续跟进原始上游。成果交付到 GitHub 主分支。
+Cordis Lint develops a practical TypeScript lifecycle effect system grounded in the original
+[cordis-rocq](https://github.com/alpha-beta-eta/cordis-rocq) semantics. `cordis-safe` provides the
+construction API and runtime. `eslint-plugin-cordis` provides the standalone analyzer, ESLint rules
+and CLI. `cordis-research` keeps the research artifacts and reproduction experiments. Cordis Lint
+pins its Rocq submodule and follows the original upstream repository. Engineering results go to
+the main branch.
 
-长期目标是建立可用于复杂工程的可组合生命周期编程框架。以效果所有权、作用域、组合与撤销语义
-能否解释并解决真实生命周期错误为研究假设，同时考察表达能力、正确性、开发体验和工程可用性。
-持续追踪反例、形式化证据、源码与可复现实验。[研究记录](research-status.md)
+The long-term goal is a composable lifecycle framework for real applications. The research
+question is whether explicit ownership, lifetime boundaries, effect composition and withdrawal
+can express and prevent actual lifecycle failures. Evaluate expressiveness, correctness,
+developer experience and practical adoption together. [Evidence and open questions](research-status.md)
 
-以真实应用暴露的表达缺口选择下一项研究，优先复用身份、作用域、环境、代数、计算与观察的组合语义。
-编程和 API 设计可以随反例与理论证据调整。功能等价的对照需记录手动生命周期管理、分析覆盖、动态行为及实际开销。
-组合定理、参考语义、受检执行和有限实验分别记录覆盖范围，持续检验研究假设。
+Choose research priorities from the limitations real applications expose. Reuse composition of
+identity, scope, environment, algebra, computation and observation. Counterexamples and proof
+evidence can change the API. Matched application comparisons should disclose manual coordination,
+analysis coverage, dynamic behavior and measured costs. Record the scope of proofs, reference
+semantics, checked executions and finite experiments independently.
 
-## 命令式 TypeScript，声明式生命周期语义
+## Imperative TypeScript with lifecycle semantics
 
-组件是普通 TypeScript 函数，在依赖环境就绪时直接执行。允许变量、局部可变数据、条件、循环、
-高阶函数、闭包和模块化抽象。使用类型化服务标识、组件引用和独立实例配置组合应用，同一套接口
-允许第三方组件、领域服务和真正的业务回调。激活期间通过 capability 执行受控生命周期效果，
-运行时管理所有权、依赖代际、调度、发布及撤销。
+Components are ordinary TypeScript functions that execute when their dependencies are ready.
+They can use variables, local mutation, conditions, loops, higher-order functions and closures.
+Typed service references, component references and per-instance configuration support both
+application components and third-party extensions. Controlled activation capabilities execute
+managed effects. The runtime owns dependency generations, scheduling, publication and withdrawal.
 
-应用的主要执行路径为组件函数、受控效果和生命周期运行时。元数据用于准入，形式化指令、回放轨迹和逆操作日志
-用于验证。任何强制的预先 elaboration、完整计划生成和可选依赖组合枚举都须从应用的主要执行路径移除。
+The application path runs the component function through controlled effects and the lifecycle
+runtime. Metadata supports admission. Formal instructions, traces and inverse records support
+verification. Keep whole-program elaboration and optional-view enumeration out of this path.
 
-服务可以同时定义构造能力、业务接口、效果代数和宿主实现。提供具备形式化依据的注册表、多重集、
-优先级寄存器、乘积和作用域资源构造器。第三方自定义代数按契约和证据获得相应保证。
+A service can combine construction capabilities, business operations, effect algebras and host
+implementations. Develop registries, multisets, priority registers, product algebras and scoped
+resources with formal evidence. A third-party algebra earns the guarantees of the contracts and
+proofs that apply to it.
 
-## 可组合的类型化服务协议
+## Composable service protocols
 
-每个服务以不透明引用表达身份，并在一个提供者代际内组合不同语义的操作成员。由同一份协议声明推导
-提供者实现、激活注册与调用门面。通过成员访问调用业务操作、选择型回调和多订阅广播，宿主每次重新解析
-公开代际，调用作用域使用其已固定的代际。第三方可以显式定义或扩展协议。
+Opaque service identities can combine different operation semantics within one generation.
+A protocol declaration determines the provider contract, activation registrations and invocation
+facade. Member access supports business operations, callback selection and multicast. Each host
+dispatch resolves the current public generation, while an invocation uses its captured generation.
+Third parties can explicitly define or extend protocols.
 
-结构化键用明确的键代数表示业务位置。回调默认隔离成员命名空间。领域等价由显式投影定义，键等价与
-回调等价分别处理。将精确撤销和逐成员观察与 Rocq 的服务代数对应，程序分析跟踪协议、权限和操作描述符的真实来源。
+Structural keys express a business position under a specified key algebra. A callback has its own
+namespace by default. A projector expresses domain equivalence. Key equality and callback
+equivalence have separate rules. Connect exact withdrawal and member-level observation to the
+Rocq service algebras. Track the real provenance of protocol, permission and operation references
+in the analyzer.
 
-## 业务执行与生命周期
+## Business execution and lifetimes
 
-异步业务回调在调用作用域中执行。调用固定其所属组件和获准使用的服务代际，临时资源随调用释放，
-组件托管效果随组件卸载撤销，持久业务写入遵循业务契约。卸载先关闭新调用，再等待已进入的调用
-完成并清理，或确认取消和清理，最后释放依赖。发送取消信号只触发协作。运行时的作用域检查和静态逃逸
-分析共同约束服务引用。用明确的观察等价处理函数贡献，无法判定等价的同优先级处理器产生确定的冲突。
+An asynchronous call pins its owning component and authorized service generations. Call resources
+retire with the invocation. Managed component effects withdraw with their owners. Durable writes
+follow the application contract. Close admission before waiting for accepted work to finish and
+clean up, or for cancellation to be acknowledged and cleaned up. Cancellation itself is cooperative.
+Combine scoped runtime guards with static escape analysis. Use explicit observation equivalence for
+function contributions and a deterministic conflict when several top candidates remain.
 
-## 可组合的生命周期计算
+## Composable lifecycle computation
 
-以 Scope、Environment、Algebra 和 Computation 统一所有权、解析权限、可逆效果与同步或异步执行。
-优先实现提供者调用作用域，在提供者已提交的环境中运行受管理的子调用，绑定自身服务与依赖代际，
-传递取消，并按子调用、资源、父调用的次序排空。保留同步操作的直接调用。进一步用交集生命周期建立
-一等子作用域、结构化并发、临时组件和多步异步启动，明确所有权转移与发布条件。
+Unify ownership, environment resolution, reversible effects and computation around Scope,
+Environment, Algebra and Computation. Run scoped provider operations in the provider's committed
+view, with holds on dependencies and authorized access to its own services. Propagate cancellation
+and drain child work and resources before its owning call. Retain lightweight synchronous operations.
+Use intersection lifetimes to develop first-class child scopes, structured concurrency, temporary
+components and multi-step startup. State ownership transfer and publication conditions.
 
-将服务成员建立在可组合的贡献、索引、乘积、选择、有序观察和聚合代数上。证明精确撤销、独立性与
-组合性质的适用条件，以有序中间件验证排序、冲突、调用快照和短路。第三方代数按其契约和证据获得相应保证。
-成员级权限投影应限制实际门面，区分注册、订阅、调用和触发。Realm、隔离、重绑定、拦截及重导出应作为
-环境变换组合，同步检查类型兼容、权限与已经固定的代际。
+Build service members from composable contribution, indexing, product, selection, ordering and
+aggregation algebras. Prove where exact withdrawal and independence compose. Ordered middleware
+should exercise order, conflict, snapshot and short-circuit behavior. Member grants constrain the
+actual facade and distinguish registration, subscription, invocation and emission. Compose Realm
+isolation, rebinding, interception and re-export as environment operations that respect protocol
+compatibility, authority and pinned generations.
 
-建立第三方模块的增量准入和响应式托管派生，证明有限外部输入下的收敛条件及派生观察的稳定性。
-用模块化 Web 服务或 Agent Harness 验收提供者内部事件、中间件、会话、多租户隔离、动态工具、响应式路由、
-蓝绿切换和多步失败清理。用功能等价的原生 Cordis 应用比较表达能力、生命周期行为、分析结果和开销。
+Develop incremental admission for third-party modules and managed reactive derivation. Establish
+convergence conditions after finite external input and stable derived observations. Exercise
+provider-owned events, middleware, sessions, tenant isolation, dynamic tools, reactive routes,
+blue-green replacement and partial startup failure in modular applications. Compare equivalent
+native Cordis implementations on expressiveness, lifecycle behavior, analysis and cost.
 
-## 组合规律与真实迁移
+## Composition and real migrations
 
-优先推进通用服务代数、真实 Cordis 应用迁移和全局进展理论。用独立所有权的贡献解释索引、选择、排序、
-聚合与执行。让多个领域观察共享同一份已有所有者的贡献，并验证第三方能组合这些原语。
-以已审计的 dsh 插件和宿主为迁移对象。记录业务等价、消除的生命周期错误、仍需承担的宿主契约、
-源码分析覆盖和相同实际负载下的成本。用新建应用补充迁移实验暴露的表达限制。
+Prioritize general service algebras, real application migration and global progress theory.
+Use independently owned contributions for indexing, selection, ordering, aggregation and execution.
+Let multiple domain observations share a single owned contribution and check that third-party
+packages can compose the constructors. Migrate audited DSH plugins and hosts. Record equivalent
+business behavior, corrected lifecycle failures, remaining host contracts, analysis coverage and cost
+under matching workloads. Use new applications to exercise capabilities beyond those migrations.
 
-分别定义绑定一致性、贡献观察一致性、发布版本一致性和业务事务一致性。研究跨操作的显式观察范围、
-多项托管变更的原子发布、派生失效及旧版本排空，以及动态组件和长期作用域与环境变换的组合。
-分析器优先检查跨模块权限来源、作用域逃逸、异步任务所有权、资源契约和派生依赖。第三方摘要需要可检验的证据。
+Specify binding consistency, contribution observation consistency, publication version consistency
+and business transaction consistency. Develop explicit cross-operation observation boundaries,
+atomic managed publication, reactive invalidation, old-version drain, dynamic components and
+long-lived scopes. Prioritize cross-module authority, escape, async ownership, resource contracts
+and derivation dependencies in the analyzer. Third-party summaries require checkable evidence.
 
-以抽象演算陈述通用进展定理，分别证明可执行判据与运行时精化。明确有限外部输入、宿主重入、异步任务和
-清理终止的前提，从调度前缀计数推进到良基性和收敛。通用理论的上游评审与下游实现、迁移和验证并行推进。
-用独立安装、诊断、生命周期观察及性能基准验收工程可用性。
+State progress theorems in an abstract calculus and prove checker correctness and runtime refinement
+separately. Make finite inputs, host reentry, async settlement and cleanup premises explicit.
+Move from finite trace bounds to well-foundedness and convergence. General upstream review proceeds
+alongside downstream implementation, migration and verification.
 
-## 证明义务与交付验收
+## Acceptance criteria
 
-- 建立实际 TypeScript 效果执行到 Rocq 生命周期转换的抽象映射。说明局部计算、同步激活、异常回滚、
-  异步调用、闭包和资源释放的对应关系。逐项建立良构、生命周期安全、释放次序、终止与进展、精确恢复、
-  合流、静态装配、作用域与失败恢复的保证，记录适用前提和证据强度。
-- 统一组件、调用、依赖视图、资源、准入与退役。为可选依赖、作用域、排队、资源与失败语义的支持组合
-  建立相应不变量与证明。形式化门禁固定上游版本，并运行独立的参考对照和工程回归。
-- 让 API 和运行时负责服务权限、效果拥有者、代际、逆操作和释放次序。分析器为实际执行的程序检查跨过程
-  效果、别名、逃逸、所有权及有限性。保留 Verified、Refused、Unknown，严格认证拒绝 Unknown。
-- 以一个综合应用验收 HTTP、事务数据库、并发请求、插件、事件监听、后台任务、私有服务、可选依赖和热重载。
-  覆盖代际切换、请求期间卸载、部分失败、反复安装与释放、隔离、竞争和嵌套生命周期。用原生 Cordis 的
-  实际案例及正向对照检验迁移，并提供匹配负载下可复验的运行与分析开销比较。
-- 交付标准构建、类型检查、测试、CI、独立安装和发布门禁，以及 API、编程和迁移指南、形式化保证矩阵、
-  静态分析能力矩阵与可复现实验。 [报告验收矩阵](guarantees/limitations.md#practical-acceptance-from-the-dsh-report)
+- Establish the abstraction from actual TypeScript execution to Rocq transitions. Explain local
+  computation, synchronous activation, rollback, async invocation, closures and resource release.
+  Track well-formedness, lifecycle safety, ordering, progress, termination, exact recovery,
+  confluence, static assembly, scope and failure evidence under their premises.
+- Unify components, invocations, views, resources, admission and retirement. Prove the supported
+  compositions of optional, scoped, queue, resource and failure semantics. Reproduce the fixed
+  upstream reference, independent replay and engineering regressions.
+- Enforce authority, ownership, generation identity, inverse operations and release ordering through
+  the API and runtime. Analyze effects, aliasing, escapes, ownership and finite work where supported.
+  Retain Verified, Refused and Unknown. Reject unknown obligations in strict certification.
+- Exercise HTTP, transactional storage, concurrent requests, plugins, listeners, background work,
+  private services, optionals and hot reload in an application. Cover partial failure, repeated
+  teardown, isolation, competition, nested ownership and generation replacement. Reproduce the
+  native failures and matching workloads. [Report acceptance matrix](guarantees/limitations.md#practical-acceptance-from-the-dsh-report)
+- Provide standard build, type, test, CI, standalone install and release gates. Deliver a tutorial,
+  focused guides, references, guarantee and analysis coverage, and reproducible examples.
 
-[直接执行架构](architecture/lifecycle-effects.md)
+[Direct execution architecture](architecture/lifecycle-effects.md)

@@ -1,245 +1,441 @@
-# 可组合生命周期编程研究记录
+# Composable lifecycle programming research
 
-## 研究假设与检验
+## Research question and evaluation
 
-复杂应用的一类生命周期故障来自效果的归属、存活区间和撤销条件没有在接口中表达。
-项目检验能否用普通 TypeScript、类型化服务、作用域与可组合代数表达这些条件，同时保留应用原有功能。
-评估同时考察表达范围、正确性、开发体验和工程可用性。迁移对照应使用相同业务功能，
-观察开发者要手动维护的资源和关系、源码分析的结论、实际退役行为以及运行开销。
-[工程目标](GOAL.md) · [dsh 报告的验收场景](guarantees/limitations.md#practical-acceptance-from-the-dsh-report)
+Some application lifecycle failures arise when an interface leaves effect ownership, lifetime,
+or withdrawal conditions implicit. This project tests whether ordinary TypeScript, typed
+services, scopes, and composable algebras can express those conditions while preserving the
+application's existing behavior.
 
-## 已建立的证据
+The evaluation covers expressiveness, correctness, developer experience, and practical use.
+Each migration comparison keeps the business functionality constant and measures the resources
+and relationships developers track by hand, the findings available from source analysis,
+actual retirement behavior, and runtime overhead.
+[Engineering goal](GOAL.md) ·
+[Acceptance scenarios from the dsh report](guarantees/limitations.md#practical-acceptance-from-the-dsh-report)
 
-| 问题                                       | 当前证据                                                                                                                                                  | 边界                                                                                       |
-| ------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------ |
-| 有序业务计算能否建立在可独立撤销的贡献之上 | 中间件以优先级和 UTF-16 键确定顺序，安装次序和分配的令牌不参与排序。Rocq 证明了有序贡献的置换不变性和重复坐标冲突的稳定性。                               | 业务结果还取决于输入、回调和宿主状态。                                                     |
-| 跨退役的组合调用能否安全运行               | 整批准入固定各层的代际。联合回放检查单次 `next()`、预留层的进入或释放、以及精确确认。真实 HTTP／SQLite 对照涵盖调用 `next()` 前和等待下游期间的两种退役。 | 回放接受执行记录中的宿主结果。完整的 TypeScript 精化需要把所有相关执行路径连接到参考语义。 |
-| 启动与清理能否跨阶段组合                   | 启动任务顺序获取资源，统一发布准备好的服务。实际文件句柄和 SQLite 回归覆盖迟到补偿、失败和替换。                                                          | 任意驱动的释放正确性、启动读取稳定性与终止性需要独立证据。                                 |
+## Evidence at a glance
 
-在受控中间件对照里，原生实现具有相同的排序、冲突和登记撤销规则。退役审计层时，
-原生对照的旧请求访问了已关闭的 SQLite 连接。受管实现保留该调用的连接直到确认，
-两种交错下旧请求均成功，新请求也都跳过已退役层。微基准另行记录稳定服务下的生命周期与分发成本。
-[对照实验](../tests/integration/ordered-continuation-evidence.test.mjs) · [基准命令与结果](../benchmarks/README.md#ordered-middleware)
+| Question                                                                    | Evidence                                                                                                                                                                                                                                                  | Boundary                                                                                                                                                          |
+| --------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Can ordered business computation use independently withdrawn contributions? | Middleware order depends on priority and UTF-16 key order. Rocq proves permutation invariance and stable conflict detection for duplicate coordinates.                                                                                                    | Business results also depend on inputs, callbacks, and host state.                                                                                                |
+| Can composed calls survive retirement?                                      | Batch admission pins each layer's generations. Joint replay checks one-shot `next()`, entry or release of reserved layers, and exact acknowledgment. An HTTP and SQLite comparison retires a layer before `next()` and while waiting for downstream work. | Replay uses host outcomes recorded in the trace. A full TypeScript refinement requires a connection from each relevant execution path to the reference semantics. |
+| Can startup and cleanup compose across phases?                              | Startup acquires resources sequentially and publishes prepared services together. File and SQLite regressions cover late compensation, failure, and replacement.                                                                                          | External release correctness, startup input stability, and termination each require evidence.                                                                     |
 
-静态分析依据具体语义义务给出 Verified、Refused 或 Unknown。类型化接口和运行时可强制
-的权限与清理由构造机制承担。证明、参考语义、受检轨迹和实测的覆盖范围记录在验证入口与保证矩阵中。
-[验证入口](../verification/README.md) · [定理与工程对应](guarantees/theorem-mapping.md) · [静态分析边界](reference/cli.md)
+In the controlled middleware comparison, the native implementation has the same ordering,
+conflict, and registration withdrawal rules. When the audit layer retires, an old request
+in the native implementation attempts to use a closed SQLite connection. The managed version
+retains that connection until the call acknowledges. The old request succeeds in both tested
+interleavings, and fresh requests skip the retired layer. Microbenchmarks report lifecycle and
+dispatch costs under a stable workload.
+[Middleware comparison](../tests/integration/ordered-continuation-evidence.test.mjs) ·
+[Benchmark commands and results](../benchmarks/README.md#ordered-middleware)
 
-原生 Cordis 与受管 Agent Harness 在相同的文件工具、会话 SQLite、工具选择与权限策略下
-产生相同的 26 条业务和资源事件及 12 条完成通知。两边均在既有文件调用确认后才完成 Blue 退役。
-原生适配器自行追踪已接纳的调用和清理顺序，受管适配器使用作用域和投影。联合回放核对受管调用的实际成员、
-权限来源及服务代际，并拒绝插入的 7 条非法记录。这组早期对照使用独立运行时实例。
-[运行方式](../examples/agent-harness) · [对照验收](../tests/integration/agent-harness.test.mjs)
+The source analyzer reports Verified, Refused, or Unknown for individual obligations. Typed
+interfaces and runtime guards enforce the authority and cleanup rules they can check at their
+boundaries. The verification entry point and guarantee matrix identify which claims have a
+proof, reference semantics, checked trace, or measured result.
+[Verification](../verification/README.md) · [Theorem mapping](guarantees/theorem-mapping.md) ·
+[Analyzer scope](reference/cli.md)
 
-发布版 `dsh-free-search@0.9.82` 的 `cache_search` 工具已接入受管协议。两端复用同一工具定义、DSH
-执行器与 SQLite 数据，对照模型可见的 schema、真实查询结果、参数错误和语言切换。重启 prompt 提供者后，
-原生端失去工具，需要重装插件。受管端停止新准入，同时保留两条已准入调用及其原代际，排空后自动恢复目录与执行。
-缓存仍由上游模块持有，这组实验覆盖工具注册、调用与提供者代际。
-[锁定依赖及复现命令](../examples/dsh-free-search-cache)
+## Application comparisons
 
-同一 SQLite 负载的计时交替运行原生和受管路径，并输出逐轮样本。两条路径共用 DSH 业务处理，
-各自使用不同的登记解析和管线复用方式。结果衡量这项迁移的实际端到端路径。
-[计时方法及结果](../examples/dsh-free-search-cache#steady-state-timing-on-the-same-workload)
+### Agent Harness and the DSH migrations
 
-同一发布版的设置编辑器也已迁移。对照使用真实 DSH 宿主、身份验证和配置编辑器，
-检查正常读取、写入、旧修订拒绝及 YAML 持久状态。原生插件在撞名后仍活跃，但占位处理器返回 HTTP 418。
-受管入口在两种安装顺序下都返回 409，且不运行竞争处理器。被真实文件锁暂停的写入跨逻辑提供者退役完成，
-替换后可读取刚提交的设置。宿主 HTTP 监听器在此期间保持运行。
-[设置迁移与复现](../examples/dsh-free-search-settings)
+Native Cordis and the managed Agent Harness produce the same 26 business and resource events
+and 12 completion notifications with the same file tools, SQLite sessions, tool selection,
+and permission policy. Both wait for an existing file call to acknowledge before completing
+Blue's retirement. The native adapter tracks admitted calls and cleanup order directly.
+The managed adapter uses scopes and projections. Joint replay checks the actual member,
+source of authority, and service generation, and refuses seven inserted invalid receipts.
+This initial comparison uses separate runtime instances.
+[Agent Harness](../examples/agent-harness) · [Acceptance test](../tests/integration/agent-harness.test.mjs)
 
-同一真实 profile 中的认证设置写入也已经连接到工具执行。原生 DSH 保留原插件 fiber 和配置引用，
-工具目录随 `promptLanguage` 持久写入切到中文。受管路径接收真实设置事件，用原发布包的工具定义构建新版本。
-新调用的目录与查询结果对照原生中文路径，持有英文租约的旧调用完成 SQLite 查询后仍读取英文目录，
-两次调用共享同一组件代际。
-[同一 profile 的组合验收](../examples/dsh-free-search-settings#one-profile-from-settings-edit-to-tool-invocation)
+The managed protocol also hosts the published `dsh-free-search@0.9.82` `cache_search` tool.
+Both paths share the tool definition, DSH executor, and SQLite data. The comparison checks
+the model-visible schema, real query results, argument errors, and language switching.
+Restarting the prompt provider drops the native registration until the plugin is reinstalled.
+The managed version suspends fresh admissions, retains two admitted calls and their original
+generation, and restores discovery and execution after drain. The upstream module still owns
+the cache. The experiment covers registration, invocation, and provider generations.
+[Pinned dependencies and reproduction](../examples/dsh-free-search-cache)
 
-使用 `cordis-lint check --effects --project examples/agent-harness/tsconfig.json --format json`
-可复验静态分析覆盖。改为目录与执行共用登记后，重新测得 29 个声明、184 项义务，其中 60 项有证据、124 项为 Unknown，0 项被拒绝。
-启动读取站点的声明权限已获得证据。主要缺口包括有序中间件的顺序与回调、子作用域中的异步工作和不透明宿主资源，
-严格认证仍拒绝这些 Unknown。
+The steady-state comparison alternates native and managed runs against the same SQLite
+workload and records each round. The paths share DSH business processing and have different
+registration lookup and pipeline reuse strategies. The measurements cover the actual
+end-to-end migration.
+[Timing method and results](../examples/dsh-free-search-cache#steady-state-timing-on-the-same-workload)
 
-分析器能沿真实 ESM 导入和不可变别名追踪可检查的同步原样转发函数。通过这条路径返回
-作用域或服务门面会报告逃逸。可变绑定、CommonJS 转发和不透明函数仍需要其他证据。
-[跨模块回归](../packages/eslint-plugin-cordis/test/effects-source.test.mjs)
+The settings editor from the same release has also been migrated. Both implementations use
+the real DSH host, authentication, and configuration editor. Tests cover reads, writes,
+stale-revision refusal, and persisted YAML. The native plugin stays active after a name
+collision, but the placeholder handler responds with HTTP 418. The managed route responds
+with HTTP 409 in either installation order and runs neither competing handler. A write
+blocked on a real file lock completes across logical provider retirement. The replacement
+can read the committed settings, and the host HTTP listener keeps serving throughout.
+[Settings migration and reproduction](../examples/dsh-free-search-settings)
 
-发布切换的直接和传递依赖回归都在同步取消监听器中尝试进入旧处理器。协调器先标记整个失效闭包，
-再发送取消通知。此时新调用返回缺席，旧调用仍使用已固定的代际，切换落定后的新调用使用替代代际。
-[运行时对照与回放输入](../verification/conformance/publication-cut-evidence.mjs)
+In a single real DSH profile, an authenticated settings write also drives tool execution.
+Native DSH retains its plugin fiber and configuration reference. Persisting
+`promptLanguage` switches its tool catalog to Chinese. The managed path consumes the actual
+settings event and builds a new revision from the released package's tool definitions. A new
+call matches the native Chinese catalog and query result. An earlier call holding an English
+lease completes a SQLite query and still reads the English catalog. The two managed calls
+share one component generation.
+[Single-profile acceptance](../examples/dsh-free-search-settings#one-profile-from-settings-edit-to-tool-invocation)
 
-同一已固定的组件代际可以先从旧 SQLite 草稿读摘要，再从新草稿读详情。
-`withPublication` 将多个方法绑定到一次选中的实际发布表。新发布和提供者开始退役后，已接纳的旧作用域
-仍可调用原表。回放核对同一物理依赖、精确投影、方法序号、子作用域排空和草稿释放次序。
-业务方法访问的其他共享数据仍适用各自的契约。
-[SQLite 对照与伪造回放](../verification/conformance/publication-lease-evidence.mjs)
+The dsh-ops report describes repeated restarts shifting prompt-section identifiers after a
+name collision. A controlled native comparison reproduces the drift and a call to an old
+callback. The repaired native implementation and the managed version preserve stable section
+names and notification sets.
+[Report acceptance](guarantees/limitations.md#practical-acceptance-from-the-dsh-report) ·
+[Prompt-section regression](../tests/integration/report-prompt-ownership.test.mjs)
 
-Rocq 给出实时启动读取的反例。同一组根组件、同一个已固定的代际、同样的最终贡献状态，
-两种合法执行顺序分别发布了数值 0 与 7。反例违反上游 `Covers` 的读写配对前提。
-即使读取结果不可修改，实时内容仍受调度影响。封存初始化值和可变贡献袋的乘积模型满足上游
-`ConfHyps`，读取与贡献插入可交换，所有操作和逆操作都保持初始化值。
-`published` 已接入实际提供者与启动作用域。联合回放验证生效的启动任务、捕获的代际、声明成员权限及读取值，
-并证明可接受轨迹保持已封存值。实时业务读取遵循其调用契约。
-[反例](../verification/rocq/StartupReadBoundary.v) · [封存观察代数](../verification/rocq/SealedObservation.v)
+### Source analysis on the applications
 
-Agent Harness 在同一个 SQLite 提供者中更新实时策略行后，旧启动仍读取已封存的第一版。
-切换到第二版时，过期的索引草稿没有发布，迟到的文件句柄恰好关闭一次。
-两套实现都让既有请求按旧策略完成，让新请求使用新策略，并在切换空档拒绝工具调用。
-原生适配器显式捕获版本和管理资源排空。此实验把启动输入的稳定性和业务生效时机放在同一个真实负载中检验。
-[配对复验](../tests/integration/agent-startup-policy.test.mjs) · [联合回放规则](../verification/rocq/PublishedObservation.v)
+Run `cordis-lint check --effects --project examples/agent-harness/tsconfig.json --format json`
+to reproduce analyzer coverage. After discovery and execution moved to a shared registry, the
+audit found 29 declarations and 184 obligations. It verified 60, left 124 Unknown, and refused
+none. Declaration authority at startup read sites is verified. Unknowns include middleware
+order and callbacks, asynchronous work in child scopes, and opaque host resources. Strict
+certification refuses the remaining Unknowns.
 
-单个运行时中的 Alpha 和 Beta 使用各自的工具目录、工作区和 SQLite 会话，11 次模型调用指向同一个物理代际。
-混合准入失败时整批保留原状。晚装工具只进入 Alpha，撤回期间旧文件租约持续到请求完成，Beta 的已有代际保持活跃。
-受管与原生对照的模型输入、会话记录、通知和资源动作一致。
-[Realm 配对实验](../tests/integration/agent-realms.test.mjs)
+The analyzer follows genuine ESM imports and immutable aliases to inspectable synchronous
+functions that return their argument unchanged. Returning a scope or facade through such a
+function reports an escape. Mutable bindings, CommonJS forwarding, and opaque function bodies
+require separate evidence.
+[Cross-module regression](../packages/eslint-plugin-cordis/test/effects-source.test.mjs)
 
-准入回放增加了物理通道、显式放置和导入权限。上游 `KAbove` 仍需单独建立。实际可运行的两个私有词法分支
-在复用同一名称时会触发全局秩环。Rocq 对照按词法提供者拆分名称，保留实际捕获和代际，并恢复该示例的秩。
-[Realm 检查器](../verification/rocq/RealmReplay.v) · [秩反例与拆分见证](../verification/rocq/RealmRankBoundary.v)
+## Publication and captured authority
 
-固定目录下，Rocq 证明已接纳图的秩可提升到按最近私有提供者区分的上下文行。HTTP／SQLite 对照复用同一个
-Reader 引用，Alpha 热替换与反向静态装配得到相同的 HTTP 结果和受检端点。联合回放拒绝更远的 Alpha 祖先和
-Beta 的同名私有提供者。CLI 的 `inspect --effects --lexical` 可独立检查识别到的源代码上下文。
-[一般秩引理](../verification/rocq/LexicalRealmRank.v) · [词法对照](../tests/integration/lexical-assembly.test.mjs)
+### Visibility changes and publication leases
 
-目录扩展现在有逐步对应定理。只要全部旧声明保持，且旧程序允许创建的子组件也在旧目录中，
-固定最终目录中的旧前缀与旧目录的执行状态相同。仅比较已运行的组件会漏掉尚未创建的子组件，
-Rocq 给出了会改变捕获的反例。HTTP／SQLite 对照使用真实晚准入，在两个目录下检查旧前缀，
-并在最终目录中与反向静态装配比较静止端点。
-[目录扩展定理](../verification/rocq/CatalogRunTransport.v) · [配对实验](../tests/integration/catalog-assembly.test.mjs)
+The direct and transitive publication switch regressions attempt to enter an old handler from
+a synchronous cancellation listener. The scheduler marks the entire stale closure before
+notifying listeners. At that boundary fresh calls return `absent`, admitted calls keep their
+pinned generations, and fresh calls after the switch use the replacement.
+[Runtime comparison and replay input](../verification/conformance/publication-cut-evidence.mjs)
 
-可选 Search 出现时，实际轨迹中存在必需依赖已经静止、父子组件仍保留旧捕获的切点。
-旧 HTTP 请求继续使用先前捕获的 SQLite 租约。重建后的父子组件通过完整捕获检查，
-与反向新装配中的每项当前物理绑定对应。Rocq 分别核验各次装配实际使用的 PID，
-再按规范提供者身份比较。证书以同一最终目录中的已接受回放为前提。
-[终态定理](../verification/rocq/CatalogOptionalEndpoint.v) · [配对实验](../tests/integration/catalog-assembly.test.mjs)
+An invocation pinned to one component generation can read a summary from an old SQLite draft
+and details from a newer draft. `withPublication` leases one actual published operation table for
+all methods in its body. After replacement publishes and the provider starts retirement, the
+admitted scope can still call the old table. Replay checks the physical binding, exact
+projection, method ordinal, child scope drain, and draft release order. Other shared data used
+by a method follows its own contract.
+[SQLite comparison and forged receipts](../verification/conformance/publication-lease-evidence.mjs)
 
-目录里从未启动的组件也可能有实际结构行为。源码验证现在可从固定的 TypeScript 和运行时包快照取得这些组件的程序，
-再用加载后的真实引用与轨迹编号对应。两条真实装配轨迹含有始终未启动的旧根与新根，门禁核对其完整结构词。
-加载器在执行前拒绝交换了两条提供指令的产物，Rocq 目录证书也拒绝改写未启动的旧结构词。该验证路径目前覆盖单个显式 Realm 的同步结构子集。
-[源码验证入口](../verification/conformance/sealed-source-catalog.mjs) · [回归](../tests/integration/source-catalog-seal.test.mjs)
+### Stable startup inputs
 
-dsh-ops 报告记录了提示段撞名后反复重启导致的编号漂移。受控原生对照复现了漂移和对旧回调的调用。
-修复后的原生对照与受管实现均保持稳定的段名及通知集合。
-[报告验收](guarantees/limitations.md#practical-acceptance-from-the-dsh-report) · [提示段回归](../tests/integration/report-prompt-ownership.test.mjs)
+Rocq gives a counterexample for live startup reads. Two legal schedules with the same roots,
+pinned generation, and final contributions publish 0 and 7 respectively. The read/write pair
+violates upstream `Covers`. Freezing the returned value does not stabilize the state read by
+the schedule. A product of sealed initialization data and a mutable contribution bag satisfies
+upstream `ConfHyps`. Reads commute with contribution insertion, and each operation and inverse
+preserves the initialization value.
 
-受管派生现在读取同一提供者代际中的修订化优先级观测。HTTP／文件对照让输入从 A 变到 B 再回到 A，
-在旧草稿返回前发布新版。旧请求持有原文件至结束，迟到的草稿各关闭一次，当前构建失败保留最后一次成功发布，
-退役后停止接纳新调用。原生对照手动维护相同的修订检查和资源排空，最终提示内容与全新装配一致。
-Rocq 在实际 Calculus 中给出同 PID 的观测变化和修订擦除。每次派生先获取文件，再用该文件构建 SQLite 索引。
-旧请求持有整个草稿，其他过期草稿仍可独立关闭索引后释放文件。SQLite 获取失败只释放已获得的文件，
-获得两份租约后校验失败则撤回两者。Rocq 把每个草稿的序号投影到各自的 Startup 账本，并核验已声明的获取上限。
-[派生的 HTTP 回归](../tests/integration/prompt-publication.test.mjs) · [修订定理](../verification/rocq/ManagedUpdateRevision.v) · [发布回放](../verification/rocq/ManagedUpdateReplay.v)
+The runtime exposes sealed data through `published` and the startup scope. Joint replay checks
+the active startup task, captured generation, declared member grant, and returned value. The
+proof establishes preservation of sealed values along accepted traces. Live business reads
+retain their ordinary invocation contract.
+[Live-read counterexample](../verification/rocq/StartupReadBoundary.v) ·
+[Sealed observation algebra](../verification/rocq/SealedObservation.v)
 
-时序回放使用实际派生 provision、贡献键位置和原子可见性切点，从仍活跃的所有权重建完整观察桶。
-相邻键的写入不触发修订，嵌套贡献者在一个切点撤回只产生一次修订。回放在每次草稿开始时用上游优先级解析器
-核对缺席、冲突或规范化值。回放按实例插入顺序重建完整失效扫描。两个等优先级的提供者先后变为不可见时，
-中途会短暂出现唯一候选。真实运行因此关闭捕获缺席的观察者。门禁拒绝省略这次关闭，也拒绝拆分一次扫描后虚构修订。
-Rocq 证明受检扫描会终止于固定点。调度器的进入记录仍依赖宿主，驱动释放与一般响应式进展须独立验证。
-[时序观测定理](../verification/rocq/ChronologicalBucketCut.v) · [扫描定理](../verification/rocq/SchedulerSweep.v) · [可选依赖与重入回归](../verification/conformance/scheduler-origin-evidence.mjs)
+In Agent Harness, a live policy row changes within one SQLite provider while an old startup
+still reads the first sealed revision. At the switch to revision two, the stale index draft
+never publishes and its late file handle closes exactly once. Both implementations finish
+admitted requests with the old policy, admit new requests under the new policy, and refuse
+tool calls during the gap. The native adapter captures revisions and arranges resource drain
+explicitly. The experiment tests input stability and the timing of a business cutover under
+the same real workload.
+[Paired regression](../tests/integration/agent-startup-policy.test.mjs) ·
+[Joint replay rules](../verification/rocq/PublishedObservation.v)
 
-分组派生在同一可见性切点读取有序输入元组。Agent Harness 原子撤回旧段落和旧披露策略后，独立派生的 HTTP 路由
-短暂用旧策略渲染新段落，返回合成的私有路径。分组路由在 SQLite 索引准备期间保留完整旧结果，随后一次发布
-已脱敏的新结果。旧请求仍可完成，过期索引独立清理。Rocq 在同一物理状态重算各槽成员和优先级结果，
-并拒绝缺少输入、投影不符、槽位互换和跨切点拼接。
-[HTTP 对照](../tests/integration/grouped-observation.test.mjs) · [联合回放](../verification/conformance/chronological-managed.mjs)
+## Realms and catalog changes
 
-真实 SQLite 对照区分了当前发布已就绪、旧草稿已排空和所有者已卸载三个边界。过期索引仍在获取时，宿主可以通过
-`settle()` 看到新发布，再用 `drainRetired()` 等待旧请求和补偿。这个等待允许当前版本继续服务。
-所有者卸载必须排空当前调用和剩余获取。终态检查拒绝尚需启动、重建、撤回或清理的真实轨迹前缀。
-有缺失必需依赖或同一视图下已记录失败的实例仍可合法停驻。Rocq 核验逆序清理的递减度量，
-任意宿主驱动和业务回调的终止性仍是独立前提。
-[SQLite 排空回归](../tests/integration/grouped-settlement.test.mjs) · [终态判据](../verification/rocq/ReactiveFinalQuiet.v) · [清理秩](../verification/rocq/ReactiveRetiredRank.v)
+Alpha and Beta share one runtime while keeping their tool catalogs, workspaces, and SQLite
+sessions separate. Eleven model calls use the same physical generation. A failed mixed
+admission leaves the whole batch unchanged. A late tool appears only in Alpha. During
+withdrawal an old request retains its file lease, and Beta's existing generations stay
+active. Model inputs, session records, notifications, and resource actions match between the
+managed and native implementations.
+[Paired Realm experiment](../tests/integration/agent-realms.test.mjs)
 
-实际联合回放中，每个监视器的构建次数受可见性切点数约束。在已接受的静止终点，切点数又受物理发布和关闭次数约束。
-SQLite 对照显示，一次外部重启可由取消回调触发 3 次或 9 次已接纳重启，所有启动和释放均完成。
-因此进展证明要计入回调发起的管理请求。包含可选依赖边的环在兼容回放中能反复启动，运行时准入和提取后的秩查询均拒绝该环。
-联合回放对每个物理代际核对一次创建、至多一次发布与一次关闭，包含原子关闭中的子代际和未发布的启动。
-每个监视器的构建次数因此至多为实际轨迹中 `Begin` 次数的两倍。终态门禁对已声明的物理目录要求严格秩，
-即使组件因缺少另一项依赖而始终停驻，也会拒绝含可选边的依赖环。固定目录中的根依赖视图仅受较低秩的
-候选提供者影响。该投影保留并列与落选候选，以表达扫描过程中短暂出现的唯一赢家。
-联合回放现在保持直接状态的全部转换，最终目录的同一个秩适用于此前各阶段的可达目录。
-每次接纳的子组件创建都沿严格增秩的声明边，并消耗父代际在启动时获得的效果额度。
-同一实例再次启动必须先完成旧代际的关闭和清理。已记录失败后的重试必须使用新视图或经过显式重启。
-旧根因视图过时而关闭时，可以定位实际改变选择结果的低秩候选集，即使两次启动捕获相同。
-SQLite 回归覆盖未发布的父代际及尚未启动即被撤回的子实例。完整联合回放中的每次根实例重建现可归因到
-同一根的显式重启，或低秩提供者的实际发布、关闭。证明定位到两次启动之间的具体记录与转换状态，
-覆盖关闭树中的子代际及前后捕获相同的短暂唯一候选。目录上界按已安装的根计一次首次启动，
-每项已接纳重启计一次，物理可见性切点按可能受低秩来源影响的根实例计数。
-命名 Realm 中的 SQLite 对照表明，取消通知可让同一个物理子实例在父代际关闭前再次启动。它丢失被撤回的
-可选继承绑定，同时保留父代际的私有 Workspace 和祖父代际的私有 Archive。祖父也声明 Workspace，
-回放拒绝让它取代更近提供者，也拒绝将父代际误用为 Archive、提前重试或保留已撤回绑定。
-普通宿主撤回随父代际重建子实例。
+Admission replay checks physical lanes, explicit placements, and import grants. Upstream
+`KAbove` requires separate evidence. Two runnable lexical branches can form a global rank cycle
+when their unrelated private providers reuse a name. The Rocq comparison separates those
+names by lexical provider, preserves actual captures and generations, and recovers rank for
+the example.
+[Realm checker](../verification/rocq/RealmReplay.v) ·
+[Rank counterexample and name-splitting witness](../verification/rocq/RealmRankBoundary.v)
 
-父代际在子实例移除前始终存在，完整祖先链在足够的实际查找深度下保持一致。最近私有声明失活时绑定消失。
-相同物理子实例相邻两次启动的捕获必须严格缩小，因此启动次数至多为首次捕获的绑定数加一。
-联合回放现在能从已接受的根安装和重启总量与固定目录的秩、效果预算和依赖上限推导启动总量上界。
-界覆盖未完成前缀，并同时约束每个派生监视器的尝试次数。驱动、调用终止、调度公平性和
-任意 TypeScript 发出踪迹的精化仍需独立证明。
-[根实例重建归因](../verification/rocq/JointRootAttempt.v) ·
-[子实例回放](../tests/integration/child-capture-causality.test.mjs) ·
-[联合计数定理](../verification/rocq/JointRankedGenerationBound.v)
+For a fixed catalog, Rocq lifts the admitted graph rank to contextual rows distinguished
+by the nearest private provider. An HTTP and SQLite comparison reuses one Reader reference.
+Alpha's hot replacement and reverse static assembly give the same HTTP results and checked
+endpoint. Joint replay refuses the farther Alpha ancestor and the same-named private provider
+in Beta. The CLI's `inspect --effects --lexical` checks the source contexts it can identify.
+[General rank lemma](../verification/rocq/LexicalRealmRank.v) ·
+[Lexical assembly comparison](../tests/integration/lexical-assembly.test.mjs)
 
-调用确认记录仍先于清理。只有退役代际失去最后一个调用持有时，确认路径才再次推进退役调度。
-Realm Agent Harness 基准分别测量无 I/O 调用、实际文件与 SQLite 工作，以及撤回后排空。
-[工程基准](../benchmarks/README.md)
+Catalog extension has a stepwise correspondence theorem. The old prefix executes in the same
+state under the old and fixed final catalogs if every old declaration is preserved and the old
+catalog contains every child that an old program can create. Checking only the already-started
+components can miss a future child and change its capture. Rocq supplies a counterexample.
+The HTTP and SQLite experiment checks the prefix of a real late admission under both catalogs.
+It compares quiet endpoints under the final catalog against reverse static assembly.
+[Catalog extension theorem](../verification/rocq/CatalogRunTransport.v) ·
+[Paired experiment](../tests/integration/catalog-assembly.test.mjs)
 
-Agent Harness 中的目录与执行现在直接观察同一份回调登记。真实文件与 SQLite 对照用同名工具、相同优先级及
-不同实现产生竞争。撤回后，新目录和执行只看到剩余工具，旧调用继续持有原文件，关闭一次。
-在取消通知重入时，即使组件仍标为活跃，只要其依赖进入退役，目录和分派都会排除该候选。Rocq 证明单令牌
-撤销精确移除一项可见元数据，其他键的选择保持。轨迹回放核对所有权和调用收据，元数据编码目前由工程测试检查。
-[工程回归](../tests/integration/agent-harness.test.mjs) · [代数证明](../verification/rocq/CatalogedCallback.v)
+When optional Search appears, one actual cut is quiet under required dependencies while
+parent and child still retain their old captures. An old HTTP request finishes using its
+captured SQLite lease. Rebuilding the parent and child makes the full captures agree with
+reverse fresh assembly for each current physical binding. Rocq verifies each assembly's
+actual PIDs and then compares canonical provider identities. The certificate assumes accepted
+replays under one final catalog.
+[Optional endpoint theorem](../verification/rocq/CatalogOptionalEndpoint.v) ·
+[Paired experiment](../tests/integration/catalog-assembly.test.mjs)
 
-固定严格秩目录且根安装、重启请求结束后，有物理启动或指定有限观察集合内有派生构建的后续片段构成良基关系。
-被批准的启动读取可无限重复且状态不变，证明可从已验收轨迹擦除这些读取。在失效扫描固定点上，
-若调用持有已结束且所需宿主回执就绪，非空的退役集合有一个真实检查器可接受的下一步。
-这六类退役步骤各自严格降低一个由状态表、启动和撤销记录决定的自然数度量。
-仅由这些步骤组成的执行长度受初始度量约束。
-[退役度量](../verification/rocq/DirectRetirementPotential.v)
+Definitions that never start can still contain structural effects. Source verification reads
+their programs from a fixed TypeScript and runtime package snapshot and uses the loaded
+references to associate them with trace identifiers. The gate checks complete structural
+words for never-started old and new roots in two real assembly traces. The loader refuses an
+artifact with two provision instructions swapped before execution. The Rocq catalog
+certificate also refuses a changed word for a never-started old root. This path covers the
+synchronous structural subset in one explicit Realm.
+[Source verification entry point](../verification/conformance/sealed-source-catalog.mjs) ·
+[Regression](../tests/integration/source-catalog-seal.test.mjs)
 
-六类退役步骤还保持失效扫描的固定点、无激活和无正在处理的路由准入批次。只要每个仍有退役代际的
-可达中间状态至少存在一个宿主就绪的退役前沿，就能构造一条实际检查器接受的有界排空后缀。
-[保守退役排空](../verification/rocq/SweptRetirementDrain.v)
-其余事件的联合进展、公平性、宿主最终完成和任意 TypeScript 执行的精化仍需分别建立。
-[良基性](../verification/rocq/RankedComputationProgress.v) · [退役进展](../verification/rocq/SweptRetirementProgress.v)
-· [读取自环](../verification/rocq/ProgressStutter.v)
+## Reactive updates, cleanup, and progress
 
-## 当前组合问题
+### Revisions and observations
 
-- **贡献、观察、执行。** 回调与数据成员共用按键存储。每次登记有独立撤销凭据。Rocq 连接精确撤销、
-  按令牌擦除的观察与实际上游贡献模型，差分测试比较真实存储的登记顺序和旧撤销凭据。自定义代数仍需可核查契约。
-- **权限与解析环境。** 成员级授权在同一个物理代际上分别限制激活和调用，联合回放核对实际拥有者的授权
-  与路由凭据。显式共享命名空间继续共享候选。Realm 提供隔离、共享和衰减导入，动态重绑定和拦截仍需保持已固定绑定。
-- **时间与一致性。** 统一启动、调用与组件的资源凭据和关闭顺序。发布快照已提供一条稳定输入路径，
-  自定义读取契约仍需独立证据。动态装配与响应式派生需要有限外部输入后的收敛条件。
-- **工程验收。** 在 Agent Harness 的租户隔离和增量准入对照上继续加入响应式派生。
-  比较退役行为、生命周期账本、静态分析覆盖和同负载开销。保留 Notebook 与 HTTP 对照作为独立回归。
+Managed derivation reads revisioned priority observations within one provider generation.
+An HTTP and file comparison changes the input from A to B and back to A, publishing
+a replacement before the old draft returns. The old request retains its file to completion.
+Late drafts each close once, a current build failure leaves the last successful publication
+serving, and retirement stops fresh calls. The native implementation tracks the same
+revisions and resource drain directly. The final prompt matches fresh assembly.
 
-## 上游评审
+Rocq exhibits a same-PID observation change and revision erasure in the actual Calculus.
+In the application, each draft acquires a file before building a SQLite index from it.
+An old request can hold a complete draft while other obsolete drafts independently close
+their indexes and then release their files. An index acquisition failure releases just the
+file already acquired. Validation failure after both acquisitions releases both leases.
+The proof projects each draft's ordinals into its own Startup ledger and checks the declared
+acquisition bound.
+[Reactive HTTP regression](../tests/integration/prompt-publication.test.mjs) ·
+[Revision theorem](../verification/rocq/ManagedUpdateRevision.v) ·
+[Publication replay](../verification/rocq/ManagedUpdateReplay.v)
 
-这些独立分支以原始 `alpha-beta-eta/cordis-rocq` 的 `4c4726c` 为基线，经 `Wybxc/cordis-rocq`
-提交至原始仓库的 `main` 评审。源码、完整构建命令、假设审计和适用前提见各 PR。
+Chronological replay reconstructs the complete observation bucket from eligible owners
+using the actual derived provision, contribution key positions, and atomic visibility cuts.
+Writes to a neighboring key leave the revision unchanged. Withdrawal of nested contributors
+at one cut produces one revision. At each draft start, replay checks absence, conflict, or
+the normalized value using the upstream priority selector.
 
-| 上游贡献                                                                  | 已验证的范围                                                                      |
-| ------------------------------------------------------------------------- | --------------------------------------------------------------------------------- |
-| [冻结贡献代数 #1](https://github.com/alpha-beta-eta/cordis-rocq/pull/1)   | 泛型冻结值与贡献袋，全部操作相遇的 `ConfHyps`，实时读取违反 `Covers` 的可计算反例 |
-| [令牌贡献精化 #2](https://github.com/alpha-beta-eta/cordis-rocq/pull/2)   | 成功操作与仍有效的精确撤回擦除到逻辑贡献袋，保留私有标签和重数                    |
-| [词法依赖秩 #3](https://github.com/alpha-beta-eta/cordis-rocq/pull/3)     | 上下文重命名保持操作寻址作用域，恢复已有秩和重命名表上的终止定理                  |
-| [保守目录扩展 #4](https://github.com/alpha-beta-eta/cordis-rocq/pull/4)   | Core 的闭合旧目录前缀保持，包括分支续体和反应，切换后的后缀可使用新声明           |
-| [逻辑观测修订 #5](https://github.com/alpha-beta-eta/cordis-rocq/pull/5)   | 受检切点的修订可擦除，实际贡献与撤销构成同一代际中的 ABA                          |
-| [异步资源账本 #6](https://github.com/alpha-beta-eta/cordis-rocq/pull/6)   | 封账后保留迟到预约，已排空轨迹中的成功获取只有一次清理结果                        |
-| [可选依赖失败 #7](https://github.com/alpha-beta-eta/cordis-rocq/pull/7)   | 完整 Optional 捕获区分真正失败和过时启动，并核对改变后的重试捕获                  |
-| [调用准入与排空 #8](https://github.com/alpha-beta-eta/cordis-rocq/pull/8) | 原子固定依赖、局部继承、撤销后停止新准入及子调用先排空                            |
+Replay reconstructs the full stale sweep in instance insertion order. When two equal-priority
+providers become invisible in succession, there can briefly be one eligible candidate. The
+actual runtime then closes a watcher that captured absence. The gate refuses an omitted
+close and a fabricated revision that splits one sweep. Rocq proves that the checked sweep
+terminates at a fixed point. Scheduler entry depends on the host, and external releases and
+general reactive progress require separate evidence.
+[Chronological observations](../verification/rocq/ChronologicalBucketCut.v) ·
+[Sweep theorem](../verification/rocq/SchedulerSweep.v) ·
+[Optional dependencies and reentry regression](../verification/conformance/scheduler-origin-evidence.mjs)
 
-Scoped 目录传输依赖核心扩展。初步证明覆盖实际 `kstep`、选择与平局，精确续体相等需要显式外延性前提。
-词法重命名的完整源执行模拟、调用及启动模型与现有演算的组合、开放世界静态装配和响应式收敛仍分别跟踪。
-上游接受相关定义后，按验证锁更新子模块和理论对应，再复验下游精化与工程回归。
+Grouped derivation reads an ordered tuple at one visibility cut. In Agent Harness, an atomic
+withdrawal removes the old paragraph and the old disclosure policy. The HTTP route built
+on independent derivations briefly renders the new paragraph under the old policy and returns
+a synthetic private path. The grouped route serves the complete old result while preparing a
+SQLite index, then publishes the redacted result in one step. Old requests finish, and
+superseded indexes drain independently. Rocq recomputes slot membership and priority results
+in the same physical state. It refuses missing inputs, mismatched projections, swapped slots,
+and observations joined across cuts.
+[HTTP comparison](../tests/integration/grouped-observation.test.mjs) ·
+[Joint replay](../verification/conformance/chronological-managed.mjs)
 
-## 外部研究线索
+### Settlement and eventual drain
 
-- OpenJDK 的结构化并发将子任务终止作为作用域关闭的边界。这里可复用该关闭原则，并把服务代际持有
-  和异步资源释放纳入同一个退出条件。[Java Structured Concurrency](https://docs.oracle.com/en/java/javase/26/core/structured-concurrency.html)
-- Observed-Remove Set 的唯一标签和置换等价为贡献账本提供了比较对象。可检验按一次登记撤销、
-  擦除令牌后的业务观察以及插入次序独立性如何分别建立。[An Optimized Conflict-free Replicated Set](https://arxiv.org/abs/1210.3368)
-- 对象能力研究将组件间交互权限绑定到可传递的引用。Cordis 的后续问题是如何在衰减权限时同时保留
-  服务身份、阶段和已经固定的代际。[Robust Composition](https://jscholarship.library.jhu.edu/bitstream/handle/1774.2/873/markm-thesis.pdf)
+A SQLite comparison distinguishes a ready current publication, drained old drafts, and a
+disposed owner. While an obsolete index is still being acquired, the host can see the new
+publication through `settle()`, then await old calls and compensation through
+`drainRetired()`. The current version can serve while that barrier is pending. Owner disposal
+also drains current calls and remaining acquisitions.
 
-每次新增机制后应复查本记录及链接的保证矩阵，记录足以改变设计的反例、可复现实验和组合证明的前提。
+The endpoint checker refuses actual prefixes that still require startup, rebuilding,
+withdrawal, or cleanup. Instances blocked on a missing required dependency or a recorded
+failure under the same view can remain dormant. Rocq checks a decreasing measure for
+reverse-order retirement cleanup. Host drivers and business callbacks still need their own
+termination evidence.
+[SQLite drain regression](../tests/integration/grouped-settlement.test.mjs) ·
+[Endpoint criteria](../verification/rocq/ReactiveFinalQuiet.v) ·
+[Cleanup rank](../verification/rocq/ReactiveRetiredRank.v)
+
+For a fixed, strictly ranked catalog after root installation and restart requests end,
+continuations containing a physical start or a derivation build for a specified finite
+watch set form a well-founded relation. Authorized startup reads can repeat indefinitely
+without changing state. They can be erased from accepted traces.
+[Well-founded progress](../verification/rocq/RankedComputationProgress.v) ·
+[Read self-loops](../verification/rocq/ProgressStutter.v)
+
+At a stale sweep fixed point, if invocation holds are gone and the needed host receipts
+are ready, a nonempty retirement set has a next step that the actual checker accepts.
+Each of the six retirement step kinds strictly decreases a natural-number potential
+derived from state tables, startup, and undo records. A continuation consisting of these
+steps has length bounded by the initial potential.
+[Retirement progress](../verification/rocq/SweptRetirementProgress.v) ·
+[Retirement potential](../verification/rocq/DirectRetirementPotential.v)
+
+Those steps also preserve the sweep fixed point, the absence of activation, and the
+absence of a live routing admission batch. If every intermediate reachable state with
+remaining retirement has at least one host-ready retirement frontier, the proof constructs
+a bounded drain suffix accepted by the actual checker. Joint progress for other events,
+scheduler fairness, eventual host completion, and refinement of arbitrary TypeScript
+executions remain separate obligations.
+[Conservative retirement drain](../verification/rocq/SweptRetirementDrain.v)
+
+### Bounds for configuration and scheduler work
+
+An accepted compound publication receipt expands to chronological receipts with the same checked
+endpoint. The projection preserves physical births, management inputs, visibility cuts, and
+watch attempt counts. The existing ranked bounds therefore apply to this checked publication
+layer under the same premises.
+[Receipt projection](../verification/rocq/PublicationProjection.v) ·
+[Transported bounds](../verification/rocq/PublicationProjectionBounds.v)
+
+In accepted joint replay, the number of build attempts for each watcher is bounded by
+the number of visibility cuts. At an accepted quiet endpoint, physical publication and
+close events bound the cut count. A SQLite comparison shows that one external restart
+can lead to three or nine admitted restart requests through a cancellation callback,
+with every startup and release completing. A progress bound therefore counts accepted
+management requests from callbacks. A cycle through optional dependencies can repeatedly
+start components in the compatibility replay. Runtime admission and the extracted rank
+query refuse the cycle.
+
+Joint replay checks one birth and at most one publication and one close per physical
+generation, including child generations closed atomically and startups that never
+publish. Each watcher's build count is therefore at most twice the trace's actual
+`Begin` count. The endpoint gate requires a strictly ranked declared physical catalog
+and refuses a cycle through optional edges even when a missing dependency keeps a
+component dormant. Under a fixed catalog, lower-ranked providers alone affect each
+root's global dependency view. The projection retains tied and losing candidates so
+it can express a transient unique winner during a sweep.
+
+Joint replay projects all direct-state transitions, and one rank from the final catalog
+applies to each earlier reachable catalog. Each accepted spawn follows a strictly
+rank-increasing declaration edge and spends part of its parent's activation budget.
+Starting the same instance again requires the old generation to have closed and drained.
+Retrying a recorded failure requires a different captured view or an explicit restart.
+For a stale root, the proof locates the actual lower-ranked candidate change that closed
+it, including when successive starts have equal captures.
+
+A SQLite regression covers an unpublished parent generation and a child removed before
+its first start. In complete joint replay, each subsequent root start can be attributed
+to that root's explicit restart or to a lower-ranked provider's actual publication or
+close. The proof locates the receipt and transition between the starts. It covers child
+generations in close trees and a transient winner between equal captures. The catalog
+bound counts one first start per installed root and each accepted restart. It charges
+physical visibility cuts to root instances that a lower-ranked source can affect.
+[Root restart causality](../verification/rocq/JointRootAttempt.v)
+
+A named-Realm SQLite comparison shows that cancellation notification can trigger another
+start of the same physical child before its parent generation closes. The child loses
+an optional inherited binding and retains the parent's private Workspace and the
+grandparent's private Archive. The grandparent also declares Workspace. Replay refuses
+the farther Workspace provider, the parent substituted for Archive, a premature retry,
+and retention of the withdrawn binding. In the ordinary host withdrawal case, rebuilding
+the parent generation recreates the child instance.
+[Child capture regression](../tests/integration/child-capture-causality.test.mjs)
+
+A parent generation remains present until its child instance is removed. The full
+ancestry chain stays consistent when lookup has sufficient depth. A binding to the nearest
+private provider disappears when that provider becomes inactive. Captures strictly shrink
+between successive starts of the same physical child, so its start count is bounded by one
+plus the number of initially captured bindings.
+
+From admitted root installations and restarts, joint replay derives a bound on total starts
+using a fixed catalog's rank, effect budgets, and dependency limit. The bound applies to
+incomplete prefixes and also bounds attempts for each reactive watcher. External driver
+and call termination, scheduling fairness, and refinement of arbitrary TypeScript trace
+production remain separate.
+[Joint counting theorem](../verification/rocq/JointRankedGenerationBound.v)
+
+Acknowledgment precedes cleanup. The acknowledgment path advances retirement scheduling
+only when a retiring generation loses its last call hold. Realm Agent Harness benchmarks
+measure calls without I/O, real file and SQLite work, and drain after withdrawal separately.
+[Engineering benchmarks](../benchmarks/README.md)
+
+### Discovery and execution from shared registrations
+
+Agent Harness discovery and execution observe the same callback registrations. The file
+and SQLite comparison creates a conflict between tools that share a name and priority
+but have different implementations. After withdrawal, both the catalog and dispatch
+see only the remaining tool. An old invocation retains its original file and closes it
+once. During cancellation reentry, both surfaces exclude a candidate with a retiring
+dependency even while its component is marked active.
+
+Rocq proves that revoking one token removes exactly one visible metadata contribution
+and preserves selection at other keys. Replay checks ownership and invocation receipts.
+Engineering tests check metadata encoding.
+[Agent Harness regression](../tests/integration/agent-harness.test.mjs) ·
+[Catalog algebra](../verification/rocq/CatalogedCallback.v)
+
+## Open composition questions
+
+- **Contribution, observation, and execution.** Callback and data members share keyed
+  storage. Every registration has a separate withdrawal receipt. Rocq connects exact
+  withdrawal and token-erased observations to the actual upstream contribution model.
+  Differential tests compare the real store's insertion order and old withdrawal receipts.
+  Custom algebras need checkable contracts.
+- **Authority and resolution environments.** Member permissions restrict activation and
+  invocation independently on the same physical generation. Joint replay checks the actual
+  owner's grants and routing receipts. An explicitly shared namespace shares its candidates.
+  Realms provide isolation, sharing, and attenuated imports. Future dynamic rebinding and
+  interception must preserve pinned bindings.
+- **Time and consistency.** Startup jobs, invocations, and components need compatible resource
+  receipts and close ordering. Published snapshots provide a stable input path. Custom read
+  contracts need their own evidence. Dynamic assembly and reactive derivation need convergence
+  conditions after finite external input.
+- **Engineering acceptance.** Extend the Agent Harness tenant-isolation and incremental
+  admission comparisons with reactive derivation. Compare retirement, lifecycle accounting,
+  analyzer coverage, and costs under the same workload. Keep the Notebook and HTTP comparisons
+  as independent regressions.
+
+## Upstream review
+
+These independent branches are based on `4c4726c` from the original
+`alpha-beta-eta/cordis-rocq` repository. They were submitted to its `main` branch
+from `Wybxc/cordis-rocq`. Each pull request contains the source, build commands,
+assumption audit, and applicable premises.
+
+| Contribution                   | Verified scope                                                                                                                                  | Pull request                                               |
+| ------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------- |
+| Frozen contribution algebra    | Generic sealed value and contribution bag, `ConfHyps` across operations, and an executable live-read counterexample to `Covers`                 | [#1](https://github.com/alpha-beta-eta/cordis-rocq/pull/1) |
+| Token contribution refinement  | Successful operations and exact withdrawal of live entries erase to logical contributions, preserving private tags and multiplicity             | [#2](https://github.com/alpha-beta-eta/cordis-rocq/pull/2) |
+| Lexical dependency rank        | Contextual renaming preserves operation addressing scopes and recovers a rank and termination theorem for the renamed table                     | [#3](https://github.com/alpha-beta-eta/cordis-rocq/pull/3) |
+| Conservative catalog extension | Core preserves a closed old-catalog prefix, including branch continuations and reactions. The suffix after the switch can use new declarations. | [#4](https://github.com/alpha-beta-eta/cordis-rocq/pull/4) |
+| Logical observation revisions  | Revision metadata erases at checked cuts. Actual contributions and withdrawal exhibit an ABA change within one generation.                      | [#5](https://github.com/alpha-beta-eta/cordis-rocq/pull/5) |
+| Asynchronous resource ledger   | Closing retains outstanding reservations for late completions. Every successful acquisition has exactly one cleanup outcome in a drained trace. | [#6](https://github.com/alpha-beta-eta/cordis-rocq/pull/6) |
+| Optional dependency failure    | Full Optional captures distinguish a real failure from an obsolete startup and check a changed retry capture                                    | [#7](https://github.com/alpha-beta-eta/cordis-rocq/pull/7) |
+| Invocation admission and drain | Atomic pinning, local inheritance, refusal of new admissions after revocation, and child-first drain                                            | [#8](https://github.com/alpha-beta-eta/cordis-rocq/pull/8) |
+
+Scoped catalog transport depends on the Core extension. Preliminary proofs cover actual
+`kstep`, selection, and ties. Exact continuation equality has an explicit extensionality
+premise. Full lexical simulation of source execution, composition of invocation and
+startup models with the existing calculus, open-world static assembly, and reactive
+convergence are tracked separately. When the corresponding upstream definitions are
+accepted, update the submodule pin and theorem mapping together and rerun the downstream
+refinement checks and application regressions.
+
+## Related research
+
+- OpenJDK structured concurrency makes child completion part of the scope exit condition.
+  This project applies that principle to service-generation holds and asynchronous release.
+  [Java Structured Concurrency](https://docs.oracle.com/en/java/javase/26/core/structured-concurrency.html)
+- The unique tags and permutation equivalence of observed-remove sets provide a comparison
+  for contribution ledgers. The properties to compare are exact withdrawal of one
+  registration, observations after token erasure, and independence from insertion order.
+  [An Optimized Conflict-free Replicated Set](https://arxiv.org/abs/1210.3368)
+- Object-capability research binds interaction permissions to transferable references.
+  Cordis asks how attenuation can preserve service identity, phase, and pinned generation
+  together.
+  [Robust Composition](https://jscholarship.library.jhu.edu/bitstream/handle/1774.2/873/markm-thesis.pdf)

@@ -1,7 +1,7 @@
 # Elaborate component functions to lifecycle programs
 
-此决策记录现有参考实现的 elaboration 边界。目标应用执行路径见
-[直接执行的生命周期效果系统](../architecture/lifecycle-effects.md)。
+This decision records elaboration for the reference profile. Applications use the
+direct-execution architecture. [Lifecycle effect system](../architecture/lifecycle-effects.md)
 
 A component function computes a description of effects from configuration and a dependency
 view. TypeScript supplies variables, local mutation, functions, branches and iteration.

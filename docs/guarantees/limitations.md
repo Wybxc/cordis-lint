@@ -4,7 +4,7 @@ Direct TypeScript activation runs ordinary callbacks under runtime-guarded capab
 Owned registrations, startup resources and invocation resources follow their recorded lifetime.
 External drivers and arbitrary host effects need independent contracts and tests. Termination,
 arbitrary aliasing and behavior across opaque calls can remain unknown in direct source analysis.
-[Direct effects guide](../guide/direct-effects.md)
+[Formal guarantees explained](../explanation/formal-guarantees.md)
 
 The reference instruction model covers declarations, priority contributions, required and optional
 dependencies, children, finite event families, fixed external inputs, owned resources, failure and
