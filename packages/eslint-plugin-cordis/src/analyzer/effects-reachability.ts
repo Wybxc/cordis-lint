@@ -1,5 +1,6 @@
 import ts from 'typescript'
 import { literalPrimitive } from './effects-primitives.js'
+import { runtimeClassBase } from './lifecycle-value-flow.js'
 import type { NativeProvenance } from './native-provenance.js'
 
 export function unwrap(input: ts.Expression): ts.Expression {
@@ -47,7 +48,8 @@ export function bindingsAreStable(
   function visit(node: ts.Node): true | undefined {
     if (--budget < 0) return true
     if (ts.isTypeNode(node)) {
-      return ts.isExpressionWithTypeArguments(node) ? visit(node.expression) : undefined
+      const base = runtimeClassBase(node)
+      return base && visit(base)
     }
     if (ordinary) {
       if (node.kind === ts.SyntaxKind.ThisKeyword || ts.isMetaProperty(node)) return true

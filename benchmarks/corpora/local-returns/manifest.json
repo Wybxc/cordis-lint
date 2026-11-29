@@ -1,0 +1,195 @@
+{
+  "schema": 1,
+  "cases": [
+    {
+      "id": "AliasOnly",
+      "split": "holdout",
+      "group": "returned-continuation",
+      "project": "benchmarks/corpora/local-returns/tsconfig.json",
+      "file": "benchmarks/corpora/local-returns/programs.ts",
+      "property": "ordered-continuation",
+      "phase": "handler",
+      "anchor": {
+        "text": "(aliasOnlyInput, next) => {"
+      },
+      "truth": "satisfies",
+      "expected": "normal",
+      "rationale": "Review of actual lexical identity, calls and abrupt completion in the authored fixture.",
+      "oracle": {
+        "kind": "native-cordis-safe",
+        "detail": "Controllable real application carrier settles its selected ordered successor; joined ledger witnesses exact before-ack attempt counts."
+      }
+    },
+    {
+      "id": "AliasRepeated",
+      "split": "holdout",
+      "group": "returned-continuation",
+      "project": "benchmarks/corpora/local-returns/tsconfig.json",
+      "file": "benchmarks/corpora/local-returns/programs.ts",
+      "property": "ordered-continuation",
+      "phase": "handler",
+      "anchor": {
+        "text": "(aliasRepeatedInput, next) => {"
+      },
+      "truth": "violates",
+      "expected": "repeat",
+      "rationale": "Review of actual lexical identity, calls and abrupt completion in the authored fixture.",
+      "oracle": {
+        "kind": "native-cordis-safe",
+        "detail": "Controllable real application carrier settles its selected ordered successor; joined ledger witnesses exact before-ack attempt counts."
+      }
+    },
+    {
+      "id": "DifferentCapture",
+      "split": "holdout",
+      "group": "returned-continuation",
+      "project": "benchmarks/corpora/local-returns/tsconfig.json",
+      "file": "benchmarks/corpora/local-returns/programs.ts",
+      "property": "ordered-continuation",
+      "phase": "handler",
+      "anchor": {
+        "text": "(differentCaptureInput, next) => {"
+      },
+      "truth": "satisfies",
+      "expected": "normal",
+      "rationale": "Review of actual lexical identity, calls and abrupt completion in the authored fixture.",
+      "oracle": {
+        "kind": "native-cordis-safe",
+        "detail": "Controllable real application carrier settles its selected ordered successor; joined ledger witnesses exact before-ack attempt counts."
+      }
+    },
+    {
+      "id": "SameCapture",
+      "split": "holdout",
+      "group": "returned-continuation",
+      "project": "benchmarks/corpora/local-returns/tsconfig.json",
+      "file": "benchmarks/corpora/local-returns/programs.ts",
+      "property": "ordered-continuation",
+      "phase": "handler",
+      "anchor": {
+        "text": "(sameCaptureInput, next) => {"
+      },
+      "truth": "violates",
+      "expected": "repeat",
+      "rationale": "Review of actual lexical identity, calls and abrupt completion in the authored fixture.",
+      "oracle": {
+        "kind": "native-cordis-safe",
+        "detail": "Controllable real application carrier settles its selected ordered successor; joined ledger witnesses exact before-ack attempt counts."
+      }
+    },
+    {
+      "id": "ClosedRecord",
+      "split": "holdout",
+      "group": "returned-continuation",
+      "project": "benchmarks/corpora/local-returns/tsconfig.json",
+      "file": "benchmarks/corpora/local-returns/programs.ts",
+      "property": "ordered-continuation",
+      "phase": "handler",
+      "anchor": {
+        "text": "(closedRecordInput, next) => {"
+      },
+      "truth": "satisfies",
+      "expected": "normal",
+      "rationale": "Review of actual lexical identity, calls and abrupt completion in the authored fixture.",
+      "oracle": {
+        "kind": "native-cordis-safe",
+        "detail": "Controllable real application carrier settles its selected ordered successor; joined ledger witnesses exact before-ack attempt counts."
+      }
+    },
+    {
+      "id": "DuplicateRecord",
+      "split": "holdout",
+      "group": "returned-continuation",
+      "project": "benchmarks/corpora/local-returns/tsconfig.json",
+      "file": "benchmarks/corpora/local-returns/programs.ts",
+      "property": "ordered-continuation",
+      "phase": "handler",
+      "anchor": {
+        "text": "(duplicateRecordInput, next) => {"
+      },
+      "truth": "violates",
+      "expected": "repeat",
+      "rationale": "Review of actual lexical identity, calls and abrupt completion in the authored fixture.",
+      "oracle": {
+        "kind": "native-cordis-safe",
+        "detail": "Controllable real application carrier settles its selected ordered successor; joined ledger witnesses exact before-ack attempt counts."
+      }
+    },
+    {
+      "id": "FinallyAgain",
+      "split": "holdout",
+      "group": "returned-continuation",
+      "project": "benchmarks/corpora/local-returns/tsconfig.json",
+      "file": "benchmarks/corpora/local-returns/programs.ts",
+      "property": "ordered-continuation",
+      "phase": "handler",
+      "anchor": {
+        "text": "(finallyAgainInput, next) => {"
+      },
+      "truth": "violates",
+      "expected": "repeat",
+      "rationale": "Review of actual lexical identity, calls and abrupt completion in the authored fixture.",
+      "oracle": {
+        "kind": "native-cordis-safe",
+        "detail": "Controllable real application carrier settles its selected ordered successor; joined ledger witnesses exact before-ack attempt counts."
+      }
+    },
+    {
+      "id": "BranchShortCircuit",
+      "split": "holdout",
+      "group": "returned-continuation",
+      "project": "benchmarks/corpora/local-returns/tsconfig.json",
+      "file": "benchmarks/corpora/local-returns/programs.ts",
+      "property": "ordered-continuation",
+      "phase": "handler",
+      "anchor": {
+        "text": "(branchShortCircuitInput, next) => {"
+      },
+      "truth": "satisfies",
+      "expected": "normal",
+      "rationale": "Review of actual lexical identity, calls and abrupt completion in the authored fixture.",
+      "oracle": {
+        "kind": "native-cordis-safe",
+        "detail": "Controllable real application carrier settles its selected ordered successor; joined ledger witnesses exact before-ack attempt counts."
+      }
+    },
+    {
+      "id": "AwaitAgain",
+      "split": "holdout",
+      "group": "returned-continuation",
+      "project": "benchmarks/corpora/local-returns/tsconfig.json",
+      "file": "benchmarks/corpora/local-returns/programs.ts",
+      "property": "ordered-continuation",
+      "phase": "handler",
+      "anchor": {
+        "text": "async (awaitAgainInput, next) => {"
+      },
+      "truth": "violates",
+      "expected": "repeat",
+      "rationale": "Review of actual lexical identity, calls and abrupt completion in the authored fixture.",
+      "oracle": {
+        "kind": "native-cordis-safe",
+        "detail": "Controllable real application carrier settles its selected ordered successor; joined ledger witnesses exact before-ack attempt counts."
+      }
+    },
+    {
+      "id": "DiscardAlias",
+      "split": "holdout",
+      "group": "returned-continuation",
+      "project": "benchmarks/corpora/local-returns/tsconfig.json",
+      "file": "benchmarks/corpora/local-returns/programs.ts",
+      "property": "ordered-continuation",
+      "phase": "handler",
+      "anchor": {
+        "text": "(discardAliasInput, next) => {"
+      },
+      "truth": "satisfies",
+      "expected": "normal",
+      "rationale": "Review of actual lexical identity, calls and abrupt completion in the authored fixture.",
+      "oracle": {
+        "kind": "native-cordis-safe",
+        "detail": "Controllable real application carrier settles its selected ordered successor; joined ledger witnesses exact before-ack attempt counts."
+      }
+    }
+  ]
+}

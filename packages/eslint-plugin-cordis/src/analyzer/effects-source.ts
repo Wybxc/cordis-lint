@@ -1,3 +1,4 @@
+import { dirname, resolve } from 'node:path'
 import ts from 'typescript'
 import { activationHostConfig, asyncOwnershipSites } from './effects-async.js'
 import { EffectCertificateRecorder, type EffectsCertificate } from './effects-certificate.js'
@@ -1545,15 +1546,71 @@ function structuralReceipt(call: ts.CallExpression, proof: ActivationProof): Str
   })
 }
 
-function promiseLike(expression: ts.Expression, checker: ts.TypeChecker): boolean {
-  const type = checker.getTypeAtLocation(expression)
-  if (type.isUnion())
-    return type.types.every((value) => {
-      const awaited = checker.getAwaitedType(value)
-      return awaited !== undefined && awaited !== value && !!checker.getPropertyOfType(value, 'then')
-    })
-  const awaited = checker.getAwaitedType(type)
-  return awaited !== undefined && awaited !== type && !!checker.getPropertyOfType(type, 'then')
+function explicitAsync(callback: Callback): boolean {
+  return ts.getModifiers(callback)?.some((part) => part.kind === ts.SyntaxKind.AsyncKeyword) ?? false
+}
+
+type ActivationReturnWitness = Extract<
+  DirectEffectObligation['evidence'],
+  { kind: 'direct-effect-witness' }
+>
+
+function plainParameters(callback: Callback): boolean {
+  return callback.parameters.every(({ name, initializer }) => ts.isIdentifier(name) && !initializer)
+}
+
+function activationReturnWitness(
+  callback: Callback,
+  program: ts.Program,
+): { node: ts.Expression; evidence: ActivationReturnWitness } | undefined {
+  if (!callback.body || !plainParameters(callback)) return
+  const statement = ts.isBlock(callback.body) ? callback.body.statements[0] : undefined
+  const returned = ts.isBlock(callback.body)
+    ? statement && ts.isReturnStatement(statement) && statement.expression
+    : callback.body
+  if (!returned) return
+
+  const call = unwrap(returned)
+  if (!ts.isCallExpression(call) || ts.isOptionalChain(call) || call.arguments.length !== 0) return
+  const target = unwrap(call.expression)
+  const evidence = {
+    kind: 'direct-effect-witness',
+    property: 'activation-return',
+    sites: [range(returned)],
+  } as const
+  if (
+    (ts.isArrowFunction(target) || ts.isFunctionExpression(target)) &&
+    !target.asteriskToken &&
+    explicitAsync(target) &&
+    plainParameters(target) &&
+    target.body &&
+    ts.isBlock(target.body) &&
+    target.body.statements.length === 0
+  ) {
+    return { node: returned, evidence }
+  }
+  if (
+    !ts.isPropertyAccessExpression(target) ||
+    ts.isOptionalChain(target) ||
+    !ts.isIdentifier(target.expression) ||
+    target.expression.text !== 'Promise' ||
+    target.name.text !== 'resolve'
+  )
+    return
+
+  const library = dirname(resolve(ts.getDefaultLibFilePath(program.getCompilerOptions())))
+  const checker = program.getTypeChecker()
+  const declarations = [target.expression, target.name].map((name) =>
+    checker.getSymbolAtLocation(name)?.valueDeclaration?.getSourceFile(),
+  )
+  if (
+    declarations.every(
+      (file) =>
+        file && program.isSourceFileDefaultLibrary(file) && dirname(resolve(file.fileName)) === library,
+    )
+  ) {
+    return { node: returned, evidence: { ...evidence, assumption: 'standard-promise-intrinsics' } }
+  }
 }
 
 function activationProof(
@@ -1812,6 +1869,7 @@ function inspectComponent(
     deferredScope = false,
     lifecycleWitness?: DirectEffectObligation['evidence'],
     hostBorrows: readonly Extract<DirectEffectObligation['evidence'], { kind: 'host-contract' }>[] = [],
+    returnedPromise?: ActivationReturnWitness,
   ): void {
     const tests: readonly Check[] =
       phase === 'activation'
@@ -1877,17 +1935,19 @@ function inspectComponent(
             }
           : obligation === 'scope-lifetime' && verdict === 'unknown' && hostBorrows.length === 1
             ? hostBorrows[0]
-            : obligation === 'managed-effects' && lifecycleWitness
-              ? lifecycleWitness
-              : {
-                  kind: 'direct-effect-source',
-                  ...(runtimeGate && { runtimeGate }),
-                  ...(obligation === 'bounded-effects' &&
-                    phase === 'activation' && {
-                      effectUpperBound: proof.effectUpperBound,
-                      effectLimit: proof.effectLimit,
-                    }),
-                }
+            : obligation === 'synchronous-activation' && returnedPromise
+              ? returnedPromise
+              : obligation === 'managed-effects' && lifecycleWitness
+                ? lifecycleWitness
+                : {
+                    kind: 'direct-effect-source',
+                    ...(runtimeGate && { runtimeGate }),
+                    ...(obligation === 'bounded-effects' &&
+                      phase === 'activation' && {
+                        effectUpperBound: proof.effectUpperBound,
+                        effectLimit: proof.effectLimit,
+                      }),
+                  }
       obligations.push({
         kind: 'direct-effects',
         phase,
@@ -1956,13 +2016,15 @@ function inspectComponent(
         'Activation must complete synchronously. Register asynchronous business work as a handler.',
       )
     }
-    if (
+    const invalidConvention =
       phase === 'activation' &&
-      ((ts.canHaveModifiers(callback) &&
-        ts.getModifiers(callback)?.some((part) => part.kind === ts.SyntaxKind.AsyncKeyword)) ||
-        ('asteriskToken' in callback && callback.asteriskToken))
-    )
-      synchronous(callback)
+      (explicitAsync(callback) || ('asteriskToken' in callback && !!callback.asteriskToken))
+    const returnedPromise =
+      phase === 'activation' && !invalidConvention
+        ? activationReturnWitness(callback, program)
+        : undefined
+    if (invalidConvention) synchronous(callback)
+    else if (returnedPromise) synchronous(returnedPromise.node)
     if (outer) {
       const deferred =
         phase === 'operation'
@@ -2071,7 +2133,6 @@ function inspectComponent(
       )
     }
     function returns(expression: ts.Expression): void {
-      if (phase === 'activation' && promiseLike(expression, provenance.checker)) synchronous(expression)
       if (containsAuthority(expression, owner, provenance)) {
         issues.add('scope-lifetime')
         scopeIssue(
@@ -2334,6 +2395,7 @@ function inspectComponent(
       providerScope || continuationIndex !== undefined,
       lifecycleWitness,
       hostBorrows,
+      returnedPromise?.evidence,
     )
     if (continuationIndex !== undefined) {
       const result = analyzeOrderedContinuation(callback, provenance, unwrap)
@@ -2376,6 +2438,7 @@ function inspectComponent(
         evidence = {
           kind: 'direct-effect-source',
           runtimeGate: 'one-shot-continuation',
+          unknownReason: result.reason,
           ...(candidate && {
             continuationCandidate: Object.freeze({
               attempts: Object.freeze([

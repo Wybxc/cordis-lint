@@ -47,7 +47,8 @@ requires source analysis or an explicit contract.
 | Timers · `ctx.timeout`, `ctx.interval`                | A firing is admitted as an invocation. Closure fences waiting notifications and admitted work drains before cleanup.    | Termination of the callback and any external work that it starts.                                                  |
 
 [Scopes](../reference/scopes.md) · [Generation pins](../explanation/generation-pinning.md) ·
-[Runtime and proof premises](../guarantees/theorem-mapping.md)
+[Runtime and proof premises](../guarantees/theorem-mapping.md) ·
+[Property and framework contract catalog](lifecycle-properties.md)
 
 ## Analysis direction
 
@@ -57,7 +58,11 @@ For correctness, it must include every relevant value. A complete absence result
 requires evidence that the authority never reached an opaque closure, shared object,
 global store or indirect callee. For an error witness, record a particular value,
 source path and input that realize the violation. Both questions use the same
-framework identities.
+framework identities. Jelly was able to locate authored helper calls but missed
+the native delivery edge into a provider. The comparison also found a factory
+capture where TAJS needed a context-sensitive analysis to establish the desired
+result. These experiments inform what the shared query should retain.
+[Tool comparison and primary literature](lifecycle-analyzer-tool-fit.md)
 
 Preserve completion when abstracting business work. A calculation that cannot
 use the continuation can still throw, return from a helper, or execute a
@@ -73,6 +78,91 @@ whole application path, a runtime guarantee, or a missing host contract. A close
 fragment can establish a proof in its stated scope. A permissive analysis can direct
 the search to interesting paths. Application-side witnesses must also establish the
 source-to-model correspondence and the relevant framework entry.
+
+## A continuation-specific control-flow join
+
+The ordered check needs the identity of the frame's continuation, a first
+attempt if one occurred, and the facts that determine future access to it.
+Consider a middleware body that performs a series of policy checks and then
+calls `next(request)`. Each policy check can return or throw. When it cannot
+obtain the continuation, its ordinary result may be irrelevant to the count.
+Retaining an independent path for every combination of policy answers can
+exhaust the analysis before it reaches the only call.
+
+At each statement boundary, the analyzer keeps one representative of paths
+with the same completion and completion value, lexical frames and initialized
+slots, guard constraints, first attempt, helper path, and set of open premises.
+These are identity tests over immutable state, a sufficient condition for
+equality that deliberately misses some equivalent paths. The paths
+`continue after an attempted call` and `throw before any call` stay separate.
+So do an execution with a closed source prefix and a candidate that depends
+on an opaque guard. Each retained state represents the union of the discarded
+states' concrete prefixes for subsequent transfer. A continuation can still
+escape if one of those paths passes a capturing closure to opaque code.
+
+The same exact symbol and own-field access checks serve continuation and
+async-work analysis. A fresh private record can contain a lexical arrow in
+the continuation analysis. Calling that field uses the arrow's defining
+frame, including a captured continuation. Mutation, passing the record to
+unresolved code, and unsupported uses which can expose the closure stop the
+analysis. Method syntax and general JavaScript object aliasing still require
+separate evidence.
+
+An inspected synchronous helper can return a closure that carries the
+continuation, and an inspected higher-order call can accept it. The closure
+records its defining frame. Its initialized slots stay accessible when the
+creating helper returns or is called again with other arguments. The
+activation of an actual callback provides the fresh continuation tracked by
+these transfers. Any return to the framework with that capability, an
+uninspected callee taking it, or a detached async helper taking it keeps the
+obligation open. The closed structural-certificate path still excludes
+returned borrowed closures.
+
+A bound discharges the admission question over the supported paths. A repeat
+is reported only from a closed attempt sequence conditional on entry into
+the middleware body. An open sequence remains a candidate with its missing
+premises. Exhausting the interpreter, losing a guard or callee distinction,
+and leaving the supported profile have separate Unknown reasons. The
+join preserves the new reporting facts as well as the continuation count.
+
+This argument concerns the analyzer's transfer states. The Rocq affine
+summary theorem covers its own internal language. A checked lowering that
+establishes that this TypeScript transfer covers every concrete execution
+has yet to be established.
+
+[Continuation transfer](../../packages/eslint-plugin-cordis/src/analyzer/effects-continuation.ts) ·
+[Shared value references and access paths](../../packages/eslint-plugin-cordis/src/analyzer/lifecycle-value-flow.ts) ·
+[Affine summary model](../../verification/rocq/AffineEffectSummary.v)
+
+## Evaluation against the published baseline
+
+The comparisons use independent property labels and the real ordered middleware
+runtime. The runtime checks the exact continuation grant and the selected owner.
+A run that stops before the first attempt also checks the abrupt business outcome.
+The classification measures distinguish Unknown from a missing obligation.
+
+| Fixed cohort                                                    | Satisfying subjects certified | Violating subjects detected |
+| --------------------------------------------------------------- | ----------------------------: | --------------------------: |
+| Shipping middleware transformations                             |               5 of 8 → 7 of 8 |             2 of 8 → 3 of 8 |
+| Separate blind closure capture cohort                           |               0 of 5 → 5 of 5 |             0 of 5 → 3 of 5 |
+| Original lifecycle corpus, including Agent Harness and Notebook |           14 of 15 → 14 of 15 |           1 of 10 → 1 of 10 |
+
+These cohorts showed no incorrect certification or false refutation. The shipping
+cohort was used to inspect failure modes after the first comparison, so its final
+scores are regression results. The capture cases and labels were independently
+frozen and observed in the runtime before their source verdicts were measured.
+
+The shipping changes are a one-use callback behind repeated business branches
+and the safe and violating variants of a returned closure that captures a borrowed
+continuation. A repeat after opaque tariff checks remains Unknown. It now has a
+candidate with two attempt sites and unresolved conditions. Of the blind
+violations, attempts across an unsupported `finally` path and after an uncertain
+`await` remain Unknown. The original real-application anchors kept their previous
+verdicts. The controlled improvements do not establish broader application recall.
+
+[Shipping cohort and reproduction](../../benchmarks/corpora/continuation-relevance) ·
+[Blind capture cohort](../../benchmarks/corpora/local-returns) ·
+[Original lifecycle corpus](../../benchmarks/corpora/lifecycle)
 
 ## Evidence for a captured continuation guard
 

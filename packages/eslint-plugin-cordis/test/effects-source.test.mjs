@@ -2749,6 +2749,73 @@ component({ name: 'returning a promise' }, () => Promise.resolve())
   )
 })
 
+test('CL6001 uses the returned JavaScript value instead of its TypeScript type', async (context) => {
+  const item = fixture(
+    context,
+    `
+import { defineComponent, type ComponentRef } from 'cordis-safe'
+function typed(): Promise<void> { return undefined as unknown as Promise<void> }
+export const Cast = defineComponent({ name: 'cast' }, () => undefined as unknown as Promise<void>)
+export const Opaque = defineComponent({ name: 'opaque' }, () => typed())
+export const Unreachable = defineComponent({ name: 'unreachable' }, () => {
+  if (false) return Promise.resolve()
+})
+export const Standard = defineComponent({ name: 'standard' }, () => Promise.resolve())
+export const Native = defineComponent({ name: 'native' }, () => {
+  return (async () => {})()
+})
+defineComponent({ name: 'nonreturning' }, () => (async () => { for (;;) {} })())
+export let Shadowed: ComponentRef<void>
+{
+  const Promise = { resolve: () => undefined as unknown as Promise<void> }
+  Shadowed = defineComponent({ name: 'shadowed' }, () => Promise.resolve())
+}
+`,
+  )
+  assert.deepEqual(
+    ts.getPreEmitDiagnostics(item.program).map(({ messageText }) => messageText),
+    [],
+  )
+  const result = analyzeEffectsSource(item.program, item.source)
+  const convention = result.obligations.filter(({ check }) => check === 'synchronous-activation')
+  const statuses = convention.map(({ verdict, evidence }) => [
+    verdict,
+    evidence.fragment ?? evidence.property ?? evidence.runtimeGate,
+    evidence.assumption,
+  ])
+  assert.deepEqual(statuses, [
+    ['verified', 'return-convention', undefined],
+    ['unknown', 'synchronous-activation', undefined],
+    ['verified', 'return-convention', undefined],
+    ['refuted', 'activation-return', 'standard-promise-intrinsics'],
+    ['refuted', 'activation-return', undefined],
+    ['unknown', 'synchronous-activation', undefined],
+    ['unknown', 'synchronous-activation', undefined],
+  ])
+  assert.equal(result.diagnostics.filter(({ stableCode }) => stableCode === 'CL6001').length, 2)
+
+  const emitted = join(item.root, 'effects.mjs')
+  const { outputText } = ts.transpileModule(item.contents, {
+    compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2022 },
+  })
+  writeFileSync(emitted, outputText)
+  const { Cast, Opaque, Unreachable, Standard, Native, Shadowed } = await import(
+    pathToFileURL(emitted).href
+  )
+  const components = [Cast, Opaque, Unreachable, Standard, Native, Shadowed]
+  const runtime = createLifecycleRuntime({ roots: components, traceLifecycle: true })
+  const handles = components.map((component) => runtime.install(component, undefined))
+  await runtime.settle()
+  const events = runtime
+    .takeLifecycleTrace()
+    .filter(({ kind }) => kind === 'fault' || kind === 'publish')
+  assert.deepEqual(
+    events.map(({ kind }) => kind),
+    ['publish', 'publish', 'publish', 'fault', 'fault', 'publish'],
+  )
+  await Promise.all(handles.map((handle) => runtime.dispose(handle)))
+})
+
 test('cataloged registrations preserve handler scope analysis through the owned record', (context) => {
   const item = fixture(
     context,

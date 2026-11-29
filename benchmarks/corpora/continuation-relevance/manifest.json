@@ -1,0 +1,421 @@
+{
+  "schema": 1,
+  "cases": [
+    {
+      "id": "relevance/direct-once",
+      "split": "holdout",
+      "group": "direct",
+      "project": "benchmarks/corpora/continuation-relevance/tsconfig.json",
+      "file": "benchmarks/corpora/continuation-relevance/programs.ts",
+      "property": "ordered-continuation",
+      "phase": "handler",
+      "anchor": {
+        "text": "(directOnceJob, next) => {"
+      },
+      "truth": "satisfies",
+      "rationale": "Exactly one direct continuation expression.",
+      "oracle": {
+        "kind": "native-cordis-safe",
+        "detail": "Real admitted ordered middleware and carrier side effect with exact selected registration and before-ack attempts."
+      },
+      "component": "DirectOnce",
+      "expectations": {
+        "ground": "once",
+        "air": "once",
+        "invalid": "once"
+      }
+    },
+    {
+      "id": "relevance/direct-twice",
+      "split": "holdout",
+      "group": "direct",
+      "project": "benchmarks/corpora/continuation-relevance/tsconfig.json",
+      "file": "benchmarks/corpora/continuation-relevance/programs.ts",
+      "property": "ordered-continuation",
+      "phase": "handler",
+      "anchor": {
+        "text": "(directTwiceJob, next) => {"
+      },
+      "truth": "violates",
+      "rationale": "The first continuation call returns a tracked promise synchronously; the next expression repeats it.",
+      "oracle": {
+        "kind": "native-cordis-safe",
+        "detail": "Real admitted ordered middleware and carrier side effect with exact selected registration and before-ack attempts."
+      },
+      "component": "DirectTwice",
+      "expectations": {
+        "ground": "repeat",
+        "air": "repeat",
+        "invalid": "repeat"
+      }
+    },
+    {
+      "id": "relevance/closure-once",
+      "split": "holdout",
+      "group": "returned-closure",
+      "project": "benchmarks/corpora/continuation-relevance/tsconfig.json",
+      "file": "benchmarks/corpora/continuation-relevance/programs.ts",
+      "property": "ordered-continuation",
+      "phase": "handler",
+      "anchor": {
+        "text": "(closureOnceJob, next) => {"
+      },
+      "truth": "satisfies",
+      "rationale": "A returned closure retains the exact incoming continuation. The caller invokes that closure once.",
+      "oracle": {
+        "kind": "native-cordis-safe",
+        "detail": "Real admitted ordered middleware and carrier side effect with exact selected registration and before-ack attempts."
+      },
+      "component": "ClosureOnce",
+      "expectations": {
+        "ground": "once",
+        "air": "once",
+        "invalid": "once"
+      },
+      "variantOf": "relevance/direct-once"
+    },
+    {
+      "id": "relevance/closure-twice",
+      "split": "holdout",
+      "group": "returned-closure",
+      "project": "benchmarks/corpora/continuation-relevance/tsconfig.json",
+      "file": "benchmarks/corpora/continuation-relevance/programs.ts",
+      "property": "ordered-continuation",
+      "phase": "handler",
+      "anchor": {
+        "text": "(closureTwiceJob, next) => {"
+      },
+      "truth": "violates",
+      "rationale": "Two calls of the fresh saved closure both invoke the same incoming continuation.",
+      "oracle": {
+        "kind": "native-cordis-safe",
+        "detail": "Real admitted ordered middleware and carrier side effect with exact selected registration and before-ack attempts."
+      },
+      "component": "ClosureTwice",
+      "expectations": {
+        "ground": "repeat",
+        "air": "repeat",
+        "invalid": "repeat"
+      },
+      "variantOf": "relevance/direct-twice"
+    },
+    {
+      "id": "relevance/record-once",
+      "split": "holdout",
+      "group": "record-alias",
+      "project": "benchmarks/corpora/continuation-relevance/tsconfig.json",
+      "file": "benchmarks/corpora/continuation-relevance/programs.ts",
+      "property": "ordered-continuation",
+      "phase": "handler",
+      "anchor": {
+        "text": "(recordOnceJob, next) => {"
+      },
+      "truth": "satisfies",
+      "rationale": "Destructuring the local immutable record preserves the continuation identity and the single call.",
+      "oracle": {
+        "kind": "native-cordis-safe",
+        "detail": "Real admitted ordered middleware and carrier side effect with exact selected registration and before-ack attempts."
+      },
+      "component": "RecordOnce",
+      "expectations": {
+        "ground": "once",
+        "air": "once",
+        "invalid": "once"
+      },
+      "variantOf": "relevance/direct-once"
+    },
+    {
+      "id": "relevance/record-twice",
+      "split": "holdout",
+      "group": "record-alias",
+      "project": "benchmarks/corpora/continuation-relevance/tsconfig.json",
+      "file": "benchmarks/corpora/continuation-relevance/programs.ts",
+      "property": "ordered-continuation",
+      "phase": "handler",
+      "anchor": {
+        "text": "(recordTwiceJob, next) => {"
+      },
+      "truth": "violates",
+      "rationale": "One record projection and its destructured alias contain the same continuation.",
+      "oracle": {
+        "kind": "native-cordis-safe",
+        "detail": "Real admitted ordered middleware and carrier side effect with exact selected registration and before-ack attempts."
+      },
+      "component": "RecordTwice",
+      "expectations": {
+        "ground": "repeat",
+        "air": "repeat",
+        "invalid": "repeat"
+      },
+      "variantOf": "relevance/direct-twice"
+    },
+    {
+      "id": "relevance/module-once",
+      "split": "holdout",
+      "group": "imported-generic",
+      "project": "benchmarks/corpora/continuation-relevance/tsconfig.json",
+      "file": "benchmarks/corpora/continuation-relevance/programs.ts",
+      "property": "ordered-continuation",
+      "phase": "handler",
+      "anchor": {
+        "text": "(moduleOnceJob, next) => {"
+      },
+      "truth": "satisfies",
+      "rationale": "The local imported generic helper invokes its explicit callback exactly once with the same continuation.",
+      "oracle": {
+        "kind": "native-cordis-safe",
+        "detail": "Real admitted ordered middleware and carrier side effect with exact selected registration and before-ack attempts."
+      },
+      "component": "ModuleOnce",
+      "expectations": {
+        "ground": "once",
+        "air": "once",
+        "invalid": "once"
+      },
+      "variantOf": "relevance/direct-once"
+    },
+    {
+      "id": "relevance/module-twice",
+      "split": "holdout",
+      "group": "imported-generic",
+      "project": "benchmarks/corpora/continuation-relevance/tsconfig.json",
+      "file": "benchmarks/corpora/continuation-relevance/programs.ts",
+      "property": "ordered-continuation",
+      "phase": "handler",
+      "anchor": {
+        "text": "(moduleTwiceJob, next) => {"
+      },
+      "truth": "violates",
+      "rationale": "Two invocations of the local imported generic helper receive the exact same continuation.",
+      "oracle": {
+        "kind": "native-cordis-safe",
+        "detail": "Real admitted ordered middleware and carrier side effect with exact selected registration and before-ack attempts."
+      },
+      "component": "ModuleTwice",
+      "expectations": {
+        "ground": "repeat",
+        "air": "repeat",
+        "invalid": "repeat"
+      },
+      "variantOf": "relevance/direct-twice"
+    },
+    {
+      "id": "relevance/joined-once",
+      "split": "holdout",
+      "group": "joined-async",
+      "project": "benchmarks/corpora/continuation-relevance/tsconfig.json",
+      "file": "benchmarks/corpora/continuation-relevance/programs.ts",
+      "property": "ordered-continuation",
+      "phase": "handler",
+      "anchor": {
+        "text": "(joinedOnceJob, next) => {"
+      },
+      "truth": "satisfies",
+      "rationale": "A returned native Promise awaits the helper callback and that callback invokes the same continuation once.",
+      "oracle": {
+        "kind": "native-cordis-safe",
+        "detail": "Real admitted ordered middleware and carrier side effect with exact selected registration and before-ack attempts."
+      },
+      "component": "JoinedOnce",
+      "expectations": {
+        "ground": "once",
+        "air": "once",
+        "invalid": "once"
+      },
+      "variantOf": "relevance/direct-once"
+    },
+    {
+      "id": "relevance/joined-twice",
+      "split": "holdout",
+      "group": "joined-async",
+      "project": "benchmarks/corpora/continuation-relevance/tsconfig.json",
+      "file": "benchmarks/corpora/continuation-relevance/programs.ts",
+      "property": "ordered-continuation",
+      "phase": "handler",
+      "anchor": {
+        "text": "async (joinedTwiceJob, next) => {"
+      },
+      "truth": "violates",
+      "rationale": "The awaited first invocation finishes before the second wrapper calls the same continuation, while the owner body is still executing.",
+      "oracle": {
+        "kind": "native-cordis-safe",
+        "detail": "Real admitted ordered middleware and carrier side effect with exact selected registration and before-ack attempts."
+      },
+      "component": "JoinedTwice",
+      "expectations": {
+        "ground": "repeat",
+        "air": "repeat",
+        "invalid": "repeat"
+      },
+      "variantOf": "relevance/direct-twice"
+    },
+    {
+      "id": "relevance/tariff-once",
+      "split": "holdout",
+      "group": "isolated-business",
+      "project": "benchmarks/corpora/continuation-relevance/tsconfig.json",
+      "file": "benchmarks/corpora/continuation-relevance/programs.ts",
+      "property": "ordered-continuation",
+      "phase": "handler",
+      "anchor": {
+        "text": "(tariffOnceJob, next) => {"
+      },
+      "truth": "satisfies",
+      "rationale": "The business function receives only an immutable shipping row and cannot reach the continuation. A throw exits before the single call.",
+      "oracle": {
+        "kind": "native-cordis-safe",
+        "detail": "Real admitted ordered middleware and carrier side effect with exact selected registration and before-ack attempts."
+      },
+      "component": "TariffOnce",
+      "expectations": {
+        "ground": "once",
+        "air": "once",
+        "invalid": "throw"
+      }
+    },
+    {
+      "id": "relevance/tariff-chain",
+      "split": "holdout",
+      "group": "isolated-business",
+      "project": "benchmarks/corpora/continuation-relevance/tsconfig.json",
+      "file": "benchmarks/corpora/continuation-relevance/programs.ts",
+      "property": "ordered-continuation",
+      "phase": "handler",
+      "anchor": {
+        "text": "(tariffChainJob, next) => {"
+      },
+      "truth": "satisfies",
+      "rationale": "Nine equivalent business branches preserve the same authority facts, including abrupt exit before the lone continuation.",
+      "oracle": {
+        "kind": "native-cordis-safe",
+        "detail": "Real admitted ordered middleware and carrier side effect with exact selected registration and before-ack attempts."
+      },
+      "component": "TariffChain",
+      "expectations": {
+        "ground": "once",
+        "air": "once",
+        "invalid": "throw"
+      },
+      "variantOf": "relevance/tariff-once"
+    },
+    {
+      "id": "relevance/tariff-repeat",
+      "split": "holdout",
+      "group": "isolated-business",
+      "project": "benchmarks/corpora/continuation-relevance/tsconfig.json",
+      "file": "benchmarks/corpora/continuation-relevance/programs.ts",
+      "property": "ordered-continuation",
+      "phase": "handler",
+      "anchor": {
+        "text": "(tariffRepeatJob, next) => {"
+      },
+      "truth": "violates",
+      "rationale": "The same continuation is attempted twice on any non-throwing tariff input; the throwing input attempts neither call.",
+      "oracle": {
+        "kind": "native-cordis-safe",
+        "detail": "Real admitted ordered middleware and carrier side effect with exact selected registration and before-ack attempts."
+      },
+      "component": "TariffRepeat",
+      "expectations": {
+        "ground": "repeat",
+        "air": "repeat",
+        "invalid": "throw"
+      }
+    },
+    {
+      "id": "relevance/repeat-before-tariff",
+      "split": "holdout",
+      "group": "isolated-business",
+      "project": "benchmarks/corpora/continuation-relevance/tsconfig.json",
+      "file": "benchmarks/corpora/continuation-relevance/programs.ts",
+      "property": "ordered-continuation",
+      "phase": "handler",
+      "anchor": {
+        "text": "(repeatBeforeTariffJob, next) => {"
+      },
+      "truth": "violates",
+      "rationale": "A concrete repeated attempt already occurred before any business call can branch or throw.",
+      "oracle": {
+        "kind": "native-cordis-safe",
+        "detail": "Real admitted ordered middleware and carrier side effect with exact selected registration and before-ack attempts."
+      },
+      "component": "RepeatBeforeTariff",
+      "expectations": {
+        "ground": "repeat",
+        "air": "repeat",
+        "invalid": "repeat"
+      }
+    },
+    {
+      "id": "relevance/escaped-tariff",
+      "split": "holdout",
+      "group": "authority-carried",
+      "project": "benchmarks/corpora/continuation-relevance/tsconfig.json",
+      "file": "benchmarks/corpora/continuation-relevance/programs.ts",
+      "property": "ordered-continuation",
+      "phase": "handler",
+      "anchor": {
+        "text": "(escapedTariffJob, next) => {"
+      },
+      "truth": "violates",
+      "rationale": "The business helper receives a closure that can invoke next. Its air route runs both legs; its ground route runs one.",
+      "oracle": {
+        "kind": "native-cordis-safe",
+        "detail": "Real admitted ordered middleware and carrier side effect with exact selected registration and before-ack attempts."
+      },
+      "component": "EscapedTariff",
+      "expectations": {
+        "ground": "once",
+        "air": "repeat",
+        "invalid": "once"
+      }
+    },
+    {
+      "id": "relevance/exclusive-tariff",
+      "split": "holdout",
+      "group": "isolated-business",
+      "project": "benchmarks/corpora/continuation-relevance/tsconfig.json",
+      "file": "benchmarks/corpora/continuation-relevance/programs.ts",
+      "property": "ordered-continuation",
+      "phase": "handler",
+      "anchor": {
+        "text": "(exclusiveTariffJob, next) => {"
+      },
+      "truth": "satisfies",
+      "rationale": "Each branch invokes exactly one next or throws in the tariff check. Neither branch supplies authority to the tariff module.",
+      "oracle": {
+        "kind": "native-cordis-safe",
+        "detail": "Real admitted ordered middleware and carrier side effect with exact selected registration and before-ack attempts."
+      },
+      "component": "ExclusiveTariff",
+      "expectations": {
+        "ground": "once",
+        "air": "once",
+        "invalid": "throw"
+      }
+    },
+    {
+      "id": "relevance/configured-tariff",
+      "split": "holdout",
+      "group": "host-boundary",
+      "project": "benchmarks/corpora/continuation-relevance/tsconfig.json",
+      "file": "benchmarks/corpora/continuation-relevance/programs.ts",
+      "property": "ordered-continuation",
+      "phase": "handler",
+      "anchor": {
+        "text": "(configuredTariffJob, next) => {"
+      },
+      "truth": "contract-dependent",
+      "rationale": "One host policy calls its callback once and another calls it twice. No callback-use contract is imposed by the declaration.",
+      "oracle": {
+        "kind": "native-cordis-safe",
+        "detail": "Real admitted ordered middleware and carrier side effect with exact selected registration and before-ack attempts."
+      },
+      "component": "ConfiguredTariff",
+      "expectations": {
+        "host-once": "once",
+        "host-twice": "repeat"
+      }
+    }
+  ]
+}

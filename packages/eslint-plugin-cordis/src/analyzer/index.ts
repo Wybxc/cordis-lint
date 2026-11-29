@@ -19,6 +19,17 @@ export {
   type StructuralEffectStep,
   type StructuralWordReceipt,
 } from './report.ts'
+export {
+  classifyLifecycleObligation,
+  lifecycleFrameworkContracts,
+  lifecyclePropertyCatalog,
+  lifecycleUnknownTaxonomy,
+  type ClassifiedLifecycleObligation,
+  type LifecycleFrameworkContractId,
+  type LifecyclePropertyId,
+  type LifecycleResponsibility,
+  type LifecycleUnknownReason,
+} from './lifecycle-properties.js'
 export { analyzeProject, type ProjectAnalysisOptions } from './project.ts'
 export { analyzeSource } from './source.ts'
 export { analyzeNativeSource, type NativeFinding } from './native.ts'

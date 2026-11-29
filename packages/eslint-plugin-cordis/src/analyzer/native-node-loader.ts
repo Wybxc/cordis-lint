@@ -10,7 +10,7 @@ import {
   unwrapNativeExpression,
   type NativeProvenance,
 } from './native-provenance.js'
-import { valueSymbol } from './plain-record.js'
+import { valueSymbol } from './lifecycle-value-flow.js'
 
 const premises = Object.freeze([
   'same-node-module-resolution',

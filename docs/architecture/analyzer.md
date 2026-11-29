@@ -7,6 +7,10 @@ The public report includes typed obligations, evidence, and coverage. A verified
 is a result about the model checker. A candidate plan outside the closed declaration grammar produces a refusal. Source with
 no analyzable plan receives an unknown result. The report assesses declarations and leaves
 host callbacks to their own contracts. ESLint and the CLI adapt those results.
+The analyzer also exposes `classifyLifecycleObligation` so a caller can distinguish
+bug finding, runtime admission, and theorem premises without changing the original
+verdict or diagnostic policy.
+[Lifecycle property catalog](../research/lifecycle-properties.md)
 
 The direct-effects analyzer authenticates protocol descriptors and phase-specific facades against
 the installed package. Immutable aliases and inspectable helper parameters and returns preserve
@@ -70,11 +74,13 @@ compares the charged activation bound with `maxEffects`. Its `programBound` desc
 separate structural projection. Startup jobs and driver behavior still need their own evidence.
 
 For ordered middleware, the analyzer follows one continuation through immutable aliases and
-borrowed helper parameters. It can verify use through inspectable helper bodies, including
-supported awaited or returned async calls. It reports a repeat only when it has a concrete
-supported call sequence. Opaque forwarding, unsupported control flow and detached work with
+borrowed helper parameters and sealed own fields. It can verify use through inspectable helper
+bodies, including supported awaited or returned async calls. Business branches that leave
+equivalent continuation facts share their next transfer. It reports a repeat only when it
+has a closed call sequence in an admitted body. Opaque forwarding, unsupported control flow and detached work with
 access to the continuation can leave this obligation Unknown. The result concerns the
 continuation's use and escape. Handler behavior and completion have separate obligations.
+[Property-directed continuation analysis](../research/lifecycle-analysis-design.md#a-continuation-specific-control-flow-join)
 
 The [Rocq summary model](../../verification/rocq/AffineEffectSummary.v) proves bounds and affine
 safety for its finite internal semantics, with separate outcomes for normal, borrowed return

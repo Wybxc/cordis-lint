@@ -1,5 +1,5 @@
 import { diagnosticCode, type Diagnostic } from 'cordis-safe'
-import type { ContinuationOpenPremise } from './effects-continuation.js'
+import type { ContinuationOpenPremise, ContinuationStopReason } from './effects-continuation.js'
 import type { NativeFinding } from './native.ts'
 import type { NativeRecoveryEvidence } from './native-recovery.js'
 
@@ -207,6 +207,7 @@ type DirectEffectEvidence =
       readonly kind: 'direct-effect-source'
       readonly effectUpperBound?: number
       readonly effectLimit?: number
+      readonly unknownReason?: ContinuationStopReason
       readonly continuationCandidate?: {
         readonly attempts: readonly [ContinuationAttemptLocation, ContinuationAttemptLocation]
         readonly openPremises: readonly ContinuationOpenPremise[]
@@ -242,8 +243,9 @@ type DirectEffectEvidence =
         | 'detached-invocation-authority'
         | 'host-lifecycle-wait'
         | 'host-reaction'
+        | 'activation-return'
       readonly sites: readonly AnalysisLocation[]
-      readonly assumption?: 'standard-scheduler-intrinsics'
+      readonly assumption?: 'standard-scheduler-intrinsics' | 'standard-promise-intrinsics'
     }
 
 type AsyncOwnershipEvidence = {

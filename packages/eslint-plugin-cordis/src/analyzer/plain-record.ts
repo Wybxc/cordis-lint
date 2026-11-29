@@ -1,31 +1,19 @@
 import ts from 'typescript'
 import { unwrap } from './effects-reachability.js'
+import {
+  immutableDeclaration,
+  runtimeClassBase,
+  staticMember,
+  valueSymbol,
+} from './lifecycle-value-flow.js'
 import type { NativeProvenance } from './native-provenance.js'
 
 type Field = { readonly key: string; readonly input: ts.Expression }
-type Projection = { readonly base: ts.Expression; readonly key: string }
 type Binding = { readonly key: string; readonly name: ts.Identifier }
 
 export type PlainRecord<Value> = {
   readonly kind: 'record'
   readonly fields: ReadonlyMap<string, Value>
-}
-
-export function valueSymbol(node: ts.Identifier, provenance: NativeProvenance) {
-  const parent = node.parent
-  return ts.isShorthandPropertyAssignment(parent) && parent.name === node
-    ? provenance.checker.getShorthandAssignmentValueSymbol(parent)
-    : provenance.symbol(node)
-}
-
-export function staticMember(node: ts.Expression): Projection | undefined {
-  if (ts.isOptionalChain(node)) return
-  if (ts.isPropertyAccessExpression(node) && ts.isIdentifier(node.name)) {
-    return { base: node.expression, key: node.name.text }
-  }
-  if (ts.isElementAccessExpression(node) && ts.isStringLiteralLike(node.argumentExpression)) {
-    return { base: node.expression, key: node.argumentExpression.text }
-  }
 }
 
 export function simpleBindings(pattern: ts.BindingName): readonly Binding[] | undefined {
@@ -54,12 +42,7 @@ function outerExpression(node: ts.Expression): ts.Expression {
 
 function constDeclaration(node: ts.Expression): ts.VariableDeclaration | undefined {
   const parent = node.parent
-  if (
-    ts.isVariableDeclaration(parent) &&
-    parent.initializer === node &&
-    ts.isVariableDeclarationList(parent.parent) &&
-    (parent.parent.flags & ts.NodeFlags.BlockScoped) === ts.NodeFlags.Const
-  ) {
+  if (immutableDeclaration(parent) && parent.initializer === node) {
     return parent
   }
 }
@@ -148,7 +131,8 @@ export class PlainRecordSyntax {
     const unsafe = (node: ts.Node, depth: number): boolean => {
       if (--this.#budget < 0 || depth > 128) return true
       if (ts.isTypeNode(node)) {
-        return ts.isExpressionWithTypeArguments(node) && unsafe(node.expression, depth + 1)
+        const base = runtimeClassBase(node)
+        return !!base && unsafe(base, depth + 1)
       }
       if (ts.isWithStatement(node)) return true
       if (ts.isIdentifier(node)) {

@@ -2,7 +2,8 @@ import ts from 'typescript'
 import type { Callback } from './effects-fragment.js'
 import { bindingsAreStable, immediateNodes, literalTruth, unwrap } from './effects-reachability.js'
 import { precedingConst, type NativeProvenance } from './native-provenance.js'
-import { PlainRecordSyntax, staticMember, valueSymbol, type PlainRecord } from './plain-record.js'
+import { staticMember, valueSymbol } from './lifecycle-value-flow.js'
+import { PlainRecordSyntax, type PlainRecord } from './plain-record.js'
 
 export interface AsyncForkAuthority {
   readonly root: ts.ParameterDeclaration

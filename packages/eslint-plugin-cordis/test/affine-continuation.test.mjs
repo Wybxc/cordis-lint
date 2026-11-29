@@ -1049,3 +1049,141 @@ try {
   assert.equal(actual.status, 0, actual.stderr)
   assert.match(actual.stdout, /Continuation has already been used/)
 })
+
+test('the property join retains continuation evidence across unrelated business paths', (context) => {
+  const guard = 'if (policy(job)) { void policy(job) } else { void policy(job) }'
+  const business = Array.from({ length: 12 }, () => guard).join('\n    ')
+  const item = fixture(
+    context,
+    setup +
+      `
+declare function policy(job: string): boolean
+defineComponent({ name: 'routes', requires: [Register] }, ctx => {
+  const { route } = ctx.use(Register)
+  route({ key: 'business branching' }, (job, next) => {
+    ${business}
+    return next(job)
+  })
+  route({ key: 'open duplicate' }, (job, next) => {
+    void next(job)
+    ${business}
+    return next(job)
+  })
+  route({ key: 'closed duplicate' }, (job, next) => {
+    void next(job)
+    void next(job)
+    ${business}
+    return empty
+  })
+  route({ key: 'different attempts' }, (job, next) => {
+    if (policy(job)) void next(job)
+    ${business}
+    return next(job)
+  })
+})
+`,
+  )
+  assert.deepEqual(
+    item.obligations.map(({ verdict }) => verdict),
+    ['verified', 'unknown', 'refuted', 'unknown'],
+  )
+  assert.equal(item.obligations[0].evidence.continuationUpperBound, 1)
+  assert.equal(item.obligations[1].evidence.unknownReason, 'precision-limitation')
+  assert.deepEqual(item.obligations[1].evidence.continuationCandidate.openPremises, [
+    'callee-initialization',
+    'opaque-evaluation',
+    'branch-outcome',
+  ])
+  assert.equal(item.report.diagnostics.filter(({ stableCode }) => stableCode === 'CL6007').length, 1)
+})
+
+test('own-field arrows keep their actual defining capability and cannot be given to opaque code', (context) => {
+  const item = fixture(
+    context,
+    setup +
+      `
+declare function save(work: () => unknown): void
+defineComponent({ name: 'routes', requires: [Register] }, ctx => {
+  const { route } = ctx.use(Register)
+  route({ key: 'one local arrow' }, (job, next) => {
+    const methods = { run: () => next(job) }
+    return methods.run()
+  })
+  route({ key: 'two local arrows' }, (job, next) => {
+    const run = () => next(job)
+    const methods = { one: run, two: () => next(job) }
+    const { one: first } = methods
+    void first()
+    return methods.two()
+  })
+  route({ key: 'escape through a field' }, (job, next) => {
+    const methods = { run: () => next(job) }
+    save(methods.run)
+    return next(job)
+  })
+  route({ key: 'write to a field' }, (job, next) => {
+    const methods = { run: () => next(job) }
+    methods.run = () => next(job)
+    return methods.run()
+  })
+  route({ key: 'cycle through a local field' }, (job, next) => {
+    const methods: { run: () => typeof empty } = { run: () => methods.run() }
+    void methods.run()
+    return next(job)
+  })
+})
+`,
+  )
+  assert.deepEqual(
+    item.obligations.map(({ verdict }) => verdict),
+    ['verified', 'refuted', 'unknown', 'unknown', 'verified'],
+  )
+  assert.equal(item.obligations[1].evidence.kind, 'direct-effect-witness')
+  assert.equal(item.obligations[2].evidence.unknownReason, 'precision-limitation')
+})
+
+test('borrowed closures can return to inspected callers while escapes remain open', (context) => {
+  const item = fixture(
+    context,
+    setup +
+      `
+declare function schedule(callback: () => unknown): void
+defineComponent({ name: 'factory routes', requires: [Register] }, ctx => {
+  const { route } = ctx.use(Register)
+  route({ key: 'two defining frames' }, (job, next) => {
+    const make = (active: boolean) => () => active ? next(job) : empty
+    const disabled = make(false)
+    const enabled = make(true)
+    const perform = <T>(work: () => T) => work()
+    void perform(disabled)
+    return perform(enabled)
+  })
+  route({ key: 'one borrowed closure twice' }, (job, next) => {
+    const make = (step: typeof next) => () => step(job)
+    const proceed = make(next)
+    void proceed()
+    return proceed()
+  })
+  route({ key: 'unknown owner' }, (job, next) => {
+    const make = (step: typeof next) => () => step(job)
+    const proceed = make(next)
+    schedule(proceed)
+    return next(job)
+  })
+  route({ key: 'unjoined capturing work' }, (job, next) => {
+    const make = (step: typeof next) => () => step(job)
+    const proceed = make(next)
+    const perform = async <T>(work: () => T) => work()
+    void perform(proceed)
+    return next(job)
+  })
+})
+`,
+  )
+  assert.deepEqual(
+    item.obligations.map(({ verdict }) => verdict),
+    ['verified', 'refuted', 'unknown', 'unknown'],
+  )
+  assert.equal(item.obligations[0].evidence.continuationUpperBound, 1)
+  assert.equal(item.obligations[2].evidence.unknownReason, 'precision-limitation')
+})

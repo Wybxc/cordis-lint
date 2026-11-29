@@ -10,12 +10,13 @@ import type { NativeProvenance } from './native-provenance.js'
 import { bindingsAreStable, literalTruth } from './effects-reachability.js'
 import { comparePrimitives, literalPrimitive, type Primitive } from './effects-primitives.js'
 import {
-  PlainRecordSyntax,
-  simpleBindings,
+  immutableBindingDeclaration,
+  immutableDeclaration,
+  runtimeClassBase,
   staticMember,
   valueSymbol,
-  type PlainRecord,
-} from './plain-record.js'
+} from './lifecycle-value-flow.js'
+import { PlainRecordSyntax, simpleBindings, type PlainRecord } from './plain-record.js'
 
 export type ContinuationAnalysis =
   | { readonly verdict: 'verified'; readonly upperBound: 0 | 1; readonly helperCalls: number }
@@ -26,8 +27,11 @@ export type ContinuationAnalysis =
   | {
       readonly verdict: 'unknown'
       readonly at: ts.Node
+      readonly reason: ContinuationStopReason
       readonly candidate?: ContinuationCandidate
     }
+
+export type ContinuationStopReason = 'analysis-limitation' | 'precision-limitation' | 'outside-profile'
 
 export type ContinuationOpenPremise =
   | 'opaque-evaluation'
@@ -62,15 +66,15 @@ type Knowledge =
   | { readonly kind: 'subject'; readonly subject: Subject }
   | { readonly kind: 'type-query'; readonly subject: Subject }
   | { readonly kind: 'probe'; readonly probe: Probe; readonly negated?: boolean }
-type RecordField =
-  { readonly kind: 'next' } | { readonly kind: 'ordinary'; readonly knowledge?: Knowledge }
+type Atom = { readonly kind: 'next' } | { readonly kind: 'ordinary'; readonly knowledge?: Knowledge }
 type Constraint = {
   readonly numeric?: boolean
   readonly orders?: ReadonlyMap<number, number>
 }
 type Frames = ReadonlyMap<Callable, object>
 type Closure = { readonly kind: 'closure'; readonly body: Callable; readonly frames: Frames }
-type Value = RecordField | PlainRecord<RecordField> | Closure
+type RecordField = Atom | Closure
+type Value = RecordField | PlainRecord<RecordField>
 
 type LexicalScope = {
   readonly frames: Frames
@@ -110,19 +114,19 @@ const comparisons = new Map([
   [ts.SyntaxKind.ExclamationEqualsEqualsToken, allOrders ^ equal],
 ])
 
-function known(knowledge: Knowledge): RecordField {
+function known(knowledge: Knowledge): Atom {
   return { kind: 'ordinary', knowledge }
 }
 
-function literal(value: Primitive): RecordField {
+function literal(value: Primitive): Atom {
   return known({ kind: 'literal', value })
 }
 
-function subject(): RecordField {
+function subject(): Atom {
   return known({ kind: 'subject', subject: {} })
 }
 
-function literalValue(node: ts.Expression): RecordField | undefined {
+function literalValue(node: ts.Expression): Atom | undefined {
   const primitive = literalPrimitive(node)
   if (primitive) return literal(primitive.value)
   if (ts.isPrefixUnaryExpression(node) && node.operator === ts.SyntaxKind.ExclamationToken) {
@@ -132,7 +136,10 @@ function literalValue(node: ts.Expression): RecordField | undefined {
 }
 
 class Unknown extends Error {
-  constructor(readonly at: ts.Node) {
+  constructor(
+    readonly at: ts.Node,
+    readonly reason: ContinuationStopReason = 'outside-profile',
+  ) {
     super()
   }
 }
@@ -158,36 +165,9 @@ function esModule(node: ts.Node): boolean {
   return node.getSourceFile().impliedNodeFormat === ts.ModuleKind.ESNext
 }
 
-function constLocal(node: ts.Node | undefined): node is ts.VariableDeclaration {
-  return (
-    !!node &&
-    ts.isVariableDeclaration(node) &&
-    ts.isVariableDeclarationList(node.parent) &&
-    (node.parent.flags & ts.NodeFlags.BlockScoped) === ts.NodeFlags.Const
-  )
-}
-
-function constDeclarationOfBinding(declaration: ts.Declaration): ts.VariableDeclaration | undefined {
-  let node: ts.Node = declaration
-  while (ts.isBindingElement(node)) node = node.parent.parent
-  if (constLocal(node)) return node
-}
-
 function lexicalParent(node: ts.Node): Callable | undefined {
   for (let current: ts.Node | undefined = node.parent; current; current = current.parent) {
     if (ts.isFunctionLike(current)) return callable(current) ? current : undefined
-  }
-}
-
-/** TypeScript classifies the runtime base of a class as a type node. */
-function classBase(node: ts.Node): ts.Expression | undefined {
-  if (
-    ts.isExpressionWithTypeArguments(node) &&
-    ts.isHeritageClause(node.parent) &&
-    node.parent.token === ts.SyntaxKind.ExtendsKeyword &&
-    ts.isClassLike(node.parent.parent)
-  ) {
-    return node.expression
   }
 }
 
@@ -210,7 +190,7 @@ class AffineAnalysis {
   }
 
   #tick(node: ts.Node): void {
-    if (--this.#budget < 0) throw new Unknown(node)
+    if (--this.#budget < 0) throw new Unknown(node, 'analysis-limitation')
   }
 
   #symbol(node: ts.Identifier): ts.Symbol | undefined {
@@ -305,10 +285,10 @@ class AffineAnalysis {
   ): boolean {
     const visited = scanned.get(scope.frames) ?? new Set()
     if (visited.has(node)) return false
-    const base = classBase(node)
+    const base = runtimeClassBase(node)
     if (base) return this.#containsAuthority(base, scope, scanned, depth + 1)
     if (ts.isTypeNode(node)) return false
-    if (depth > 128) throw new Unknown(node)
+    if (depth > 128) throw new Unknown(node, 'analysis-limitation')
     visited.add(node)
     scanned.set(scope.frames, visited)
     this.#tick(node)
@@ -316,21 +296,13 @@ class AffineAnalysis {
     if (ts.isIdentifier(node)) {
       const symbol = this.#symbol(node)
       const value = symbol && this.#lookup(symbol, scope)
-      if (value && this.#carriesRecord(value)) return true
-      if (value?.kind === 'closure') {
-        return this.#containsAuthority(
-          value.body,
-          { frames: value.frames, slots: scope.slots },
-          scanned,
-          depth + 1,
-        )
-      }
+      if (value) return this.#carries(value, scope, scanned, depth + 1)
       const declaration = symbol?.valueDeclaration
       const owner = symbol && this.#bindingOwner(symbol)
       if (!value && declaration && owner && scope.frames.has(owner)) {
         // A closure can escape before a captured declaration runs and be
         // called later. Inspect the whole const, including destructuring.
-        const pending = constDeclarationOfBinding(declaration)
+        const pending = immutableBindingDeclaration(declaration)
         if (pending && this.#containsAuthority(pending, scope, scanned, depth + 1)) return true
         if (
           ts.isFunctionDeclaration(declaration) &&
@@ -347,18 +319,19 @@ class AffineAnalysis {
     )
   }
 
-  #carriesRecord(value: Value): boolean {
+  #carries(value: Value, scope: LexicalScope, scanned?: Map<Frames, Set<ts.Node>>, depth = 0): boolean {
+    if (value.kind === 'next') return true
+    if (value.kind === 'closure') {
+      return this.#containsAuthority(
+        value.body,
+        { frames: value.frames, slots: scope.slots },
+        scanned,
+        depth,
+      )
+    }
     return (
-      value.kind === 'next' ||
-      (value.kind === 'record' && [...value.fields.values()].some(({ kind }) => kind === 'next'))
-    )
-  }
-
-  #carries(value: Value, state: State): boolean {
-    return (
-      this.#carriesRecord(value) ||
-      (value.kind === 'closure' &&
-        this.#containsAuthority(value.body, { frames: value.frames, slots: state.slots }))
+      value.kind === 'record' &&
+      [...value.fields.values()].some((field) => this.#carries(field, scope, scanned, depth))
     )
   }
 
@@ -387,7 +360,7 @@ class AffineAnalysis {
     }
     const inspect = (node: ts.Node): boolean => {
       this.#tick(node)
-      const base = classBase(node)
+      const base = runtimeClassBase(node)
       if (base) return inspect(base)
       if (ts.isTypeNode(node)) return true
       if (ts.isIdentifier(node)) {
@@ -405,7 +378,7 @@ class AffineAnalysis {
           if (
             (!ts.isCallExpression(expression.parent) || expression.parent.expression !== expression) &&
             !ts.isExportSpecifier(expression.parent) &&
-            !(constLocal(expression.parent) && expression.parent.initializer === expression)
+            !(immutableDeclaration(expression.parent) && expression.parent.initializer === expression)
           )
             return false
         }
@@ -454,7 +427,7 @@ class AffineAnalysis {
       ) {
         return this.#closure(declaration, state)
       }
-      if (!constLocal(declaration)) break
+      if (!immutableDeclaration(declaration)) break
       // Local consts enter their captured frame only when their initializer runs.
       const owner = this.#bindingOwner(symbol)
       if (owner && state.frames.has(owner)) break
@@ -479,7 +452,7 @@ class AffineAnalysis {
 
   #hasLocalStatement(node: ts.Node, matches: (node: ts.Node) => boolean, depth = 0): boolean {
     this.#tick(node)
-    if (depth > 128) throw new Unknown(node)
+    if (depth > 128) throw new Unknown(node, 'analysis-limitation')
     if (matches(node)) return true
     if (ts.isFunctionLike(node) || ts.isClassLike(node) || ts.isTypeNode(node)) return false
     return (
@@ -516,8 +489,11 @@ class AffineAnalysis {
       if (ts.isIdentifier(initializer)) {
         const symbol = this.#symbol(initializer)
         const value = symbol && this.#lookup(symbol, state)
-        if (value?.kind !== 'next') return
+        if (value?.kind !== 'next' && !(value?.kind === 'closure' && ts.isArrowFunction(value.body)))
+          return
         fields.set(key, value)
+      } else if (ts.isArrowFunction(initializer)) {
+        fields.set(key, this.#closure(initializer, state))
       } else {
         const value = literalValue(initializer)
         if (!value) return
@@ -798,7 +774,7 @@ class AffineAnalysis {
     const projected = this.#recordProjection(callee, state)
     const target = projected ?? this.#callee(node.expression, state)
     if (target.kind === 'ordinary' && this.#containsAuthority(node.expression, state)) {
-      throw new Unknown(node.expression)
+      throw new Unknown(node.expression, 'precision-limitation')
     }
     const name = ts.isIdentifier(callee) ? this.#symbol(callee) : undefined
     if (name && ts.isIdentifier(callee) && this.#lookup(name, state) === target) {
@@ -830,9 +806,7 @@ class AffineAnalysis {
     return paths.flatMap((path): Result[] => {
       if (path.exit === 'throw') return [path]
       const { state, args } = path
-      if (args.some((value) => value.kind !== 'next' && this.#carries(value, state)))
-        throw new Unknown(node)
-      const borrowed = args.some((value) => value.kind === 'next')
+      const borrowed = args.some((value) => this.#carries(value, state))
       if (target.kind === 'next') {
         if (borrowed) throw new Unknown(node)
         const attempted = this.#rememberCall(state, node)
@@ -869,10 +843,42 @@ class AffineAnalysis {
           },
         )
       }
-      if (borrowed) throw new Unknown(node)
+      if (borrowed) throw new Unknown(node, 'precision-limitation')
       const abstract = this.#uncertain(state, 'opaque-evaluation')
       return [this.#normal(abstract), this.#throw(abstract)]
     })
+  }
+
+  /**
+   * Keep one representative of equivalent paths at a statement boundary. A business
+   * branch can leave the same continuation state on both arms. Equality here preserves
+   * the completion and its value, lexical storage, guard facts, and witness provenance.
+   * In particular an open path must never replace a closed error witness.
+   */
+  #joinEquivalent(paths: Exit[], statement: ts.Statement): Exit[] {
+    if (paths.length < 2) return paths
+    const unique: Exit[] = []
+    for (const path of paths) {
+      const { state } = path
+      if (
+        !unique.some(
+          (other) =>
+            other.exit === path.exit &&
+            other.value === path.value &&
+            other.state.slots === state.slots &&
+            other.state.frames === state.frames &&
+            other.state.constraints === state.constraints &&
+            other.state.via === state.via &&
+            other.state.firstAttempt === state.firstAttempt &&
+            other.state.openPremises.length === state.openPremises.length &&
+            state.openPremises.every((premise) => other.state.openPremises.includes(premise)),
+        )
+      ) {
+        if (unique.length === 64) throw new Unknown(statement, 'analysis-limitation')
+        unique.push(path)
+      }
+    }
+    return unique
   }
 
   #block(statements: readonly ts.Statement[], state: State, joined: boolean): Exit[] {
@@ -881,7 +887,8 @@ class AffineAnalysis {
       paths = paths.flatMap((path) =>
         path.exit === 'continue' ? this.#statement(statement, path.state, joined) : [path],
       )
-      if (paths.length > 64) throw new Unknown(statement)
+      if (!this.certificate) paths = this.#joinEquivalent(paths, statement)
+      if (paths.length > 64) throw new Unknown(statement, 'analysis-limitation')
     }
     return paths
   }
@@ -941,8 +948,9 @@ class AffineAnalysis {
       return this.#expression(node.expression, state, exit === 'return' && joined).map((entry) => {
         if (entry.exit === 'throw') return entry
         const { state, value } = entry
-        if ((exit === 'throw' || value.kind === 'closure') && this.#carries(value, state))
-          throw new Unknown(node)
+        if (exit === 'throw' && this.#carries(value, state)) throw new Unknown(node)
+        if (this.certificate && value.kind === 'closure' && this.#carries(value, state))
+          this.certificate.reject()
         return { exit, state, value }
       })
     }
@@ -1018,17 +1026,20 @@ class AffineAnalysis {
     joined: boolean,
     invocation?: { readonly target: Closure; readonly site: ts.CallExpression },
   ): Exit[] {
+    if (this.#active.has(body) || this.#active.size >= 24) {
+      throw new Unknown(body, 'analysis-limitation')
+    }
     if (
       !body.body ||
-      this.#active.has(body) ||
-      this.#active.size >= 24 ||
       (!ts.isArrowFunction(body) && !esModule(body)) ||
       ('asteriskToken' in body && body.asteriskToken)
     ) {
       throw new Unknown(body)
     }
     const parameters = this.#runtimeParameters(body)
-    if (args.slice(parameters.length).some((value) => value.kind === 'next')) throw new Unknown(body)
+    if (args.slice(parameters.length).some((value) => this.#carries(value, state))) {
+      throw new Unknown(body)
+    }
     this.#active.add(body)
     if (this.certificate && asyncFunction(body)) this.certificate.reject()
     const frame = {}
@@ -1046,7 +1057,8 @@ class AffineAnalysis {
       return this.#expression(body.body, state, joined).map((entry) => {
         if (entry.exit === 'throw') return entry
         const { state, value } = entry
-        if (value.kind === 'closure' && this.#carries(value, state)) throw new Unknown(body)
+        if (this.certificate && value.kind === 'closure' && this.#carries(value, state))
+          this.certificate.reject()
         return { exit: 'return', state, value }
       })
     } finally {
@@ -1056,7 +1068,7 @@ class AffineAnalysis {
   }
 
   analyze(callback: Callback): ContinuationAnalysis {
-    if (!ts.isArrowFunction(callback)) return { verdict: 'unknown', at: callback }
+    if (!ts.isArrowFunction(callback)) return this.#unknown(callback, 'outside-profile')
     try {
       const input = subject()
       const args = callback.parameters.length > 1 ? [input, next] : [input]
@@ -1069,9 +1081,10 @@ class AffineAnalysis {
       }
       const paths = this.#body(callback, args, initial, true)
       const escaped = paths.find(({ value, state }) => this.#carries(value, state))
-      if (escaped || this.#possibleRepeat) {
-        return this.#unknown(this.#possibleRepeat?.attempts[1].site ?? callback)
+      if (this.#possibleRepeat) {
+        return this.#unknown(this.#possibleRepeat.attempts[1].site, 'precision-limitation')
       }
+      if (escaped) return this.#unknown(callback, 'outside-profile')
       return {
         verdict: 'verified',
         upperBound: this.#used ? 1 : 0,
@@ -1081,14 +1094,14 @@ class AffineAnalysis {
       if (error instanceof Repeated) {
         return { verdict: 'refuted', witness: error.sites }
       }
-      if (error instanceof Unknown) return this.#unknown(error.at)
+      if (error instanceof Unknown) return this.#unknown(error.at, error.reason)
       throw error
     }
   }
 
-  #unknown(at: ts.Node): ContinuationAnalysis {
+  #unknown(at: ts.Node, reason: ContinuationStopReason): ContinuationAnalysis {
     const candidate = this.#possibleRepeat
-    return { verdict: 'unknown', at, ...(candidate && { candidate }) }
+    return { verdict: 'unknown', at, reason, ...(candidate && { candidate }) }
   }
 
   #used = false

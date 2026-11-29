@@ -8,7 +8,7 @@ import {
   type NativeProvenance,
   type NativeSourceRange,
 } from './native-provenance.js'
-import { valueSymbol } from './plain-record.js'
+import { valueSymbol } from './lifecycle-value-flow.js'
 import type { NativeNodeCordisResolution } from './native-node-loader.js'
 
 export type NativeRecoveryEntry = 'plugin-exports' | 'cordis-registration'
