@@ -954,10 +954,12 @@ function knownCall(input: ts.Expression, provenance: NativeProvenance): ts.CallE
   if (value && ts.isCallExpression(value) && !ts.isOptionalChain(value)) return value
 }
 
+type WaitBinding = 'runtime' | 'scope' | 'signal'
+
 function authenticRuntime(
   input: ts.Expression,
   provenance: NativeProvenance,
-  parameters?: ReadonlySet<ts.Symbol>,
+  parameters?: ReadonlyMap<ts.Symbol, WaitBinding>,
 ): boolean {
   const value = constAliasValue(input, provenance)
   if (!value) return false
@@ -968,14 +970,14 @@ function authenticRuntime(
     )
   }
   const symbol = provenSymbol(value, provenance)
-  return !!symbol && parameters?.has(symbol) === true
+  return !!symbol && parameters?.get(symbol) === 'runtime'
 }
 
 function knownRuntimeCall(
   call: ts.CallExpression,
   method: string,
   provenance: NativeProvenance,
-  parameters?: ReadonlySet<ts.Symbol>,
+  parameters?: ReadonlyMap<ts.Symbol, WaitBinding>,
 ): boolean {
   if (ts.isOptionalChain(call)) return false
   const callee = member(call.expression)
@@ -1000,6 +1002,7 @@ const lifecycleWaits = new Set(['dispose', 'restart', 'settle', 'drainRetired'])
 interface LifecycleWait {
   readonly method: string
   readonly path: readonly ts.CallExpression[]
+  readonly cancellation?: ts.CallExpression
 }
 
 class LifecycleWaits {
@@ -1020,26 +1023,68 @@ class LifecycleWaits {
     })
   }
 
-  visit(entry: Callback, report: (wait: LifecycleWait) => void): void {
+  #binding(
+    input: ts.Expression,
+    parameters: ReadonlyMap<ts.Symbol, WaitBinding>,
+  ): WaitBinding | undefined {
+    const value = constAliasValue(input, this.provenance)
+    if (!value) return
+    const symbol = provenSymbol(value, this.provenance)
+    const known = symbol && parameters.get(symbol)
+    if (known) return known
+    const signal = member(value)
+    if (signal && signalMember(signal, this.provenance)) {
+      const receiver = constAliasValue(signal.base, this.provenance)
+      const scope = receiver && provenSymbol(receiver, this.provenance)
+      if (scope && parameters.get(scope) === 'scope') return 'signal'
+    }
+    if (authenticRuntime(value, this.provenance)) return 'runtime'
+  }
+
+  visit(
+    entry: Callback,
+    invocation: ts.ParameterDeclaration | undefined,
+    report: (wait: LifecycleWait) => void,
+  ): void {
     if ('asteriskToken' in entry && entry.asteriskToken) return
     let remaining = 8192
     const active = new Set<Callback>()
     const scan = (
       callback: Callback,
-      parameters: ReadonlySet<ts.Symbol>,
+      parameters: ReadonlyMap<ts.Symbol, WaitBinding>,
       helpers: readonly ts.CallExpression[],
+      cancellation?: ts.CallExpression,
     ) => {
       if (active.has(callback) || helpers.length >= 12) return
       active.add(callback)
       directNodes(callback, (node) => {
         if (--remaining < 0 || !ts.isCallExpression(node) || ts.isOptionalChain(node)) return
-        const name = member(node.expression)?.name
+        const callee = member(node.expression)
+        const name = callee?.name
         if (
           name &&
           lifecycleWaits.has(name) &&
           knownRuntimeCall(node, name, this.provenance, parameters)
         ) {
-          report({ method: name, path: [...helpers, node] })
+          report({ method: name, path: [...helpers, node], cancellation })
+          return
+        }
+        if (
+          !cancellation &&
+          callee?.name === 'addEventListener' &&
+          this.#binding(callee.base, parameters) === 'signal'
+        ) {
+          const [event, listener] = node.arguments
+          if (event && ts.isStringLiteral(event) && event.text === 'abort' && listener) {
+            const body = this.callback(listener)
+            if (
+              body?.body &&
+              !('asteriskToken' in body && body.asteriskToken) &&
+              bindingsAreStable(body, new Set(parameters.keys()), this.provenance)
+            ) {
+              scan(body, parameters, [...helpers, node], node)
+            }
+          }
           return
         }
         const target = this.callback(node.expression)
@@ -1053,21 +1098,27 @@ class LifecycleWaits {
           )
         )
           return
-        const bindings = new Set(parameters)
+        const bindings = new Map(parameters)
         for (const [index, parameter] of target.parameters.entries()) {
           const argument = node.arguments[index]
-          if (argument && authenticRuntime(argument, this.provenance, parameters)) {
-            const symbol = this.provenance.symbol(parameter.name)
-            if (symbol) bindings.add(symbol)
-          }
+          const binding = argument && this.#binding(argument, parameters)
+          const symbol = binding && this.provenance.symbol(parameter.name)
+          if (symbol) bindings.set(symbol, binding)
         }
-        if (bindingsAreStable(target, bindings, this.provenance)) {
-          scan(target, bindings, [...helpers, node])
+        if (bindingsAreStable(target, new Set(bindings.keys()), this.provenance)) {
+          scan(target, bindings, [...helpers, node], cancellation)
         }
       })
       active.delete(callback)
     }
-    scan(entry, new Set(), [])
+    const initial = new Map<ts.Symbol, WaitBinding>()
+    if (invocation && ts.isIdentifier(invocation.name)) {
+      const symbol = this.provenance.symbol(invocation.name)
+      if (symbol && bindingsAreStable(entry, new Set([symbol]), this.provenance)) {
+        initial.set(symbol, 'scope')
+      }
+    }
+    scan(entry, initial, [])
   }
 }
 const hostRuntimeMembers = new Set([
@@ -1810,11 +1861,12 @@ function inspectComponent(
     const checkedReleases = new Set<Callback>()
     function inspectWaits(
       body: Callback,
-      registration?: { kind: 'release' | 'abort'; site: ts.CallExpression },
+      release?: ts.CallExpression,
+      invocation?: ts.ParameterDeclaration,
     ): void {
-      lifecycle.visit(body, ({ method, path }) => {
+      lifecycle.visit(body, invocation, ({ method, path, cancellation }) => {
         const location = path.find((site) => site.getSourceFile() === call.getSourceFile())
-        const anchor = location ?? registration?.site ?? call
+        const anchor = location ?? release ?? call
         const sink = path[path.length - 1]
         const recorded = reportedWaits.get(anchor) ?? new Set()
         if (recorded.has(sink)) return
@@ -1823,15 +1875,17 @@ function inspectComponent(
         waitWitness ??= {
           kind: 'direct-effect-witness',
           property: 'host-lifecycle-wait',
-          sites: (registration ? [registration.site, ...path] : path).map(range),
+          sites: (release ? [release, ...path] : path).map(range),
         }
-        const context =
-          registration?.kind === 'release'
-            ? 'A managed release cannot wait for lifecycle work.'
-            : registration?.kind === 'abort'
-              ? 'An invocation cancellation listener cannot wait for lifecycle work.'
-              : 'Wait from the caller outside the managed callback.'
-        const helper = path.length > 1 ? ' This call reaches the wait through a known helper.' : ''
+        const context = release
+          ? 'A managed release cannot wait for lifecycle work.'
+          : cancellation
+            ? 'An invocation cancellation listener cannot wait for lifecycle work.'
+            : 'Wait from the caller outside the managed callback.'
+        const helper =
+          path.length > (cancellation ? 2 : 1)
+            ? ' This call reaches the wait through a known helper.'
+            : ''
         reject(
           'managed-effects',
           anchor,
@@ -1847,7 +1901,7 @@ function inspectComponent(
     ): void {
       if (checkedReleases.has(driver) || (reference && lifecycle.callback(reference) !== driver)) return
       checkedReleases.add(driver)
-      inspectWaits(driver, { kind: 'release', site: at })
+      inspectWaits(driver, at)
     }
     function startupCapture(driver: Callback, sources: Owner, projection: boolean): void {
       if (projection) {
@@ -1875,7 +1929,8 @@ function inspectComponent(
       }
     }
     if (callback.body && !ts.isBlock(callback.body)) returns(callback.body)
-    inspectWaits(callback)
+    const invocation = phase === 'handler' || phase === 'local-scope' || providerScope
+    inspectWaits(callback, undefined, invocation ? parameter : undefined)
 
     directNodes(callback, (node) => {
       if (phase === 'activation' && ts.isAwaitExpression(node)) synchronous(node)
@@ -1936,26 +1991,6 @@ function inspectComponent(
         const body = callbackOf(node.arguments[1], provenance, undefined, false)
         if (body) inspect(body, 'publication-scope', 0)
         else check('publication-scope', node, new Set())
-      }
-      if (parameter && (phase === 'handler' || phase === 'local-scope' || providerScope)) {
-        const memberCall = member(node.expression)
-        const [event, listener] = node.arguments
-        if (
-          memberCall?.name === 'addEventListener' &&
-          !ts.isOptionalChain(node) &&
-          event &&
-          ts.isStringLiteral(event) &&
-          event.text === 'abort' &&
-          listener &&
-          !ts.isSpreadElement(listener)
-        ) {
-          const receiver = constAliasValue(memberCall.base, provenance)
-          const signal = receiver && member(receiver)
-          if (signal && signalMember(signal, provenance) && owned(signal.base, owner, provenance)) {
-            const body = lifecycle.callback(listener)
-            if (body) inspectWaits(body, { kind: 'abort', site: node })
-          }
-        }
       }
       const host = hostProtocolCall(node, provenance)
       if (host) {

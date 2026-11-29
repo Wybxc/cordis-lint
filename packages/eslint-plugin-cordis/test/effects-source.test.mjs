@@ -1357,6 +1357,70 @@ export const waitAtHost = async (runtime: LifecycleRuntime) => {
   }
 })
 
+test('tracks the invocation signal through local helpers and namespace imports', (context) => {
+  const item = fixture(
+    context,
+    `
+import {
+  callback, createLifecycleRuntime, defineComponent, defineService,
+  type CallScope, type LifecycleRuntime,
+} from 'cordis-safe'
+import * as events from './events.js'
+
+const Routes = defineService('routes', { get: callback<[], null, null>() })
+const Host = defineComponent({ name: 'host', exports: [Routes] }, ctx => ctx.provide(Routes))
+const attach = (scope: Pick<CallScope, 'signal'>, target: LifecycleRuntime) => {
+  const alias = scope
+  events.attach(alias.signal, target)
+}
+const externalSignal = new AbortController().signal
+const Consumer = defineComponent({ name: 'consumer', requires: [Routes] }, ctx => {
+  ctx.use(Routes).get((_request, scope) => {
+    attach(scope, runtime)
+    events.attach(externalSignal, runtime)
+    events.reassign(scope.signal, externalSignal, runtime)
+    return null
+  })
+})
+const runtime = createLifecycleRuntime({ roots: [Host, Consumer] })
+`,
+    {
+      'events.ts': `
+import type { LifecycleRuntime } from 'cordis-safe'
+
+export const attach = (signal: AbortSignal, target: LifecycleRuntime) => {
+  const source = signal
+  source.addEventListener('abort', async () => { await target.drainRetired() })
+}
+export const reassign = (signal: AbortSignal, different: AbortSignal, target: LifecycleRuntime) => {
+  signal = different
+  attach(signal, target)
+}
+`,
+    },
+  )
+  assert.deepEqual(
+    ts
+      .getPreEmitDiagnostics(item.program)
+      .map(({ messageText }) => ts.flattenDiagnosticMessageText(messageText, '\n')),
+    [],
+  )
+  const result = analyzeEffectsSource(item.program, item.source)
+  const refusals = refused(result).filter(({ stableCode }) => stableCode === 'CL6003')
+  assert.equal(refusals.length, 1)
+  assert.match(refusals[0].message, /runtime\.drainRetired.*cancellation listener.*known helper/)
+  const witness = result.obligations.find(
+    ({ evidence }) =>
+      evidence.kind === 'direct-effect-witness' && evidence.property === 'host-lifecycle-wait',
+  )
+  assert.ok(witness)
+  assert.equal(witness.phase, 'handler')
+  assert.deepEqual(
+    witness.evidence.sites.map(({ file }) => file.endsWith('/events.ts')),
+    [false, false, true, true],
+  )
+})
+
 test('opaque targets, rebound parameters and unexecuted helpers stay unknown', (context) => {
   const item = fixture(
     context,

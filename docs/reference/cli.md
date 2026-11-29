@@ -121,8 +121,9 @@ the exact import authorities. Mutable placement records and opaque Realm identit
 remain Unknown. Typed calls to `runtime.admit` and `runtime.lifecycleTraceIdentity`
 on a recognized runtime are host operations. `CL6003` reports recognized lifecycle waits
 inside activation, managed business, cancellation, and resource release callbacks. It traces
-supported calls through immutable local and imported helpers and retains the call sites in its
-evidence. A business callback can request retirement with `runtime.requestDispose(handle)`
+supported calls through immutable local and imported helpers, including passing the
+invocation scope or its signal to a listener-registration helper. The evidence records
+the call sites. A business callback can request retirement with `runtime.requestDispose(handle)`
 and let the host wait for teardown.
 
 A verified obligation reports the named property under runtime declaration admission and
