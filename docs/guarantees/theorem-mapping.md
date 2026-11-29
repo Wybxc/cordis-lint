@@ -205,8 +205,16 @@ refuses cleanup through pending acquisition, compensation, and draft finish. The
 physical cleanup becomes admissible after the checked settlement receipts.
 [Exact Clean rule](../../verification/rocq/ChronologicalPhysicalClean.v) ·
 [SQLite publication regression](../../verification/conformance/managed-clean-evidence.mjs)
-Fair progress for that wider profile needs managed-work accounting and readiness for the
-actual cleanup guard. General TypeScript scheduling and host termination remain open.
+[ManagedCleanupChronology.v](../../verification/rocq/ManagedCleanupChronology.v) bounds admitted
+settlement after new reserve, attempt, and call admissions stop. Existing acquisition
+tickets retain credit for late outcomes and compensation. A continuing open publication
+can be complete with unused retirement credit.
+[GuardedDrainProgress.v](../../verification/rocq/GuardedDrainProgress.v) combines that budget
+with the physical retirement and acknowledgment potential. For a swept idle handoff
+with stable host reports, finite readiness for the actual chronological guard, and weak
+delivery fairness, the checked interleaved drain has a finite number of accepted work
+batches and preserves the entire state on all later polls. Strict completion still
+checks the residual endpoint. General TypeScript scheduling and host termination remain open.
 [HTTP and SQLite conformance](../../verification/conformance/local-scope-evidence.mjs)
 [ProgressStutter.v](../../verification/rocq/ProgressStutter.v)
 exhibits authorized repeated startup reads and proves that they can be erased from an

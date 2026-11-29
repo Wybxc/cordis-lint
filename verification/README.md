@@ -538,11 +538,22 @@ and host fairness assumptions has drained, all later blocks are empty and preser
 entire chronological state. The residual endpoint predicate still governs strict completion.
 [Checked handoff](rocq/ActualSweepBoundary.v) · [Productive tail](rocq/MixedScheduleProgress.v) · [Exact drain projection](rocq/MixedDrainProgress.v) · [Composed schedule](rocq/MixedFairSchedule.v)
 
-The chronological checker also accepts some interleaved managed receipts at this boundary.
-For an admitted word it preserves the exact physical subsequence and checks each cleanup
-against the managed state at that point. A further progress result needs a measure for
-managed work and a readiness premise that includes the chronological cleanup guard.
-[Interleaved receipt projection](rocq/MixedDrainInterleaving.v)
+The chronological checker also accepts interleaved managed settlement receipts. It
+preserves the exact physical subsequence and checks each cleanup against the managed
+state at that point. After new work stops, a finite budget covers already reserved
+acquisition outcomes, draft transitions, and held call acknowledgments. A settled
+publication on an open watch can keep unused retirement credit.
+[Interleaved receipt projection](rocq/MixedDrainInterleaving.v) · [Managed cleanup budget](rocq/ManagedCleanupChronology.v)
+
+The guarded fair drain charges the sum of physical and managed work. Finite host
+readiness must yield an actual chronological offer, including the current `Clean`
+guard. Subject to the swept idle handoff, stable host reports, and weak delivery
+fairness, the observed schedule eventually keeps the whole state unchanged and
+admits no further work in this drain profile. The word replays from its actual
+history and has the exact Joint subsequence. The bound counts one per managed
+settlement or physical batch. The host prefix inside a physical batch has its own
+finite receipt contract. Strict completion still depends on the residual endpoint.
+[Guarded fair drain](rocq/GuardedDrainProgress.v)
 
 The SQLite publication fixture holds an old read lease while the publisher closes with a
 replacement acquisition in flight. Once the reader acknowledges and its generation finishes,
