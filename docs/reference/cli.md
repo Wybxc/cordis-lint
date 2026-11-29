@@ -189,6 +189,16 @@ physical names. This profile checks required-only assemblies and returns exit 1
 for a refused candidate or Unknown. JSON includes the contextual rows and ranks,
 and records the original inspection status as `rawStatus`.
 
+## Inspect staged rollback
+
+The `--effects --format json` output can include a `staged-rollback`
+obligation at a managed registration. Its range identifies the enclosing
+activation, the registration, the later acquisition, and the driver body.
+`conditionalOn: "activation-driver-failure"` means the result applies when
+the registration is admitted, that driver actually throws, and cleanup of
+the failed episode completes. The same report can leave the enclosing
+callback's full managed-effects obligation Unknown.
+
 ## Audit native Cordis code
 
 With `--native`, run a migration audit on a TypeScript project. The audit uses its

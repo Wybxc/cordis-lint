@@ -568,6 +568,18 @@ to the direct replay semantics. Matching ordinary Cordis enrollment and
 disposer execution to these hypotheses is a separate observation.
 [Native source and runtime comparison](../benchmarks/corpora/application-lifetime)
 
+The [staged registration theorem](rocq/StagedRegistrationRollback.v)
+starts at the exact registration owned by a generation in an accepted
+joint execution. Once that generation finishes, its exact claim and undo
+must have occurred. The token stays allocated, stays absent from every
+journal and cannot appear in later accepted callback, multicast or
+ordered selections. An independent frame result preserves any other
+journal entry until its own token is claimed. Reaching cleanup completion
+is a premise. The managed application comparison matches the authored
+registration and the throwing driver against a concrete execution of
+that path.
+[Managed source and runtime comparison](../benchmarks/corpora/application-lifetime)
+
 The [managed prompt publication fixture](../examples/agent-harness/prompt-publication-evidence.ts)
 exercises a same-provider A→B→A update with an admitted HTTP call. Each draft acquires a file,
 then builds a separate SQLite index from that file. The latest A publishes while two obsolete

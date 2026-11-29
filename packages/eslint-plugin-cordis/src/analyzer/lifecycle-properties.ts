@@ -216,6 +216,14 @@ export const lifecyclePropertyCatalog = Object.freeze({
     'resource-lease',
     'provider-operation',
   ),
+  'staged-rollback': property(
+    'theorem-certification',
+    'An admitted callback registration preceding an authentic acquisition in one activation',
+    'If the selected acquisition driver throws and failed-episode cleanup completes, the earlier admitted registration is withdrawn by its owning episode.',
+    'activation',
+    'service-provision',
+    'resource-lease',
+  ),
   'host-lifecycle-wait': property(
     'admission-safety',
     'A recognized host lifecycle wait in managed execution',
@@ -264,6 +272,7 @@ export interface ClassifiedLifecycleObligation {
     | 'admitted-handler-paths'
     | 'admitted-handler-witness'
     | 'admitted-framework-work-at-site'
+    | 'staged-ownership-at-site'
     | 'source-joined-work-at-site'
     | 'no-conclusion'
   readonly unknownReason?: LifecycleUnknownReason
@@ -301,6 +310,8 @@ function claimOf(obligation: AnalysisObligation): ClassifiedLifecycleObligation[
         default:
           return 'supported-source-paths'
       }
+    case 'managed-staged-rollback':
+      return 'staged-ownership-at-site'
     case 'async-work-ownership':
       return obligation.evidence.ownership === 'source-joined'
         ? 'source-joined-work-at-site'

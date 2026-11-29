@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { parseArgs } from 'node:util'
+import { evaluateManagedRollback } from './prompt-managed-match.mjs'
 import { evaluateNativePrompt } from './prompt-native-match.mjs'
 import { evaluateDshReaction } from './reaction-source-match.mjs'
 import { fileWork } from './source-anchor.mjs'
@@ -108,6 +109,14 @@ try {
     ...(values.baseline && { baseline: await native(values.baseline) }),
     candidate: await native(candidate),
   }
+  const managed = cases.find(({ id }) => id === 'managed-prompt-rollback')
+  const evaluateManaged = (analyzer) =>
+    evaluateManagedRollback(root, resolve(analyzer), managed, observed.get(managed.id))
+  const managedRollback = {
+    case: managed.id,
+    ...(values.baseline && { baseline: await evaluateManaged(values.baseline) }),
+    candidate: await evaluateManaged(candidate),
+  }
   const dsh = cases.find(({ id }) => id === 'dsh-scope-withdrawal')
   const evaluateReaction = (analyzer) =>
     evaluateDshReaction(root, resolve(analyzer), dsh, observed.get(dsh.id))
@@ -118,7 +127,13 @@ try {
   }
   process.stdout.write(
     JSON.stringify(
-      { runtime, static: report, nativeRollback, ...(reactionSource && { reactionSource }) },
+      {
+        runtime,
+        static: report,
+        nativeRollback,
+        managedRollback,
+        ...(reactionSource && { reactionSource }),
+      },
       null,
       2,
     ) + '\n',

@@ -1498,6 +1498,7 @@ function declaredServiceReferences(
   input: ts.Expression | undefined,
   provenance: NativeProvenance,
   fields: ReadonlySet<string>,
+  identity = singletonReference,
 ): ReadonlySet<ts.CallExpression> | undefined {
   const table = input && unwrap(input)
   if (!table || !ts.isObjectLiteralExpression(table)) return
@@ -1519,7 +1520,7 @@ function declaredServiceReferences(
         directFactory(candidate.expression, provenance, origin) === 'local'
           ? candidate.arguments[0]
           : candidate
-      const exact = reference && singletonReference(reference, provenance)
+      const exact = reference && identity(reference, provenance)
       if (!exact) return
       references.add(exact)
     }
@@ -1733,6 +1734,120 @@ export function effectDeclarations(program: ts.Program) {
     handlerEntry: (call: ts.CallExpression, scope: ts.ParameterDeclaration) =>
       registeredHandler(call, { scope, symbols: scopeSymbols(scope, provenance) }, provenance),
   }
+}
+
+function topLevelEffect(statement: ts.Statement): ts.CallExpression | undefined {
+  let step = statement
+  // A native activation effect latches a failure even when the surrounding
+  // JavaScript catches it. Argument evaluation must reach the effect first.
+  if (ts.isTryStatement(step)) {
+    if (step.tryBlock.statements.length !== 1) return
+    step = step.tryBlock.statements[0]
+  }
+  const expression = ts.isExpressionStatement(step)
+    ? step.expression
+    : ts.isVariableStatement(step) && step.declarationList.declarations.length === 1
+      ? step.declarationList.declarations[0].initializer
+      : undefined
+  const node = expression && unwrap(expression)
+  if (
+    node &&
+    ts.isCallExpression(node) &&
+    !ts.isOptionalChain(node) &&
+    !node.arguments.some(ts.isSpreadElement)
+  )
+    return node
+}
+
+function stagedRollbackObligations(
+  metadata: ts.Expression | undefined,
+  activation: Callback,
+  provenance: NativeProvenance,
+  effectLimit: number | undefined,
+): readonly DirectEffectObligation[] {
+  const body = activation.body
+  const [scope] = activation.parameters
+  if (
+    !body ||
+    !ts.isBlock(body) ||
+    body.statements.length > 64 ||
+    !scope ||
+    explicitAsync(activation) ||
+    ('asteriskToken' in activation && activation.asteriskToken)
+  )
+    return []
+  const granted = declaredServiceReferences(
+    metadata,
+    provenance,
+    new Set(['requires', 'optional', 'provides', 'exports']),
+    knownCall,
+  )
+  if (!granted?.size) return []
+  const owner = { scope, symbols: scopeSymbols(scope, provenance) }
+  const staged: ts.CallExpression[] = []
+  const obligations: DirectEffectObligation[] = []
+  for (const statement of body.statements) {
+    if (ts.isReturnStatement(statement) || ts.isThrowStatement(statement)) break
+    const node = topLevelEffect(statement)
+    if (!node) continue
+    if (registeredHandler(node, owner, provenance)?.callback) {
+      const access = registrationMethod(node.expression, provenance)
+      const use = access && knownCall(access.base, provenance)
+      const method = use && officialMethod(use, provenance, 'ActivationScope')
+      const reference = use?.arguments[0]
+      const service = reference && knownCall(reference, provenance)
+      if (
+        use &&
+        (method === 'use' || method === 'optional') &&
+        methodFromParameter(use.expression, method, scope, provenance) &&
+        reference &&
+        service &&
+        granted.has(service) &&
+        constructionReference(reference, provenance)
+      )
+        staged.push(node)
+      continue
+    }
+    if (
+      !staged.length ||
+      (effectLimit !== undefined && staged.length >= effectLimit) ||
+      node.arguments.length !== 1 ||
+      officialMethod(node, provenance, 'ActivationScope') !== 'acquire' ||
+      !methodFromParameter(node.expression, 'acquire', scope, provenance)
+    )
+      continue
+    const literal = unwrap(node.arguments[0])
+    if (!ts.isObjectLiteralExpression(literal) || literal.properties.length !== 2) continue
+    const methods = methodsOf(literal, provenance, false)
+    const driver = methods.find(({ name }) => name === 'acquire')?.callback
+    if (
+      !driver?.body ||
+      explicitAsync(driver) ||
+      ('asteriskToken' in driver && driver.asteriskToken) ||
+      !methods.some(({ name }) => name === 'release')
+    )
+      continue
+    for (const registration of staged) {
+      obligations.push({
+        kind: 'direct-effects',
+        phase: 'activation',
+        check: 'staged-rollback',
+        verdict: 'verified',
+        conditionalOn: 'activation-driver-failure',
+        evidence: {
+          kind: 'managed-staged-rollback',
+          activation: range(activation),
+          registration: range(registration),
+          acquisition: range(node),
+          driver: range(driver),
+          driverBody: range(driver.body),
+          premises: ['registration-admitted', 'acquisition-driver-threw', 'failed-episode-cleaned'],
+        },
+        ...range(registration),
+      })
+    }
+  }
+  return obligations
 }
 
 function inspectComponent(
@@ -2509,6 +2624,11 @@ function inspectComponent(
 
   if (activation) {
     inspect(activation, 'activation', 0)
+    if (callbackOf(call.arguments[1], provenance, undefined, false) === activation) {
+      obligations.push(
+        ...stagedRollbackObligations(call.arguments[0], activation, provenance, proof.effectLimit),
+      )
+    }
     const owner = { symbols: scopeSymbols(activation.parameters[0], provenance) }
     for (const handler of proof.handlers.keys()) inspect(handler, 'handler', 1, owner)
     for (const handler of proof.timerHandlers.keys()) inspect(handler, 'handler', 0, owner)

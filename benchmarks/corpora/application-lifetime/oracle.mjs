@@ -7,6 +7,10 @@ import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { runAgentHarnessEvidence } from '../../../examples/agent-harness/acceptance.ts'
 import { captureDshAttachments } from './reaction-receipts.mjs'
+import {
+  captureManagedPromptRollback,
+  checkManagedPromptMutations,
+} from './prompt-managed-receipts.mjs'
 import { fileWork, occurrence, reactionCalls, reactionSite } from './source-anchor.mjs'
 
 const root = new URL('../../../', import.meta.url)
@@ -266,7 +270,11 @@ if (option === '--coupled-worker') {
   assert.ok(audited.length > 0)
   record('agent-ordered-audit', 'satisfies', { registration: audit.token, audited })
 
-  const { native: nativePrompt, managed: prompt } = JSON.parse(
+  const {
+    native: nativePrompt,
+    managed: prompt,
+    managedSource,
+  } = JSON.parse(
     execFileSync(
       process.execPath,
       [fileURLToPath(new URL('prompt-native-observer.mjs', import.meta.url))],
@@ -289,35 +297,17 @@ if (option === '--coupled-worker') {
     assertionLine: failedNative,
     survivingNotification: ['failed', 'main'],
   })
-  const fault = exactly(prompt.trace, ({ kind }) => kind === 'fault', 'failed prompt activation')
-  const losing = exactly(
-    prompt.trace,
-    (e) => e.kind === 'own' && e.generation === fault.generation && e.resource === 'registry',
-    'staged prompt subscription',
+  const managedPrompt = cases.get('managed-prompt-rollback')
+  const managedSourceText = read(managedPrompt.file).toString()
+  const captured = captureManagedPromptRollback(prompt, managedSource, managedPrompt, managedSourceText)
+  const mutations = checkManagedPromptMutations(
+    prompt,
+    managedSource,
+    managedPrompt,
+    managedSourceText,
+    captured,
   )
-  const undo = exactly(
-    prompt.trace,
-    (e) => e.kind === 'undo' && e.token === losing.token,
-    'exact prompt cleanup',
-  )
-  const selected = exactly(
-    prompt.trace,
-    ({ kind }) => kind === 'select',
-    'prompt notification delivery',
-  )
-  ordered(prompt.trace, [losing, fault, undo, selected])
-  assert.ok(!selected.registrations.includes(losing.token))
-  assert.deepEqual(prompt.notified, [
-    ['after-collision', 'main'],
-    ['after-collision', 'detail'],
-  ])
-  record('managed-prompt-rollback', 'satisfies', {
-    fault,
-    losing,
-    undo,
-    selected,
-    notified: prompt.notified,
-  })
+  record('managed-prompt-rollback', 'satisfies', { ...captured, mutations })
 
   if (includeDsh) {
     const scratch = mkdtempSync(join(tmpdir(), 'cordis-dsh-lifetime-'))

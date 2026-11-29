@@ -192,6 +192,23 @@ export function makeReport(reports: readonly AnalysisReport[], strict: boolean, 
             },
           }
         }
+        if (
+          obligation.kind === 'direct-effects' &&
+          obligation.evidence.kind === 'managed-staged-rollback'
+        ) {
+          const { evidence } = obligation
+          return {
+            ...relativeLocation(obligation),
+            evidence: {
+              ...evidence,
+              activation: relativeLocation(evidence.activation),
+              registration: relativeLocation(evidence.registration),
+              acquisition: relativeLocation(evidence.acquisition),
+              driver: relativeLocation(evidence.driver),
+              driverBody: relativeLocation(evidence.driverBody),
+            },
+          }
+        }
         if (obligation.kind === 'native-rollback') {
           const { evidence } = obligation
           return {

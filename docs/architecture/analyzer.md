@@ -130,6 +130,16 @@ A native host effect can interrupt that path before enrollment. The finding
 records the conditions under which the entry remains. The ESLint rule projects
 findings to source warnings. [Native audit reference](../reference/cli.md#audit-native-cordis-code)
 
+The `staged-rollback` obligation connects an authentic managed registration
+to a later synchronous acquisition in the same activation. It follows the
+exact declared service and activation capability and identifies the driver
+body. The result is conditional on admission of the registration, an actual
+throw from the driver, and completion of the failed episode's cleanup.
+A catch around the authentic acquisition does not clear the runtime's fault
+latch. A throw while constructing the driver argument occurs before that
+guard. The scoped source conclusion leaves other effects of the activation
+open. [Managed rollback case](../../benchmarks/corpora/application-lifetime)
+
 The opt-in `inspectReactionSourceAuthority` query starts from an exported host
 entry and an exact `runtime.react` expression. It follows stable local install
 wrappers and their own handle fields to the two endpoint definitions. It checks

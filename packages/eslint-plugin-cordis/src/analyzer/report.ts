@@ -265,6 +265,20 @@ type AsyncOwnershipEvidence = {
   readonly assumption?: 'standard-scheduler-intrinsics'
 }
 
+type ManagedStagedRollbackEvidence = {
+  readonly kind: 'managed-staged-rollback'
+  readonly activation: AnalysisLocation
+  readonly registration: AnalysisLocation
+  readonly acquisition: AnalysisLocation
+  readonly driver: AnalysisLocation
+  readonly driverBody: AnalysisLocation
+  readonly premises: readonly [
+    'registration-admitted',
+    'acquisition-driver-threw',
+    'failed-episode-cleaned',
+  ]
+}
+
 type HostContractEvidence = {
   readonly kind: 'host-contract'
   readonly site: AnalysisLocation
@@ -286,6 +300,7 @@ export type AnalysisEvidence =
   | ElaborationEvidence
   | DirectEffectEvidence
   | AsyncOwnershipEvidence
+  | ManagedStagedRollbackEvidence
   | HostContractEvidence
   | ModuleInitializationEvidence
 
@@ -338,9 +353,11 @@ export interface DirectEffectObligation extends AnalysisLocation {
     | 'derivation-authority'
     | 'ordered-continuation'
     | 'async-work-ownership'
+    | 'staged-rollback'
   readonly verdict: 'verified' | 'refuted' | 'unknown'
-  readonly conditionalOn?: 'admitted-invocation'
-  readonly evidence: DirectEffectEvidence | AsyncOwnershipEvidence | HostContractEvidence
+  readonly conditionalOn?: 'admitted-invocation' | 'activation-driver-failure'
+  readonly evidence:
+    DirectEffectEvidence | AsyncOwnershipEvidence | ManagedStagedRollbackEvidence | HostContractEvidence
 }
 
 export interface ModuleInitializationObligation extends AnalysisLocation {
@@ -519,6 +536,20 @@ function freezeObligation(item: AnalysisObligation): AnalysisObligation {
           ...evidence,
           site: Object.freeze(evidence.site),
           helpers: Object.freeze(evidence.helpers.map((site) => Object.freeze(site))),
+        }),
+      })
+    }
+    if (evidence.kind === 'managed-staged-rollback') {
+      return Object.freeze({
+        ...item,
+        evidence: Object.freeze({
+          ...evidence,
+          activation: Object.freeze(evidence.activation),
+          registration: Object.freeze(evidence.registration),
+          acquisition: Object.freeze(evidence.acquisition),
+          driver: Object.freeze(evidence.driver),
+          driverBody: Object.freeze(evidence.driverBody),
+          premises: Object.freeze(evidence.premises),
         }),
       })
     }

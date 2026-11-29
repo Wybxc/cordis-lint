@@ -3,6 +3,7 @@ import { createHash } from 'node:crypto'
 import { readFileSync, realpathSync } from 'node:fs'
 import { Session } from 'node:inspector'
 import { createRequire } from 'node:module'
+import { dirname, join } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 
 const filename = 'examples/agent-harness/prompt-ownership-evidence.mjs'
@@ -16,6 +17,14 @@ const engineURL = pathToFileURL(engine).href
 const engineSource = readFileSync(engine, 'utf8')
 const version = require('cordis/package.json').version
 assert.equal(version, '4.0.0-rc.13')
+const managedEngine = realpathSync(join(dirname(require.resolve('cordis-safe')), 'effects/runtime.js'))
+const managedURL = pathToFileURL(managedEngine).href
+const managedSource = readFileSync(managedEngine, 'utf8')
+const scriptBytes = new Map([
+  [sourceURL, source],
+  [engineURL, engineSource],
+  [managedURL, managedSource],
+])
 
 // Breakpoints are on existing statements or callback bodies. The evaluations only read
 // lexical primitives or query native Set membership with debugger side-effect checks on.
@@ -83,17 +92,44 @@ const markers = [
   ['dispose-joined', '    installed = []\n  }', 'installed', '({ pending: installed.length })'],
   ['notified', 'const row = { changed: () => notified.push([id, mode]) }', 'notified.push', identity],
   ['native-end', 'const direct = await drive(managed)', 'const', 'null'],
+  ['managed-registration', 'ctx.use(Prompt).changed(() => {', 'ctx.use', identity],
+  ['managed-acquisition', 'ctx.acquire({', 'ctx.acquire', identity],
+  [
+    'managed-driver',
+    'acquire: () => host.register(stableName(mode), mode)',
+    'host.register',
+    '({ mode })',
+  ],
+  [
+    'managed-notified',
+    'ctx.use(Prompt).changed(() => {\n      notified.push([id, mode])',
+    'notified.push',
+    identity,
+  ],
+  ['managed-owned', 'trace.emit(ownership);', 'trace.emit', 'ownership', managedURL],
+  [
+    'managed-fault',
+    "instance.failure = { error, view };\n            trace?.emit({ kind: 'fault', generation: episode.id });",
+    'trace?.emit',
+    '({ generation: episode.id, instance: instance.id, message: error.message })',
+    managedURL,
+  ],
 ]
 
-function point(location) {
-  return { file: filename, line: location.lineNumber + 1, column: location.columnNumber + 1 }
+function point(location, url = sourceURL) {
+  return {
+    file: url === managedURL ? 'packages/cordis-safe/lib/effects/runtime.js' : filename,
+    line: location.lineNumber + 1,
+    column: location.columnNumber + 1,
+  }
 }
 
-function location(text, token) {
-  const offset = source.indexOf(text)
-  assert.ok(offset >= 0 && source.lastIndexOf(text) === offset, text)
+function location(text, token, url = sourceURL) {
+  const bytes = scriptBytes.get(url)
+  const offset = bytes.indexOf(text)
+  assert.ok(offset >= 0 && bytes.lastIndexOf(text) === offset, text)
   assert.ok(text.includes(token), token)
-  const prefix = source.slice(0, offset + text.indexOf(token)).split('\n')
+  const prefix = bytes.slice(0, offset + text.indexOf(token)).split('\n')
   return { lineNumber: prefix.length - 1, columnNumber: prefix.at(-1).length }
 }
 
@@ -193,15 +229,15 @@ export async function observeNativePromptRollback() {
       if (error) remember(error)
     })
   session.on('Debugger.scriptParsed', ({ params: { url, scriptId } }) => {
-    if (url === sourceURL || url === engineURL) scripts.set(scriptId, url)
+    if (scriptBytes.has(url)) scripts.set(scriptId, url)
   })
   session.on('Debugger.breakpointResolved', ({ params }) => {
     try {
       const specification = breakpoints.get(params.breakpointId)
       assert.ok(specification)
       assert.equal(params.location.lineNumber, specification.lineNumber)
-      assert.equal(scripts.get(params.location.scriptId), sourceURL)
-      locations.set(specification.kind, point(params.location))
+      assert.equal(scripts.get(params.location.scriptId), specification.url)
+      locations.set(specification.kind, point(params.location, specification.url))
     } catch (error) {
       remember(error)
     }
@@ -217,8 +253,9 @@ export async function observeNativePromptRollback() {
       const specification = breakpoints.get(hitBreakpoints[0])
       const [frame] = callFrames
       assert.ok(specification)
-      assert.equal(scripts.get(frame.location.scriptId), sourceURL)
-      assert.deepEqual(point(frame.location), locations.get(specification.kind))
+      assert.equal(scripts.get(frame.location.scriptId), specification.url)
+      const at = point(frame.location, specification.url)
+      assert.deepEqual(at, locations.get(specification.kind))
       const nativeStack = callFrames.some(
         ({ location }) => scripts.get(location.scriptId) === engineURL,
       )
@@ -228,6 +265,14 @@ export async function observeNativePromptRollback() {
           ({ location }) =>
             scripts.get(location.scriptId) === sourceURL && location.lineNumber === dispatchLine,
         )
+      const managedStack = callFrames.some(
+        ({ location }) => scripts.get(location.scriptId) === managedURL,
+      )
+      const authoredStack = managedStack
+        ? callFrames.flatMap(({ location }) =>
+            scripts.get(location.scriptId) === sourceURL ? [point(location)] : [],
+          )
+        : []
       session.post(
         'Debugger.evaluateOnCallFrame',
         {
@@ -244,8 +289,9 @@ export async function observeNativePromptRollback() {
             events.push({
               step: events.length,
               kind: specification.kind,
-              at: point(frame.location),
+              at,
               nativeStack,
+              ...(managedStack && { authoredStack }),
               value: result.result.value,
               ...(dispatch && { dispatch: point(dispatch.location) }),
             })
@@ -264,20 +310,20 @@ export async function observeNativePromptRollback() {
   session.connect()
   try {
     await post('Debugger.enable')
-    for (const [kind, text, token, expression] of markers) {
-      const requested = location(text, token)
-      const installed = await post('Debugger.setBreakpointByUrl', { url: sourceURL, ...requested })
+    for (const [kind, text, token, expression, url = sourceURL] of markers) {
+      const requested = location(text, token, url)
+      const installed = await post('Debugger.setBreakpointByUrl', { url, ...requested })
       assert.equal(installed.locations.length, 0, 'Expected a fresh, unloaded fixture process.')
-      breakpoints.set(installed.breakpointId, { kind, expression, ...requested })
+      breakpoints.set(installed.breakpointId, { kind, expression, url, ...requested })
     }
     const { runPromptOwnershipEvidence } = await import(sourceURL)
     const managed = await runPromptOwnershipEvidence()
     if (failure) throw failure
-    assert.equal(scripts.size, 2)
+    assert.equal(scripts.size, scriptBytes.size)
     assert.equal(locations.size, markers.length)
     for (const [scriptId, script] of scripts) {
       const { scriptSource } = await post('Debugger.getScriptSource', { scriptId })
-      assert.equal(scriptSource, script === sourceURL ? source : engineSource)
+      assert.equal(scriptSource, scriptBytes.get(script))
     }
     const profiles = events.filter(({ kind }) => kind === 'profile')
     assert.equal(profiles.length, 2)
@@ -286,6 +332,12 @@ export async function observeNativePromptRollback() {
     const at = (kind) => locations.get(kind)
     return {
       managed,
+      managedSource: {
+        file: filename,
+        sourceDigest: digest(source),
+        engineDigest: digest(managedSource),
+        events: events.slice(end.step + 1),
+      },
       native: {
         source: filename,
         sourceDigest: digest(source),
