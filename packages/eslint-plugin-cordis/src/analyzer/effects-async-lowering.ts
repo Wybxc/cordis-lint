@@ -1,9 +1,9 @@
 import { createHash } from 'node:crypto'
 import ts from 'typescript'
 import { asyncOwnershipSites, type ResolvedAsyncValue } from './effects-async.js'
-import { unwrap } from './effects-reachability.js'
+import { literalTruth, unwrap } from './effects-reachability.js'
 import { effectDeclarations } from './effects-source.js'
-import { NativeProvenance } from './native-provenance.js'
+import { NativeProvenance, precedingConst } from './native-provenance.js'
 import type { SourceOccurrence } from './report.js'
 
 export type AsyncScopeBinding = {
@@ -34,9 +34,25 @@ export interface AsyncScopeSourceEvidence {
   readonly helpers: readonly SourceOccurrence[]
   readonly word: AsyncScopeWord
 }
+type UnknownSource = {
+  readonly status: 'unknown'
+  readonly reason: string
+  readonly at?: SourceOccurrence
+}
+
 export type AsyncScopeSourceCandidate =
-  | { readonly status: 'candidate'; readonly evidence: AsyncScopeSourceEvidence }
-  | { readonly status: 'unknown'; readonly reason: string; readonly at?: SourceOccurrence }
+  { readonly status: 'candidate'; readonly evidence: AsyncScopeSourceEvidence } | UnknownSource
+
+export interface AsyncScopePathEvidence extends AsyncScopeSourceEvidence {
+  readonly guards: readonly {
+    readonly site: SourceOccurrence
+    readonly outcome: boolean
+    readonly helperDepth: number
+  }[]
+}
+
+export type AsyncScopeSourcePathsCandidate =
+  { readonly status: 'candidate'; readonly paths: readonly AsyncScopePathEvidence[] } | UnknownSource
 
 class Unsupported extends Error {
   constructor(
@@ -91,6 +107,15 @@ function terminalCall(input: ts.Expression): ts.Expression {
   return node
 }
 
+type Guard = { readonly node: ts.Expression; readonly outcome: boolean; readonly helperDepth: number }
+
+function within(node: ts.Node, region: ts.Node): boolean {
+  for (let current: ts.Node | undefined = node; current; current = current.parent) {
+    if (current === region) return true
+  }
+  return false
+}
+
 /**
  * Check that the observed fork is the sole terminal call along a closed
  * prefix. Ownership and aliases come from the source analysis. This check
@@ -102,8 +127,10 @@ function checkClosedFork(
   fact: OwnedFork,
   values: ReadonlyMap<ts.Expression, readonly ResolvedAsyncValue[]>,
   checker: ts.TypeChecker,
-): void {
+  conditionalAt?: ts.CallExpression,
+): readonly Guard[] {
   const initialized = new Set<ts.Symbol>()
+  const guards: Guard[] = []
   function initialize(node: ts.Identifier): void {
     const symbol = checker.getSymbolAtLocation(node)
     if (!symbol || initialized.has(symbol))
@@ -130,12 +157,49 @@ function checkClosedFork(
       throw new Unsupported(node, 'Evaluation before the fork needs separate value evidence.')
     }
 
-    for (const parameter of body.parameters) initialize(parameter.name as ts.Identifier)
-    let expression: ts.Expression | undefined
-    if (!ts.isBlock(body.body)) {
-      expression = body.body
-    } else {
-      for (const [position, statement] of body.body.statements.entries()) {
+    function pureGuard(input: ts.Expression, depth = 0): boolean {
+      if (depth > 12) return false
+      const node = unwrap(input)
+      if (primitive(node)) return true
+      if (ts.isIdentifier(node)) {
+        const symbol = checker.getSymbolAtLocation(node)
+        if (symbol && initialized.has(symbol)) return true
+        const declaration = symbol?.valueDeclaration
+        const prior =
+          conditionalAt &&
+          declaration &&
+          ts.isVariableDeclaration(declaration) &&
+          declaration.getSourceFile() === conditionalAt.getSourceFile() &&
+          precedingConst(declaration, conditionalAt)
+        return !!prior && ts.isSourceFile(prior.scope) && primitive(prior.initializer)
+      }
+      if (ts.isTypeOfExpression(node)) return pureGuard(node.expression, depth + 1)
+      if (ts.isPrefixUnaryExpression(node) && node.operator === ts.SyntaxKind.ExclamationToken)
+        return pureGuard(node.operand, depth + 1)
+      return (
+        ts.isBinaryExpression(node) &&
+        (node.operatorToken.kind === ts.SyntaxKind.EqualsEqualsEqualsToken ||
+          node.operatorToken.kind === ts.SyntaxKind.ExclamationEqualsEqualsToken) &&
+        pureGuard(node.left, depth + 1) &&
+        pureGuard(node.right, depth + 1)
+      )
+    }
+
+    function branch(node: ts.Expression, outcome: boolean): void {
+      if (!conditionalAt || !pureGuard(node) || guards.length >= 16) {
+        throw new Unsupported(
+          node,
+          'The fork guard requires a closed primitive or initialized binding.',
+        )
+      }
+      guards.push({ node, outcome, helperDepth: index })
+    }
+
+    function blockExpression(
+      statements: readonly ts.Statement[],
+      mustReturn = false,
+    ): ts.Expression | undefined {
+      for (const [position, statement] of statements.entries()) {
         if (ts.isVariableStatement(statement) && constant(statement.declarationList)) {
           for (const { name, initializer } of statement.declarationList.declarations) {
             if (!initializer) throw new Unsupported(name, 'Expected an initialized const.')
@@ -167,31 +231,75 @@ function checkClosedFork(
           }
           continue
         }
-        const remaining = body.body.statements.slice(position + 1)
-        if (ts.isReturnStatement(statement) && remaining.length === 0) {
-          expression = statement.expression
-        } else if (
+        const remaining = statements.slice(position + 1)
+        if (conditionalAt && ts.isIfStatement(statement)) {
+          const yes = within(site, statement.thenStatement)
+          const no = statement.elseStatement && within(site, statement.elseStatement)
+          branch(statement.expression, yes)
+          if (yes || no) {
+            const selected = yes ? statement.thenStatement : statement.elseStatement!
+            if (!ts.isBlock(selected)) return
+            return blockExpression(selected.statements, mustReturn || remaining.length > 0)
+          }
+          // An implicit false arm can continue to the next statement. The
+          // other path must independently prove a terminal return.
+          if (!statement.elseStatement) continue
+          return
+        }
+        if (ts.isReturnStatement(statement) && remaining.length === 0) return statement.expression
+        if (
+          !mustReturn &&
           ts.isExpressionStatement(statement) &&
           (remaining.length === 0 ||
             (remaining.length === 1 &&
               ts.isReturnStatement(remaining[0]) &&
               (!remaining[0].expression || primitive(remaining[0].expression))))
-        ) {
-          expression = statement.expression
-        }
-        break
+        )
+          return statement.expression
+        return
       }
     }
-    if (
-      !expression ||
-      terminalCall(expression) !== site ||
-      ts.isOptionalChain(site) ||
-      site.arguments.some(ts.isSpreadElement)
-    ) {
+
+    for (const parameter of body.parameters) initialize(parameter.name as ts.Identifier)
+    const expression = ts.isBlock(body.body) ? blockExpression(body.body.statements) : body.body
+    let terminal = expression && terminalCall(expression)
+    while (conditionalAt && terminal && ts.isConditionalExpression(terminal)) {
+      const yes = within(site, terminal.whenTrue)
+      if (!yes && !within(site, terminal.whenFalse)) break
+      branch(terminal.condition, yes)
+      terminal = terminalCall(yes ? terminal.whenTrue : terminal.whenFalse)
+    }
+    if (terminal !== site || ts.isOptionalChain(site) || site.arguments.some(ts.isSpreadElement)) {
       throw new Unsupported(site, 'The observed call must terminate the checked source prefix.')
     }
     checkValue(site.expression)
     for (const argument of site.arguments) checkValue(argument)
+  }
+  return guards
+}
+
+/** Every live arm must reach one checked fork, with no hidden fallthrough. */
+function checkCompletePaths(paths: readonly (readonly Guard[])[], at: ts.Node, index = 0): void {
+  const first = paths[0]?.[index]
+  if (!first) {
+    if (paths.length !== 1) throw new Unsupported(at, 'Expected one owned fork on each path.')
+    return
+  }
+  const byOutcome = new Map<boolean, (readonly Guard[])[]>([
+    [true, []],
+    [false, []],
+  ])
+  for (const path of paths) {
+    const guard = path[index]
+    if (!guard || guard.node !== first.node || guard.helperDepth !== first.helperDepth)
+      throw new Unsupported(first.node, 'Source paths do not have an exact shared guard prefix.')
+    byOutcome.get(guard.outcome)!.push(path)
+  }
+  const fixed = literalTruth(first.node)
+  for (const [outcome, branch] of byOutcome) {
+    if (fixed === undefined || fixed === outcome) checkCompletePaths(branch, first.node, index + 1)
+    else if (branch.length)
+      throw new Unsupported(first.node, 'A source path contradicts its literal guard.')
   }
 }
 
@@ -217,17 +325,14 @@ function directMember(input: ts.Expression, receiver: ts.Symbol, provenance: Nat
     return node.name.text
 }
 
-/**
- * Inspect an actual owned-child fact for one local const identifier and one
- * zero-based activation registration ordinal. A candidate records source
- * authority through a closed prefix. Matching that prefix with emitted code
- * and a successful runtime admission requires separate evidence.
- */
-export function inspectAsyncSourceWitness(
+type SourceSelection = { readonly component: string; readonly registration: number }
+
+function inspectCandidates(
   program: ts.Program,
   source: ts.SourceFile,
-  { component, registration }: { readonly component: string; readonly registration: number },
-): AsyncScopeSourceCandidate {
+  { component, registration }: SourceSelection,
+  conditional: boolean,
+): AsyncScopeSourcePathsCandidate {
   try {
     if (
       program.getSourceFile(source.fileName) !== source ||
@@ -355,54 +460,105 @@ export function inspectAsyncSourceWitness(
         else values.set(value.node, [value])
       },
     })
-    const [fork] = facts
-    if (
-      facts.length !== 1 ||
-      !fork ||
-      fork.verdict !== 'verified' ||
-      fork.ownership !== 'framework-child' ||
-      fork.authority.root !== scope ||
-      !fork.child
-    ) {
+    if (facts.length === 0 || facts.length > (conditional ? 16 : 1)) {
       throw new Unsupported(
         selected.handler,
-        'Expected a single verified child scope owned by this registered invocation.',
+        'Expected a bounded set of verified child scopes owned by this registered invocation.',
       )
     }
-    checkClosedFork(selected.handler, fork, values, checker)
-    const bindings = fork.authority.steps.map(({ kind }, index) =>
-      Object.freeze({ kind, target: index + 1, source: index }),
+    const forks = facts.map((fact) => {
+      if (
+        fact.verdict !== 'verified' ||
+        fact.ownership !== 'framework-child' ||
+        fact.authority.root !== scope ||
+        !fact.child
+      ) {
+        throw new Unsupported(
+          fact.node,
+          'Expected a verified child scope owned by this registered invocation.',
+        )
+      }
+      return {
+        fact,
+        guards: checkClosedFork(
+          selected.handler,
+          fact,
+          values,
+          checker,
+          conditional ? factory : undefined,
+        ),
+      }
+    })
+    checkCompletePaths(
+      forks.map(({ guards }) => guards),
+      selected.handler,
     )
     const componentExport = statement?.modifiers?.some(
       ({ kind }) => kind === ts.SyntaxKind.ExportKeyword,
     )
       ? component
       : undefined
+    const common = {
+      profile: 'cordis-async-source-v1' as const,
+      sourceSha256: createHash('sha256').update(source.text).digest('hex'),
+      component: at(factory),
+      ...(componentExport && { componentExport }),
+      activation: at(input),
+      registrationCount: registrations.length,
+      registration: Object.freeze({
+        ordinal: registration,
+        member: selected.member,
+        service: at(selected.service),
+        at: at(selected.site),
+        handler: at(selected.handler),
+        scopeParameter: at(scope),
+      }),
+    }
     return {
       status: 'candidate',
-      evidence: Object.freeze({
-        profile: 'cordis-async-source-v1',
-        sourceSha256: createHash('sha256').update(source.text).digest('hex'),
-        component: at(factory),
-        ...(componentExport && { componentExport }),
-        activation: at(input),
-        registrationCount: registrations.length,
-        registration: Object.freeze({
-          ordinal: registration,
-          member: selected.member,
-          service: at(selected.service),
-          at: at(selected.site),
-          handler: at(selected.handler),
-          scopeParameter: at(scope),
+      paths: Object.freeze(
+        forks.map(({ fact, guards }): AsyncScopePathEvidence => {
+          const bindings = fact.authority.steps.map(({ kind }, index) =>
+            Object.freeze({ kind, target: index + 1, source: index }),
+          )
+          return Object.freeze({
+            ...common,
+            site: at(fact.node),
+            helpers: Object.freeze(fact.helpers.map(at)),
+            word: Object.freeze({ bindings: Object.freeze(bindings), receiver: bindings.length }),
+            guards: Object.freeze(
+              guards.map(({ node, outcome, helperDepth }) =>
+                Object.freeze({ site: at(node), outcome, helperDepth }),
+              ),
+            ),
+          })
         }),
-        site: at(fork.node),
-        helpers: Object.freeze(fork.helpers.map(at)),
-        word: Object.freeze({ bindings: Object.freeze(bindings), receiver: bindings.length }),
-      }),
+      ),
     }
   } catch (error) {
     if (error instanceof Unsupported)
       return { status: 'unknown', reason: error.message, at: at(error.node) }
     throw error
   }
+}
+
+/** Inspect a straight-line source candidate. Runtime admission needs separate evidence. */
+export function inspectAsyncSourceWitness(
+  program: ts.Program,
+  source: ts.SourceFile,
+  selection: SourceSelection,
+): AsyncScopeSourceCandidate {
+  const candidate = inspectCandidates(program, source, selection, false)
+  if (candidate.status === 'unknown') return candidate
+  const { guards: _guards, ...evidence } = candidate.paths[0]
+  return { status: 'candidate', evidence: Object.freeze(evidence) }
+}
+
+/** Inspect the guarded candidate for every closed path of one authenticated registration. */
+export function inspectAsyncSourcePaths(
+  program: ts.Program,
+  source: ts.SourceFile,
+  selection: SourceSelection,
+): AsyncScopeSourcePathsCandidate {
+  return inspectCandidates(program, source, selection, true)
 }

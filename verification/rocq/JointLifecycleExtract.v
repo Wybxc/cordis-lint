@@ -9,6 +9,8 @@ Require DirectScopedPremises DirectScopedEndpoint DirectScopedAgreement CatalogR
 From Stdlib Require Extraction ExtrOcamlBasic ExtrOcamlNatInt.
 From Stdlib Require Import PeanoNat.
 
+Require SourceForkMarks.
+
 Module SourceAttemptWire.
 Definition Position := (nat * nat * nat * nat)%type.
 Definition position_eq : forall a b : Position, {a = b} + {a <> b}.
@@ -23,6 +25,9 @@ Definition mark forward request index call work registration origin observed :=
     (OrderedSourceMarks.MarkedOrdered.frame request index call work) registration origin observed.
 Definition first := @OrderedSourceMarks.MarkedOrdered.before_first nat Position Nat.eq_dec position_eq.
 Definition refusal := @OrderedSourceMarks.MarkedOrdered.before_refusal nat Position Nat.eq_dec position_eq.
+Definition fork_anchor := @SourceForkMarks.MarkedFork.anchor nat Position.
+Definition fork_mark := @SourceForkMarks.MarkedFork.mark nat Position.
+Definition fork := @SourceForkMarks.MarkedFork.marked_fork nat Position Nat.eq_dec position_eq.
 End SourceAttemptWire.
 
 Extraction Language OCaml.
@@ -32,6 +37,7 @@ Extraction "joint_reference.ml" JointReplay.initial JointReplay.replay_one Joint
   OrderedContinuationHistory.OrderedHistory.observed_redemption
   SourceAttemptWire.site SourceAttemptWire.path SourceAttemptWire.candidate SourceAttemptWire.mark
   SourceAttemptWire.first SourceAttemptWire.refusal
+  SourceAttemptWire.fork_anchor SourceAttemptWire.fork_mark SourceAttemptWire.fork
   DirectScopedBegin.initial DirectScopedBegin.replay_one DirectScopedBegin.observe
   DirectScopedBegin.binding_pid DirectScopedBegin.observed_binding DirectScopedBegin.observe_failure
   DirectScopedBegin.observe_optional_view

@@ -1161,8 +1161,10 @@ The source-aware replay uses the same owned-child fact as the async ownership di
 The authority path starts at the invocation parameter of the authenticated registration.
 Local aliases, fresh record fields, destructuring and known helper parameters can carry
 the authority. A source candidate also requires a closed prefix leading to one terminal fork.
-A site whose admission depends on unknown control or earlier opaque work remains outside
-that prefix. A returned native Promise can have source-joined evidence without a child fork.
+The path query can enumerate closed alternatives over supported guards. Each alternative
+retains its own helper call sites. Opaque guard expressions and opaque work before a fork
+leave the candidate unknown. A returned native Promise can have source-joined evidence
+without a child fork.
 
 The HTTP fixture carries the `withScope` method through a local record before opening
 a child. It verifies which emitted module ran and joins the candidate to the runtime's
@@ -1187,6 +1189,21 @@ association of the source word with the registration. The Rocq result applies to
 supplied word and observed execution. Other callback shapes, child bodies and host
 settlement still require evidence.
 [Source authority](rocq/SourceScopeAuthority.v) · [Joint transition](rocq/SourceScopeRefinement.v) · [HTTP evidence](conformance/async-source-evidence.mjs) · [Agent evidence](conformance/agent-async-source-evidence.mjs)
+
+The branching HTTP and SQLite fixture makes two overlapping requests through one
+registration. Both reach the same authored fork expression through different calls to
+its helper. A fresh Node process checks the loaded script bytes and observes each
+physical fork tuple and synchronous source stack at the runtime recorder. The host
+maps stack positions to authored call ranges and joins each path with its selected
+invocation. Requests drain before the SQLite generation releases.
+
+The extracted `source-mark-fork` checks the independently supplied path and parent
+identity against that invocation's candidate. It refuses substituting the other helper
+path even when both invocations share the owner, registry and registration token.
+[SourceForkMarks.v](rocq/SourceForkMarks.v) proves erasure to the ordinary source fork
+and preserves its parent-work guarantee. Anchoring the mark to loaded source and a
+real selection remains a host premise.
+[Branching HTTP evidence](conformance/async-path-http-evidence.mjs)
 
 [DirectScopedBegin.v](rocq/DirectScopedBegin.v) advances a reference state with the pinned
 `Scoped.kstep` while replaying required dependencies, publication, failure, and retirement. The

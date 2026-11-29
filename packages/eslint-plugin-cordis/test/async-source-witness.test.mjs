@@ -5,7 +5,11 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import test from 'node:test'
 import { fileURLToPath } from 'node:url'
-import { analyzeEffectsSource, inspectAsyncSourceWitness } from 'eslint-plugin-cordis/analyzer'
+import {
+  analyzeEffectsSource,
+  inspectAsyncSourcePaths,
+  inspectAsyncSourceWitness,
+} from 'eslint-plugin-cordis/analyzer'
 import ts from 'typescript'
 
 const directory = fileURLToPath(new URL('.', import.meta.url))
@@ -380,4 +384,136 @@ try {
     'TypeError: bag.scope.self is not a function',
     'TypeError: Invocation scope is closed.',
   ])
+})
+
+test('one authentic registration can expose distinct guarded helper paths to the same fork', (context) => {
+  const text =
+    setup +
+    `
+const enabled = true
+export const Controller = defineComponent({ name: 'multiple source paths', requires: [Routes] }, ctx => {
+  ctx.use(Routes).run('guard then fallthrough return', (input, scope) => {
+    const borrowed = scope
+    const box = { start: borrowed.withScope }
+    const { start } = box
+    const relay = async (fork: typeof start, body: () => string) => await fork(body)
+    if (input === 'full') {
+      return relay(start, () => 'full')
+    }
+    return relay(start, () => 'summary')
+  })
+  ctx.use(Routes).run('guard inside helper', (input, scope) => {
+    const relay = (fork: typeof scope.withScope, request: string) => {
+      if (request) {
+        return fork(() => 'full')
+      } else {
+        return fork(() => 'summary')
+      }
+    }
+    return relay(scope.withScope, input)
+  })
+  ctx.use(Routes).run('captured immutable guard', (_, scope) =>
+    enabled ? scope.withScope(() => 'yes') : scope.withScope(() => 'no'))
+})
+`
+  const { program, source } = fixture(context, text)
+  const query = (registration) => ({ component: 'Controller', registration })
+  const plan = inspectAsyncSourcePaths(program, source, query(0))
+  assert.equal(plan.status, 'candidate', plan.reason)
+  assert.equal(plan.paths.length, 2)
+  const [full, summary] = plan.paths
+  assert.deepEqual(full.site, summary.site)
+  assert.match(text.slice(full.site.offset), /^fork\(body\)/)
+  assert.match(text.slice(full.helpers[0].offset), /^relay\(start, \(\) => 'full'\)/)
+  assert.match(text.slice(summary.helpers[0].offset), /^relay\(start, \(\) => 'summary'\)/)
+  assert.deepEqual(full.registration, summary.registration)
+  assert.equal(full.registration.ordinal, 0)
+  assert.equal(full.registrationCount, 3)
+  assert.equal(full.sourceSha256, summary.sourceSha256)
+  assert.deepEqual(full.word, summary.word)
+  assert.deepEqual(
+    full.word.bindings.map(({ kind }) => kind),
+    ['alias', 'with-scope', 'alias', 'alias'],
+  )
+  assert.deepEqual(
+    plan.paths.map(({ guards }) => guards.map(({ outcome }) => outcome)),
+    [[true], [false]],
+  )
+  assert.deepEqual(full.guards[0].site, summary.guards[0].site)
+  assert.match(text.slice(full.guards[0].site.offset), /^input === 'full'/)
+  assert.equal(full.guards[0].helperDepth, 0)
+  assert.ok(Object.isFrozen(plan.paths) && Object.isFrozen(full.guards[0]))
+  assert.equal(inspectAsyncSourceWitness(program, source, query(0)).status, 'unknown')
+
+  const nested = inspectAsyncSourcePaths(program, source, query(1))
+  assert.equal(nested.status, 'candidate', nested.reason)
+  assert.equal(nested.paths.length, 2)
+  assert.notDeepEqual(nested.paths[0].site, nested.paths[1].site)
+  assert.deepEqual(nested.paths[0].helpers, nested.paths[1].helpers)
+  assert.deepEqual(
+    nested.paths.map(({ guards }) => guards[0].helperDepth),
+    [1, 1],
+  )
+  const captured = inspectAsyncSourcePaths(program, source, query(2))
+  assert.equal(captured.status, 'candidate', captured.reason)
+  assert.ok(
+    captured.paths.every(({ guards }) => text.slice(guards[0].site.offset).startsWith('enabled')),
+  )
+  assert.equal(inspectAsyncSourceWitness(program, source, query(2)).status, 'unknown')
+})
+
+test('guarded source paths reject opaque guard evaluation and incomplete or overlapping forks', (context) => {
+  const { program, source } = fixture(
+    context,
+    setup +
+      `
+const Controller = defineComponent({ name: 'unsealed guarded paths', requires: [Routes] }, ctx => {
+  ctx.use(Routes).run('getter', (input, scope) => {
+    const request = input as unknown as { readonly allowed: boolean }
+    if (request.allowed) {
+      return scope.withScope(() => 'allowed')
+    }
+    return scope.withScope(() => 'denied')
+  })
+  ctx.use(Routes).run('missing arm', (input, scope) => {
+    if (input) {
+      return scope.withScope(() => 'allowed')
+    }
+    return 'no fork'
+  })
+  ctx.use(Routes).run('fallthrough double fork', (input, scope) => {
+    if (input) {
+      void scope.withScope(() => 'first')
+    }
+    return scope.withScope(() => 'last')
+  })
+  ctx.use(Routes).run('opaque prefix', (input, scope) => {
+    if (input) {
+      const parsed = JSON.parse(input)
+      return scope.withScope(() => String(parsed))
+    }
+    return scope.withScope(() => 'empty')
+  })
+  ctx.use(Routes).run('late module guard', (_, scope) => {
+    if (later) {
+      return scope.withScope(() => 'later')
+    }
+    return scope.withScope(() => 'never')
+  })
+})
+const later = true
+`,
+  )
+  const results = Array.from({ length: 5 }, (_, registration) =>
+    inspectAsyncSourcePaths(program, source, { component: 'Controller', registration }),
+  )
+  assert.deepEqual(
+    results.map(({ status }) => status),
+    Array(5).fill('unknown'),
+  )
+  assert.match(results[0].reason, /guard requires/)
+  assert.match(results[1].reason, /one owned fork/)
+  assert.match(results[2].reason, /terminate/)
+  assert.match(results[3].reason, /before the fork/)
+  assert.match(results[4].reason, /guard requires/)
 })

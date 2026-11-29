@@ -41,7 +41,7 @@ const fixtures = {
   },
 }
 
-async function listen(get) {
+export async function listenAsyncSourceHttp(get) {
   const server = createServer(async (request, response) => {
     try {
       const result = await get(request.url)
@@ -76,7 +76,9 @@ async function exercise(api, prepared, folder) {
   const options = { realm: Tenant }
   const roots = [Router, Store, Exporter, Health].map((component) => ({ ...options, component }))
   const runtime = api.createLifecycleRuntime({ roots, traceLifecycle: true })
-  const http = await listen((pathname) => runtime.bind(Http, options).get(pathname, null))
+  const http = await listenAsyncSourceHttp((pathname) =>
+    runtime.bind(Http, options).get(pathname, null),
+  )
   const handles = []
   const trace = []
   const checkpoint = () => {

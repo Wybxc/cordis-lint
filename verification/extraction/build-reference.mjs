@@ -306,6 +306,7 @@ export async function withRocqReference(
               'OrderedWitnessAuthority.v',
               'SourceScopeRefinement.v',
               'OrderedSourceMarks.v',
+              'SourceForkMarks.v',
               'JointGenerationBudget.v',
               'RankedRootViews.v',
               'DirectCatalogRank.v',

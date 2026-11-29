@@ -383,6 +383,14 @@ link across any accepted joint suffix without the child's outer acknowledgment.
 Finishing the parent's linked ticket is refused even if the child has closed
 its local scope.
 
+[SourceForkMarks.v](../../verification/rocq/SourceForkMarks.v) adds exact parent,
+registration and helper-path agreement to a source fork. A checked mark erases to the
+same joint transition and preserves the parent-work link until child acknowledgment.
+The selected-call theorem starts from an accepted selection event and trace prefix.
+In the branching HTTP fixture, a Node observer supplies authenticated script positions
+and the exact fork tuple for each of two invocations of one registration.
+[Branching source and replay evidence](../../verification/conformance/async-path-http-evidence.mjs)
+
 [StructuralKeys.v](../../verification/rocq/StructuralKeys.v) proves injective tree-key encoding over
 distinct abstract atoms, namespace disjointness, independent withdrawal at equal keys, and a pointwise
 product observation for owned registrations. The mixed protocol replay observes one provider generation

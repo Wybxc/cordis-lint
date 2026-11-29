@@ -322,6 +322,21 @@ let run_joint () =
                                     source_registration = nat registration } in
           SourceFork.replay_source_fork state
             (nat parent) (nat ticket) (nat child) origin (csv source_binding bindings) (nat receiver)
+      | ["source-mark-fork"; parent; ticket; child; owner; registry; token; registration; observed;
+         expected_parent; expected_owner; expected_registry; expected_token; expected_registration;
+         expected_path; receiver; bindings] ->
+          (try
+             let anchor = SourceAttemptWire.fork_anchor (nat expected_parent)
+               (marked_source_site expected_registration)
+               (marked_source_origin expected_owner expected_registry expected_token)
+               (marked_source_path expected_path) (csv source_binding bindings) (nat receiver) in
+             let mark = SourceAttemptWire.fork_mark (nat parent) (nat ticket) (nat child)
+               (marked_source_site registration) (marked_source_origin owner registry token)
+               (marked_source_path observed) in
+             match SourceAttemptWire.fork state anchor mark with
+             | None -> (false, state)
+             | Some next -> (true, next)
+           with Invalid_argument _ | Failure _ -> (false, state))
       | words -> JointReplay.replay_one state (command words) in
   for_lines (fun words ->
     let accepted, next = replay_with_ordered_refusal Fun.id replay !state words in

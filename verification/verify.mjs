@@ -18,12 +18,14 @@ import { runAgentRealmEvidence } from '../examples/agent-harness/realm-evidence.
 import { runAgentStartupPolicyEvidence } from '../examples/agent-harness/policy-startup-evidence.ts'
 import {
   compileProject,
+  inspectAsyncSourcePaths,
   inspectAsyncSourceWitness,
 } from '../packages/eslint-plugin-cordis/lib/analyzer/index.js'
 import {
   runAsyncSourceEvidence,
   verifyAsyncSourceEvidence,
 } from './conformance/async-source-evidence.mjs'
+import { verifyAsyncPathHttp } from './conformance/async-path-http-evidence.mjs'
 import { verifyAgentAsyncSourceEvidence } from './conformance/agent-async-source-evidence.mjs'
 import { verifyCompiledEffects, verifyConstructedEffects } from './conformance/constructed-effects.mjs'
 import {
@@ -386,6 +388,10 @@ await withRocqReference(
       )
     }
 
+    const sourcePaths = verifyAsyncPathHttp(directReplay, inspectAsyncSourcePaths)
+    console.log(
+      `Rocq source-owned branches: ${sourcePaths.forks} observed helper paths on one registration, ${sourcePaths.receipts} runtime receipts and ${sourcePaths.rejectedProbes} refused substitutions.`,
+    )
     const sourceFork = await runAsyncSourceEvidence(api, inspectAsyncSourceWitness)
     const sourceForkChecks = verifyAsyncSourceEvidence(directReplay, sourceFork)
     console.log(

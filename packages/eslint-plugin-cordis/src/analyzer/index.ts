@@ -61,7 +61,10 @@ export {
 } from './effects-assembly.js'
 
 export {
+  inspectAsyncSourcePaths,
   inspectAsyncSourceWitness,
+  type AsyncScopePathEvidence,
+  type AsyncScopeSourcePathsCandidate,
   type AsyncScopeBinding,
   type AsyncScopeSourceCandidate,
   type AsyncScopeSourceEvidence,

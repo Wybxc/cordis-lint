@@ -348,13 +348,13 @@ export function forkWire(
 export function verifySourceForkReceipts(replay, trace, forks, probes) {
   const commands = trace.map(wireDirectLifecycle)
   const indices = new Set()
-  for (const { claim, target } of forks) {
+  for (const { claim, target, command } of forks) {
     const { child, selected, fork } = target
     assert.equal(trace[fork], child)
     assert.equal(child.kind, 'local-scope')
     assert.ok(!indices.has(fork))
     indices.add(fork)
-    commands[fork] = forkWire(child, selected, claim.word)
+    commands[fork] = command ?? forkWire(child, selected, claim.word)
   }
   commands.push('joint-complete')
   const replayRows = (input) =>
