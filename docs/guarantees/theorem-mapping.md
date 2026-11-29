@@ -215,6 +215,12 @@ with stable host reports, finite readiness for the actual chronological guard, a
 delivery fairness, the checked interleaved drain has a finite number of accepted work
 batches and preserves the entire state on all later polls. Strict completion still
 checks the residual endpoint. General TypeScript scheduling and host termination remain open.
+[RankedGuardedChronology.v](../../verification/rocq/RankedGuardedChronology.v) composes
+this drain with checked productive work in the same fixed-catalog ranked chronology.
+Given the ranked suffix witness, an observed swept handoff, exact drain-job mapping
+and the host premises above, it identifies a permanently stable suffix. It proves
+exact chronological replay, exact physical projection, a drain bound and the residual
+condition for strict completion at every later state.
 [HTTP and SQLite conformance](../../verification/conformance/local-scope-evidence.mjs)
 [ProgressStutter.v](../../verification/rocq/ProgressStutter.v)
 exhibits authorized repeated startup reads and proves that they can be erased from an

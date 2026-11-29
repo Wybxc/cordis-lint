@@ -555,12 +555,24 @@ settlement or physical batch. The host prefix inside a physical batch has its ow
 finite receipt contract. Strict completion still depends on the residual endpoint.
 [Guarded fair drain](rocq/GuardedDrainProgress.v)
 
+The ranked chronology theorem follows the same accepted receipt stream from its reachable
+prefix through the drain. After the ranked productive work stops, the schedule must
+exhibit a swept idle handoff in that stream and map its later blocks to the checked drain
+jobs. Finite readiness, persistent host receipts and weak fairness then yield a permanent
+stable suffix. The theorem replays the complete prefix exactly, bounds the drain work,
+and characterizes strict completion throughout the stable suffix.
+[Ranked guarded chronology](rocq/RankedGuardedChronology.v)
+
 The SQLite publication fixture holds an old read lease while the publisher closes with a
 replacement acquisition in flight. Once the reader acknowledges and its generation finishes,
 the physical replay permits the publisher's `Clean`. Chronology refuses that same command
 while acquisition is pending, while compensating release is pending, and after release until
 the obsolete draft finishes. The runtime's late SQLite handle is closed once without being
-given to the obsolete builder. Both complete traces replay successfully.
+given to the obsolete builder. The companion driver throws after physically closing the
+handle. The runtime reports that error for the owning generation. Only the terminal
+lease receipt changes from `Released` to `Leaked`, and both variants require `Finish`
+before `Clean`. A `Leaked` receipt records a release error. The fixture observes the
+SQLite close directly. Both replay modes accept strict completion.
 [Managed cleanup conformance](conformance/managed-clean-evidence.mjs)
 
 The HTTP and SQLite export fixture records nested acknowledgments during provider restart

@@ -4,8 +4,14 @@ import { wireDirectLifecycle } from './direct-lifecycle.mjs'
 import { createPublicationFixture, oldPublication } from './publication-lease-evidence.mjs'
 
 /** The old SQLite publication survives its reader while an obsolete draft acquires late. */
-export async function runManagedCleanEvidence(api) {
-  const rig = createPublicationFixture(api, { holdNextAcquisition: true })
+export async function runManagedCleanEvidence(api, { throwAfterRelease = false } = {}) {
+  const failure = throwAfterRelease
+    ? new Error('late SQLite driver failed after closing its handle')
+    : undefined
+  const rig = createPublicationFixture(api, {
+    holdNextAcquisition: true,
+    lateReleaseFailure: failure,
+  })
   const { actions, late, runtime } = rig
   const reader = rig.pause()
   const direct = []
@@ -61,8 +67,36 @@ export async function runManagedCleanEvidence(api) {
     await rig.close()
   }
   mark('finished')
-  assert.deepEqual(runtime.inspect(), { instances: [], cleanupFailures: [] })
-  return { direct, chronology, checkpoints }
+  const { instances, cleanupFailures } = runtime.inspect()
+  assert.deepEqual(instances, [])
+  assert.equal(cleanupFailures.length, failure === undefined ? 0 : 1)
+  if (failure !== undefined) {
+    const { provider } = chronology.find(({ kind }) => kind === 'publication-open')
+    const { instance } = direct.find(
+      ({ kind, generation }) => kind === 'begin' && generation === provider,
+    )
+    const [report] = cleanupFailures
+    assert.equal(report.instance, instance)
+    assert.equal(report.generation, provider)
+    assert.equal(report.error, failure)
+  }
+  return { direct, chronology, checkpoints, outcome: failure === undefined ? 'released' : 'leaked' }
+}
+
+export function compareManagedCleanOutcomes(released, leaked) {
+  assert.equal(released.outcome, 'released')
+  assert.equal(leaked.outcome, 'leaked')
+  assert.deepEqual(leaked.direct, released.direct)
+  assert.deepEqual(leaked.checkpoints, released.checkpoints)
+  const index = at(
+    leaked.chronology,
+    ({ kind, event }) => kind === 'reactive' && event.kind === 'lease' && event.action === 'leaked',
+    'Exactly one late cleanup error is recorded.',
+  )
+  const normalized = [...leaked.chronology]
+  const receipt = normalized[index]
+  normalized[index] = { ...receipt, event: { ...receipt.event, action: 'released' } }
+  assert.deepEqual(normalized, released.chronology)
 }
 
 const at = (trace, predicate, why) => {
@@ -80,7 +114,7 @@ const rows = (replay, commands) => {
 }
 
 export function verifyManagedCleanEvidence(directReplay, chronologicalReplay, evidence) {
-  const { direct, chronology, checkpoints } = evidence
+  const { direct, chronology, checkpoints, outcome } = evidence
   const { heldReader, pendingAcquisition, pendingCompensation, publisherRetired } = checkpoints
   const leaseAt = at(chronology, ({ kind }) => kind === 'publication-open', 'One held publication.')
   const { watch, draft, provider, parent, scope } = chronology[leaseAt]
@@ -139,7 +173,8 @@ export function verifyManagedCleanEvidence(directReplay, chronologicalReplay, ev
   assert.equal(pendingAcquisition.direct, pendingCompensation.direct)
   assert.ok(!chronology.some(leaseAction('prepared')))
 
-  const released = at(chronology, leaseAction('released'), 'Late SQLite release acknowledged once.')
+  const compensated = at(chronology, leaseAction(outcome), 'Late cleanup reports its outcome once.')
+  assert.ok(!chronology.some(leaseAction(outcome === 'released' ? 'leaked' : 'released')))
   const draftFinished = at(
     chronology,
     ({ kind, event }) =>
@@ -152,9 +187,8 @@ export function verifyManagedCleanEvidence(directReplay, chronologicalReplay, ev
       kind === 'lifecycle' && event.kind === 'clean' && event.generation === provider,
     'One executed physical Clean for the watched generation.',
   )
-  assert.ok(pendingCompensation.chronological <= released && released < draftFinished)
-  assert.equal(released, pendingCompensation.chronological)
-  assert.equal(draftFinished, released + 1)
+  assert.equal(compensated, pendingCompensation.chronological)
+  assert.equal(draftFinished, compensated + 1)
   assert.equal(clean, draftFinished + 1)
   assert.ok(clean < publisherRetired.chronological)
 
@@ -181,7 +215,7 @@ export function verifyManagedCleanEvidence(directReplay, chronologicalReplay, ev
   const blocked = [
     [pendingAcquisition.chronological, 'acquisition still pending'],
     [pendingCompensation.chronological, 'late handle claimed but release still pending'],
-    [draftFinished, 'late handle released but obsolete draft still retiring'],
+    [draftFinished, 'driver reported ' + outcome + ' but the obsolete draft is still retiring'],
   ]
   const complete = [...tape, 'joint-complete']
   const expected = rows(chronologicalReplay, complete)

@@ -318,6 +318,7 @@ export async function withRocqReference(
               'ManagedCleanupEndpoint.v',
               'ManagedCleanupChronology.v',
               'GuardedDrainProgress.v',
+              'RankedGuardedChronology.v',
               'CatalogedCallback.v',
               'CyclicOptionalCutWitness.v',
               'RealmReplayWitness.v',

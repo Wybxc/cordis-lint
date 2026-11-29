@@ -86,6 +86,7 @@ import {
   verifyLifecycleCompletion,
 } from './conformance/lifecycle-completion.mjs'
 import {
+  compareManagedCleanOutcomes,
   runManagedCleanEvidence,
   verifyManagedCleanEvidence,
 } from './conformance/managed-clean-evidence.mjs'
@@ -191,15 +192,15 @@ await withRocqReference(
     const localScope = await runLocalScopeEvidence(api, { chronological: true })
     verifyLocalScopeProbes(directReplay, localScope)
     verifyLocalScopeChronology(chronologicalReplay, localScope)
-    const managedClean = await runManagedCleanEvidence(api)
-    const managedCleanChecks = verifyManagedCleanEvidence(
-      directReplay,
-      chronologicalReplay,
-      managedClean,
-    )
-    console.log(
-      `Rocq managed cleanup: ${managedCleanChecks.receipts} chronological and ${managedCleanChecks.physicalReceipts} physical receipts, ${managedCleanChecks.blocked} premature Clean checks refused.`,
-    )
+    const releasedClean = await runManagedCleanEvidence(api)
+    const leakedClean = await runManagedCleanEvidence(api, { throwAfterRelease: true })
+    compareManagedCleanOutcomes(releasedClean, leakedClean)
+    for (const evidence of [releasedClean, leakedClean]) {
+      const verified = verifyManagedCleanEvidence(directReplay, chronologicalReplay, evidence)
+      console.log(
+        `Rocq managed cleanup (${evidence.outcome}): ${verified.receipts} chronological and ${verified.physicalReceipts} physical receipts, ${verified.blocked} premature Clean checks refused.`,
+      )
+    }
 
     const sourceFork = await runAsyncSourceEvidence(api, inspectAsyncSourceWitness)
     const sourceForkChecks = verifyAsyncSourceEvidence(directReplay, sourceFork)

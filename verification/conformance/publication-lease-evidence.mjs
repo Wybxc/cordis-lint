@@ -103,6 +103,7 @@ function components(api) {
                   delay.release.entered.resolve()
                   await delay.release.resume.promise
                   lease.close()
+                  if (delay.failure !== undefined) throw delay.failure
                 }
               : (lease) => lease.close(),
           })
@@ -165,7 +166,7 @@ function components(api) {
 
 export function createPublicationFixture(
   api,
-  { holdInitial = false, holdNextAcquisition = false } = {},
+  { holdInitial = false, holdNextAcquisition = false, lateReleaseFailure } = {},
 ) {
   const references = components(api)
   const { Source, Publisher, Reader, Update, Client } = references
@@ -184,7 +185,10 @@ export function createPublicationFixture(
     return gate
   }
   const initial = holdInitial ? pause() : undefined
-  const late = holdNextAcquisition ? { acquire: pause(), release: pause(), prepared: false } : undefined
+  assert.ok(holdNextAcquisition || lateReleaseFailure === undefined)
+  const late = holdNextAcquisition
+    ? { acquire: pause(), release: pause(), prepared: false, failure: lateReleaseFailure }
+    : undefined
   const handles = [runtime.install(Source, undefined)]
   const publisher = runtime.install(Publisher, { directory, actions, initial, late })
   const reader = runtime.install(Reader, undefined)
@@ -204,7 +208,9 @@ export function createPublicationFixture(
       for (const gate of pauses) gate.resume.resolve()
       try {
         for (const handle of handles.reverse()) await runtime.dispose(handle)
-        assert.deepEqual(runtime.inspect().cleanupFailures, [])
+        const errors = runtime.inspect().cleanupFailures.map(({ error }) => error)
+        assert.equal(errors.length, lateReleaseFailure === undefined ? 0 : 1)
+        if (lateReleaseFailure !== undefined) assert.equal(errors[0], lateReleaseFailure)
       } finally {
         rmSync(directory, { recursive: true, force: true })
       }
