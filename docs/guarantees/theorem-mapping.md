@@ -378,6 +378,10 @@ the invocation snapshot, and a premature finish of the parent ticket is refused.
 assumes that the source word corresponds to the claimed registration. The HTTP and SQLite
 fixture checks this association against the emitted module and runtime selection.
 [Source-to-fork proof](../../verification/rocq/SourceScopeRefinement.v) · [Source-aware HTTP fixture](../../verification/conformance/async-source-evidence.mjs)
+`source_fork_link_and_parent_work_survive_until_outer_ack` carries the exact child
+link across any accepted joint suffix without the child's outer acknowledgment.
+Finishing the parent's linked ticket is refused even if the child has closed
+its local scope.
 
 [StructuralKeys.v](../../verification/rocq/StructuralKeys.v) proves injective tree-key encoding over
 distinct abstract atoms, namespace disjointness, independent withdrawal at equal keys, and a pointwise

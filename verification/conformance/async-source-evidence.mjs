@@ -283,6 +283,15 @@ export function verifyAsyncSourceEvidence(replay, evidence) {
       ],
     ],
     [
+      exporter.target.childAck,
+      [
+        [
+          'finish the parent ticket after local closure but before the child acknowledges',
+          'invocation ' + child.parent + ' operation-finish ' + child.work,
+        ],
+      ],
+    ],
+    [
       exporter.target.parentAck,
       [['start a fresh source fork after the parent closes and before it acknowledges', freshFork]],
     ],

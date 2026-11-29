@@ -1179,8 +1179,10 @@ history token from the same owner.
 The extracted `source-fork` transition checks the claimed owner, registry generation and
 registration token against the actual parent call in the joint state. It checks the source
 word and runs the ordinary joint fork transition. An accepted fork preserves the parent
-snapshot in the child and ties it to an unfinished parent work ticket. A failed check leaves
-the replay state unchanged. These fixtures check source parsing, module loading and the
+snapshot in the child and ties it to an unfinished parent work ticket. Every accepted
+joint suffix before the child's physical acknowledgment preserves that exact link and
+refuses finishing the ticket. Local child closure alone leaves the link intact. A failed
+check leaves the replay state unchanged. These fixtures check source parsing, module loading and the
 association of the source word with the registration. The Rocq result applies to the
 supplied word and observed execution. Other callback shapes, child bodies and host
 settlement still require evidence.

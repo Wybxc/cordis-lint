@@ -599,9 +599,16 @@ component({ name: 'managed provider child', exports: [LocalOperations] }, (ctx) 
     2,
   )
   const children = result.obligations.filter(({ phase }) => phase === 'local-scope')
-  assert.equal(children.length, 12)
-  assert.equal(children.filter(({ verdict }) => verdict === 'refuted').length, 3)
-  assert.equal(children.filter(({ verdict }) => verdict === 'unknown').length, 9)
+  const effects = children.filter(({ check }) => check !== 'async-work-ownership')
+  assert.equal(effects.length, 12)
+  assert.equal(effects.filter(({ verdict }) => verdict === 'refuted').length, 3)
+  assert.equal(effects.filter(({ verdict }) => verdict === 'unknown').length, 9)
+  assert.deepEqual(
+    children
+      .filter(({ check }) => check === 'async-work-ownership')
+      .map(({ verdict, line }) => [verdict, line]),
+    [['unknown', at('void Promise.resolve().then')]],
+  )
   assert.ok(result.diagnostics.some(({ message }) => /including detached promises/.test(message)))
 })
 
