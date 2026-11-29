@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto'
 import ts from 'typescript'
-import { asyncOwnershipSites } from './effects-async.js'
+import { asyncOwnershipSites, type ResolvedAsyncValue } from './effects-async.js'
 import { unwrap } from './effects-reachability.js'
 import { effectDeclarations } from './effects-source.js'
 import { NativeProvenance } from './native-provenance.js'
@@ -70,166 +70,128 @@ function nameOf(node: ts.PropertyName | ts.BindingName): string | undefined {
   if (ts.isIdentifier(node) || ts.isStringLiteral(node)) return node.text
 }
 
-type Authority = { readonly kind: 'scope' | 'method'; readonly slot: number }
-type Closure = {
-  readonly kind: 'closure'
-  readonly node: ts.ArrowFunction
-  readonly environment: Environment
+type OwnedFork = Extract<
+  ReturnType<typeof asyncOwnershipSites>[number],
+  { verdict: 'verified'; ownership: 'framework-child' }
+>
+
+function sameCalls(left: readonly ts.CallExpression[], right: readonly ts.CallExpression[]): boolean {
+  return left.length === right.length && left.every((call, index) => call === right[index])
 }
-type Value = Authority | Closure
-type Environment = ReadonlyMap<ts.Symbol, Value>
 
-class CallbackLowering {
-  readonly bindings: AsyncScopeBinding[] = []
-  readonly #active = new Set<ts.ArrowFunction>()
-  #budget = 1024
+function enclosingArrow(node: ts.Node): ts.ArrowFunction | undefined {
+  for (let ancestor = node.parent; ancestor; ancestor = ancestor.parent) {
+    if (ts.isFunctionLike(ancestor)) return ts.isArrowFunction(ancestor) ? ancestor : undefined
+  }
+}
 
-  constructor(readonly provenance: NativeProvenance) {}
+function terminalCall(input: ts.Expression): ts.Expression {
+  let node = unwrap(input)
+  while (ts.isAwaitExpression(node) || ts.isVoidExpression(node)) node = unwrap(node.expression)
+  return node
+}
 
-  #binding(kind: AsyncScopeBinding['kind'], source: number): number {
-    const target = this.bindings.length + 1
-    this.bindings.push(Object.freeze({ kind, target, source }))
-    return target
+/**
+ * Check that the observed fork is the sole terminal call along a closed
+ * prefix. Ownership and aliases come from the source analysis. This check
+ * establishes that evaluating the checked prefix does not first run opaque
+ * code, invoke a getter, or skip the claimed source call.
+ */
+function checkClosedFork(
+  root: ts.ArrowFunction,
+  fact: OwnedFork,
+  values: ReadonlyMap<ts.Expression, readonly ResolvedAsyncValue[]>,
+  checker: ts.TypeChecker,
+): void {
+  const initialized = new Set<ts.Symbol>()
+  function initialize(node: ts.Identifier): void {
+    const symbol = checker.getSymbolAtLocation(node)
+    if (!symbol || initialized.has(symbol))
+      throw new Unsupported(node, 'Expected a unique initialized local binding.')
+    initialized.add(symbol)
   }
 
-  #value(input: ts.Expression, environment: Environment): Value {
-    if (--this.#budget < 0) throw new Unsupported(input, 'The async source fragment exceeds its bound.')
-    const node = unwrap(input)
-    if (ts.isIdentifier(node)) {
-      const symbol = this.provenance.symbol(node)
-      const value = symbol && environment.get(symbol)
-      if (value) return value
+  const sites = [...fact.helpers, fact.node]
+  for (const [index, site] of sites.entries()) {
+    const body = enclosingArrow(site)
+    if (!body || (index === 0 && body !== root) || !plainParameters(body)) {
+      throw new Unsupported(site, 'Expected an exact straight-line arrow callback.')
     }
-    if (ts.isArrowFunction(node)) return { kind: 'closure', node, environment: new Map(environment) }
-    if (
-      ts.isPropertyAccessExpression(node) &&
-      !ts.isOptionalChain(node) &&
-      node.name.text === 'withScope'
-    ) {
-      const scope = this.#value(node.expression, environment)
-      if (scope.kind === 'scope')
-        return { kind: 'method', slot: this.#binding('with-scope', scope.slot) }
+    const entered = sites.slice(0, index)
+    const resolve = (input: ts.Expression) =>
+      values.get(unwrap(input))?.find(({ helpers }) => sameCalls(helpers, entered))
+    function checkValue(input: ts.Expression): void {
+      const node = unwrap(input)
+      if (primitive(node) || ts.isArrowFunction(node) || ts.isFunctionExpression(node)) return
+      if (ts.isIdentifier(node)) {
+        const symbol = checker.getSymbolAtLocation(node)
+        if (symbol && initialized.has(symbol)) return
+      } else if (resolve(node)) return
+      throw new Unsupported(node, 'Evaluation before the fork needs separate value evidence.')
     }
-    throw new Unsupported(node, 'The source value is outside the local scope/method/closure fragment.')
-  }
 
-  #bind(name: ts.Identifier, value: Value, environment: Map<ts.Symbol, Value>): void {
-    const symbol = this.provenance.symbol(name)
-    if (!symbol) throw new Unsupported(name, 'The source binding has no exact compiler identity.')
-    environment.set(
-      symbol,
-      value.kind === 'closure'
-        ? value
-        : {
-            kind: value.kind,
-            slot: this.#binding('alias', value.slot),
-          },
-    )
-  }
-
-  #local(declaration: ts.VariableDeclaration, environment: Map<ts.Symbol, Value>): void {
-    if (!declaration.initializer) throw new Unsupported(declaration, 'Expected an initialized const.')
-    const value = this.#value(declaration.initializer, environment)
-    const { name } = declaration
-    if (ts.isIdentifier(name)) return this.#bind(name, value, environment)
-    if (ts.isObjectBindingPattern(name) && value.kind === 'scope' && name.elements.length === 1) {
-      const [entry] = name.elements
-      if (
-        !entry.initializer &&
-        !entry.dotDotDotToken &&
-        ts.isIdentifier(entry.name) &&
-        nameOf(entry.propertyName ?? entry.name) === 'withScope'
-      ) {
-        return this.#bind(
-          entry.name,
-          {
-            kind: 'method',
-            slot: this.#binding('with-scope', value.slot),
-          },
-          environment,
-        )
-      }
-    }
-    throw new Unsupported(name, 'Expected an exact scope or method alias.')
-  }
-
-  #terminal(
-    input: ts.Expression,
-    environment: Environment,
-    helpers: readonly ts.CallExpression[],
-  ): {
-    readonly site: ts.CallExpression
-    readonly helpers: readonly ts.CallExpression[]
-    readonly receiver: number
-  } {
-    const node = unwrap(input)
-    if (ts.isAwaitExpression(node) || ts.isVoidExpression(node)) {
-      return this.#terminal(node.expression, environment, helpers)
-    }
-    if (
-      !ts.isCallExpression(node) ||
-      ts.isOptionalChain(node) ||
-      node.arguments.some(ts.isSpreadElement)
-    ) {
-      throw new Unsupported(node, 'Expected one terminal, non-optional call to start owned work.')
-    }
-    const callee = this.#value(node.expression, environment)
-    const args = node.arguments.map((argument) => this.#value(argument, environment))
-    if (callee.kind === 'method' && args.length === 1 && args[0].kind === 'closure') {
-      return { site: node, receiver: callee.slot, helpers }
-    }
-    if (
-      callee.kind !== 'closure' ||
-      !plainParameters(callee.node) ||
-      callee.node.parameters.length !== args.length ||
-      helpers.length >= 12 ||
-      ts.getModifiers(callee.node)?.some((modifier) => modifier.kind === ts.SyntaxKind.AsyncKeyword)
-    ) {
-      throw new Unsupported(node, 'Expected a known synchronous helper or the exact withScope method.')
-    }
-    const frame = new Map(callee.environment)
-    for (const [index, parameter] of callee.node.parameters.entries()) {
-      this.#bind(parameter.name as ts.Identifier, args[index], frame)
-    }
-    return this.body(callee.node, frame, [...helpers, node])
-  }
-
-  body(
-    callback: ts.ArrowFunction,
-    environment: Map<ts.Symbol, Value>,
-    helpers: readonly ts.CallExpression[] = [],
-  ) {
-    if (this.#active.has(callback))
-      throw new Unsupported(callback, 'Recursive helper calls are opaque.')
-    this.#active.add(callback)
-    try {
-      if (!ts.isBlock(callback.body)) return this.#terminal(callback.body, environment, helpers)
-      for (const [index, statement] of callback.body.statements.entries()) {
+    for (const parameter of body.parameters) initialize(parameter.name as ts.Identifier)
+    let expression: ts.Expression | undefined
+    if (!ts.isBlock(body.body)) {
+      expression = body.body
+    } else {
+      for (const [position, statement] of body.body.statements.entries()) {
         if (ts.isVariableStatement(statement) && constant(statement.declarationList)) {
-          for (const item of statement.declarationList.declarations) this.#local(item, environment)
+          for (const { name, initializer } of statement.declarationList.declarations) {
+            if (!initializer) throw new Unsupported(name, 'Expected an initialized const.')
+            checkValue(initializer)
+            if (ts.isIdentifier(name)) {
+              initialize(name)
+              continue
+            }
+            const observed = resolve(initializer)
+            if (!ts.isObjectBindingPattern(name)) {
+              throw new Unsupported(name, 'Expected an exact local alias or plain record pattern.')
+            }
+            for (const field of name.elements) {
+              const key = nameOf(field.propertyName ?? field.name)
+              if (
+                !key ||
+                field.initializer ||
+                field.dotDotDotToken ||
+                !ts.isIdentifier(field.name) ||
+                !(
+                  (observed?.kind === 'scope' && key === 'withScope') ||
+                  (observed?.kind === 'record' && observed.fields.includes(key))
+                )
+              ) {
+                throw new Unsupported(field, 'Destructuring requires a checked own field.')
+              }
+              initialize(field.name)
+            }
+          }
           continue
         }
-        const remaining = callback.body.statements.slice(index + 1)
-        const expression =
-          ts.isReturnStatement(statement) && remaining.length === 0
-            ? statement.expression
-            : ts.isExpressionStatement(statement) &&
-                (remaining.length === 0 ||
-                  (remaining.length === 1 &&
-                    ts.isReturnStatement(remaining[0]) &&
-                    (!remaining[0].expression || primitive(remaining[0].expression))))
-              ? statement.expression
-              : undefined
-        if (expression) return this.#terminal(expression, environment, helpers)
-        throw new Unsupported(
-          statement,
-          'The callback has effects or control flow outside the sealed source fragment.',
-        )
+        const remaining = body.body.statements.slice(position + 1)
+        if (ts.isReturnStatement(statement) && remaining.length === 0) {
+          expression = statement.expression
+        } else if (
+          ts.isExpressionStatement(statement) &&
+          (remaining.length === 0 ||
+            (remaining.length === 1 &&
+              ts.isReturnStatement(remaining[0]) &&
+              (!remaining[0].expression || primitive(remaining[0].expression))))
+        ) {
+          expression = statement.expression
+        }
+        break
       }
-      throw new Unsupported(callback, 'The callback has no owned child call.')
-    } finally {
-      this.#active.delete(callback)
     }
+    if (
+      !expression ||
+      terminalCall(expression) !== site ||
+      ts.isOptionalChain(site) ||
+      site.arguments.some(ts.isSpreadElement)
+    ) {
+      throw new Unsupported(site, 'The observed call must terminate the checked source prefix.')
+    }
+    checkValue(site.expression)
+    for (const argument of site.arguments) checkValue(argument)
   }
 }
 
@@ -367,6 +329,10 @@ export function inspectAsyncSourceWitness(
           'Registration must use an immutable protocol and inline ordinary handler.',
         )
       }
+      const registered = declarations.handlerEntry(expression, input.parameters[0])
+      if (!registered || registered.callback !== handler || registered.scopeIndex !== 1) {
+        throw new Unsupported(expression, 'Expected the exact registered invocation scope parameter.')
+      }
       registrations.push({ site: expression, member: method.name.text, service, handler })
     }
     const selected = registrations[registration]
@@ -378,31 +344,35 @@ export function inspectAsyncSourceWitness(
         'Expected a simple handler with its invocation scope at argument two.',
       )
     }
-    const symbol = checker.getSymbolAtLocation(scope.name)
-    if (!symbol) throw new Unsupported(scope, 'The invocation scope could not be resolved.')
-    const lowering = new CallbackLowering(provenance)
-    const lowered = lowering.body(selected.handler, new Map([[symbol, { kind: 'scope', slot: 0 }]]))
+    const values = new Map<ts.Expression, ResolvedAsyncValue[]>()
     const facts = asyncOwnershipSites(selected.handler, scope, {
       program,
       provenance,
       typedWithScope: () => false,
+      onResolvedValue(value) {
+        const entries = values.get(value.node)
+        if (entries) entries.push(value)
+        else values.set(value.node, [value])
+      },
     })
+    const [fork] = facts
     if (
       facts.length !== 1 ||
-      !facts.some(
-        (fact) =>
-          fact.verdict === 'verified' &&
-          fact.ownership === 'framework-child' &&
-          fact.node === lowered.site &&
-          fact.helpers.length === lowered.helpers.length &&
-          fact.helpers.every((helper, index) => helper === lowered.helpers[index]),
-      )
+      !fork ||
+      fork.verdict !== 'verified' ||
+      fork.ownership !== 'framework-child' ||
+      fork.authority.root !== scope ||
+      !fork.child
     ) {
       throw new Unsupported(
-        lowered.site,
-        'The source word does not match one actual verified owned-child fact.',
+        selected.handler,
+        'Expected a single verified child scope owned by this registered invocation.',
       )
     }
+    checkClosedFork(selected.handler, fork, values, checker)
+    const bindings = fork.authority.steps.map(({ kind }, index) =>
+      Object.freeze({ kind, target: index + 1, source: index }),
+    )
     const componentExport = statement?.modifiers?.some(
       ({ kind }) => kind === ts.SyntaxKind.ExportKeyword,
     )
@@ -425,9 +395,9 @@ export function inspectAsyncSourceWitness(
           handler: at(selected.handler),
           scopeParameter: at(scope),
         }),
-        site: at(lowered.site),
-        helpers: Object.freeze(lowered.helpers.map(at)),
-        word: Object.freeze({ bindings: Object.freeze(lowering.bindings), receiver: lowered.receiver }),
+        site: at(fork.node),
+        helpers: Object.freeze(fork.helpers.map(at)),
+        word: Object.freeze({ bindings: Object.freeze(bindings), receiver: bindings.length }),
       }),
     }
   } catch (error) {

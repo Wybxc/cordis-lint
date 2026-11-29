@@ -6,6 +6,8 @@ import test from 'node:test'
 import { fileURLToPath } from 'node:url'
 import { analyzeEffectsSource } from 'eslint-plugin-cordis/analyzer'
 import ts from 'typescript'
+import { asyncOwnershipSites } from '../lib/analyzer/effects-async.js'
+import { NativeProvenance } from '../lib/analyzer/native-provenance.js'
 
 const directory = fileURLToPath(new URL('.', import.meta.url))
 const preamble = `
@@ -30,10 +32,13 @@ function fixture(context, source) {
     ts.getPreEmitDiagnostics(program).map((issue) => issue.messageText),
     [],
   )
-  const report = analyzeEffectsSource(program, program.getSourceFile(file))
+  const sourceFile = program.getSourceFile(file)
+  const report = analyzeEffectsSource(program, sourceFile)
   return {
     file,
     root,
+    program,
+    sourceFile,
     report,
     facts: report.obligations.filter(({ check }) => check === 'async-work-ownership'),
   }
@@ -485,4 +490,206 @@ defineComponent({ name: 'default', requires: [Routes] },
     [['unknown', 'direct-effect-source']],
   )
   assert.ok(!report.diagnostics.some(({ stableCode }) => stableCode === 'CL6008'))
+})
+
+test('one rooted fork fact follows fresh record storage and joined helper forwarding', (context) => {
+  const item = fixture(
+    context,
+    preamble +
+      `
+let release!: () => void
+const gate = new Promise<void>(resolve => { release = resolve })
+let reportDetached!: (message: string) => void
+const detachedFailure = new Promise<string>(resolve => { reportDetached = resolve })
+
+const Layer = defineComponent({ name: 'worker', requires: [Routes] }, ctx => {
+  const routes = ctx.use(Routes)
+  routes.run('joined', async (input, scope) => {
+    const box = { source: scope }
+    const { source: current } = box
+    const methods = { fork: current.withScope }
+    const { fork: launch } = methods
+    const unsupportedInitializer = scope.use(Routes)
+    const submit = async (run: typeof launch, body: () => Promise<string>) => {
+      await Promise.resolve()
+      return run(body)
+    }
+    const body = async () => input + ' through child'
+    return await submit(launch, body)
+  })
+  routes.run('detached', (input, scope) => {
+    const launch = scope.withScope
+    const submit = async (run: typeof launch, body: () => string) => {
+      await gate
+      return run(body)
+    }
+    const pending = submit(launch, () => 'unexpectedly started')
+    void pending.catch(error => reportDetached(String(error)))
+    return input
+  })
+})
+
+const runtime = createLifecycleRuntime({ roots: [Host, Layer], traceLifecycle: true })
+const host = runtime.install(Host, undefined)
+const layer = runtime.install(Layer, undefined)
+try {
+  await runtime.settle()
+  const routes = runtime.bind(Routes)
+  assert.deepEqual(await routes.run('joined', 'request'), { kind: 'value', value: 'request through child' })
+  assert.equal(runtime.takeLifecycleTrace().filter(event => event.kind === 'local-scope').length, 1)
+  assert.deepEqual(await routes.run('detached', 'returned'), { kind: 'value', value: 'returned' })
+  release()
+  assert.match(await detachedFailure, /Invocation scope is closed/)
+  assert.equal(runtime.takeLifecycleTrace().filter(event => event.kind === 'local-scope').length, 0)
+} finally {
+  await runtime.dispose(layer)
+  await runtime.dispose(host)
+}
+`,
+  )
+  const handlers = new Map()
+  function find(node) {
+    if (ts.isCallExpression(node) && ts.isStringLiteral(node.arguments[0] ?? node)) {
+      const key = node.arguments[0].text
+      const handler = node.arguments[1]
+      if (handler && ts.isArrowFunction(handler)) handlers.set(key, handler)
+    }
+    ts.forEachChild(node, find)
+  }
+  find(item.sourceFile)
+  const provenance = new NativeProvenance(item.program.getTypeChecker())
+  const resolutions = []
+  const inspect = (key) => {
+    const handler = handlers.get(key)
+    return asyncOwnershipSites(handler, handler.parameters[1], {
+      program: item.program,
+      provenance,
+      typedWithScope: () => false,
+      onResolvedValue: (fact) => resolutions.push(fact),
+    })
+  }
+  const sites = inspect('joined')
+  assert.equal(sites.length, 1)
+  const [fork] = sites
+  assert.deepEqual([fork.verdict, fork.ownership], ['verified', 'framework-child'])
+  assert.equal(fork.authority.root, handlers.get('joined').parameters[1])
+  assert.deepEqual(
+    fork.authority.steps.map(({ kind, at }) => [kind, at.getText()]),
+    [
+      ['alias', 'current'],
+      ['with-scope', 'current.withScope'],
+      ['alias', 'launch'],
+      ['alias', 'run'],
+    ],
+  )
+  assert.equal(fork.child.getText(), "async () => input + ' through child'")
+  assert.equal(fork.helpers[0].getText(), 'submit(launch, body)')
+  assert.ok(
+    resolutions.some(
+      ({ node, kind, helpers }) =>
+        node.getText() === 'body' && kind === 'closure' && helpers[0] === fork.helpers[0],
+    ),
+  )
+  assert.deepEqual(
+    resolutions.find(({ node, kind }) => node.getText() === 'methods' && kind === 'record')?.fields,
+    ['fork'],
+  )
+  assert.ok(resolutions.every(({ node }) => node.getText() !== 'scope.use(Routes)'))
+  const [detached] = inspect('detached')
+  assert.equal(detached?.verdict, 'unknown')
+  assert.equal(detached.node.getText(), "submit(launch, () => 'unexpectedly started')")
+  assert.equal(item.facts.filter(({ evidence }) => evidence.ownership === 'framework-child').length, 1)
+
+  const actual = spawnSync(process.execPath, [item.file], {
+    cwd: item.root,
+    encoding: 'utf8',
+    timeout: 5000,
+  })
+  assert.ifError(actual.error)
+  assert.equal(actual.status, 0, actual.stderr)
+})
+
+test('caught detached borrows are reported when the borrow is evaluated first', (context) => {
+  const item = fixture(
+    context,
+    preamble +
+      `
+const outcomes: string[] = []
+let complete!: () => void
+const ended = () => new Promise<void>(resolve => { complete = resolve })
+const sink = {
+  get resolve(): (value: unknown) => void {
+    throw new Error('opaque callee lookup first')
+  },
+}
+function stopDeferred(): never { throw new Error('deferred parameter default first') }
+const Layer = defineComponent({ name: 'worker', requires: [Routes] }, ctx => {
+  const routes = ctx.use(Routes)
+  routes.run('caught', (_, scope) => {
+    const { use: borrow } = scope
+    const later = () => {
+      try {
+        const value = borrow(Routes).run('extra', 'never reached')
+        outcomes.push(String(value))
+      } catch (error) {
+        outcomes.push(String(error))
+      } finally {
+        complete()
+      }
+    }
+    queueMicrotask(later)
+    return 'caught'
+  })
+  routes.run('opaque', (_, scope) => {
+    const borrow = scope.use
+    const later = () => {
+      try { sink.resolve(borrow(Routes)) }
+      catch (error) { outcomes.push(String(error)) }
+      finally { complete() }
+    }
+    queueMicrotask(later)
+    return 'opaque'
+  })
+  routes.run('parameter', (_, scope) => {
+    const borrow = scope.use
+    const later = (_value = stopDeferred()) => borrow(Routes)
+    queueMicrotask(later)
+    return 'parameter'
+  })
+})
+const runtime = createLifecycleRuntime({ roots: [Host, Layer] })
+const host = runtime.install(Host, undefined)
+const layer = runtime.install(Layer, undefined)
+try {
+  await runtime.settle()
+  for (const key of ['caught', 'opaque', 'parameter']) {
+    const done = ended()
+    if (key === 'parameter') process.once('uncaughtException', error => {
+      outcomes.push(String(error))
+      complete()
+    })
+    assert.deepEqual(await runtime.bind(Routes).run(key, 'request'), { kind: 'value', value: key })
+    await done
+  }
+  assert.match(outcomes[0], /Invocation scope is closed/)
+  assert.equal(outcomes[1], 'Error: opaque callee lookup first')
+  assert.equal(outcomes[2], 'Error: deferred parameter default first')
+} finally {
+  await runtime.dispose(layer)
+  await runtime.dispose(host)
+}
+`,
+  )
+  assert.deepEqual(
+    item.facts.map(({ verdict }) => verdict),
+    ['refuted', 'unknown', 'unknown'],
+  )
+  assert.equal(item.report.diagnostics.filter(({ stableCode }) => stableCode === 'CL6008').length, 1)
+  const actual = spawnSync(process.execPath, [item.file], {
+    cwd: item.root,
+    encoding: 'utf8',
+    timeout: 5000,
+  })
+  assert.ifError(actual.error)
+  assert.equal(actual.status, 0, actual.stderr)
 })

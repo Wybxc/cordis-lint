@@ -39,8 +39,8 @@ export const Store = defineComponent(
 export const Exporter = defineComponent({ name: 'http export', requires: [Http, Notes] }, (ctx) => {
   ctx.use(Http).get('/report', (_, scope) => {
     const borrowed = scope
-    const fork = borrowed.withScope
-    const execute = fork
+    const methods = { fork: borrowed.withScope }
+    const { fork: execute } = methods
     return execute(async (child) => {
       const notes = child.use(Notes)
       entered.resolve(notes.read())

@@ -163,6 +163,83 @@ const ConditionalRegistry = defineComponent({ name: 'conditional', requires: [Ro
   }
 })
 
+test('source fork evidence shares fresh-record and joined helper ownership', (context) => {
+  const { program, source } = fixture(
+    context,
+    setup +
+      `
+export const Controller = defineComponent({ name: 'shared facts', exports: [Routes] }, (ctx) => {
+  ctx.provide(Routes)
+  ctx.use(Routes).run('record', async (input, scope) => {
+    const methods = { fork: scope.withScope }
+    const { fork: launch } = methods
+    const submit = async (run: typeof launch, body: (child: typeof scope) => string) => await run(body)
+    const payload = input
+    return await submit(launch, () => payload)
+  })
+  ctx.use(Routes).run('opaque predecessor', (_, scope) => {
+    const failure = JSON.parse('{')
+    return scope.withScope(() => String(failure))
+  })
+  ctx.use(Routes).run('source joined', (_, scope) => {
+    return Promise.resolve().then(() => {
+      scope.use(Routes)
+      return 'joined'
+    })
+  })
+  ctx.use(Routes).run('nested ownership', (_, scope) => {
+    const methods = { fork: scope.withScope }
+    const { fork } = methods
+    return fork((child) => {
+      const launch = child.withScope
+      return launch(() => 'grandchild')
+    })
+  })
+})
+`,
+  )
+  const record = inspectAsyncSourceWitness(program, source, {
+    component: 'Controller',
+    registration: 0,
+  })
+  assert.equal(record.status, 'candidate', record.reason)
+  assert.deepEqual(record.evidence.word, {
+    bindings: [
+      { kind: 'with-scope', source: 0, target: 1 },
+      { kind: 'alias', source: 1, target: 2 },
+      { kind: 'alias', source: 2, target: 3 },
+    ],
+    receiver: 3,
+  })
+  assert.match(source.text.slice(record.evidence.site.offset), /^run\(body\)/)
+  assert.equal(record.evidence.helpers.length, 1)
+  assert.match(source.text.slice(record.evidence.helpers[0].offset), /^submit\(launch,/)
+  const opaque = inspectAsyncSourceWitness(program, source, {
+    component: 'Controller',
+    registration: 1,
+  })
+  assert.equal(opaque.status, 'unknown')
+  assert.match(opaque.reason, /before the fork/)
+  const joined = inspectAsyncSourceWitness(program, source, {
+    component: 'Controller',
+    registration: 2,
+  })
+  assert.equal(joined.status, 'unknown')
+  const ownership = analyzeEffectsSource(program, source).obligations.filter(
+    ({ check, verdict }) => check === 'async-work-ownership' && verdict === 'verified',
+  )
+  assert.deepEqual(
+    ownership.map(({ evidence, phase }) => [evidence.ownership, phase]),
+    [
+      ['framework-child', 'handler'],
+      ['framework-child', 'handler'],
+      ['source-joined', 'handler'],
+      ['framework-child', 'handler'],
+      ['framework-child', 'local-scope'],
+    ],
+  )
+})
+
 test('the real Agent Harness Driver exports its direct owned-child word for registration zero', () => {
   const config = fileURLToPath(
     new URL('../../../examples/agent-harness/tsconfig.json', import.meta.url),

@@ -1157,11 +1157,18 @@ parent return and throw, a failed release, and late physical file acquisition af
 The extracted checker refuses early work completion and invalid or revoked forks.
 [Structured scope trace](conformance/local-scope-evidence.mjs) · [Joint proof](rocq/JointLifecycle.v)
 
-The source-aware replay checks one additional link. The analyzer emits a candidate for a
-straight-line ordinary callback that reaches `withScope` through local aliases, destructuring
-or known synchronous helpers. Its source word records how each binding derives from the
-handler's invocation facade. The HTTP fixture verifies which emitted module ran and joins the
-candidate to the runtime's registered owner, service lane and selected call. The Agent Harness
+The source-aware replay uses the same owned-child fact as the async ownership diagnostic.
+The authority path starts at the invocation parameter of the authenticated registration.
+Local aliases, fresh record fields, destructuring and known helper parameters can carry
+the authority. A source candidate also requires a closed prefix leading to one terminal fork.
+A site whose admission depends on unknown control or earlier opaque work remains outside
+that prefix. A returned native Promise can have source-joined evidence without a child fork.
+
+The HTTP fixture carries the `withScope` method through a local record before opening
+a child. It verifies which emitted module ran and joins the candidate to the runtime's
+registered owner, service lane and selected call. The same valid source word with a fresh
+child and ticket is accepted while the parent facade is open and rejected after the facade
+closes, before physical acknowledgment. The Agent Harness
 compiles its actual application and domain modules and checks the resolved runtime import.
 Two tenants run real tools and read their own SQLite session history. Each tenant registers
 both `Driver.run` and `Driver.history`. The host joins the source registration ordinal to

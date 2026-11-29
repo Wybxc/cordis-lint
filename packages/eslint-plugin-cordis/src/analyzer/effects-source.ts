@@ -930,6 +930,36 @@ function protocolHandlerScopeIndex(
   if (authentic) return signature === 'executable' ? 2 : 1
 }
 
+/** Argument positions come from the installed protocol and an owned activation capability. */
+function registeredHandler(
+  call: ts.CallExpression,
+  owner: Owner,
+  provenance: NativeProvenance,
+): { readonly callback: Callback | undefined; readonly scopeIndex: 1 | 2 } | undefined {
+  const scopeIndex =
+    protocolHandlerScopeIndex(call, owner, provenance) ??
+    (isDomainRegistration(call, owner, provenance) ? 1 : undefined)
+  if (scopeIndex !== undefined) {
+    const contribution = call.arguments.at(-1)
+    const signature = protocolRegistrationSignature(
+      provenance.checker.getResolvedSignature(call)?.declaration,
+    )
+    const callback =
+      signature === 'cataloged'
+        ? methodsOf(contribution, provenance).find(({ name }) => name === 'handle')?.callback
+        : callbackOf(contribution, provenance)
+    return { callback, scopeIndex }
+  }
+
+  const name = officialMethod(call, provenance)
+  if (
+    (name === 'register' || (name === 'on' && isEventSubscription(call, owner, provenance))) &&
+    owned(member(call.expression)?.base ?? call.expression, owner, provenance)
+  ) {
+    return { callback: callbackOf(call.arguments[1], provenance), scopeIndex: 1 }
+  }
+}
+
 function directFactory(
   expression: ts.Expression,
   provenance: NativeProvenance,
@@ -1613,6 +1643,8 @@ export function effectDeclarations(program: ts.Program) {
     local: (call: ts.CallExpression) =>
       !ts.isOptionalChain(call) && directFactory(call.expression, provenance, origin) === 'local',
     activation: (call: ts.CallExpression) => activationProof(call, provenance),
+    handlerEntry: (call: ts.CallExpression, scope: ts.ParameterDeclaration) =>
+      registeredHandler(call, { scope, symbols: scopeSymbols(scope, provenance) }, provenance),
   }
 }
 
@@ -2138,33 +2170,17 @@ function inspectComponent(
           `Calling ${ambient} directly is an ambient host effect.`,
         )
       if (phase === 'activation') {
-        const scopeIndex =
-          protocolHandlerScopeIndex(node, owner, provenance) ??
-          (isDomainRegistration(node, owner, provenance) ? 1 : undefined)
-        if (scopeIndex !== undefined) {
-          const contribution = node.arguments.at(-1)
-          const signature = protocolRegistrationSignature(
-            provenance.checker.getResolvedSignature(node)?.declaration,
-          )
-          const handler =
-            signature === 'cataloged'
-              ? methodsOf(contribution, provenance).find(({ name }) => name === 'handle')?.callback
-              : callbackOf(contribution, provenance)
-          if (handler)
-            inspect(handler, 'handler', scopeIndex, owner, false, scopeIndex === 2 ? 1 : undefined)
+        const handler = registeredHandler(node, owner, provenance)
+        if (handler) {
+          const { callback, scopeIndex } = handler
+          if (callback)
+            inspect(callback, 'handler', scopeIndex, owner, false, scopeIndex === 2 ? 1 : undefined)
           return
         }
       }
       const name = officialMethod(node, provenance)
       const accessed = member(node.expression)
       if (!name || !owned(accessed?.base ?? node.expression, owner, provenance)) return
-      if (
-        phase === 'activation' &&
-        (name === 'register' || (name === 'on' && isEventSubscription(node, owner, provenance)))
-      ) {
-        const handler = callbackOf(node.arguments[1], provenance)
-        if (handler) inspect(handler, 'handler', 1, owner)
-      }
       if (phase === 'activation' && (name === 'timeout' || name === 'interval')) {
         const handler = callbackOf(node.arguments[1], provenance)
         if (handler) inspect(handler, 'handler', 0, owner)
@@ -2231,7 +2247,7 @@ function inspectComponent(
     const hostBorrows: Extract<DirectEffectObligation['evidence'], { kind: 'host-contract' }>[] = []
     if (
       (parameter || activationConfig) &&
-      (phase === 'handler' || (phase === 'operation' && providerScope))
+      (phase === 'handler' || phase === 'local-scope' || (phase === 'operation' && providerScope))
     ) {
       const typedWithScope = (call: ts.CallExpression) =>
         officialMethod(call, provenance, 'CallScope') === 'withScope' ||
@@ -2287,6 +2303,10 @@ function inspectComponent(
                 : (host ?? { kind: 'direct-effect-source', runtimeGate: 'invocation-work-ownership' }),
           ...location,
         })
+        if (fact.verdict === 'verified' && fact.ownership === 'framework-child') {
+          localCall ??= fact.node
+          if (fact.child) inspect(fact.child, 'local-scope', 0, undefined, providerScope)
+        }
         if (fact.verdict === 'refuted') {
           diagnostics.push(
             sourceIssue(

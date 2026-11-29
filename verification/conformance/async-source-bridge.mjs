@@ -167,7 +167,7 @@ export async function compileSourceFixture(folder, fixtures, inspectAsyncSourceW
 }
 
 function authenticateRegistration(program, source, claim, expected, contract) {
-  const { component, service, member, args, ordinal, count } = contract
+  const { component, service, member, args, ordinal, count, fork } = contract
   assert.equal(claim.profile, 'cordis-async-source-v1')
   assert.deepEqual(claim, expected, 'Source evidence differs from re-lowering the compiled source.')
   assert.equal(claim.componentExport, component)
@@ -214,6 +214,7 @@ function authenticateRegistration(program, source, claim, expected, contract) {
   const site = exactCall(handler.body)
   assert.ok(site, 'The lowered site must identify an actual call in the registered handler.')
   assert.deepEqual(claim.site, occurrence(source, site))
+  if (fork) assert.equal(site.expression.getText(source), fork)
   assert.deepEqual(claim.helpers, [])
 
   const protocol = fixtureExport(source, service)

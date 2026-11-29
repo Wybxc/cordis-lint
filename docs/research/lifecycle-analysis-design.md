@@ -115,6 +115,25 @@ remains Unknown for this property. The benchmark verifies the actual runtime
 outcomes before measuring the static verdicts.
 [Held-out programs and reproduction](../../benchmarks/corpora/late-capture)
 
+## Ownership evidence for a local fork
+
+The async ownership diagnostic and source replay use the same authority path
+to a framework child. The path starts at the registered invocation parameter
+and follows actual aliases, fresh record fields and forwarded helper arguments.
+The source candidate also requires a single terminal fork over an inspected
+prefix. Ahead of that call, the checker allows primitive values, initialized
+bindings and the known field reads supplied by the ownership analysis.
+Application work inside the child is checked separately.
+
+An admitted callback can receive a framework-child fact for a conditional
+`withScope` call. The condition can prevent the call on other runs. A handler
+can also return an ordinary Promise and receive source-joined evidence. That
+evidence concerns completion and supplies no managed child. The HTTP conformance
+run carries a real fork through a record during SQLite provider replacement and
+checks its exact parent work ticket before and after revocation.
+[HTTP and SQLite replay](../../verification/conformance/async-source-evidence.mjs) ·
+[Application proof boundary](../../verification/rocq/SourceScopeRefinement.v)
+
 ## Prior research and the adoption boundary
 
 - **Authority and closures.** Defensive Capability Analysis makes its guarantee for a

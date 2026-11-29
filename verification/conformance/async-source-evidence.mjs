@@ -12,6 +12,7 @@ import {
   physicalInvocation,
   verifySourceForkReceipts,
 } from './async-source-bridge.mjs'
+import { checkReplay, wireDirectLifecycle } from './direct-lifecycle.mjs'
 
 const trustedEvidence = new WeakMap()
 const selectors = {
@@ -20,6 +21,7 @@ const selectors = {
     service: 'Http',
     member: 'get',
     args: ['/report'],
+    fork: 'execute',
     ordinal: 0,
     count: 1,
   },
@@ -241,6 +243,15 @@ export function verifyAsyncSourceEvidence(replay, evidence) {
   assert.ok(first && first.source === 0)
   const invalidWord = { ...word, bindings: [{ ...first, source: first.target }, ...rest] }
   assert.equal(child.work, siblingChild.work)
+  const freshChild = {
+    ...child,
+    call: 1 + Math.max(...trace.map(({ call }) => call ?? 0)),
+    work: child.work + 1,
+  }
+  const freshFork = forkWire(freshChild, selected, word)
+  const early = trace.slice(0, fork + 1).map((event) => ({ command: wireDirectLifecycle(event) }))
+  checkReplay(replay, [...early, { command: freshFork }], 'fresh source fork before revocation')
+  assert.equal(trace[exporter.target.parentAck].kind, 'ack')
   const probes = new Map([
     [
       fork,
@@ -270,6 +281,10 @@ export function verifyAsyncSourceEvidence(replay, evidence) {
           'invocation ' + child.parent + ' operation-finish ' + child.work,
         ],
       ],
+    ],
+    [
+      exporter.target.parentAck,
+      [['start a fresh source fork after the parent closes and before it acknowledges', freshFork]],
     ],
     [
       paused,
