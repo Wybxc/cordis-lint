@@ -20,58 +20,46 @@ function run(args, status = 0, directory = cwd) {
   return result.stdout.trimEnd()
 }
 
+// Each marked program is an independent file. The scratch directory is a
+// sibling of examples/, just like the reader's tutorial-work/ directory.
+// Keep the original standalone example tests below: some lessons teach a
+// focused excerpt and run an existing checkpoint instead of duplicating it.
 const lessons = [
   'getting-started.md',
-  'keeping-notes-across-restarts.md',
+  'connecting-components.md',
+  'setup-and-execution.md',
   'composing-notebook-plugins.md',
+  'owning-resources.md',
+  'checking-notebook-plugins.md',
+  'building-an-agent.md',
 ]
 
-// Code blocks with the same label replace earlier code, just as the reader edits tutorial.ts.
-const fileOrder = [
-  'startup-imports',
-  'sqlite-import',
-  'imports',
-  'commands',
-  'command-host',
-  'help',
-  'notes',
-  'provider-helper',
-  'provider',
-  'policy',
-  'events',
-  'notebook',
-  'preview',
-  'host',
-]
-
-test('each notebook lesson runs the TypeScript printed in the documentation', (t) => {
+test('each marked tutorial program runs independently and matches its printed output', (t) => {
   const scratch = mkdtempSync(join(cwd, '.cordis-test-notebook-'))
   t.after(() => rmSync(scratch, { recursive: true, force: true }))
-  const blocks = new Map()
-  const stages = []
+  let index = 0
   for (const lesson of lessons) {
     const page = readFileSync(join(cwd, 'docs/tutorials', lesson), 'utf8')
-    const excerpt = /^<!-- notebook: (.+) -->\s+^```(ts|text)\n([\s\S]*?)\n^```$/gm
+    const excerpt = /^<!-- notebook: (program|expect) -->\s+^```(ts|text)\n([\s\S]*?)\n^```$/gm
+    let program
     let checked = 0
     for (const [, label, language, content] of page.matchAll(excerpt)) {
-      if (language === 'ts') {
-        assert.ok(fileOrder.includes(label), 'Unknown tutorial edit ' + label)
-        blocks.set(label, content)
+      if (label === 'program') {
+        assert.equal(language, 'ts', lesson + ': program must be TypeScript')
+        assert.equal(program, undefined, lesson + ': missing expected output')
+        program = content
         continue
       }
-
-      assert.ok(label.startsWith('check '), 'Expected an output checkpoint')
-      const source =
-        fileOrder.flatMap((name) => (blocks.has(name) ? [blocks.get(name)] : [])).join('\n\n') + '\n'
-      stages.push({ label, source, expected: content })
+      assert.equal(language, 'text', lesson + ': expected output must be text')
+      assert.notEqual(program, undefined, lesson + ': expected output without a program')
+      const filename = 'tutorial-' + index++ + '.ts'
+      writeFileSync(join(scratch, filename), program + '\n')
+      assert.equal(run([filename], 0, scratch), content, lesson + ': example ' + checked)
+      program = undefined
       checked++
     }
-    assert.ok(checked, lesson + ' should have at least one output checkpoint')
-  }
-  for (const [index, { label, source, expected }] of stages.entries()) {
-    writeFileSync(join(scratch, 'tutorial.ts'), source)
-    assert.equal(run(['tutorial.ts'], 0, scratch), expected, label)
-    writeFileSync(join(scratch, 'tutorial-' + index + '.ts'), source)
+    assert.equal(program, undefined, lesson + ': missing expected output')
+    assert.ok(checked, lesson + ' should have at least one runnable program')
   }
 
   const config = join(scratch, 'tsconfig.json')

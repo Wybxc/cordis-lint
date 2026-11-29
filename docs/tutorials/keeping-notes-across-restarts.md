@@ -1,293 +1,137 @@
-# Keep notes across a restart
+# Restart a live service
 
-In the first lesson, the `list` command reads from an array owned by the storage component.
-If you exit Node, that array is gone. Keep editing the same `tutorial.ts`. You'll put the
-rows in a file, then find out when it is safe to close a connection to that file.
-[First plugin lesson](getting-started.md)
+We can now replace a storage provider, and we know why it should publish only
+after preparation is finished. There is one harder problem: what if someone is
+already using the old provider when the host asks to replace it?
 
-## Save notes with SQLite
+By the end of this lesson, you should be able to explain generation pinning and
+draining, and distinguish them from a guarantee of continuous availability.
 
-Only the storage provider knows how notes are stored. Leave the `Notes` service and the
-`Notebook` command plugin as they are.
+## A request that outlives its provider's availability
 
-Add this import at the top of `tutorial.ts`. Node 24 provides this module.
+Imagine a preview command that reads the notebook, performs a slow computation,
+then reads the notebook again. While it is paused, the host restarts storage.
 
-<!-- notebook: sqlite-import -->
+If the runtime immediately closes the old database, the second read can use a
+closed connection. If the runtime silently switches the preview to another
+connection, the two reads no longer use the same bound provider. If the runtime
+keeps admitting new work to the retiring provider indefinitely, it may never
+be able to close it.
+
+Cordis separates **availability for new work** from **lifetime of resources
+retained by admitted work**. Every activation produces a **generation**. An
+admitted call holds the generations it is bound to. Retiring a generation
+removes its availability for new work, but releases its resources only after
+its admitted work and other holds have drained. A restart can then activate a
+replacement generation.
+
+```mermaid
+sequenceDiagram
+    participant H as Host
+    participant P as Preview call
+    participant O as Old storage
+    participant N as New storage
+    H->>P: Start preview
+    P->>O: First read
+    Note over P,O: Old generation held
+    H->>O: Request restart / retire
+    Note over H,O: New list request is absent
+    P->>O: Second read
+    P-->>H: Finish preview
+    Note over O: Drain and close old connection
+    H->>N: Replacement opens and publishes
+    H->>N: Later request
+```
+
+The diagram is a timeline of this lesson's restart, not a claim that all
+lifecycle changes must cause a gap. In this experiment new `list` requests
+cannot be admitted during the gap. Generation pinning is also not a database
+transaction or a promise that mutable data remains unchanged between reads.
+
+## Inspect the held request
+
+The [restart checkpoint](../../examples/notebook-tutorial/07-restart-with-a-held-read.ts)
+uses SQLite with the asynchronous preparation you learned in the last lesson.
+Its preview component contains the following code:
 
 ```ts
-import { DatabaseSync } from 'node:sqlite'
-```
-
-Add this helper immediately above `NotesProvider`. It creates the table if necessary and
-implements the same two store methods using SQL.
-
-<!-- notebook: provider-helper -->
-
-```ts
-function noteOperations(db: DatabaseSync) {
-  db.exec('CREATE TABLE IF NOT EXISTS notes (id INTEGER PRIMARY KEY, text TEXT NOT NULL)')
-  const insert = db.prepare('INSERT INTO notes (text) VALUES (?)')
-  const select = db.prepare('SELECT text FROM notes ORDER BY id')
-
-  return {
-    add(text: string) {
-      insert.run(text)
-    },
-    list() {
-      return select.all().map((row) => String(row.text))
-    },
-  }
-}
-```
-
-You could open the database with `new DatabaseSync(filename)` during activation.
-When the component stopped, however, Cordis would have no record of the connection
-or how to close it. Give Cordis both operations together with `ctx.acquire`.
-
-Replace the whole `NotesProvider` definition with this one.
-
-<!-- notebook: provider -->
-
-```ts
-const NotesProvider = defineComponent(
-  { name: 'notes storage', exports: [Notes] },
-  (ctx, filename: string) => {
-    const db = ctx.acquire({
-      acquire: () => new DatabaseSync(filename),
-      release(db) {
-        db.close()
-        console.log('Closed SQLite connection')
-      },
-    })
-
-    ctx.provide(Notes, noteOperations(db))
-  },
-)
-```
-
-Here the second parameter of the activation function is the configuration for this
-particular installation. It tells the provider which file to open. Once the constructor
-returns the connection to `acquire`, Cordis owns its release. If preparing the statements
-throws, Cordis can still call `close` during rollback.
-
-Replace the bottom block starting at `const runtime`. This time the host saves a note,
-removes storage, and reopens the same file.
-
-<!-- notebook: host -->
-
-```ts
-const runtime = createLifecycleRuntime({ roots: [CommandHost, Help, Notebook, NotesProvider] })
-runtime.install(CommandHost, undefined)
-runtime.install(Notebook, undefined)
-const filename = 'tutorial-notes.sqlite'
-const first = runtime.install(NotesProvider, filename)
-
-await runtime.settle()
-const commands = runtime.bind(Commands)
-await commands.run('add', 'Saved to SQLite')
-
-await runtime.dispose(first)
-console.log('Without storage', JSON.stringify(await commands.run('list', '')))
-
-const second = runtime.install(NotesProvider, filename)
-await runtime.settle()
-console.log('After reopening', JSON.stringify(await commands.run('list', '')))
-await runtime.dispose(second)
-```
-
-```sh
-node tutorial.ts
-```
-
-<!-- notebook: check own a database -->
-
-```text
-Closed SQLite connection
-Without storage {"kind":"absent"}
-After reopening {"kind":"value","value":"Saved to SQLite"}
-Closed SQLite connection
-```
-
-With storage gone, the dependent plugin loses its `list` registration. When storage
-returns, the plugin registers it again. Closing the connection and withdrawing commands
-change what the program can do right now. The saved row belongs to the application data
-and remains in the file. Running the exercise again with the same file adds another row.
-[SQLite ownership checkpoint](../../examples/notebook-tutorial/05-own-a-database.ts)
-
-## Open the database after creating its directory
-
-Suppose the file belongs under `tutorial-data/`. Node's `mkdir` returns a promise.
-A component's activation function runs synchronously, so it registers that asynchronous
-work with `ctx.start`. Cordis can then wait for preparation before making the service
-available.
-
-Add these imports at the top, and keep the `DatabaseSync` import.
-
-<!-- notebook: startup-imports -->
-
-```ts
-import { mkdir } from 'node:fs/promises'
-import { dirname } from 'node:path'
-```
-
-Replace `NotesProvider` again. Keep `noteOperations` unchanged.
-
-<!-- notebook: provider -->
-
-```ts
-const NotesProvider = defineComponent(
-  { name: 'notes storage', exports: [Notes] },
-  (ctx, filename: string) => {
-    ctx.start(async (startup) => {
-      const db = await startup.acquire({
-        async acquire(signal) {
-          await mkdir(dirname(filename), { recursive: true })
-          signal.throwIfAborted()
-          return new DatabaseSync(filename)
-        },
-        release: (db) => db.close(),
-      })
-
-      startup.provide(Notes, noteOperations(db))
-    })
-  },
-)
-```
-
-`startup` is the handle for asynchronous preparation. When removal is requested during
-preparation, the signal tells the work it can stop. Checking it before opening a
-connection avoids opening one after a cancellation you can already see. A connection
-delivered to a startup that has closed still has its registered release.
-
-Replace the bottom block. This time send the first command immediately after
-installing storage, then wait and send it again.
-
-<!-- notebook: host -->
-
-```ts
-const runtime = createLifecycleRuntime({ roots: [CommandHost, Help, Notebook, NotesProvider] })
-runtime.install(CommandHost, undefined)
-runtime.install(Notebook, undefined)
-const storage = runtime.install(NotesProvider, 'tutorial-data/notes.sqlite')
-
-const commands = runtime.bind(Commands)
-console.log('While preparing', JSON.stringify(await commands.run('list', '')))
-
-await runtime.settle()
-await commands.run('add', 'Ready after startup')
-console.log('After publication', JSON.stringify(await commands.run('list', '')))
-await runtime.dispose(storage)
-```
-
-```sh
-node tutorial.ts
-```
-
-<!-- notebook: check prepare a database -->
-
-```text
-While preparing {"kind":"absent"}
-After publication {"kind":"value","value":"Ready after startup"}
-```
-
-`Notebook` still declares the same dependency. It can start when the prepared
-provider makes `Notes` available. Making a prepared service available is called
-**publication**. [Async preparation checkpoint](../../examples/notebook-tutorial/06-prepare-a-database.ts)
-
-## Restart storage while a command is still reading
-
-A restart opens a new connection. What should happen if a command has already used
-the old connection and still needs it?
-
-Add a preview plugin just above `const runtime`. Its handler reads the list before
-and after a pause. Two promises let you put the restart exactly between those reads.
-In a real command the pause could be a separate asynchronous business operation.
-
-<!-- notebook: preview -->
-
-```ts
-const previewStarted = Promise.withResolvers<void>()
-const resumePreview = Promise.withResolvers<void>()
-
-const Preview = defineComponent({ name: 'preview', requires: [Commands, Notes] }, (ctx) => {
+const entered = Promise.withResolvers<void>()
+const resume = Promise.withResolvers<void>()
+const Preview = defineComponent({ name: 'held preview', requires: [Commands, Notes] }, (ctx) => {
   ctx.use(Commands).run('preview', async (_, scope) => {
     const notes = scope.use(Notes)
-    const before = notes.list().join(', ')
-    previewStarted.resolve()
-
-    await resumePreview.promise
-
-    const after = notes.list().join(', ')
-    return before + ' -> ' + after
+    const before = notes.list()
+    entered.resolve()
+    await resume.promise
+    const after = notes.list()
+    return before.join(', ') + ' -> ' + after.join(', ')
   })
 })
 ```
 
-Replace the bottom block. Wait for the first read, start the restart, then try a
-fresh command before allowing the preview to finish. Do not await the restart
-before releasing the preview. The restart has work that depends on the preview
-finishing.
+The `entered` promise tells the host that the preview has finished its first
+read. The `resume` promise holds the preview between its reads. These are
+experimental controls, not a special Cordis synchronization mechanism. The
+`notes` facade stays inside the invocation that owns it and represents the
+call's captured storage binding.
 
-<!-- notebook: host -->
+The host then follows this order:
 
-```ts
-const runtime = createLifecycleRuntime({
-  roots: [CommandHost, Help, Notebook, NotesProvider, Preview],
-})
-runtime.install(CommandHost, undefined)
-runtime.install(Notebook, undefined)
-runtime.install(Preview, undefined)
-const storage = runtime.install(NotesProvider, 'tutorial-data/restart.sqlite')
+1. Start `preview` and wait until it reaches its pause.
+2. Call `runtime.restart(storage)` without awaiting its promise yet.
+3. Try a fresh `list` request and observe the connection log.
+4. Resolve `resume`, allowing the admitted preview to finish.
+5. Wait for restart and retirement work, then call `list` again.
 
-await runtime.settle()
-const commands = runtime.bind(Commands)
-await commands.run('add', 'Before restart')
+Do not await restart before step 4. The old generation cannot drain while the
+preview is waiting for a signal only the host can send. The complete checkpoint
+uses a `finally` block to release the gate and clean up even if an experiment
+fails.
 
-const preview = commands.run('preview', '')
-await previewStarted.promise
-
-const restarting = runtime.restart(storage)
-console.log('New request during restart', JSON.stringify(await commands.run('list', '')))
-
-resumePreview.resolve()
-console.log('In-flight preview', JSON.stringify(await preview))
-
-await restarting
-await runtime.settle()
-console.log('After restart', JSON.stringify(await commands.run('list', '')))
-await runtime.dispose(storage)
-```
+## Run and interpret the trace
 
 ```sh
-node tutorial.ts
+node examples/notebook-tutorial/07-restart-with-a-held-read.ts
 ```
-
-<!-- notebook: check restart with a held read -->
 
 ```text
 New request during restart {"kind":"absent"}
-In-flight preview {"kind":"value","value":"Before restart -> Before restart"}
+While the old preview waits {"drained":false,"connections":["open 1"]}
+Admitted preview {"kind":"value","value":"Before restart -> Before restart"}
 After restart {"kind":"value","value":"Before restart"}
+Connections ["open 1","close 1","open 2"]
 ```
 
-The preview read twice through the connection it received on entry. Cordis calls
-the services published by one activation a **generation**. An admitted command
-keeps its bound generation while it runs. Waiting for accepted work to finish
-before releasing what it uses is called **draining**.
+The old connection was still open while the preview held it. No new `list`
+handler was available during retirement. Once the held call finished, the old
+connection could close and the replacement could publish. The two generations
+use the same database file; the saved note is business data and survives.
+The checkpoint prints the final log before its `finally` block closes the
+second connection.
 
-| When                        | Preview that already started                   | New requests                            |
-| --------------------------- | ---------------------------------------------- | --------------------------------------- |
-| Before the restart          | Reads from the first connection                | Use the first connection                |
-| While the preview is paused | Keeps the first connection open                | See that `list` is temporarily absent   |
-| After the restart settles   | Has finished so the first connection can close | Use the new connection to the same file |
+| Thing                       | What happens during this restart?                           |
+| --------------------------- | ----------------------------------------------------------- |
+| Storage installation handle | The host uses the same handle to request restart            |
+| Old generation              | Retired for new work, retained while admitted work holds it |
+| Old connection              | Remains open until cleanup is safe                          |
+| Admitted preview            | Uses its captured generation until it finishes              |
+| New generation              | Publishes after replacement preparation                     |
+| Saved row                   | Remains in the SQLite file                                  |
 
-New callers during this restart see a gap. The replacement can serve after the
-old work is drained and the new connection is ready. A long-running handler can
-hold up that process. A cancellation signal asks it to stop, and cleanup still
-waits for the accepted work to acknowledge completion.
-[Held-read checkpoint](../../examples/notebook-tutorial/07-restart-with-a-held-read.ts)
+The runtime cannot force a stalled external driver or handler to finish. Use
+cancellation-aware operations and bounded business work. A cancellation signal
+requests cooperation; release still waits for admitted work and cleanup to
+settle. Lifecycle waits such as `dispose`, `restart` settlement, and
+`drainRetired` belong at the host, not inside a callback that might itself hold
+up the retirement.
 
-Your application can now swap a storage implementation and preserve both stored
-data and the bindings of an admitted command. In the next lesson, two plugins
-try to change the same part of the application.
-[Let plugins extend the same application](composing-notebook-plugins.md)
+**Exercise.** Draw this timeline without looking at the diagram. Mark when the
+old provider stops accepting new work, when the old connection closes, and
+when the new provider starts accepting requests. Then modify a copy of the
+checkpoint to release the preview _before_ requesting restart. Predict which
+line in the observed trace will differ. The point is to reason about holds,
+not to memorize promise scheduling.
+
+[Handle hot reload](../how-to/handle-hot-reload.md) · [Runtime reference](../reference/runtime.md)
+
+[Next: Restrict capabilities](restricting-capabilities.md)

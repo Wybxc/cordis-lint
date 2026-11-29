@@ -8,10 +8,10 @@ on its own.
 
 ## Start here
 
-Build a terminal notebook in one file. Begin with a plugin that answers `help`. Along the
-way you'll remove a plugin, add storage, and restart the database while a command is using
-it. The tutorial explains each concept when it first matters to the program.
-[Build your first plugin](docs/tutorials/getting-started.md)
+Build a terminal notebook through independent lessons. Start with an ordinary
+command table, then install and remove a plugin, add storage, and restart a service
+while a command is using it.
+[Why Cordis?](docs/tutorials/why-cordis.md) · [Build your first plugin](docs/tutorials/getting-started.md)
 
 From an existing checkout, you can also run the first completed checkpoint. Use Node 24
 for the tutorials and the pnpm version in `package.json`.
@@ -28,7 +28,7 @@ The plugin prints `Available commands: help` as the result of the command.
 
 | Start here if you want to                                    | Open                                          |
 | ------------------------------------------------------------ | --------------------------------------------- |
-| Build an application in a guided sequence                    | [Tutorials](docs/README.md#tutorials)         |
+| Build an application in a guided sequence                    | [Tutorials](docs/README.md#learn-cordis)      |
 | Solve a specific problem in an existing app                  | [How-to guides](docs/README.md#how-to-guides) |
 | Look up an API, command, or diagnostic                       | [Reference](docs/README.md#reference)         |
 | Understand ownership, generations, or the guarantee boundary | [Explanation](docs/README.md#explanation)     |

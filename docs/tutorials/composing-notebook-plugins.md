@@ -1,297 +1,269 @@
-# Let plugins extend the same application
+# Compose contributions
 
-Your notebook already has independently installed command and storage components. Keep
-the `tutorial.ts` from the previous lesson. This time two plugins will try to add the
-same command. Then you'll give plugins two other ways to cooperate.
-[SQLite and restart lesson](keeping-notes-across-restarts.md)
+A plugin that registers a command adds something to the application. A plugin
+that adds a policy or subscribes to an event does much the same thing. The
+runtime records each addition separately and associates it with an owner.
 
-## Find out what happens when two plugins register help
+We call these additions **contributions**. Each managed service member has a
+rule for combining its contributions. In this lesson, you will compare three
+rules: selecting a handler, selecting a value, and notifying listeners. No
+SQLite or asynchronous startup is needed.
 
-Each call to `install(Help, undefined)` creates a separate instance. Both instances
-will register the same command name, at the same default priority. Predict what calling
-`help` will do, then try it.
+## Two plugins, one command
 
-Replace everything from `const runtime` through the end of the file.
+In the first lesson, one `Help` installation registered `help`. What if two
+installations both register it? A conventional map might silently overwrite one
+registration. Cordis's callback member instead selects the unique eligible
+handler at the highest priority. The default priority is zero; a tie at the
+highest priority is a conflict.
 
-<!-- notebook: host -->
+Create `tutorial-work/two-plugins.ts`:
+
+<!-- notebook: program -->
 
 ```ts
+import { createLifecycleRuntime } from 'cordis-safe'
+import { CommandHost, Commands, Help, show } from '../examples/notebook-tutorial/notebook.ts'
+
 const runtime = createLifecycleRuntime({ roots: [CommandHost, Help] })
-runtime.install(CommandHost, undefined)
-runtime.install(Help, undefined)
-const secondHelp = runtime.install(Help, undefined)
-await runtime.settle()
-
-const commands = runtime.bind(Commands)
-console.log('Two help plugins', JSON.stringify(await commands.run('help', '')))
-
-await runtime.dispose(secondHelp)
-console.log('One help plugin', JSON.stringify(await commands.run('help', '')))
+const host = runtime.install(CommandHost, undefined)
+const first = runtime.install(Help, undefined)
+const second = runtime.install(Help, undefined)
+try {
+  await runtime.settle()
+  const commands = runtime.bind(Commands)
+  show('Two help plugins', await commands.run('help', ''))
+  await runtime.dispose(second)
+  show('One help plugin', await commands.run('help', ''))
+} finally {
+  await runtime.dispose(second)
+  await runtime.dispose(first)
+  await runtime.dispose(host)
+}
 ```
+
+Predict both outputs. Remember that a component definition is not its instance:
+`first` and `second` own separate registrations.
 
 ```sh
-node tutorial.ts
+node tutorial-work/two-plugins.ts
 ```
 
-<!-- notebook: check two help registrations -->
+<!-- notebook: expect -->
 
 ```text
 Two help plugins {"kind":"conflict"}
 One help plugin {"kind":"value","value":"Available commands: help"}
 ```
 
-The runtime had two eligible handlers at the highest priority and reported the tie.
-Each instance owned its own registration. Disposing the second withdrew one and left
-the first available.
+Removing one contribution does not restore a saved value or re-register the
+other handler. The first contribution was present all along. The selection
+rule now has a unique winner.
 
-## Override a policy and get the default back on removal
+## A policy that can be overridden and withdrawn
 
-Suppose a reader wants to limit note length. Another plugin needs a different limit
-while it is installed. A method such as `setMaxLength(5)` would leave the two plugins
-to agree on what to restore when either one leaves.
+Suppose the notebook has a maximum note length of 20 characters, but a plugin
+temporarily reduces it to 5. If we model the policy as a mutable variable,
+every plugin that changes it must agree on what to restore when it leaves.
 
-Instead, let each plugin supply a limit it owns. Add `priorityRegister` to the
-`cordis-safe` import block. Its full contents are below. Keep the Node module imports.
+Instead, model it as a collection of independently owned candidate values.
+`priorityRegister` manages that collection and selects the value with the unique
+highest-priority eligible contribution. Its first type parameter is the tuple
+of keys, just like `callback`. Here `[]` means one shared, unkeyed policy.
 
-<!-- notebook: imports -->
+Create `tutorial-work/length-policy.ts`:
+
+<!-- notebook: program -->
 
 ```ts
+import { createLifecycleRuntime, defineComponent, defineService, priorityRegister } from 'cordis-safe'
 import {
-  callback,
-  createLifecycleRuntime,
-  defineComponent,
-  defineService,
-  operation,
-  priorityRegister,
-} from 'cordis-safe'
-```
+  CommandHost,
+  Commands,
+  MemoryNotes,
+  Notes,
+  show,
+} from '../examples/notebook-tutorial/notebook.ts'
 
-Replace the `Notes` definition. An empty key tuple `[]` gives us one shared limit.
-The provider still implements just `add` and `list`. The runtime stores and selects
-the values contributed to the new member.
-
-<!-- notebook: notes -->
-
-```ts
-const Notes = defineService('notes', {
-  add: operation<(text: string) => void>(),
-  list: operation<() => string[]>(),
+const Limits = defineService('notebook policy', {
   maxLength: priorityRegister<[], number>(),
 })
-```
-
-Add `LengthPolicy` immediately before `Notebook`. Its instance configuration chooses
-a limit and the priority at which it competes.
-
-<!-- notebook: policy -->
-
-```ts
-const LengthPolicy = defineComponent(
-  { name: 'length policy', requires: [Notes] },
-  (ctx, config: { limit: number; priority: number }) => {
-    ctx.use(Notes).maxLength({ value: config.limit, priority: config.priority })
+const PolicyHost = defineComponent({ name: 'policy host', exports: [Limits] }, (ctx) => {
+  ctx.provide(Limits)
+})
+const Limit = defineComponent(
+  { name: 'length policy', requires: [Limits] },
+  (ctx, config: { value: number; priority: number }) => {
+    ctx.use(Limits).maxLength(config)
   },
 )
-```
-
-Replace the `Notebook` definition below the policy. The `add` handler reads the
-current limit while answering the command. An absent policy leaves the length
-unrestricted. A conflict leaves this application unable to decide, so it declines
-the write.
-
-<!-- notebook: notebook -->
-
-```ts
-const Notebook = defineComponent({ name: 'notebook commands', requires: [Commands, Notes] }, (ctx) => {
-  const commands = ctx.use(Commands)
-
-  commands.run('add', async (text, scope) => {
-    const notes = scope.use(Notes)
-    const limit = await notes.maxLength()
-    if (limit.kind === 'conflict') return 'Conflicting length policies.'
-    if (limit.kind === 'value' && text.length > limit.value) {
-      return 'Maximum note length is ' + limit.value + '.'
-    }
-
-    notes.add(text)
-    return 'Note added.'
-  })
-
-  commands.run('list', (_, scope) => scope.use(Notes).list().join('\n'))
-})
-```
-
-Replace the bottom block to apply the default and the override. Use the same text
-for both requests.
-
-<!-- notebook: host -->
-
-```ts
-const runtime = createLifecycleRuntime({
-  roots: [CommandHost, Notebook, NotesProvider, LengthPolicy],
-})
-runtime.install(CommandHost, undefined)
-runtime.install(Notebook, undefined)
-const storage = runtime.install(NotesProvider, 'tutorial-data/policy.sqlite')
-runtime.install(LengthPolicy, { limit: 20, priority: 0 })
-const override = runtime.install(LengthPolicy, { limit: 5, priority: 1 })
-await runtime.settle()
-
-const commands = runtime.bind(Commands)
-console.log('With the override', JSON.stringify(await commands.run('add', 'Learn Cordis')))
-
-await runtime.dispose(override)
-console.log('After removing it', JSON.stringify(await commands.run('add', 'Learn Cordis')))
-await runtime.dispose(storage)
-```
-
-```sh
-node tutorial.ts
-```
-
-<!-- notebook: check remove a policy override -->
-
-```text
-With the override {"kind":"value","value":"Maximum note length is 5."}
-After removing it {"kind":"value","value":"Note added."}
-```
-
-Each policy **contributes** a separate value. The priority register selects the highest
-priority. Removing the override makes the default visible because it was still there.
-Try giving both policies priority zero to see the conflict branch. Restore the priority
-to one before you continue.
-[Collision and policy checkpoint](../../examples/notebook-tutorial/08-combine-plugins.ts)
-
-## Tell independent plugins when a note is saved
-
-Now you want a message after a note is saved. A second plugin might write its own
-audit message for the same note. A command chooses one handler. This event should
-reach every registered listener. Use a service member declared with `multicast`.
-
-Add `multicast` and `select` to the `cordis-safe` imports.
-
-<!-- notebook: imports -->
-
-```ts
-import {
-  callback,
-  createLifecycleRuntime,
-  defineComponent,
-  defineService,
-  multicast,
-  operation,
-  priorityRegister,
-  select,
-} from 'cordis-safe'
-```
-
-Add these definitions just before `Notebook`.
-
-<!-- notebook: events -->
-
-```ts
-const NoteEvents = defineService('note events', {
-  created: multicast<string>(),
-})
-const Listen = select(NoteEvents, { activate: ['created'] })
-const Publish = select(NoteEvents, { invoke: ['created'] })
-
-const EventHost = defineComponent({ name: 'note events host', exports: [NoteEvents] }, (ctx) => {
-  ctx.provide(NoteEvents)
-})
-
-const Observer = defineComponent(
-  { name: 'note observer', requires: [Listen] },
-  (ctx, label: string) => {
-    ctx.use(Listen).created((text) => {
-      console.log(label, text)
-    })
-  },
-)
-```
-
-`Listen` gives an observer permission to subscribe during activation. `Publish`
-lets a caller send the event from inside a handler. Both refer to the same event
-service. An observer with only `Listen` cannot send events using that permission.
-
-Replace `Notebook` again. Keep the length check and add two things. Declare `Publish`
-alongside its other dependencies. After the successful write, send `created` with the
-text of the new note.
-
-<!-- notebook: notebook -->
-
-```ts
-const Notebook = defineComponent(
-  { name: 'notebook commands', requires: [Commands, Notes, Publish] },
+const LimitedAdd = defineComponent(
+  { name: 'limited add', requires: [Commands, Notes, Limits] },
   (ctx) => {
-    const commands = ctx.use(Commands)
-
-    commands.run('add', async (text, scope) => {
-      const notes = scope.use(Notes)
-      const limit = await notes.maxLength()
-      if (limit.kind === 'conflict') return 'Conflicting length policies.'
-      if (limit.kind === 'value' && text.length > limit.value) {
-        return 'Maximum note length is ' + limit.value + '.'
-      }
-
-      notes.add(text)
-      await scope.use(Publish).created(text)
+    ctx.use(Commands).run('add', async (text, scope) => {
+      const maximum = await scope.use(Limits).maxLength()
+      if (maximum.kind !== 'value') return 'No unique length policy.'
+      if (text.length > maximum.value) return 'Maximum note length is ' + maximum.value + '.'
+      scope.use(Notes).add(text)
       return 'Note added.'
     })
-
-    commands.run('list', (_, scope) => scope.use(Notes).list().join('\n'))
   },
 )
+
+const runtime = createLifecycleRuntime({
+  roots: [CommandHost, MemoryNotes, PolicyHost, Limit, LimitedAdd],
+})
+const handles = [
+  runtime.install(CommandHost, undefined),
+  runtime.install(MemoryNotes, undefined),
+  runtime.install(PolicyHost, undefined),
+  runtime.install(Limit, { value: 20, priority: 0 }),
+  runtime.install(LimitedAdd, undefined),
+]
+const override = runtime.install(Limit, { value: 5, priority: 1 })
+handles.push(override)
+try {
+  await runtime.settle()
+  const commands = runtime.bind(Commands)
+  const policy = runtime.bind(Limits)
+  show('Limit with override', await policy.maxLength())
+  show('Add with override', await commands.run('add', 'Learn Cordis'))
+  await runtime.dispose(override)
+  show('Limit after unloading override', await policy.maxLength())
+  show('Add after unloading override', await commands.run('add', 'Learn Cordis'))
+} finally {
+  for (const handle of handles.reverse()) await runtime.dispose(handle)
+}
 ```
 
-Install two observers, save a note, remove the first observer, and save another note.
-Replace the bottom block one last time.
+`Limit` takes per-instance configuration so that the same definition can provide
+different values and priorities. `LimitedAdd` reads the selected value inside
+its command handler; it does not own that value. Notice that we install
+`LimitedAdd` rather than the ordinary `Notebook` plugin, to avoid competing
+`add` handlers.
 
-<!-- notebook: host -->
+```sh
+node tutorial-work/length-policy.ts
+```
+
+<!-- notebook: expect -->
+
+```text
+Limit with override {"kind":"value","value":5}
+Add with override {"kind":"value","value":"Maximum note length is 5."}
+Limit after unloading override {"kind":"value","value":20}
+Add after unloading override {"kind":"value","value":"Note added."}
+```
+
+The policy contribution of value 20 was not overwritten. The selection simply
+changed after the owner of value 5 was removed. Change the override's priority
+to 0 and predict the new result: there is no unique maximum-priority candidate.
+The handler deliberately declines a write when no unique policy is available.
+That decision belongs to the application, not to the register itself.
+
+## An event that reaches several plugins
+
+Sometimes choosing one winner is wrong. Suppose each time a note is saved, both
+an audit plugin and a notification plugin should hear about it. We want all
+eligible listeners, not a conflict between them. Use `multicast`.
+
+The service member describes a payload type. Subscribers call the member during
+activation with a listener function; a publisher calls the same member during
+invocation with a payload.
+
+Create `tutorial-work/note-events.ts`. This experiment uses the full event
+service reference on both sides; we will restrict their permissions later.
+
+<!-- notebook: program -->
 
 ```ts
-const runtime = createLifecycleRuntime({
-  roots: [CommandHost, Notebook, NotesProvider, EventHost, Observer],
-})
-runtime.install(CommandHost, undefined)
-runtime.install(EventHost, undefined)
-runtime.install(Notebook, undefined)
-const storage = runtime.install(NotesProvider, 'tutorial-data/events.sqlite')
-const first = runtime.install(Observer, 'First observer heard')
-runtime.install(Observer, 'Second observer heard')
-await runtime.settle()
+import { createLifecycleRuntime, defineComponent, defineService, multicast } from 'cordis-safe'
+import {
+  CommandHost,
+  Commands,
+  MemoryNotes,
+  Notes,
+  show,
+} from '../examples/notebook-tutorial/notebook.ts'
 
-const commands = runtime.bind(Commands)
-await commands.run('add', 'Learn Cordis')
-await runtime.dispose(first)
-await commands.run('add', 'Write a plugin')
-console.log('Stored notes', JSON.stringify(await commands.run('list', '')))
-await runtime.dispose(storage)
+const NoteEvents = defineService('note events', { created: multicast<string>() })
+const EventHost = defineComponent({ name: 'event host', exports: [NoteEvents] }, (ctx) => {
+  ctx.provide(NoteEvents)
+})
+const Save = defineComponent({ name: 'save', requires: [Commands, Notes, NoteEvents] }, (ctx) => {
+  ctx.use(Commands).run('add', async (text, scope) => {
+    scope.use(Notes).add(text)
+    await scope.use(NoteEvents).created(text)
+    return 'Note added.'
+  })
+})
+const Observer = defineComponent({ name: 'observer', requires: [NoteEvents] }, (ctx, label: string) => {
+  ctx.use(NoteEvents).created((note) => {
+    console.log(label + ': ' + note)
+  })
+})
+
+const runtime = createLifecycleRuntime({ roots: [CommandHost, MemoryNotes, EventHost, Save, Observer] })
+const handles = [
+  runtime.install(CommandHost, undefined),
+  runtime.install(MemoryNotes, undefined),
+  runtime.install(EventHost, undefined),
+  runtime.install(Save, undefined),
+]
+const first = runtime.install(Observer, 'audit')
+handles.push(first, runtime.install(Observer, 'notification'))
+try {
+  await runtime.settle()
+  const commands = runtime.bind(Commands)
+  show('First add', await commands.run('add', 'Learn Cordis'))
+  await runtime.dispose(first)
+  show('Second add', await commands.run('add', 'Write a plugin'))
+} finally {
+  for (const handle of handles.reverse()) await runtime.dispose(handle)
+}
 ```
 
 ```sh
-node tutorial.ts
+node tutorial-work/note-events.ts
 ```
 
-<!-- notebook: check notify the remaining listener -->
+<!-- notebook: expect -->
 
 ```text
-First observer heard Learn Cordis
-Second observer heard Learn Cordis
-Second observer heard Write a plugin
-Stored notes {"kind":"value","value":"Learn Cordis\nWrite a plugin"}
+audit: Learn Cordis
+notification: Learn Cordis
+First add {"kind":"value","value":"Note added."}
+notification: Write a plugin
+Second add {"kind":"value","value":"Note added."}
 ```
 
-The first listener stops hearing about new notes. The rows saved before and after its
-removal are both still present. All three features used the same ownership rule.
-A command registers a handler, a policy supplies a candidate value, and an observer
-adds a listener. The service member determines how it combines registrations.
-[Events and permissions checkpoint](../../examples/notebook-tutorial/09-publish-a-note-event.ts)
+An observer owns a subscription, not the notes it observes. Removing it
+withdraws that subscription. It does not undo earlier writes or log messages.
+Multicast admits the eligible listeners as a batch and reports their delivery
+results. This deliberately small publisher ignores the report; production code
+should decide how to handle absent listeners, conflicts, and listener failures.
 
-The command's database connection belongs to the storage component. The register
-entries and subscriptions belong to the plugins that contribute them. The rows
-belong to the notebook itself. Try explaining which of those you would expect to
-survive removal of the storage component, a policy plugin, or an observer.
+## Choose a combination rule, not just an API name
 
-Next, use Cordis Lint to find a lifecycle effect that Cordis Safe cannot track from
-its runtime interfaces. [Check a plugin before running it](checking-notebook-plugins.md)
+| I want ...                                                | Choose ...         |
+| --------------------------------------------------------- | ------------------ |
+| one provider to implement a normal method                 | `operation`        |
+| plugins to compete to answer a named request              | `callback`         |
+| plugins to supply values with an explicit precedence rule | `priorityRegister` |
+| plugins to receive the same notification independently    | `multicast`        |
+
+All three managed members attribute contributions to owners. Their selection
+or combination rules differ. In particular, multicast is not a way of resolving
+a tied callback, and a priority register is not a mutable field with an undo
+stack.
+
+**Exercise.** You want plugins to add notebook export formats, define a preferred
+export format, and report that an export has completed. Choose a service member
+for each role and explain what should remain if you unload one plugin. Then
+implement just the preferred-format policy by adapting the length example.
+
+For more complete examples, see the [collision and policy checkpoint](../../examples/notebook-tutorial/08-combine-plugins.ts)
+and [event checkpoint](../../examples/notebook-tutorial/09-publish-a-note-event.ts).
+The event checkpoint also uses projections, introduced in a later lesson.
+
+[Next: Own a resource](owning-resources.md)

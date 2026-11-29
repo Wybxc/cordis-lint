@@ -1,125 +1,90 @@
-# Build an HTTP notebook
+# Project A: Build an HTTP notebook
 
-Put the notebook from the first tutorial behind a web server. You will add a route, use that route to read notes, and then try a full SQLite application with the same request pattern. Use a built repository checkout and Node.js 24. [Build an extensible notebook](./getting-started.md)
+You have learned to register commands, share storage, compose contributions,
+and retain resources for admitted calls. Now use those ideas in a different
+application. We will put the notebook behind an HTTP server.
 
-## Return a response from a plugin
+This is a transfer exercise, not a new tour of Cordis APIs. You should be able
+to decide which components and service members you need before looking at the
+solution. You can complete the first part after [Separate setup from execution](setup-and-execution.md);
+the extension exercises use later lessons.
 
-The command notebook used `help` to choose a handler. An HTTP server can use a path such as `/hello` in the same way. Node receives the request. A Cordis component contributes the handler that answers it.
+## Design the route service
 
-Create `http-tutorial.ts` in the repository root and paste this complete program.
+An HTTP server receives a path and chooses a handler. In our terminal notebook,
+the command name was the key, and the text was the input. The same abstraction
+can be used for a GET route.
+
+| Terminal notebook   | This HTTP notebook                                 |
+| ------------------- | -------------------------------------------------- |
+| Command name        | URL pathname                                       |
+| Command input       | `null` for this deliberately body-free GET request |
+| Command result      | A text response                                    |
+| `absent`            | HTTP 404                                           |
+| `conflict`          | HTTP 409                                           |
+| Plugin registration | Route registration                                 |
+
+The status-code mapping is a policy we choose in the HTTP adapter, not a rule
+of Cordis. Real applications may map errors differently.
+
+Before writing any code, answer these questions: Who provides the route
+service? Who contributes the `/notes` route? Which service holds the notes?
+When does a route read those notes?
+
+One design is a route host that provides a managed callback, a memory storage
+provider from the notebook, and a page component that depends on both. The
+HTTP server remains outside the managed components: it accepts external
+requests and uses the host facade to dispatch them. For simplicity, the host
+also owns the server's shutdown.
+
+## Implement the route plugin
+
+Create `tutorial-work/http-notebook.ts`. Begin with these imports and the route
+protocol:
 
 ```ts
 import { once } from 'node:events'
 import { createServer } from 'node:http'
 import { callback, createLifecycleRuntime, defineComponent, defineService } from 'cordis-safe'
-
-const Routes = defineService('http routes', {
-  get: callback<[path: string], null, string>(),
-})
-
-const RouteHost = defineComponent({ name: 'route host', exports: [Routes] }, (ctx) => {
-  ctx.provide(Routes)
-})
-
-const Greeting = defineComponent({ name: 'greeting page', requires: [Routes] }, (ctx) => {
-  ctx.use(Routes).get('/hello', () => 'Hello from a plugin!\n')
-})
-
-const runtime = createLifecycleRuntime({ roots: [RouteHost, Greeting] })
-const handles = [runtime.install(RouteHost, undefined), runtime.install(Greeting, undefined)]
-await runtime.settle()
-const routes = runtime.bind(Routes)
-
-const server = createServer(async (request, response) => {
-  response.setHeader('Content-Type', 'text/plain; charset=utf-8')
-  if (request.method !== 'GET') {
-    response.statusCode = 405
-    response.end('Use GET\n')
-    return
-  }
-
-  const { pathname } = new URL(request.url ?? '/', 'http://localhost')
-  try {
-    const result = await routes.get(pathname, null)
-    if (result.kind === 'value') {
-      response.end(result.value)
-    } else if (result.kind === 'absent') {
-      response.statusCode = 404
-      response.end('No route\n')
-    } else {
-      response.statusCode = 409
-      response.end('Conflicting routes\n')
-    }
-  } catch {
-    response.statusCode = 500
-    response.end('Handler failed\n')
-  }
-})
-
-server.listen(4175, '127.0.0.1')
-await once(server, 'listening')
-console.log('Listening on http://127.0.0.1:4175')
-
-async function stop() {
-  const closed = once(server, 'close')
-  server.close()
-  await closed
-  for (const handle of handles.reverse()) await runtime.dispose(handle)
-}
-
-process.once('SIGINT', () => {
-  void stop().catch((error) => {
-    console.error(error)
-    process.exitCode = 1
-  })
-})
-```
-
-Start it in one terminal.
-
-```sh
-node http-tutorial.ts
-```
-
-When it prints the listening address, use another terminal to request the registered path and a missing path. The `-w` argument prints the HTTP status after each body.
-
-```sh
-curl -sS -w 'HTTP %{http_code}\n' http://127.0.0.1:4175/hello
-curl -sS -w 'HTTP %{http_code}\n' http://127.0.0.1:4175/missing
-```
-
-```text
-Hello from a plugin!
-HTTP 200
-No route
-HTTP 404
-```
-
-The route plugin calls `get` during activation to register a handler. The server calls `get` from the host to dispatch a request. Change `'/hello'` in `Greeting` to `'/welcome'` and restart. The old path now returns 404 and the new path returns the greeting.
-
-## Read the notes through HTTP
-
-A greeting needs no storage. To list notes, make the route plugin depend on `Notes`, the same service the command notebook uses. You can seed data through the existing `add` command and read it through the new HTTP route. [Notebook service and commands](../../examples/notebook-tutorial/notebook.ts)
-
-Stop the server with Ctrl+C. Add this import at the top of `http-tutorial.ts`.
-
-```ts
 import {
   CommandHost,
   Commands,
   MemoryNotes,
   Notebook,
   Notes,
-} from './examples/notebook-tutorial/notebook.ts'
+} from '../examples/notebook-tutorial/notebook.ts'
+
+const Routes = defineService('http routes', {
+  get: callback<[path: string], null, string>(),
+})
 ```
 
-Replace the code from `const Greeting` through `const routes = runtime.bind(Routes)` with the block below. Keep the HTTP server and shutdown code.
+Write two definitions underneath it: `RouteHost`, which exports and provides
+`Routes`, and `NotebookPage`, which contributes `/notes`. The page should read
+the notes using the invocation scope and join them with newlines.
+
+Here is a reference solution. Try writing yours first.
 
 ```ts
+const RouteHost = defineComponent({ name: 'route host', exports: [Routes] }, (ctx) => {
+  ctx.provide(Routes)
+})
 const NotebookPage = defineComponent({ name: 'notebook page', requires: [Routes, Notes] }, (ctx) => {
   ctx.use(Routes).get('/notes', (_, scope) => scope.use(Notes).list().join('\n') + '\n')
 })
+```
 
+There is no Node HTTP API in either component. Registration and invocation use
+exactly the same pattern as the command notebook. The route receives `null`
+as its request input because this small GET application needs only the path.
+
+## Connect the runtime to an HTTP server
+
+Append the host below. The first block installs the providers and plugins,
+seeds the notes through the existing `add` command, and binds the route
+service. You have seen these lifecycle operations before.
+
+```ts
 const runtime = createLifecycleRuntime({
   roots: [RouteHost, CommandHost, MemoryNotes, Notebook, NotebookPage],
 })
@@ -135,101 +100,139 @@ await runtime.bind(Commands).run('add', 'review the release')
 const routes = runtime.bind(Routes)
 ```
 
-Start `node http-tutorial.ts` again and request the new route from the second terminal.
+Append the HTTP adapter. It is ordinary Node code. The only Cordis operation
+here is `routes.get(path, null)`. You do not need to memorize this adapter to
+understand the plugin model.
+
+```ts
+const server = createServer(async (request, response) => {
+  response.setHeader('Content-Type', 'text/plain; charset=utf-8')
+  if (request.method !== 'GET') {
+    response.statusCode = 405
+    response.end('Use GET\n')
+    return
+  }
+  try {
+    const path = new URL(request.url ?? '/', 'http://localhost').pathname
+    const result = await routes.get(path, null)
+    if (result.kind === 'value') {
+      response.end(result.value)
+    } else {
+      response.statusCode = result.kind === 'absent' ? 404 : 409
+      response.end(result.kind === 'absent' ? 'No route\n' : 'Conflicting routes\n')
+    }
+  } catch {
+    response.statusCode = 500
+    response.end('Handler failed\n')
+  }
+})
+
+server.listen(4175, '127.0.0.1')
+await once(server, 'listening')
+console.log('Listening on http://127.0.0.1:4175')
+
+process.once('SIGINT', () => {
+  void (async () => {
+    const closed = once(server, 'close')
+    server.close()
+    await closed
+    for (const handle of handles.reverse()) await runtime.dispose(handle)
+  })().catch((error) => {
+    console.error(error)
+    process.exitCode = 1
+  })
+})
+```
+
+The host closes the HTTP listener before disposing the application. This is
+a small local teaching server, not a production-ready HTTP adapter: it does
+not cover all startup failures, shutdown signals, authentication, request
+limits, or other operational requirements.
+
+Run it in one terminal:
+
+```sh
+node tutorial-work/http-notebook.ts
+```
+
+In a second terminal, request a known and an unknown route:
 
 ```sh
 curl -sS -w 'HTTP %{http_code}\n' http://127.0.0.1:4175/notes
+curl -sS -w 'HTTP %{http_code}\n' http://127.0.0.1:4175/missing
 ```
 
 ```text
 review the release
 HTTP 200
+No route
+HTTP 404
 ```
 
-Add a second `run('add', ...)` call before the server starts. After restart, both notes appear in the response. The route declares what it needs during activation and reads the selected store when a request arrives.
+Press Ctrl+C in the first terminal when finished. If port 4175 is occupied,
+choose another local port and use it in both commands.
 
-## Save a note over HTTP
+## Make two independent changes
 
-The complete example adds a POST handler and uses SQLite for storage. Stop the tutorial server with Ctrl+C. Start the example from the repository root.
+First, implement another component that contributes `/hello`. You should not
+need to change `RouteHost` or the HTTP adapter. Add it to `roots` and install
+it. Second, create a deliberate conflict by installing that component twice.
+Predict the response from `/hello`; verify that the unrelated `/notes` route
+still works. Then remove the extra installation in the host and check the
+response again. You may do these experiments with `runtime.bind(Routes)` before
+starting the server, rather than invent a new administrative HTTP endpoint.
+
+These exercises test whether you can transfer ownership and contribution rules
+from commands to routes. They are more important than adding more HTTP
+features by copying a large example.
+
+## Extend the design to a real application
+
+The repository has a complete [lifecycle-effects HTTP example](../../examples/lifecycle-effects/app.ts).
+Before you read it, work out how its additional requirements fit the concepts
+from the main tutorial:
+
+| New requirement                                | Concept to reuse                                                                 |
+| ---------------------------------------------- | -------------------------------------------------------------------------------- |
+| POST a JSON note                               | A callback whose input describes the request                                     |
+| Distinguish notebooks                          | A route key containing a tenant and a path, plus appropriate provider boundaries |
+| Keep notes across replacement                  | A SQLite provider with a managed lease                                           |
+| Limit note length                              | Independently owned policy contributions                                         |
+| Protect an admitted request during replacement | Generation pinning and draining                                                  |
+
+Run the full example as a separate application (not an extension you need to
+paste into the tutorial file):
 
 ```sh
 pnpm --filter @cordis-lint/example-lifecycle-effects start
 ```
 
-It listens on port 4174 and starts with a fresh temporary database when `NOTES_DB` is unset. Submit a note to the first notebook from another terminal.
+It listens on port 4174. With a fresh temporary database (`NOTES_DB` unset),
+submit a note and read both notebooks from another terminal:
 
 ```sh
 curl -sS -w '\nHTTP %{http_code}\n' http://127.0.0.1:4174/alpha/notes \
   -H 'Content-Type: application/json' -d '{"text":"review the release"}'
-```
-
-```text
-{"id":1,"tenant":"alpha","text":"review the release"}
-HTTP 201
-```
-
-Read both notebooks on the same listener. Alpha's `notes` array contains the saved row. Beta's is empty on a fresh database.
-
-```sh
 curl -sS -w '\n' http://127.0.0.1:4174/alpha/notes
 curl -sS -w '\n' http://127.0.0.1:4174/beta/notes
 ```
 
-The server uses the notebook label and the remaining path as its route key, such as `['alpha', '/notes']`. It submits the decoded JSON to the selected handler. The handler gets the database from its invocation scope and writes under the tenant configured for that notebook. The startup task has already opened the database. [HTTP application source](../../examples/lifecycle-effects/app.ts)
+The write returns HTTP 201 and the saved note. Alpha contains the note; beta
+is empty on a fresh database. In the source, find the route key, the handler's
+invocation scope, the SQLite provider, and the tenant policy. Predict which
+component would need to change to replace storage with a different database,
+and which route code could remain unchanged. A tenant label in a route key
+alone is not an isolation proof; actual isolation also depends on managed
+provider placement, authority and the application's storage logic.
 
-## Change a rule while the handler stays installed
-
-A write can now succeed. Make the same write fail while a five-character limit plugin is installed, then dispose that plugin and retry. Stop the live example with Ctrl+C. Run this separate program from the repository root. It calls the same POST handler in a fresh in-memory application through the host service facade.
-
-```sh
-node --input-type=module <<'JS'
-import {
-  HttpRoutes,
-  TenantProfile,
-  createNotesApplication,
-} from './examples/lifecycle-effects/app.ts'
-
-const app = createNotesApplication({
-  filename: ':memory:',
-  notebooks: [{ path: '/alpha/notes', tenant: 'alpha' }],
-})
-const limit = app.runtime.install(TenantProfile, { tenant: 'alpha', maxLength: 5 })
-
-try {
-  await app.runtime.settle()
-  const routes = app.runtime.bind(HttpRoutes)
-  const url = new URL('http://127.0.0.1/alpha/notes')
-  const submit = () => routes.post(['alpha', '/notes'], {
-    url,
-    payload: { text: 'too long' },
-  })
-
-  console.log((await submit()).value.status)
-  await app.runtime.dispose(limit)
-  console.log((await submit()).value.status)
-} finally {
-  await app.runtime.dispose(limit)
-  for (const handle of [...app.notebooks, app.database, app.http]) {
-    await app.runtime.dispose(handle)
-  }
-}
-JS
-```
-
-```text
-422
-201
-```
-
-The limit instance owns its policy contribution. After disposal the handler can save the same text. Change `maxLength` to 8 and check that the first request succeeds too.
-
-## Observe a request during restart
-
-Run the existing HTTP test to pause an admitted request while the host restarts SQLite. The test checks that the held request reads its original connection and that a later request uses the replacement.
+Finally, stop the example and run the held-request test:
 
 ```sh
 node --test --test-name-pattern 'keeps SQLite open across restart' \
   tests/integration/lifecycle-effects.test.mjs
 ```
 
-For your next change, add middleware to the HTTP path or reorganize a notebook into a parent and private children. [Write middleware](../how-to/write-middleware.md), [Organize components](../how-to/organize-components.md), [Handle hot reload](../how-to/handle-hot-reload.md)
+This is the HTTP form of the restart experiment you already know. For further
+work, choose a concrete task: [Write middleware](../how-to/write-middleware.md),
+[Organize components](../how-to/organize-components.md), or
+[Handle hot reload](../how-to/handle-hot-reload.md).

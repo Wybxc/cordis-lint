@@ -1,13 +1,17 @@
-# Build an agent with local tools
+# Project B: Build an extensible tool system for an agent
 
-In the [notebook tutorial](getting-started.md), the caller chose a command.
-An agent makes that choice as part of a turn. Start with one tool that counts
-the words in a note. Use Node 24 and the workspace packages you built for the
-notebook.
+A command notebook lets a user choose a command. An agent can choose a tool
+from a directory instead. The tool needs both a description that the agent
+can discover and an implementation that can be invoked.
 
-## Run a turn with one tool
+We will build this tool system, not a full language model. Our tiny deterministic
+chooser stands in for a model's tool-selection step. The lesson uses the same
+ownership, service and invocation concepts as the main tutorial and introduces
+one new member: `catalogedCallback`.
 
-Create `agent-tutorial.ts` in the repository root.
+## Start with a tool and a chooser
+
+Create `tutorial-work/plain-agent.ts`:
 
 ```ts
 function countWords(text: string): number {
@@ -24,20 +28,53 @@ console.log(turn('count review the release'))
 ```
 
 ```sh
-node agent-tutorial.ts
+node tutorial-work/plain-agent.ts
 ```
 
-It prints `3 words`. The first word chooses the tool. The remaining words
-carry the note text to the tool. This is a small local decision rule that you
-can trace through one turn.
+The result is `3 words`. The first word chooses a tool and the remaining
+words supply its input. Adding a second tool currently requires changing
+`turn` itself.
 
-## Let a plugin supply the tool
+A plugin-based design needs a directory of tool descriptions and a dispatch
+interface for implementations. Suppose we implement those with two unrelated
+maps. If unloading a plugin removes the handler but leaves its description,
+the chooser sees a tool it can no longer call. If it removes the description
+but leaves the handler, the tool remains registered but undiscoverable.
 
-The fixed choice works with one tool. To let plugins extend the application,
-give the turn a directory to check before it calls a handler.
+We want the two parts to belong to the same contribution. With Cordis,
+`catalogedCallback` pairs an ordinary managed callback with a managed view of
+the corresponding metadata. Discovery and dispatch use the same registration
+eligibility rules. They are still separate operations: a lifecycle change
+between them may make a previously discovered tool unavailable.
 
-Replace `agent-tutorial.ts` with this program. It keeps the same decision
-rule and word counter.
+## Define the tool protocol
+
+```ts
+type ToolCard = { name: string; description: string }
+const toolsMember = catalogedCallback<[name: string], string, number, ToolCard>()
+const Tools = defineService('note tools', {
+  directory: toolsMember.entries,
+  invoke: toolsMember.callback,
+})
+```
+
+The first three type arguments have the same meanings as `callback`: keys,
+input and output. The fourth describes the tool's metadata. `catalogedCallback`
+produces two member descriptors, `entries` and `callback`. We give them
+application-specific names in the service. The runtime snapshots the JSON
+metadata when the tool is registered.
+
+## Build one discoverable plugin
+
+Try implementing the word-counter component yourself. It requires `Tools`.
+Instead of registering a handler by itself, register `{ value, handle }`,
+where `value` is the tool card and `handle` is the function. The result of
+`directory()` contains the metadata of eligible registrations; the chooser
+uses it before dispatching the chosen name.
+
+Create `tutorial-work/agent.ts`. Here is a complete reference solution:
+
+<!-- notebook: program -->
 
 ```ts
 import { catalogedCallback, createLifecycleRuntime, defineComponent, defineService } from 'cordis-safe'
@@ -65,7 +102,6 @@ const WordCounter = defineComponent({ name: 'word counter', requires: [Tools] },
 const runtime = createLifecycleRuntime({ roots: [ToolHost, WordCounter] })
 const host = runtime.install(ToolHost, undefined)
 const counter = runtime.install(WordCounter, undefined)
-await runtime.settle()
 const tools = runtime.bind(Tools)
 
 async function turn(prompt: string): Promise<string> {
@@ -80,42 +116,77 @@ async function turn(prompt: string): Promise<string> {
   return 'Tool selection: ' + result.kind
 }
 
-console.log(await turn('count review the release'))
-await runtime.dispose(counter)
-await runtime.dispose(host)
+try {
+  await runtime.settle()
+  console.log(await turn('count review the release'))
+  await runtime.dispose(counter)
+  console.log(await turn('count review the release'))
+} finally {
+  await runtime.dispose(counter)
+  await runtime.dispose(host)
+}
 ```
 
-Run `node agent-tutorial.ts` again. You still get `3 words`. In the
-notebook, a plugin owned a callback registration. Here, its one
-`catalogedCallback` registration carries the tool card and handler
-together. The turn discovers the card with `directory()`, chooses by name,
-and sends the note to `invoke()`.
+Predict the second turn. Does the directory still contain the tool? Is the
+word-counter's handler still available? Does the tool host still exist?
 
-## Withdraw the tool between turns
-
-Add this line immediately after `await runtime.dispose(counter)`, while
-the tool host is still running.
-
-```ts
-console.log(await turn('count review the release'))
+```sh
+node tutorial-work/agent.ts
 ```
 
-Run `node agent-tutorial.ts`.
+<!-- notebook: expect -->
 
 ```text
 3 words
 No available tool: count
 ```
 
-The second turn reads the directory again. Disposal withdrew both the
-tool card and its handler, so the decision rule has no available
-`count` tool. The host still serves the directory.
+Disposing `counter` withdraws the contribution that contains both the tool
+card and the handler. The directory is still served by `ToolHost`, but the
+removed tool is no longer in it. This is exactly the ownership rule from the
+first notebook lesson, now applied to two related views of one contribution.
 
-## Follow a turn through the Agent Harness
+The chooser here uses only the tool name. A real model would use the
+metadata, input schema, prompt and other context to propose a call. It would
+still need to handle absent or conflicting tools and invocation failures. A
+directory observation is not a reservation of the selected handler.
 
-The full harness uses the same discover, choose, and invoke sequence. It
-adds tool permissions, opens a real workspace file for each accepted read,
-and records results in SQLite. Run it from the repository root.
+## Extend the tool system on your own
+
+Add a `characters` tool using another component. It should return a number,
+just as `count` does, so it fits the same protocol. Give it its own card and
+handler. Install both components and verify that disposing one removes only
+its own tool. You should not change the selection logic. You may want to
+change the response formatting so it does not label a character count as
+words; that is a business-level presentation decision, not a change to the
+Cordis protocol.
+
+Next, sketch a more powerful interface. If tools need permission checks, who
+owns the policies? If a tool opens a file, should that resource belong to the
+tool installation or the invocation? If an agent turn is recorded in a
+session history, should unloading the tool erase that history? Use the ideas
+from [Compose contributions](composing-notebook-plugins.md), [Own a resource](owning-resources.md),
+and [Restrict capabilities](restricting-capabilities.md) to answer before you
+look at the full implementation.
+
+## Explore the full Agent Harness
+
+The [Agent Harness](../../examples/agent-harness/README.md) is a separate
+worked application. It uses a local deterministic model that recognizes
+`read FILE` and `digest FILE`, real workspace files, permissions, managed file
+leases, and a SQLite session journal. The additional components have the
+same roles you have already learned:
+
+| Feature                    | How to understand it                                          |
+| -------------------------- | ------------------------------------------------------------- |
+| Tool directory             | Metadata attached to tool contributions                       |
+| Tool choice and invocation | Discovery followed by managed dispatch                        |
+| Authorization              | Policy reads and an ordered execution layer                   |
+| File read                  | An invocation-owned resource                                  |
+| Session journal            | Application data that outlives individual tool calls          |
+| Tool withdrawal            | Remove the contribution; drain work that was already admitted |
+
+On a Unix-like shell, run the example in an isolated temporary directory:
 
 ```sh
 agent_scratch=$(mktemp -d)
@@ -133,12 +204,17 @@ pnpm --filter @cordis-lint/example-agent-harness start \
   --session review --history
 ```
 
-The catalog shows `digest` and `read`. The read returns
-`{"kind":"done","module":"reader-blue","output":"release reviewed\n"}`.
-A new process then reads the recorded turn from the same SQLite file.
-The database lives outside the workspace so the tools work against the
-intended files. [Agent Harness](../../examples/agent-harness/README.md)
+The catalog contains `digest` and `read`. The read returns a successful result
+with output `release reviewed\n`. The last command retrieves the recorded turn
+from the same database in a new process. Keeping the database outside the
+workspace makes the intended file-access boundary explicit; it is not by
+itself operating-system isolation. When finished, you can delete the temporary
+directory created for this exercise.
 
-[Write middleware](../how-to/write-middleware.md)
-· [Restrict capabilities](../how-to/restrict-capabilities.md)
-· [Isolate tenants](../how-to/isolate-tenants.md)
+In the source, follow one turn from discovery through permission checking,
+invocation, resource release and persistence. Do not try to learn every member
+descriptor at once. Start with the tool service and its registrations, then
+look at one additional layer at a time.
+
+For an implementation task beyond this tutorial, see [Write middleware](../how-to/write-middleware.md),
+[Restrict capabilities](../how-to/restrict-capabilities.md), or [Isolate tenants](../how-to/isolate-tenants.md).

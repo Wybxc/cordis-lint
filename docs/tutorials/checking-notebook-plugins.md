@@ -1,48 +1,40 @@
 # Check a plugin before running it
 
-The notebook withdraws its commands when a plugin is removed. It closes the SQLite
-connection because the provider told Cordis how to acquire and release it. Now
-consider a plugin that calls `process.on` by itself. How would the runtime know
-which listener belongs to that plugin or when to remove it?
+Cordis Safe manages the effects that components declare through its runtime
+interfaces. It cannot automatically recognize every side effect of arbitrary
+TypeScript. Consider an activation function that registers a global process
+listener. If it does that outside a managed interface, where is the ownership
+information?
 
-In this lesson you'll ask Cordis Lint to check the finished notebook and then
-point it at a plugin with a deliberate problem. You will need the same built
-repository and Node.js version. [First plugin lesson](getting-started.md)
+Cordis Lint checks lifecycle-related properties without starting your program.
+This lesson teaches you to read the analysis as evidence about particular
+obligations, repair a known lifecycle mistake, and distinguish an actual
+refusal from an open question.
 
-## Check your notebook
+## First predict the bug
 
-Create `tsconfig.tutorial.json` next to `tutorial.ts`. This tells the checker
-which TypeScript file to inspect.
+Here is the source of the deliberately broken checkpoint:
 
-```json
-{
-  "extends": "./tsconfig.base.json",
-  "compilerOptions": {
-    "lib": ["ES2024"],
-    "noEmit": true
-  },
-  "include": ["tutorial.ts"]
-}
+```ts
+import { defineComponent } from 'cordis-safe'
+
+export const Unmanaged = defineComponent({ name: 'unmanaged listener' }, () => {
+  process.on('beforeExit', () => console.log('Goodbye'))
+})
 ```
 
-Run this from the repository root.
+`process.on` installs a listener in Node's process-wide event emitter. The
+component does not pass the listener to Cordis or provide a corresponding
+cleanup. If this component is removed, the runtime has no managed release for
+that listener. Repeated activations can leave multiple listeners behind.
 
-```sh
-node packages/eslint-plugin-cordis/bin/cordis-lint.mjs check \
-  --effects --project tsconfig.tutorial.json
-```
+This is the same ownership problem as a command registration in an ordinary
+map, not a problem with the message `Goodbye` or the Node API itself.
 
-The checker reads the code without starting your application. It examines
-questions such as whether activation is synchronous, whether it can account
-for a registration or resource acquisition, and whether a scope escapes the
-callback that owns it. It may leave some of the notebook's resource or handler
-behavior unresolved. The runtime still checks permissions and owns the
-registrations and releases you gave it through the API.
+## Compare a managed and an unmanaged registration
 
-## Check three small cases
-
-To see what a report looks like on the simplest plugin, check the first lesson's
-checkpoint. Its only managed effect is registering `help`.
+From the repository root, check the first-plugin checkpoint, whose registration
+is managed through `ctx.use(Commands).run`:
 
 ```sh
 node packages/eslint-plugin-cordis/bin/cordis-lint.mjs check \
@@ -53,19 +45,7 @@ node packages/eslint-plugin-cordis/bin/cordis-lint.mjs check \
 Cordis direct effect audit admitted for 2 components.
 ```
 
-Now inspect the source of the deliberately broken plugin.
-
-```ts
-import { defineComponent } from 'cordis-safe'
-
-export const Unmanaged = defineComponent({ name: 'unmanaged listener' }, () => {
-  process.on('beforeExit', () => console.log('Goodbye'))
-})
-```
-
-It registers a process-wide listener during activation and gives the component
-no way to withdraw it. Check the bundled program. The second command below
-explains why the checker complained about that call.
+Now check the unmanaged listener and ask the CLI to explain its diagnostic:
 
 ```sh
 node packages/eslint-plugin-cordis/bin/cordis-lint.mjs check \
@@ -73,11 +53,96 @@ node packages/eslint-plugin-cordis/bin/cordis-lint.mjs check \
 node packages/eslint-plugin-cordis/bin/cordis-lint.mjs explain CL6003
 ```
 
-Look for `CL6003` at `process.on`. This particular check exits with status
-`1`. [Unmanaged listener source](../../examples/notebook-tutorial/lint/refused.ts)
+Find `CL6003` at the `process.on` call. The check exits with status 1. The
+[refused checkpoint](../../examples/notebook-tutorial/lint/refused.ts) gives the
+checker concrete evidence of an unmanaged activation effect.
 
-The last example registers an `import` command. Unlike the listener, it does its
-file read when the command is called. Run the command and check its source.
+The CLI checks a TypeScript project rather than executing the file. The
+`--project` argument names its `tsconfig`, and `--effects` selects the
+lifecycle-effect audit. The diagnostic code is a stable way to look up the
+reason for a finding; it is not a description of every possible bug in the
+component.
+
+## Repair the ownership mistake
+
+In [Own a resource](owning-resources.md), you paired opening a resource with
+closing it. Apply the same pattern to registering a process listener and
+removing that exact listener. Create `tutorial-work/managed-listener.ts`:
+
+<!-- notebook: program -->
+
+```ts
+import { createLifecycleRuntime, defineComponent } from 'cordis-safe'
+
+const Managed = defineComponent({ name: 'managed listener' }, (ctx) => {
+  ctx.acquire({
+    acquire() {
+      const listener = () => console.log('Goodbye')
+      process.on('beforeExit', listener)
+      return listener
+    },
+    release(listener) {
+      process.off('beforeExit', listener)
+    },
+  })
+})
+
+const baseline = process.listenerCount('beforeExit')
+const runtime = createLifecycleRuntime({ roots: [Managed] })
+const owner = runtime.install(Managed, undefined)
+try {
+  await runtime.settle()
+  console.log('Additional listeners', process.listenerCount('beforeExit') - baseline)
+} finally {
+  await runtime.dispose(owner)
+}
+console.log('After disposal', process.listenerCount('beforeExit') - baseline)
+```
+
+Run the repaired example:
+
+```sh
+node tutorial-work/managed-listener.ts
+```
+
+<!-- notebook: expect -->
+
+```text
+Additional listeners 1
+After disposal 0
+```
+
+The listener is now a lease. It has an acquisition and an explicit release
+owned by the component's generation. Passing a newly constructed function to
+`process.off` would be incorrect because the emitter requires the same
+listener identity.
+
+To check your own source, create `tutorial-work/tsconfig.json`:
+
+```json
+{
+  "extends": "../tsconfig.base.json",
+  "compilerOptions": { "lib": ["ES2024"], "noEmit": true },
+  "include": ["managed-listener.ts"]
+}
+```
+
+```sh
+node packages/eslint-plugin-cordis/bin/cordis-lint.mjs check \
+  --effects --project tutorial-work/tsconfig.json --format json
+```
+
+Read the report for the driver and component. The runtime experiment checks
+one observed acquisition and disposal; it is not a proof that every driver
+execution is correct. In particular, a custom driver's external behavior may
+remain Unknown to the checker. Do not treat merely wrapping arbitrary I/O in
+`acquire` as establishing all of its properties.
+
+## Understand Unknown
+
+The third checkpoint registers an `import` command that reads a real file
+when a command is invoked. The command can work even if the analysis cannot
+establish every effect-related obligation.
 
 ```sh
 node examples/notebook-tutorial/lint/unknown.ts
@@ -85,35 +150,48 @@ node packages/eslint-plugin-cordis/bin/cordis-lint.mjs check \
   --effects --project examples/notebook-tutorial/tsconfig.unknown.json
 ```
 
-The command prints `Notes from a real file` inside the result's `value`. The
-source report includes `CL6000` for evidence the checker lacks. This default
-check exits successfully. Add `--strict` to require evidence for all reported
-obligations and it exits with status `1`. It still reports the open evidence
-as Unknown. [File import source](../../examples/notebook-tutorial/lint/unknown.ts)
+The program prints a successful result containing `Notes from a real file`.
+The audit contains `CL6000`, indicating missing evidence. The default check
+exits successfully. Repeat with `--strict`:
 
-You can add `--format json` to see the result for each question the checker
-asked about the code. The report calls these questions **obligations**.
+```sh
+node packages/eslint-plugin-cordis/bin/cordis-lint.mjs check \
+  --effects --project examples/notebook-tutorial/tsconfig.unknown.json --strict
+```
 
-| Outcome for an obligation | What you learned                                                   |
-| ------------------------- | ------------------------------------------------------------------ |
-| Verified                  | The checker established this property under its stated conditions. |
-| Refused                   | The checker found evidence that this property fails.               |
-| Unknown                   | There is an open question to investigate.                          |
+The strict check exits with status 1, but its open evidence remains Unknown.
+The command's actual behavior has not changed. You changed the acceptance
+policy for the analysis report, not what the analyzer knows.
 
-Try moving the broken plugin's listener into a driver with an explicit
-`release`, using the same acquire-and-release pattern as for SQLite. Then check
-it again and compare the reports. The driver still has to remove the same
-listener instance it installed. [Manage resources](../how-to/manage-resources.md)
+Use `--format json` to inspect coverage and individual results. An
+**obligation** is a particular property that the checker is trying to
+establish, not a verdict about the whole application.
 
-## Build something with the same structure
+| Obligation outcome | Meaning                                                           | Appropriate response                                                                    |
+| ------------------ | ----------------------------------------------------------------- | --------------------------------------------------------------------------------------- |
+| Verified           | The stated property is established under the report's conditions. | Check that the conditions and property are the ones you need.                           |
+| Refused            | The checker has evidence against the stated property.             | Inspect the diagnostic and correct the violation or relevant specification.             |
+| Unknown            | The evidence is insufficient to establish or refute the property. | Investigate the boundary, provide evidence, or accept the open obligation deliberately. |
 
-If you add an `archive` command tomorrow, decide who should supply the archive
-service, what the plugin should register during activation, and what belongs
-inside the handler. For anything you open, name the component or the call that
-should close it. After removing the plugin, check that the command is gone and
-any data the application meant to keep is still there.
+Keep the obligation's result, the overall report verdict, and the process
+exit code separate. A successful default audit can include Unknown
+obligations. A strict failure due to Unknown is not a proof of a bug.
+Conversely, a Verified lifecycle obligation is not a proof of all application
+logic, security, or external driver behavior.
 
-You can now use a real HTTP request or an agent turn to drive the same kind of
-plugin. Use the how-to guides when you need a specific technique and the CLI
-reference when you need to look up an option or diagnostic.
-[HTTP notebook](building-an-http-app.md) · [Agent tools](building-an-agent.md) · [Documentation index](../README.md) · [CLI reference](../reference/cli.md)
+## Practice debugging with the checker
+
+Add a second `process.on` registration to the managed component outside the
+driver. Predict which registration should disappear and which should remain
+when the component is disposed. Check the modified source without running it,
+then move or remove the unmanaged registration. Compare the two reports and
+explain the effect's owner in each version. Restore the original working file
+before using it again.
+
+You now have a basic workflow: decide what should be owned, express it through
+the runtime's managed interfaces, test the intended lifetime, and inspect the
+static evidence. For continuous checking, see [Configure Cordis Lint](../how-to/configure-lint.md).
+For diagnostics and report options, see the [CLI reference](../reference/cli.md).
+
+[Next: Build an HTTP notebook](building-an-http-app.md)
+· [Alternative project: Build a tool system for an agent](building-an-agent.md)
