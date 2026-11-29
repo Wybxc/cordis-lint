@@ -344,16 +344,19 @@ export async function runRoutingCleanupQueueEvidence(api) {
   assert.ok(route >= 0 && route < queued(firstGeneration) && queued(firstGeneration) < select)
   assert.ok(trace.slice(route + 1, select).some(({ kind }) => kind === 'retirement-pump-end'))
   assert.equal(call, select + 1)
-  assert.equal(routeEnd, call + 1)
+  assert.equal(routeEnd - call, trace[select].event.registrations.length)
+  assert.equal(trace[call].event.request, trace[select].event.request)
+  assert.equal(trace[routeEnd].event.request, trace[select].event.request)
+  assert.equal(trace[routeEnd].event.successful, true)
   assert.ok(queued(peerGeneration) < physical('clean', firstGeneration))
   assert.ok(physical('clean', firstGeneration) < queued(lastGeneration))
   assert.ok(queued(lastGeneration) < physical('clean', peerGeneration))
   assert.ok(physical('clean', peerGeneration) < physical('clean', lastGeneration))
   assert.ok(physical('finish', lastGeneration) < physical('finish', firstGeneration))
-  return { trace, call, routeEnd }
+  return { trace, call, routeEnd, firstGeneration }
 }
 
-export function verifyRoutingCleanupQueue(replay, { trace, call, routeEnd }) {
+export function verifyRoutingCleanupQueue(replay, { trace, call, routeEnd, firstGeneration }) {
   const tape = [...trace.map(wireChronological), 'joint-complete']
   const rows = checkTape(replay, tape)
   assert.equal(rows[call - 1].queuePending, true)
@@ -361,5 +364,10 @@ export function verifyRoutingCleanupQueue(replay, { trace, call, routeEnd }) {
   for (const at of [call, routeEnd]) {
     checkTape(replay, [...tape.slice(0, at), 'retirement-pump-end', ...tape.slice(at)], at)
   }
-  return { receipts: trace.length, probes: 2 }
+  const start = 'clean ' + firstGeneration
+  // Its exact offer is enabled immediately before and after the successful route batch.
+  checkTape(replay, [...tape.slice(0, call - 1), start])
+  checkTape(replay, [...tape.slice(0, routeEnd + 1), start])
+  checkTape(replay, [...tape.slice(0, call), start, ...tape.slice(call)], call)
+  return { receipts: trace.length, probes: 3 }
 }

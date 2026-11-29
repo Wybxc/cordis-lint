@@ -223,7 +223,7 @@ await withRocqReference(
       await runRoutingCleanupQueueEvidence(api),
     )
     console.log(
-      `Rocq routing cleanup queue: ${routingQueue.receipts} receipts and ${routingQueue.probes} refused locked pump boundaries.`,
+      `Rocq routing cleanup queue: ${routingQueue.receipts} receipts and ${routingQueue.probes} refused commands inside the routing lock.`,
     )
     const liveBarrier = verifyLiveRetirementBarrier(
       retirementSchedulingReplay,

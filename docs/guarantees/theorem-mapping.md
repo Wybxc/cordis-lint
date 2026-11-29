@@ -276,6 +276,14 @@ obsolete draft cleanup from work on the current publication.
 [RetirementBarrierFIFO.v](../../verification/rocq/RetirementBarrierFIFO.v)
 uses a finite accepted barrier as evidence that an earlier queued target
 actually started after exactly its original predecessors.
+[RoutingBatchClean.v](../../verification/rocq/RoutingBatchClean.v) proves that
+an accepted synchronous selection, its same-request admissions, and successful
+close restore all pre-selection cleanup offers and preserve FIFO order.
+[CleanupCheckpointDelivery.v](../../verification/rocq/CleanupCheckpointDelivery.v)
+and [RoutedCleanupDelivery.v](../../verification/rocq/RoutedCleanupDelivery.v)
+extend conditional delivery to observed schedules with these routing batches.
+The proof assumes host delivery for a continuously enabled queue head at block
+boundaries. The reentrant projector runs before the locked interval.
 [HTTP and SQLite conformance](../../verification/conformance/local-scope-evidence.mjs)
 [ProgressStutter.v](../../verification/rocq/ProgressStutter.v)
 exhibits authorized repeated startup reads and proves that they can be erased from an

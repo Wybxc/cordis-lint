@@ -670,11 +670,27 @@ target's first actual cleanup start and its exact original FIFO predecessors.
 This result uses the accepted barrier's empty queue and requires no future
 host delivery premise. [FIFO barrier certificate](rocq/RetirementBarrierFIFO.v)
 
-The routing fixture enters a host projector before selection has locked the routing
-batch. Its legitimate reentrant pump queues work. Subsequent cleanup starts remain
-in FIFO order even when a later release finishes first. Inserting a pump boundary
-inside either part of the locked selection is refused.
-[Routing queue regression](conformance/retirement-scheduling-evidence.mjs)
+An accepted synchronous routing batch consists of a selection, its reported
+admissions for the same request, and a successful close. Cleanup cannot start
+under the routing lock. The completed batch leaves the FIFO queue unchanged and
+restores every cleanup offer that was enabled before selection.
+[Routing batch frame](rocq/RoutingBatchClean.v)
+
+Delivery can be stated at boundaries between checked blocks. From an earlier empty queue,
+accepted drain commands, commands entered with an empty queue, and completed
+routing batches establish the readiness of every queued offer at each boundary.
+If the host eventually starts a continuously enabled head at these boundaries,
+a queued target starts after exactly its original predecessors. The theorem
+locates that first start in the actual accepted commands. Host delivery remains a
+premise. A route opening or a disposal request with an already nonempty queue is
+outside this profile. A reentrant route projector runs before the locked batch. [Checkpoint delivery](rocq/CleanupCheckpointDelivery.v) ·
+[Checked routing delivery](rocq/RoutedCleanupDelivery.v)
+
+The routing fixture queues work through such a projector. Its receipt checks
+accept the same head cleanup immediately before selection and after close, and
+refuse it while the batch is locked. Pump boundaries are also refused under the
+lock. The runtime starts subsequent cleanups in FIFO order even when a later
+release finishes first. [Routing queue regression](conformance/retirement-scheduling-evidence.mjs)
 
 The runtime also repeats its scan when a host callback reenters the pump and
 requests retirement of an instance it has already visited. The observed pump
