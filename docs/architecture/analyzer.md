@@ -99,6 +99,20 @@ acquisition and the source completion path. Physical close and a complete
 host ownership contract require their own evidence.
 [Primary regression and runtime controls](../../benchmarks/corpora/native-file-work)
 
+Release analysis begins at an authenticated awaited allocation or the
+successful return of an inspectable managed file driver. It keeps a
+separate identity for each opening and follows initialized const aliases
+and certified record fields. A direct wait or an immutable close
+completion establishes a source join on that identity. A finally block
+can establish the join on normal and throwing exits of its protected body
+when the file stays within supported borrows. Before the protected region
+and in the finalizer, an opaque operation may prevent entry to the close.
+Escaped handles, uncertain earlier captures, and external closers remain
+Unknown. A refusal through a finalizer also needs an established path to
+it. The join is conditional on supported finite completion and the
+standard file intrinsics. A fulfilled close supplies the physical boundary.
+[Node FileHandle.close](https://nodejs.org/download/release/v24.22.2/docs/api/fs.html#filehandleclose)
+
 For a direct activation, the analyzer also joins the ordered structural words of normally
 returning paths. Two branches can share one word even when they call the API at different
 locations. They must preserve the same constructor occurrences and effect order. The

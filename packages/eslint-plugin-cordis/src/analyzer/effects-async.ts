@@ -18,6 +18,7 @@ import {
   type FileCompletionValue,
   type LocalCompletion,
 } from './native-file-work.js'
+import { directFileDriver, fileReleaseAfter, type FileRelease } from './native-file-release.js'
 
 export interface AsyncForkAuthority {
   readonly root: ts.ParameterDeclaration
@@ -55,6 +56,14 @@ export type NativeFileWork = {
   }
 }
 
+export type NativeFileRelease = {
+  readonly verdict: 'verified' | 'refuted' | 'unknown'
+  readonly node: ts.CallExpression
+  readonly helpers: readonly ts.CallExpression[]
+  readonly fileRelease: FileRelease
+  readonly ownership: 'source' | 'managed-driver'
+}
+
 export type AsyncOwnership =
   | {
       readonly verdict: 'verified'
@@ -84,6 +93,7 @@ export type AsyncOwnership =
       readonly helpers: readonly ts.CallExpression[]
     }
   | NativeFileWork
+  | NativeFileRelease
   | {
       readonly verdict: 'unknown'
       readonly node: ts.CallExpression
@@ -626,10 +636,11 @@ class OwnershipSites {
   }
 
   #record(fact: AsyncOwnership): void {
-    if (this.#fileBoundary && !('nativeFile' in fact)) return
-    const key = JSON.stringify(
-      [...fact.helpers, fact.node].map((site) => [site.getSourceFile().fileName, site.pos]),
-    )
+    if (this.#fileBoundary && !('nativeFile' in fact) && !('fileRelease' in fact)) return
+    const key = JSON.stringify([
+      'fileRelease' in fact ? 'release' : 'work',
+      ...[...fact.helpers, fact.node].map((site) => [site.getSourceFile().fileName, site.pos]),
+    ])
     const current = this.#facts.get(key)
     if (current?.verdict === 'refuted') return
     if (current && current.verdict !== fact.verdict && fact.verdict !== 'refuted') {
@@ -641,9 +652,81 @@ class OwnershipSites {
               verdict: 'unknown',
               nativeFile: { ...fact.nativeFile, completion: 'unresolved' },
             }
-          : { verdict: 'unknown', node: fact.node, helpers: fact.helpers },
+          : 'fileRelease' in fact
+            ? {
+                ...fact,
+                verdict: 'unknown',
+                fileRelease: { disposition: 'unresolved', boundary: fact.fileRelease.boundary },
+              }
+            : { verdict: 'unknown', node: fact.node, helpers: fact.helpers },
       )
     } else this.#facts.set(key, fact)
+  }
+
+  #nativeOpenCall(input: ts.Expression, environment: Environment): ts.CallExpression | undefined {
+    const call = unwrap(input)
+    if (
+      ts.isCallExpression(call) &&
+      !ts.isOptionalChain(call) &&
+      !call.arguments.some(ts.isSpreadElement) &&
+      this.#value(call.expression, environment)?.kind === 'node-file-open'
+    ) {
+      return call
+    }
+  }
+
+  #openedFile(input: ts.Expression, environment: Environment): ts.CallExpression | undefined {
+    const awaited = unwrap(input)
+    if (ts.isAwaitExpression(awaited)) return this.#nativeOpenCall(awaited.expression, environment)
+  }
+
+  #releaseFact(
+    node: ts.CallExpression,
+    helpers: readonly ts.CallExpression[],
+    fileRelease: FileRelease,
+    ownership: NativeFileRelease['ownership'],
+  ): void {
+    const disposition = fileRelease.disposition
+    this.#record({
+      verdict:
+        disposition === 'unresolved'
+          ? 'unknown'
+          : disposition === 'joined-close'
+            ? 'verified'
+            : 'refuted',
+      node,
+      helpers,
+      fileRelease,
+      ownership,
+    })
+  }
+
+  #fileDriver(
+    call: ts.CallExpression,
+    environment: Environment,
+    helpers: readonly ts.CallExpression[],
+  ): void {
+    if (!this.syntax.nativeFiles || this.#fileBoundary) return
+    const driver = directFileDriver(
+      call.arguments[1],
+      (input) => this.#nativeOpenCall(input, environment),
+      this.syntax.provenance,
+    )
+    if (!driver) return
+    const { acquisition, handle, release, ownerKey } = driver
+    const result = fileReleaseAfter(
+      handle,
+      acquisition,
+      [],
+      ts.isBlock(release) ? { statements: release.statements } : { returned: release },
+      {
+        provenance: this.syntax.provenance,
+        records: this.#records,
+        openedFile: (input) => this.#openedFile(input, environment),
+      },
+      ownerKey,
+    )
+    this.#releaseFact(acquisition, [...helpers, call], result, 'managed-driver')
   }
 
   #nativeFileWork(
@@ -877,6 +960,7 @@ class OwnershipSites {
         !node.arguments.some(ts.isSpreadElement)
       ) {
         this.#record({ verdict: 'verified', ownership: 'framework-resource', node, helpers })
+        this.#fileDriver(node, environment, helpers)
       } else {
         const callback =
           this.hasInvocationParameter &&
@@ -999,6 +1083,29 @@ class OwnershipSites {
       if (ts.isVariableStatement(statement) && isConst(statement.declarationList)) {
         for (const item of statement.declarationList.declarations) {
           if (!item.initializer) continue
+          if (
+            this.syntax.nativeFiles &&
+            statement.declarationList.declarations.length === 1 &&
+            ts.isIdentifier(item.name)
+          ) {
+            const opened = this.#openedFile(item.initializer, environment)
+            if (opened) {
+              const fileRelease = this.#fileBoundary
+                ? ({ disposition: 'unresolved', boundary: this.#fileBoundary.at } as const)
+                : fileReleaseAfter(
+                    item.name,
+                    opened,
+                    block.statements.slice(0, index),
+                    { statements: block.statements.slice(index + 1) },
+                    {
+                      provenance: this.syntax.provenance,
+                      records: this.#records,
+                      openedFile: (input) => this.#openedFile(input, environment),
+                    },
+                  )
+              this.#releaseFact(opened, helpers, fileRelease, 'source')
+            }
+          }
           const initialized =
             this.syntax.nativeFiles && statement.declarationList.declarations.length === 1
               ? this.#fileInitializer(item.initializer)

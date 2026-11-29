@@ -90,7 +90,26 @@ call's drain and use its captured generation and cancellation signal.
 `scope.acquire(service, driver)` awaits a temporary resource and returns
 a checked operations facade. The service must be declared in `resources`.
 The driver implements the operational interface and receives the scope's
-signal. The resource facade expires with its owning scope.
+signal. The release parameter has the type returned by the acquisition,
+including any private state it needs to clean up. The caller receives the
+declared operations. The resource facade expires with its owning scope.
+
+For a Node file resource, the driver can retain the handle on its own lease
+and expose a borrowing operation through the service protocol.
+
+```ts
+const reader = await scope.acquire(Reader, {
+  async acquire() {
+    const handle = await open(path, 'r')
+    return { handle, read: () => handle.readFile('utf8') }
+  },
+  release: (lease) => lease.handle.close(),
+})
+const text = await reader.read()
+```
+
+The runtime waits for the release callback's returned completion. If setup
+fails before acquisition returns its lease, setup itself owns compensation.
 
 `scope.withScope(body)` starts a local child with the same captured authority
 and a separate resource journal. It returns a promise for the result after

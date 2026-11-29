@@ -154,6 +154,25 @@ export function makeReport(reports: readonly AnalysisReport[], strict: boolean, 
             },
           }
         }
+        if (
+          obligation.kind === 'direct-effects' &&
+          obligation.evidence.kind === 'native-file-release'
+        ) {
+          const evidence = obligation.evidence
+          return {
+            ...relativeLocation(obligation),
+            evidence: {
+              ...evidence,
+              acquisition: relativeLocation(evidence.acquisition),
+              boundary: relativeLocation(evidence.boundary),
+              helpers: evidence.helpers.map(relativeLocation),
+              ...(evidence.close && { close: relativeLocation(evidence.close) }),
+              ...(evidence.otherAcquisition && {
+                otherAcquisition: relativeLocation(evidence.otherAcquisition),
+              }),
+            },
+          }
+        }
         if (obligation.kind === 'direct-effects' && obligation.evidence.kind === 'native-file-work') {
           return {
             ...relativeLocation(obligation),

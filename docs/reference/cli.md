@@ -73,6 +73,17 @@ Closing the file, handling failure, and releasing a managed driver still have
 separate contracts.
 [Native file ownership examples and measurements](../../benchmarks/corpora/native-file-work)
 
+CL6010 concerns release of an exact acquired file. It can identify an
+unjoined close, a close directed at a different acquisition, or a covered
+exit that skips closure. A `native-file-release` result includes the
+acquisition, the boundary, and any resolved close and competing acquisition.
+Verified establishes a joined close on covered finite completion paths.
+Physical closure requires the canonical close operation to fulfill. A
+driver result is conditional on the runtime admitting the corresponding
+lease. A wrong-target witness with two acquisition sites requires both
+opens to reach the selected path.
+[Native release and failure examples](../../benchmarks/corpora/native-file-release)
+
 The static checker follows genuine Cordis imports, immutable method and service aliases,
 plain literal data, branches and acyclic helpers whose bodies it can inspect. The closed
 callback fragment covers scope-owned registry calls, registry provisions, and spawns with

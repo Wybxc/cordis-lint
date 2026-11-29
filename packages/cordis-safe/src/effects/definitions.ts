@@ -185,6 +185,11 @@ type PublicationReference<Reference> = Reference extends ServiceAccess
     : Reference
   : never
 
+type InvocationResourceDriver<Lease> = {
+  acquire: ResourceDriver<Lease>['acquire']
+  release: (value: NoInfer<Lease>) => ReturnType<ResourceDriver<Lease>['release']>
+}
+
 export interface CallScope<
   Available extends ServiceAccess = EffectService,
   Resources extends EffectService = EffectService,
@@ -216,13 +221,16 @@ export interface CallScope<
     topic: Topic,
     input: NoInfer<Events[Topic]>,
   ): Promise<EmissionResult>
-  acquire<Protocol extends AnyServiceProtocol & Resources>(
+  acquire<
+    Protocol extends AnyServiceProtocol & Resources,
+    Lease extends ProtocolOperationsOf<Protocol> = ProtocolOperationsOf<Protocol>,
+  >(
     service: Protocol,
-    driver: ResourceDriver<ProtocolOperationsOf<Protocol>>,
+    driver: InvocationResourceDriver<Lease>,
   ): Promise<ProtocolOperationsOf<Protocol>>
-  acquire<Operations extends object>(
+  acquire<Operations extends object, Lease extends Operations = Operations>(
     service: OperationalService<Operations> & Resources,
-    driver: ResourceDriver<Operations>,
+    driver: InvocationResourceDriver<Lease>,
   ): Promise<Operations>
 }
 

@@ -616,6 +616,7 @@ function inspectCandidates(
     const forks = facts.map((fact) => {
       if (
         'nativeFile' in fact ||
+        'fileRelease' in fact ||
         fact.verdict !== 'verified' ||
         fact.ownership !== 'framework-child' ||
         fact.authority.root !== scope ||

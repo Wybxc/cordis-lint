@@ -1203,6 +1203,23 @@ physical observations supplement the tracked-work theorem. The source
 analysis reports which completion was joined and where a host transfer
 remains unresolved.
 
+The [file release cohort](../benchmarks/corpora/native-file-release) holds
+the source acquisition, selected call and physical file identity fixed.
+It observes an awaited close, a detached close, a close of another
+handle and a throw that bypasses close. The managed control joins the
+acquire, claim and release for one ticket before acknowledgment.
+`Released` establishes that the driver reported successful completion.
+The driver must return or await the canonical close to link that outcome
+to physical fulfillment. `Leaked` records a reported cleanup failure.
+It does not determine the operating system state.
+
+A driver also owns any file opened before it returns the lease. The
+[Agent Harness pre-handoff regression](../tests/integration/agent-file-prehandoff.test.mjs)
+raises the opening audit error after a real allocation, verifies the
+resource refusal and acknowledgment, and checks the actual descriptor
+is gone. That compensation occurs before the runtime has a release
+callback for the lease.
+
 The source-aware replay uses the same owned-child fact as the async ownership diagnostic.
 The authority path starts at the invocation parameter of the authenticated registration.
 Local aliases, fresh record fields, destructuring and known helper parameters can carry

@@ -27,6 +27,7 @@ const sourceCodes = {
   EFFECTS_CONTINUATION_REUSE: 'CL6007',
   EFFECTS_DETACHED_INVOCATION: 'CL6008',
   EFFECTS_DETACHED_FILE_WORK: 'CL6009',
+  EFFECTS_NATIVE_FILE_RELEASE: 'CL6010',
 } as const
 
 export const sourceDiagnosticCatalog: Readonly<Record<string, { title: string; description: string }>> =
@@ -136,6 +137,11 @@ export const sourceDiagnosticCatalog: Readonly<Record<string, { title: string; d
       title: 'Native file acquisition detached from invocation completion',
       description:
         'Join the native file task from the handler or use a managed resource driver with an awaited release.',
+    },
+    CL6010: {
+      title: 'Native file release does not join the acquired handle',
+      description:
+        'Join the close of the exact acquired FileHandle at the callback or driver boundary.',
     },
   }
 
@@ -282,6 +288,20 @@ type NativeFileWorkEvidence = {
   readonly promiseAssumption?: 'standard-promise-intrinsics'
 }
 
+type NativeFileReleaseEvidence = {
+  readonly kind: 'native-file-release'
+  readonly ownership: 'source' | 'managed-driver'
+  readonly disposition:
+    'joined-close' | 'detached-close' | 'wrong-handle' | 'missing-close' | 'unresolved'
+  readonly acquisition: AnalysisLocation
+  readonly boundary: AnalysisLocation
+  readonly helpers: readonly AnalysisLocation[]
+  readonly close?: AnalysisLocation
+  readonly otherAcquisition?: AnalysisLocation
+  readonly assumption: 'standard-node-file-intrinsics'
+  readonly physicalClose?: 'if-close-fulfills'
+}
+
 type ManagedStagedRollbackEvidence = {
   readonly kind: 'managed-staged-rollback'
   readonly activation: AnalysisLocation
@@ -370,13 +390,20 @@ export interface DirectEffectObligation extends AnalysisLocation {
     | 'derivation-authority'
     | 'ordered-continuation'
     | 'async-work-ownership'
+    | 'native-file-release'
     | 'staged-rollback'
   readonly verdict: 'verified' | 'refuted' | 'unknown'
-  readonly conditionalOn?: 'admitted-invocation' | 'activation-driver-failure' | 'native-file-start'
+  readonly conditionalOn?:
+    | 'admitted-invocation'
+    | 'activation-driver-failure'
+    | 'native-file-start'
+    | 'native-file-opened'
+    | 'managed-file-admitted'
   readonly evidence:
     | DirectEffectEvidence
     | AsyncOwnershipEvidence
     | NativeFileWorkEvidence
+    | NativeFileReleaseEvidence
     | ManagedStagedRollbackEvidence
     | HostContractEvidence
 }
@@ -568,6 +595,21 @@ function freezeObligation(item: AnalysisObligation): AnalysisObligation {
           site: Object.freeze(evidence.site),
           boundary: Object.freeze(evidence.boundary),
           helpers: Object.freeze(evidence.helpers.map((site) => Object.freeze(site))),
+        }),
+      })
+    }
+    if (evidence.kind === 'native-file-release') {
+      return Object.freeze({
+        ...item,
+        evidence: Object.freeze({
+          ...evidence,
+          acquisition: Object.freeze(evidence.acquisition),
+          boundary: Object.freeze(evidence.boundary),
+          helpers: Object.freeze(evidence.helpers.map((site) => Object.freeze(site))),
+          ...(evidence.close && { close: Object.freeze(evidence.close) }),
+          ...(evidence.otherAcquisition && {
+            otherAcquisition: Object.freeze(evidence.otherAcquisition),
+          }),
         }),
       })
     }

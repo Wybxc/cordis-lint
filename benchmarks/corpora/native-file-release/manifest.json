@@ -1,0 +1,152 @@
+{
+  "schema": 1,
+  "cases": [
+    {
+      "id": "file-release/await-alias",
+      "split": "holdout",
+      "group": "native-release",
+      "project": "benchmarks/corpora/native-file-release/tsconfig.json",
+      "file": "benchmarks/corpora/native-file-release/programs.ts",
+      "property": "native-file-release",
+      "phase": "handler",
+      "anchor": {
+        "text": "open(joinedWork.primary, 'r')"
+      },
+      "enclosing": "async (joinedWork) => {",
+      "truth": "satisfies",
+      "rationale": "A const alias preserves the same genuine FileHandle. The selected invocation awaits that exact close while a genuine native read still holds the descriptor.",
+      "oracle": {
+        "kind": "native-filehandle-cordis",
+        "detail": "A real selected callback, exact authored native object/ordinal, kernel descriptor probe and invocation acknowledgment."
+      },
+      "component": "AwaitAlias",
+      "profile": "join"
+    },
+    {
+      "id": "file-release/drop-direct-close",
+      "split": "holdout",
+      "group": "native-release",
+      "project": "benchmarks/corpora/native-file-release/tsconfig.json",
+      "file": "benchmarks/corpora/native-file-release/programs.ts",
+      "property": "native-file-release",
+      "phase": "handler",
+      "anchor": {
+        "text": "open(detachedWork.primary, 'r')"
+      },
+      "enclosing": "async (detachedWork) => {",
+      "truth": "violates",
+      "rationale": "The exact close is invoked without a completion join. A real in-flight read keeps the selected descriptor open beyond handler acknowledgment and retirement.",
+      "oracle": {
+        "kind": "native-filehandle-cordis",
+        "detail": "A real selected callback, exact authored native object/ordinal, kernel descriptor probe and invocation acknowledgment."
+      },
+      "component": "DropClose",
+      "profile": "detach"
+    },
+    {
+      "id": "file-release/await-other-handle",
+      "split": "holdout",
+      "group": "native-release",
+      "project": "benchmarks/corpora/native-file-release/tsconfig.json",
+      "file": "benchmarks/corpora/native-file-release/programs.ts",
+      "property": "native-file-release",
+      "phase": "handler",
+      "anchor": {
+        "text": "open(wrongWork.primary, 'r')"
+      },
+      "enclosing": "async (wrongWork) => {",
+      "truth": "violates",
+      "rationale": "The selected primary FileHandle is read and remains physically open. The awaited close releases a different genuine FileHandle.",
+      "oracle": {
+        "kind": "native-filehandle-cordis",
+        "detail": "A real selected callback, exact authored native object/ordinal, kernel descriptor probe and invocation acknowledgment."
+      },
+      "component": "WrongHandle",
+      "profile": "wrong"
+    },
+    {
+      "id": "file-release/finally-close",
+      "split": "holdout",
+      "group": "native-release",
+      "project": "benchmarks/corpora/native-file-release/tsconfig.json",
+      "file": "benchmarks/corpora/native-file-release/programs.ts",
+      "property": "native-file-release",
+      "phase": "handler",
+      "anchor": {
+        "text": "open(finallyWork.primary, 'r')"
+      },
+      "enclosing": "async (finallyWork) => {",
+      "truth": "satisfies",
+      "rationale": "Both normal return and the selected body failure flow through an awaited close on the same handle. The release barrier holds the invocation and owner.",
+      "oracle": {
+        "kind": "native-filehandle-cordis",
+        "detail": "A real selected callback, exact authored native object/ordinal, kernel descriptor probe and invocation acknowledgment."
+      },
+      "component": "FinallyClose",
+      "profile": "finally"
+    },
+    {
+      "id": "file-release/skip-close-on-throw",
+      "split": "holdout",
+      "group": "native-release",
+      "project": "benchmarks/corpora/native-file-release/tsconfig.json",
+      "file": "benchmarks/corpora/native-file-release/programs.ts",
+      "property": "native-file-release",
+      "phase": "handler",
+      "anchor": {
+        "text": "open(skippedWork.primary, 'r')"
+      },
+      "enclosing": "async (skippedWork) => {",
+      "truth": "violates",
+      "rationale": "A normal result closes. The actual throwing path skips closure and leaves the selected handle open after acknowledgment and owner finish.",
+      "oracle": {
+        "kind": "native-filehandle-cordis",
+        "detail": "A real selected callback, exact authored native object/ordinal, kernel descriptor probe and invocation acknowledgment."
+      },
+      "component": "SkipOnThrow",
+      "profile": "skipped"
+    },
+    {
+      "id": "file-release/host-release-contract",
+      "split": "holdout",
+      "group": "native-release",
+      "project": "benchmarks/corpora/native-file-release/tsconfig.json",
+      "file": "benchmarks/corpora/native-file-release/programs.ts",
+      "property": "native-file-release",
+      "phase": "handler",
+      "anchor": {
+        "text": "open(contractWork.primary, 'r')"
+      },
+      "enclosing": "async (contractWork) => {",
+      "truth": "contract-dependent",
+      "rationale": "The same external release hook can fulfill by closing the exact native handle or reject before close. These host contracts produce different physical outcomes.",
+      "oracle": {
+        "kind": "native-filehandle-cordis",
+        "detail": "A real selected callback, exact authored native object/ordinal, kernel descriptor probe and invocation acknowledgment."
+      },
+      "component": "HostClose",
+      "profile": "host"
+    },
+    {
+      "id": "file-release/managed-file-release",
+      "split": "holdout",
+      "group": "native-release",
+      "project": "benchmarks/corpora/native-file-release/tsconfig.json",
+      "file": "benchmarks/corpora/native-file-release/programs.ts",
+      "property": "native-file-release",
+      "phase": "handler",
+      "anchor": {
+        "text": "scope.acquire(Lease, {"
+      },
+      "enclosing": "async (managedWork, scope) => {",
+      "truth": "satisfies",
+      "rationale": "The actual runtime lease retains exactly its opened FileHandle through its asynchronous release and does not acknowledge while that release is suspended.",
+      "oracle": {
+        "kind": "native-filehandle-cordis",
+        "detail": "A real selected callback, exact authored native object/ordinal, kernel descriptor probe and invocation acknowledgment."
+      },
+      "component": "ManagedClose",
+      "profile": "managed"
+    }
+  ]
+}

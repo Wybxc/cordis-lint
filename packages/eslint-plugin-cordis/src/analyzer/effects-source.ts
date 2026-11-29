@@ -2474,6 +2474,49 @@ function inspectComponent(
         nativeFiles: true,
       })) {
         const location = range(fact.helpers[0] ?? fact.node)
+        if ('fileRelease' in fact) {
+          const release = fact.fileRelease
+          obligations.push({
+            kind: 'direct-effects',
+            phase,
+            check: 'native-file-release',
+            verdict: fact.verdict,
+            ...(fact.verdict !== 'unknown' && {
+              conditionalOn:
+                fact.ownership === 'managed-driver' ? 'managed-file-admitted' : 'native-file-opened',
+            }),
+            evidence: {
+              kind: 'native-file-release',
+              ownership: fact.ownership,
+              disposition: release.disposition,
+              acquisition: range(fact.node),
+              boundary: range(release.boundary),
+              helpers: fact.helpers.map(range),
+              ...('close' in release && { close: range(release.close) }),
+              ...('otherAcquisition' in release && {
+                otherAcquisition: range(release.otherAcquisition),
+              }),
+              assumption: 'standard-node-file-intrinsics',
+              ...(release.disposition === 'joined-close' && { physicalClose: 'if-close-fulfills' }),
+            },
+            ...location,
+          })
+          if (fact.verdict === 'refuted') {
+            diagnostics.push(
+              sourceIssue(
+                {
+                  code: 'EFFECTS_NATIVE_FILE_RELEASE',
+                  path: [],
+                  message:
+                    'This release path reaches completion without joining close on the acquired FileHandle.',
+                },
+                'refusal',
+                range('close' in release ? release.close : release.boundary),
+              ),
+            )
+          }
+          continue
+        }
         if ('nativeFile' in fact) {
           obligations.push({
             kind: 'direct-effects',
