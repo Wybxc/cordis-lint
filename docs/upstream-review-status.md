@@ -11,7 +11,7 @@ The original submissions branched from `4c4726c4976ad8b6399b82e594d6a8b07803112d
 | [#3 Lexical dependency rank](https://github.com/alpha-beta-eta/cordis-rocq/pull/3)        | `scoped-lexical-rank`                 | `2637ad4bcd1ef365f29378224a6d86f24fbc36de` (merge) | Merged                                         |
 | [#4 Conservative catalog extension](https://github.com/alpha-beta-eta/cordis-rocq/pull/4) | `conservative-core-catalogs`          | `8c4d2d487af01bfa85b23a4f4f29dbeea90b1e82` (merge) | Merged                                         |
 | [#5 Observation revisions](https://github.com/alpha-beta-eta/cordis-rocq/pull/5)          | `observation-revisions`               | `fb988fdab2b0e00128d57d6494e3946c4903f4ba`         | Closed without merge. Retained downstream      |
-| [#6 Asynchronous acquisition](https://github.com/alpha-beta-eta/cordis-rocq/pull/6)       | `async-resource-ledger`               | `fc4f39e15813eefa6738a979a0ed67c3aed4fdb4`         | Draft. Native transition boundary              |
+| [#6 Asynchronous acquisition](https://github.com/alpha-beta-eta/cordis-rocq/pull/6)       | `async-resource-ledger`               | `3e648a2f058953ddbd0c5d24bf9ec022d297cb3d`         | Draft. Native reservation and compensation     |
 | [#7 Optional view failure](https://github.com/alpha-beta-eta/cordis-rocq/pull/7)          | `optional-view-failure`               | `4c9c199b8f2f33149b84a76a589d9f5dd43d2e82` (merge) | Merged. Downstream proof reuse described below |
 | [#8 Invocation lifetime](https://github.com/alpha-beta-eta/cordis-rocq/pull/8)            | `invocation-admission-drain`          | `7999cf85bd63dcb3f4641bddb11acbef2ba362f2`         | Draft. Guarded Intersect expiry                |
 | [#11 Exact resource outcomes](https://github.com/alpha-beta-eta/cordis-rocq/pull/11)      | `exact-resource-outcomes`             | `3a09e5fbd72c1c7f175fbabfcbd6f55720d5170f`         | Open. Native exact outcome theorem             |
@@ -88,13 +88,23 @@ modules and the endpoint documentation. Its Core, keys and errors build and inde
 kernel check passed with Rocq 9.1.1, and all six assumption audits closed. The draft
 dropped the standalone ledger and its introductory documentation in `fc4f39e`. Its
 three remaining native modules passed the same build and independent checks with 17
-closed audits. Post-diversion compensation remains open.
+closed audits.
 [Maintainer request](https://github.com/alpha-beta-eta/cordis-rocq/pull/6#issuecomment-7251428833) ·
 [Response](https://github.com/alpha-beta-eta/cordis-rocq/pull/6#issuecomment-7251982555)
 
 An accepted native run that uninstalls every fiber has exactly one release or leak record per journaled `IsAcq` token. The proof excludes duplicate outcomes and revival of a consumed undo token. It uses bounded bodies, total provisioning, well-behaved operations, uniform inverses and the contextual inverse compatibility of `StateInv.sinv_step`. This result establishes accounting for committed operations. [Exact outcome theorem](https://github.com/Wybxc/cordis-rocq/blob/faeb7e94abdc872cdb6f2e4bdf502528c4dde64f/errors/theories/ResourceExactness.v)
 
-The native examples cover a late landing, a refused preparation, release and leak, distinct committed tokens on successive episodes, and complete retirement. After `LDivert`, Core rejects the loading step. A restart can also recreate the same fiber, program, view and allocator value before a commit. A separate reservation must identify the original episode. Representing never-committed physical results, combining the ledger with the Core boundary, and proving joint recovery and progress remain open. The driver supplies the physical outcome. [Native boundary on the draft branch](https://github.com/Wybxc/cordis-rocq/blob/faeb7e94abdc872cdb6f2e4bdf502528c4dde64f/errors/theories/AsyncResourceBoundary.v)
+The current draft attaches a fresh reservation ordinal to the original native Loading
+episode. A matching live result still lands through the real `LStep` and records its
+journal token. An accepted `LDivert` or `ORestart` detaches the old reservation. A late
+success on that ordinal enables a compensation claim and a unique release or leak receipt,
+with the native state unchanged. Checked examples exercise the native transitions and a
+restart that reuses the fiber, capture, and allocator clock. Core, keys, and errors built
+on Rocq 9.1.1, both native draft modules passed an independent kernel check, and the
+27 remaining assumption audits closed. Host outcome authenticity, joint recovery, and
+joint progress remain open.
+[Reservation proof](https://github.com/Wybxc/cordis-rocq/blob/3e648a2f058953ddbd0c5d24bf9ec022d297cb3d/errors/theories/AsyncResourceReservation.v) ·
+[Compensation follow-up](https://github.com/alpha-beta-eta/cordis-rocq/pull/6#issuecomment-7252160663)
 
 Downstream already checks the startup journal and late cleanup over admitted runtime traces. It projects a host cleanup outcome to `Resource.rstep` when the corresponding acquisition is the exact enabled managed undo. It also checks real SQLite and file acquisition order, stale completion, release, and old-request drain. These are step-level bridges and engineering evidence while the upstream calculus integration is open. [Startup accounting](../verification/rocq/StartupLifetime.v) · [Structured startup fixtures](../verification/conformance/structured-startup-evidence.mjs)
 
