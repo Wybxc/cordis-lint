@@ -161,7 +161,11 @@ export function verifyReactionChronology(replay, trace, refusedAt = -1) {
   return verifyTrace(replay, trace, wireChronological, refusedAt)
 }
 
-export function verifyReactionReceiptPair(replay, chronologicalReplay, { trace, chronology, probes }) {
+export function verifyReactionReceiptPair(
+  replay,
+  chronologicalReplay,
+  { trace, chronology, probes, chronologicalProbes = [] },
+) {
   const direct = verifyReactionTrace(replay, trace)
   const chronological = verifyReactionChronology(chronologicalReplay, chronology)
   const lifecyclePositions = chronology
@@ -176,6 +180,9 @@ export function verifyReactionReceiptPair(replay, chronologicalReplay, { trace, 
       chronology.toSpliced(position, 0, { kind: 'lifecycle', event }),
       position,
     )
+  }
+  for (const { index, event } of chronologicalProbes) {
+    verifyReactionChronology(chronologicalReplay, chronology.toSpliced(index, 0, event), index)
   }
   return { direct, chronological }
 }

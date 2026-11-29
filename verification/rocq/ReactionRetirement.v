@@ -76,6 +76,13 @@ Definition clean generation :=
 Definition clean_enabled s g := P.P.present (P.next (publication s) (clean g)).
 Definition unqueued_clean_enabled s g := negb (D.member g (queued s)) && clean_enabled s g.
 
+Definition remove_attachment instance :=
+  P.Ordinary (X.Lifecycle (A.Ordinary (J.Lifecycle (D.Remove instance)))).
+Definition attachment_removal_enabled s instance :=
+  P.P.present (P.next (publication s) (remove_attachment instance)).
+Definition pending_attachment_removal s :=
+  existsb (attachment_removal_enabled s) (map fst (A.attachments (reaction_state s))).
+
 Definition pump_boundary s :=
   match X.frame (P.timeline (publication s)), D.active_batch (D.routing_state (direct s)) with
   | X.Idle, None => true
@@ -109,7 +116,8 @@ Definition next s command :=
         (state (publication s) (queued s ++ [g]))
   | PumpEnd =>
       D.guarded (pump_boundary s &&
-        negb (existsb (unqueued_clean_enabled s) (map fst (D.episodes (direct s))))) s
+        negb (existsb (unqueued_clean_enabled s) (map fst (D.episodes (direct s)))) &&
+        negb (pending_attachment_removal s)) s
   | DrainBarrier => D.guarded (drain_ready s) s
   end.
 
@@ -185,6 +193,7 @@ Theorem accepted_pump_covers_cleanup_offers s after :
   forall g target, P.next (publication s) (clean g) = Some target -> In g (queued s).
 Proof.
   cbn [next]. intros Accepted. apply D.guarded_accept in Accepted as [Guard ->].
+  apply andb_true_iff in Guard as [Guard _].
   apply andb_true_iff in Guard as [Boundary Complete]. apply negb_true_iff in Complete.
   split; [reflexivity|]. split; [exact Boundary|].
   intros g target Enabled.
@@ -195,6 +204,29 @@ Proof.
     { apply existsb_exists. exists g. split; [exact Located|].
       unfold unqueued_clean_enabled, clean_enabled. now rewrite Membership, Enabled. }
     congruence.
+Qed.
+
+(** The check asks the same reaction publication reducer whether Remove is
+    admissible. A pre-Begin cancellation and a previously begun attachment
+    whose episode has drained both need physical removal before PumpEnd. *)
+Theorem accepted_pump_has_no_removable_attachment s after instance row :
+  next s PumpEnd = Some after ->
+  A.attached_instance (reaction_state s) instance = Some row ->
+  P.next (publication s) (remove_attachment instance) = None.
+Proof.
+  cbn [next]. intros Accepted Attached.
+  apply D.guarded_accept in Accepted as [Guard _].
+  apply andb_true_iff in Guard as [_ NoRemove]. apply negb_true_iff in NoRemove.
+  unfold A.attached_instance in Attached. apply D.get_recorded in Attached.
+  pose proof (in_map fst _ _ Attached) as Member. cbn [fst] in Member.
+  unfold pending_attachment_removal in NoRemove.
+  destruct (P.next (publication s) (remove_attachment instance)) as [target|] eqn:Enabled;
+    [|reflexivity].
+  assert (Found : existsb (attachment_removal_enabled s)
+      (map fst (A.attachments (reaction_state s))) = true).
+  { apply existsb_exists. exists instance. split; [exact Member|].
+    unfold attachment_removal_enabled. now rewrite Enabled. }
+  congruence.
 Qed.
 
 Theorem accepted_drain_barrier_is_quiet_and_does_not_step s after :
@@ -216,4 +248,5 @@ End ReactionRetirement.
 Print Assumptions ReactionRetirement.accepted_enqueue_records_actual_cleanup_offer.
 Print Assumptions ReactionRetirement.accepted_cleanup_requires_exact_FIFO_head.
 Print Assumptions ReactionRetirement.accepted_pump_covers_cleanup_offers.
+Print Assumptions ReactionRetirement.accepted_pump_has_no_removable_attachment.
 Print Assumptions ReactionRetirement.accepted_drain_barrier_is_quiet_and_does_not_step.

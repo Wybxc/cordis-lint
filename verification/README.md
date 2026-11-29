@@ -102,6 +102,12 @@ attachment and its first Begin. The fixture keeps an equal-priority peer live
 and installs a new subject generation at the same root slot. The raw and
 chronological checkers both validate the history and reject a changed edge,
 an ordinary spawn in place of the attachment, and a capture of the peer.
+Two additional runs use the same sealed source. The host records the exact
+owner or subject retirement request while the child is still waiting. The
+source observer requires the corresponding Close and one later physical
+Remove, with no Begin for that child. The trace checkers refuse a Remove
+before Close and a Begin after Close. An observation that ends with the child
+still pending is incomplete.
 [Sealed reaction fixture](conformance/sealed-reaction-evidence.mjs)
 
 For the same captures, the extracted Intersect checker uses the physical
@@ -136,6 +142,25 @@ survives child cancellation and unload until an accepted `LRemove` proves
 physical absence. The lifetime theorem covers accepted native ledger traces.
 The two TypeScript schedules supply finite correspondence evidence.
 [Native pending ledger](rocq/PendingIntersectAttachment.v)
+
+For an already matched unbegun attachment, an accepted direct Remove can
+be simulated by two accepted native steps, cancellation followed by physical
+removal. The proof uses the exact child and generation maps, a valid native
+ledger, and native well-formedness. The original native binding for the
+subject remains unchanged. Maintaining the maps across arbitrary executions
+is a separate proof obligation.
+[Native cancellation and removal](rocq/UnbegunNativeRemove.v) ·
+[Direct removal simulation](rocq/UnbegunDirectProjection.v)
+
+A same-slot restart keeps an admitted SQLite reader on its original
+generation while the old provider drains. During that drain, a waiting
+sibling never begins and is physically removed. The reader finishes before
+the old connection closes and the replacement generation opens a new one.
+An accepted PumpEnd leaves no enabled attachment Remove. The replay refuses
+both a completion before the unbegun child is removed and a completion
+between the begun child's Finish and Remove.
+[Retirement boundary proof](rocq/ReactionRetirement.v) ·
+[Same-slot SQLite regression](conformance/reaction-restart-evidence.mjs)
 
 The startup checker reuses the joint reservation and release transitions. It
 checks the attached actor's current view against its exact subject and restores
@@ -236,7 +261,11 @@ acquisitions and both cleanup outcomes through the extracted `Resource.rstep`. A
 release is observed as the model's `RFail` transition. The gate compares the held, released and
 leaked token ledgers as well as the managed contribution state. Resource acquisition rejection
 has its own runtime tests. The extracted resource scenario covers successful acquisition
-followed by normal or failed cleanup.
+followed by normal or failed cleanup. The reference instantiates upstream
+`ResourceExactness`. Accepted prefixes have no duplicate outcome tokens.
+After full unload, every tagged acquisition in the native journal has one
+release outcome or one leak outcome. The host reports whether release succeeded.
+[Exact outcomes in the resource reference](rocq/ResourceExactnessBridge.v)
 
 [ContributionBuckets.v](rocq/ContributionBuckets.v) represents the shared runtime store
 as ordered key buckets over upstream `Contrib`. A registration extends one bucket with

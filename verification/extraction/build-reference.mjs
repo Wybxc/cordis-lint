@@ -131,6 +131,7 @@ export async function withRocqReference(
 
     for (const proof of [
       'Extract.v',
+      'ResourceExactnessBridge.v',
       'TokenErasure.v',
       'TokenContribBridge.v',
       'TokenErasureTrace.v',
@@ -370,6 +371,8 @@ export async function withRocqReference(
             'QualifiedIntersectExamples.v',
             'PendingIntersectAttachment.v',
             'PendingIntersectExamples.v',
+            'UnbegunNativeRemove.v',
+            'UnbegunDirectProjection.v',
             'QualifiedIntersectExtract.v',
           ],
           'qualified-intersect-replay.ml',

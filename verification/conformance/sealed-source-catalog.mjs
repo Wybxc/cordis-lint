@@ -657,25 +657,43 @@ export async function withSealedSourceCatalog(artifact, run, candidate) {
       handles.set(handle, instance.instance)
       return handle
     }
-    function attachReaction(live, owner, component, subject) {
+    function attachReaction(live, owner, component, subject, retireBeforeBegin) {
       const { handles, attachments } = issued(live)
       requireEvidence(prepared.reactions, 'Expected a sealed reaction runtime.')
       const at = observedTrace(live).length
       const { instances } = live.inspect()
-      const activeGeneration = (handle) => {
+      const activeEndpoint = (handle) => {
         const anchor = handles.get(handle)
         const endpoint = instances.find((row) => row.instance === anchor)
         requireEvidence(endpoint?.phase === 'active', 'Expected an active sealed root handle.')
-        return endpoint.generation
+        return endpoint
       }
+      const parent = activeEndpoint(owner)
+      const target = activeEndpoint(subject)
+      requireEvidence(
+        retireBeforeBegin === undefined ||
+          retireBeforeBegin === 'owner' ||
+          retireBeforeBegin === 'subject',
+        'Expected a specific endpoint for a sealed pre-Begin cancellation.',
+      )
       const expected = {
         at,
-        owner: activeGeneration(owner),
-        subject: activeGeneration(subject),
+        owner: parent.generation,
+        subject: target.generation,
         component: live.lifecycleTraceIdentity({ kind: 'placement', realm, component }),
       }
       requireEvidence(expected.component !== undefined, 'Expected a sealed reaction placement.')
       const handle = live.react(owner, component, subject, undefined)
+      if (retireBeforeBegin !== undefined) {
+        const anchor = retireBeforeBegin === 'owner' ? parent : target
+        expected.retirement = {
+          endpoint: retireBeforeBegin,
+          at: observedTrace(live).length,
+          instance: anchor.instance,
+          generation: anchor.generation,
+        }
+        live.requestDispose(retireBeforeBegin === 'owner' ? owner : subject)
+      }
       attachments.push(expected)
       return handle
     }

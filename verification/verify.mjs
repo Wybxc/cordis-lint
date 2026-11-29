@@ -142,7 +142,11 @@ import {
   verifyQualifiedIntersectEvidence,
   verifyQualifiedPendingAttachments,
 } from './conformance/qualified-intersect-evidence.mjs'
-import { runSealedReactionEvidence } from './conformance/sealed-reaction-evidence.mjs'
+import {
+  runSealedPendingReactionEvidence,
+  runSealedReactionEvidence,
+} from './conformance/sealed-reaction-evidence.mjs'
+import { runPendingSameSlotEvidence } from './conformance/reaction-restart-evidence.mjs'
 import { runSealedSourceCatalogEvidence } from './conformance/sealed-source-evidence.mjs'
 import {
   runReactionReplayEvidence,
@@ -302,6 +306,22 @@ await withRocqReference(
     console.log(
       'Rocq interrupted reaction sweep: refused early Begin for a stale ancestor and subject.',
     )
+    const restartedReaction = await runPendingSameSlotEvidence(api)
+    const restarted = verifyReactionReceiptPair(
+      reactionReplay,
+      reactionRetirementReplay,
+      restartedReaction,
+    )
+    console.log(
+      `Rocq same-slot reaction restart: ${restarted.direct} direct and ${restarted.chronological} chronological receipts. Refused both premature pump completions and the premature drain.`,
+    )
+    for (const endpoint of ['owner', 'subject']) {
+      const removed = await runSealedPendingReactionEvidence(endpoint)
+      const checked = verifyReactionReceiptPair(reactionReplay, reactionRetirementReplay, removed)
+      console.log(
+        `Rocq sealed pending reaction (${endpoint}): ${checked.direct} direct and ${checked.chronological} chronological receipts for the anchored cancellation.`,
+      )
+    }
     const reactionStartup = await verifyReactionStartupReplay(
       api,
       reactionReplay,

@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { createHook } from 'node:async_hooks'
 import { prepareSealedSourceCatalog, withSealedSourceCatalog } from './sealed-source-catalog.mjs'
 
 export const sealedReactionFixture = Object.freeze({
@@ -155,4 +156,109 @@ export async function runSealedReactionEvidence() {
     },
   )
   return { ...evidence, manifest: artifact.manifest }
+}
+
+/** Runs a sealed attachment cancelled in the active scheduler before its first Begin. */
+export async function runSealedPendingReactionEvidence(endpoint = 'subject') {
+  const artifact = await prepareSealedSourceCatalog({
+    entry: 'entry.ts',
+    files: sealedReactionFixture,
+    profile: 'reactions',
+  })
+  return withSealedSourceCatalog(
+    artifact,
+    async ({ entry, createRuntime, installRoot, attachReaction, observe }) => {
+      const runtime = createRuntime({ roots: entry.roots, traceRetirementScheduling: true })
+      const owner = installRoot(runtime, entry.Plugin, 10)
+      const trigger = installRoot(runtime, entry.Plugin, 11)
+      const peer = installRoot(runtime, entry.Agent, 20)
+      const subject = installRoot(runtime, entry.Agent, 21)
+      const atPeerSlot = ({ scope }) =>
+        scope.length === 1 && scope[0][0] === 'root' && scope[0][1] === 20
+      const { generation: peerGeneration } = runtime.inspect().instances.find(atPeerSlot)
+      let armed = true
+      let hookError
+      let effect
+      const hook = createHook({
+        init(_id, kind) {
+          if (!armed || kind !== 'PROMISE') return
+          armed = false
+          try {
+            effect = attachReaction(runtime, owner, entry.Effect, subject, endpoint)
+          } catch (error) {
+            hookError = error
+          }
+        },
+      })
+      try {
+        hook.enable()
+        try {
+          runtime.requestDispose(trigger)
+        } finally {
+          hook.disable()
+        }
+        assert.ifError(hookError)
+        assert.ok(effect)
+        await runtime.settle()
+        assert.equal(
+          runtime.inspect().instances.some(({ component }) => component === 'effect'),
+          false,
+        )
+        assert.equal(runtime.inspect().instances.find(atPeerSlot).generation, peerGeneration)
+      } finally {
+        await Promise.all([
+          runtime.dispose(owner),
+          runtime.dispose(subject),
+          runtime.dispose(trigger),
+          runtime.dispose(peer),
+        ])
+        if (effect) await runtime.dispose(effect)
+      }
+      const report = observe(runtime)
+      const { trace, attachments, sourceRows } = report
+      const chronology = runtime.takeChronologicalTrace()
+      assert.deepEqual(
+        chronology.filter(({ kind }) => kind === 'lifecycle').map(({ event }) => event),
+        trace,
+      )
+      assert.deepEqual(runtime.inspect(), { instances: [], cleanupFailures: [] })
+      assert.equal(attachments.length, 1)
+      const [attachment] = attachments
+      const { event, retirement } = attachment
+      assert.deepEqual(attachment.begins, [])
+      assert.ok(
+        sourceRows.some(({ component, observed }) => component === event.component && !observed),
+      )
+      const endpointClean = trace.findIndex(
+        ({ kind, generation }) => kind === 'clean' && generation === retirement.generation,
+      )
+      assert.ok(retirement.remove < endpointClean)
+      const probes = [
+        {
+          index: retirement.close,
+          event: trace[retirement.remove],
+          reason: 'remove the still-awaited attachment before the anchored endpoint closes',
+        },
+        {
+          index: retirement.remove,
+          event: {
+            kind: 'begin',
+            instance: event.instance,
+            view: [[event.service, event.subject]],
+            generation:
+              Math.max(...trace.flatMap((row) => (row.kind === 'begin' ? [row.generation] : []))) + 1,
+          },
+          reason: 'begin the pending attachment after the anchored endpoint closes',
+        },
+      ]
+      return {
+        ...report,
+        chronology,
+        probes,
+        endpointClean,
+        peerGeneration,
+        manifest: artifact.manifest,
+      }
+    },
+  )
 }

@@ -12,6 +12,42 @@ const inert = new Set([
   'remove',
 ])
 
+/** Checks one trusted host retirement anchor against the finite observed lifecycle. */
+export function observeUnbegunRemoval(trace, { at, begins, event }, retirement) {
+  const { instance } = event
+  assert.ok(
+    (retirement.endpoint === 'owner' || retirement.endpoint === 'subject') &&
+      retirement.generation === event[retirement.endpoint],
+    'Unbegun removal must refer to the independently anchored attachment endpoint.',
+  )
+  assert.ok(at < retirement.at, 'Retirement must follow the observed attachment.')
+  assert.deepEqual(
+    trace[retirement.at],
+    { kind: 'request', instance: retirement.instance, action: 'dispose' },
+    'Expected the independently anchored retirement request.',
+  )
+  assert.ok(
+    begins.length === 0 &&
+      !trace.some((entry) => entry.kind === 'begin' && entry.instance === instance),
+    'The cancelled attachment must never begin.',
+  )
+  const close = trace.findIndex(
+    (entry) =>
+      entry.kind === 'close' &&
+      entry.generation === retirement.generation &&
+      entry.generations.includes(retirement.generation),
+  )
+  assert.ok(retirement.at < close, 'Expected physical Close of the exact requested endpoint.')
+  const removals = trace.flatMap((entry, index) =>
+    entry.kind === 'remove' && entry.instance === instance ? [index] : [],
+  )
+  assert.ok(
+    removals.length === 1 && close < removals[0],
+    'Expected one physical child Remove after the exact endpoint Close.',
+  )
+  return { ...retirement, close, remove: removals[0] }
+}
+
 /** Matches the observed physical catalog and every structural attempt to the sealed source rows. */
 export function observeSourceCatalog(
   assembly,
@@ -144,7 +180,7 @@ export function observeSourceCatalog(
         addInstance(event.instance, event.component)
         break
       case 'attach-reaction': {
-        const expected = expectedAttachments[attachments.length]
+        const { retirement, ...expected } = expectedAttachments[attachments.length] ?? {}
         assert.deepEqual(
           { at: index, owner: event.owner, subject: event.subject, component: event.component },
           expected,
@@ -163,7 +199,7 @@ export function observeSourceCatalog(
           ),
           'The independently anchored subject must export the exact physical lane.',
         )
-        const attachment = { at: index, event, begins: [] }
+        const attachment = { at: index, event, begins: [], ...(retirement && { retirement }) }
         addInstance(event.instance, event.component, attachment)
         attachments.push(attachment)
         break
@@ -220,8 +256,12 @@ export function observeSourceCatalog(
   }
   assert.equal(current.size, 0, 'An unacknowledged source attempt has no complete observation.')
   assert.equal(attachments.length, expectedAttachments.length, 'Missing observed reaction attachment.')
-  for (const { begins } of attachments) {
-    assert.ok(begins.length, 'Each sealed host attachment must reach an observed Begin.')
+  for (const attachment of attachments) {
+    if (attachment.retirement) {
+      attachment.retirement = observeUnbegunRemoval(trace, attachment, attachment.retirement)
+    } else {
+      assert.ok(attachment.begins.length, 'Each sealed host attachment must reach an observed Begin.')
+    }
   }
   return {
     trace,

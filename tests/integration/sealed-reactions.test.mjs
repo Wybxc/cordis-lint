@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import {
+  runSealedPendingReactionEvidence,
   runSealedReactionEvidence,
   sealedReactionFixture,
 } from '../../verification/conformance/sealed-reaction-evidence.mjs'
@@ -8,6 +9,8 @@ import {
   prepareSealedSourceCatalog,
   withSealedSourceCatalog,
 } from '../../verification/conformance/sealed-source-catalog.mjs'
+
+import { observeUnbegunRemoval } from '../../verification/conformance/source-catalog-observation.mjs'
 
 const request = { entry: 'entry.ts', files: sealedReactionFixture, profile: 'reactions' }
 
@@ -103,4 +106,46 @@ test('source observation requires the independently anchored host input for each
       await Promise.all([runtime.dispose(owner), runtime.dispose(provider)])
     }
   })
+})
+
+test('sealed pending reaction needs exact endpoint Close and a later physical child Remove', async () => {
+  for (const endpoint of ['owner', 'subject']) {
+    const { trace, attachments, endpointClean } = await runSealedPendingReactionEvidence(endpoint)
+    const [attachment] = attachments
+    const { event, retirement } = attachment
+    assert.equal(retirement.endpoint, endpoint)
+    assert.equal(retirement.generation, event[endpoint])
+    assert.ok(attachment.at < retirement.at && retirement.at < retirement.close)
+    assert.ok(retirement.close < retirement.remove && retirement.remove < endpointClean)
+    assert.throws(
+      () => observeUnbegunRemoval(trace.slice(0, retirement.remove), attachment, retirement),
+      /one physical child Remove/,
+    )
+    const removal = trace[retirement.remove]
+    const early = trace.toSpliced(retirement.remove, 1).toSpliced(retirement.close, 0, removal)
+    assert.throws(
+      () => observeUnbegunRemoval(early, attachment, retirement),
+      /one physical child Remove after the exact endpoint Close/,
+    )
+    const alternateGeneration = event[endpoint === 'owner' ? 'subject' : 'owner']
+    assert.throws(
+      () =>
+        observeUnbegunRemoval(trace, attachment, { ...retirement, generation: alternateGeneration }),
+      /independently anchored attachment endpoint/,
+    )
+    const wrongClose = trace.toSpliced(retirement.close, 1, {
+      ...trace[retirement.close],
+      generation: alternateGeneration,
+      generations: [alternateGeneration],
+    })
+    assert.throws(
+      () => observeUnbegunRemoval(wrongClose, attachment, retirement),
+      /physical Close of the exact requested endpoint/,
+    )
+    const forgedBegin = trace.toSpliced(retirement.remove, 0, {
+      kind: 'begin',
+      instance: event.instance,
+    })
+    assert.throws(() => observeUnbegunRemoval(forgedBegin, attachment, retirement), /must never begin/)
+  }
 })
