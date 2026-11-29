@@ -245,17 +245,28 @@ let source_binding word =
   | ["m"; target; source] -> ScopeWord.Project (nat target, nat source)
   | _ -> invalid_arg ("invalid source scope binding " ^ word)
 
+let ordered_refusal joint = function
+  | ["ordered-next-refused"; request; index; call; work] ->
+      Some (OrderedHistory.observed_redemption joint (nat request) (nat index) (nat call)
+        = Some (nat work))
+  | _ -> None
+
+let replay_with_ordered_refusal joint replay state words =
+  match ordered_refusal (joint state) words with
+  | Some accepted -> (accepted, state)
+  | None -> replay state words
+
 let run_joint () =
   let state = ref JointReplay.initial in
-  for_lines (fun words ->
-    let accepted, next = match words with
+  let replay state = function
       | ["source-fork"; parent; ticket; child; owner; registry; registration; receiver; bindings] ->
           let origin = SourceFork.{ source_owner = nat owner; source_registry = nat registry;
                                     source_registration = nat registration } in
-          SourceFork.replay_source_fork !state
+          SourceFork.replay_source_fork state
             (nat parent) (nat ticket) (nat child) origin (csv source_binding bindings) (nat receiver)
-      | _ -> JointReplay.replay_one !state (command words)
-    in
+      | words -> JointReplay.replay_one state (command words) in
+  for_lines (fun words ->
+    let accepted, next = replay_with_ordered_refusal Fun.id replay !state words in
     state := next;
     print_accepted accepted)
 
@@ -488,12 +499,15 @@ let print_catalog_rank state =
   let sorted = JointReplay.R.fixed_catalog_order rows in
   Printf.printf "{\"ranked\":%b}\n%!" (Option.is_some sorted)
 
+let publication_joint state = Chronology.base (PublicationReplay.timeline state)
+
 let run_chronological () =
   let state = ref PublicationReplay.initial in
+  let replay current words = PublicationReplay.replay_one current (publication_command words) in
   for_lines (function
-    | ["ranked-catalog"] -> print_catalog_rank (Chronology.base (PublicationReplay.timeline !state))
+    | ["ranked-catalog"] -> print_catalog_rank (publication_joint !state)
     | words ->
-      let accepted, next = PublicationReplay.replay_one !state (publication_command words) in
+      let accepted, next = replay_with_ordered_refusal publication_joint replay !state words in
       state := next;
       print_accepted accepted)
 
@@ -506,9 +520,11 @@ let run_retirement_scheduling () =
   let state = ref RetirementScheduling.initial in
   for_lines (fun words ->
     let pending = (!state).RetirementScheduling.queued <> [] in
-    let (accepted, next), classified = match words with
-      | ["retirement-drained"] -> RetirementBarrier.replay_one !state, true
-      | _ ->
+    let joint = publication_joint (!state).RetirementScheduling.publication in
+    let (accepted, next), classified = match ordered_refusal joint words, words with
+      | Some accepted, _ -> (accepted, !state), false
+      | None, ["retirement-drained"] -> RetirementBarrier.replay_one !state, true
+      | None, _ ->
           let command = retirement_command words in
           RetirementScheduling.replay_one !state command, DrainProfile.event_drainb command in
     state := next;
@@ -548,8 +564,9 @@ let reaction_command = function
 
 let run_reactions () =
   let state = ref ReactionCheck.initial in
+  let replay current words = ReactionStartup.replay_one current (reaction_command words) in
   for_lines (fun words ->
-    let accepted, next = ReactionStartup.replay_one !state (reaction_command words) in
+    let accepted, next = replay_with_ordered_refusal ReactionCheck.joined replay !state words in
     state := next;
     print_accepted accepted)
 
@@ -563,8 +580,10 @@ let reaction_scheduling_command = function
 
 let run_reaction_retirement () =
   let state = ref ReactionRetirement.initial in
+  let joint state = ReactionPublication.joined state.ReactionRetirement.publication in
+  let replay current words = ReactionRetirement.replay_one current (reaction_scheduling_command words) in
   for_lines (fun words ->
-    let accepted, next = ReactionRetirement.replay_one !state (reaction_scheduling_command words) in
+    let accepted, next = replay_with_ordered_refusal joint replay !state words in
     state := next;
     print_accepted accepted)
 

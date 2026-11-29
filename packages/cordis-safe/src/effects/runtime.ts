@@ -1163,13 +1163,12 @@ class DirectRuntime implements LifecycleRuntime {
               scope,
               input,
               (forwarded, abort) => enter(index + 1, forwarded, abort),
-              (work) =>
-                trace?.emit({
-                  kind: 'ordered-next',
-                  request: request!,
-                  index,
-                  call: execution.call!,
-                  work,
+              trace &&
+                ((kind, work) => {
+                  const event = { kind, request: request!, index, call: execution.call!, work }
+                  // A refused attempt observes an existing ticket in the physical trace.
+                  if (kind === 'ordered-next-refused') trace.record(event)
+                  else trace.emit(event)
                 }),
             ),
           )

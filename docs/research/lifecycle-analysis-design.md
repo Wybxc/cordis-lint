@@ -203,8 +203,8 @@ scheduled callback must reach an authentic scope operation after closure.
 Argument evaluation can throw before a scope operation is attempted.
 [Shared source check](../../packages/eslint-plugin-cordis/src/analyzer/plain-record.ts)
 
-Against the original `f79a1c0` baseline, the unchanged development corpus
-now certifies 10 of 11 satisfying subjects, up from 8 of 11. The additional
+The first shared-record comparison at `ad25c25` used the original
+`f79a1c0` baseline. The unchanged development corpus certifies 10 of 11 satisfying subjects, up from 8 of 11. The additional
 certifications are the own-field call and the destructured alias. Two incorrect
 certifications become Unknown. All ten development violations still lack a
 source witness in this corpus, so measured defect recall is 0/10. A separate
@@ -215,11 +215,59 @@ source-word checker uses a separate source profile.
 [Real continuation cases](../../packages/eslint-plugin-cordis/test/affine-continuation.test.mjs) ·
 [Detached-call cases](../../packages/eslint-plugin-cordis/test/async-source-witness.test.mjs)
 
+## Call binding and loop completion
+
+Continuation analysis shares a lexical stability check with async ownership.
+When a helper has mutable parameters, the continuation analysis needs evidence
+for the values at each read. It now leaves the affected flow Unknown. TypeScript
+erases explicit `this` parameters, so they occupy no runtime argument position.
+A spread can occupy multiple positions, and an unsupported spread carrying
+authority leaves the flow Unknown.
+
+Three additional regression subjects previously received an upper bound of zero.
+All three execute an actual second attempt in an admitted Cordis invocation.
+The erased-receiver case now has a static witness. The mutation and spread cases
+remain Unknown. These regressions sit outside the frozen accuracy denominator.
+
+The analyzer follows definite first iterations of supported loops. A false
+pre-test skips the body. A first iteration whose paths return or throw
+determines how the helper completes. A false post-test allows one body execution.
+Unresolved repetition and loop jumps retain a conservative approximation.
+
+On the fixed development corpus, the first-iteration return moves from Unknown
+to Refuted. Static detection is now 1/10 with 10/11 correct cases certified and
+zero observed false certifications or false refutations. Held-out outcomes are
+unchanged.
+[Binding and control regressions](../../packages/eslint-plugin-cordis/test/affine-continuation.test.mjs) ·
+[Updated comparison](../../benchmarks/corpora/lifecycle/iteration-comparison.json)
+
+## Observed continuation reuse
+
+The controlled deployment runner executes the original eight async handlers
+with both their short-circuit and forwarding inputs and runs the two synchronous
+violations. The runtime records the
+actual duplicate guard with the request, ordered position, call and work ticket.
+The first work must finish before the async witness is counted. A spoofed error
+message, a foreign caller or a rejected first `next()` produces no repeat receipt.
+A handled duplicate still leaves a receipt. A detached callback with the same
+async context can also reach the guard after acknowledgment. A failed activation supplies a
+separate control for deployment admission.
+
+These are concrete executions of the original handlers, including their actual
+terminal registration. The harness can request tracing without changing any
+handler or label. The runner reports its receipts separately from static
+verdicts. A controlled deployment witnesses a failure for its input and
+physical selection. General source certification still needs an argument from
+TypeScript to the source analysis and the named lifecycle property.
+[Deployment runner](../../benchmarks/corpora/lifecycle/deployment-oracle.mjs)
+
 ## Independently witnessed application failures
 
 Three additional subjects were selected from working applications and replayed
 without running the analyzer. They belong to a separate validation cohort.
-They leave the first comparison's frozen labels and denominators intact.
+They leave the first comparison's frozen labels and denominators intact. The
+[recovery evaluation](../../benchmarks/corpora/recovery) executes the published
+DSH and report C2 pairs with matched positive controls.
 
 - **Plugin recovery.** The published `dsh-free-search@0.9.82` settings route
   initially responds with HTTP 200. After a real system-prompt dependency

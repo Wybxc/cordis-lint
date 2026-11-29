@@ -141,6 +141,7 @@ export function wireDirectLifecycle(event) {
     case 'ordered-discard':
       return `${kind} ${event.request} ${event.index} ${event.call}`
     case 'ordered-next':
+    case 'ordered-next-refused':
       return `${kind} ${event.request} ${event.index} ${event.call} ${event.work}`
     case 'route-end':
       return `route-end ${event.request} ${Number(event.successful)}`

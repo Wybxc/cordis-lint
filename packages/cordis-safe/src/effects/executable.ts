@@ -87,18 +87,21 @@ export function continueOnce<Input, Output>(
   owner: InvocationScope,
   input: Input,
   enter: (input: Input, signal: AbortSignal) => Promise<Selection<Output>>,
-  observe?: (work: number) => void,
+  observe?: (kind: 'ordered-next' | 'ordered-next-refused', work: number) => void,
 ): Continuation<Input, Output> {
-  let used = false
+  let usedWork: number | undefined
   return (...args) => {
     if (!owner.ownsExecution()) throw new TypeError('Continuation is outside its owning invocation.')
-    if (used) throw new TypeError('Continuation has already been used.')
+    if (usedWork !== undefined) {
+      observe?.('ordered-next-refused', usedWork)
+      throw new TypeError('Continuation has already been used.')
+    }
     // Reserve on the actual invocation before queuing the next scope.
     return owner.trackContinuation(
       () => Promise.resolve().then(() => enter(args.length ? args[0] : input, owner.signal)),
       (work) => {
-        used = true
-        observe?.(work)
+        usedWork = work
+        observe?.('ordered-next', work)
       },
     )
   }

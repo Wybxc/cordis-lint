@@ -1,6 +1,7 @@
 (** Extract the joint checker and its source-authority transition together. *)
 Require Import JointLifecycle.
 Require SourceScopeRefinement ReactionReplay ReactionStartupReplay ReactionPublication ReactionRetirement.
+Require OrderedContinuationHistory.
 Require Import RetirementScheduling.
 Require CheckedRetirementProfile RetirementBarrier RoutingBlockParser.
 Require Import DirectScopedBegin.
@@ -10,6 +11,7 @@ Extraction Language OCaml.
 Set Extraction Output Directory ".".
 Extraction "joint_reference.ml" JointReplay.initial JointReplay.replay_one JointReplay.R.make_import
   JointReplay.R.fixed_catalog_order
+  OrderedContinuationHistory.OrderedHistory.observed_redemption
   DirectScopedBegin.initial DirectScopedBegin.replay_one DirectScopedBegin.observe
   DirectScopedBegin.binding_pid DirectScopedBegin.observed_binding DirectScopedBegin.observe_failure
   DirectScopedBegin.observe_optional_view

@@ -267,6 +267,18 @@ path with that cost. TypeScript lowering, source path feasibility and asynchrono
 sit outside these theorems. The verification build compiles the module and audits its theorem
 assumptions.
 
+[OrderedContinuationHistory.v](rocq/OrderedContinuationHistory.v) proves that a
+sealed request retains the exact work ticket of a successful continuation use
+through all accepted later steps, including acknowledgment. Every further
+`OrderedNext` for that request and index is rejected. The extracted
+`ordered-next-refused` query checks the saved request, index, call and work
+without advancing replay state. The runtime emits this physical observation
+when execution has the owning context and tries an already used continuation.
+Wrong work, wrong call and requests before the first use are rejected as
+evidence. The checked corpus runs include an actual reuse after Ack.
+[Controlled application trace runner](../benchmarks/corpora/lifecycle/deployment-oracle.mjs) ·
+[HTTP and SQLite refusal probes](conformance/ordered-continuation-evidence.mjs)
+
 The [constructed-effect scenarios](conformance/constructed-effects.mjs) replay a plan
 from trusted public authoring and the checked IR produced by compiling the shipped TypeScript
 example. They exercise optional presence changes, child teardown, and failure rollback. The

@@ -304,6 +304,13 @@ checks route closure before entering the admitted chain, one-shot continuation
 work and exact frame acknowledgment. The [paired HTTP and SQLite fixture](../../verification/conformance/ordered-continuation-evidence.mjs)
 checks resource validity on both sides of an await through `next()`. Handler
 execution and requests' business state remain host observations.
+[OrderedContinuationHistory.v](../../verification/rocq/OrderedContinuationHistory.v)
+proves that a successful `next` remains recorded at the same sealed request
+position after any checked suffix. The extracted refusal observation matches
+that position, call and work ticket while leaving replay state intact. A runtime
+receipt supplies evidence that the JavaScript guard was reached in the owning
+async context. Source analysis and host execution are separate premises.
+[Actual attempts and controls](../../benchmarks/corpora/lifecycle/deployment-oracle.mjs)
 
 For scoped async provider operations, the joint checker proves actual invocation admission under
 the provider's own committed bindings and resources. It derives the child pins and ties the

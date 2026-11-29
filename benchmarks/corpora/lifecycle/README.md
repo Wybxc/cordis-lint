@@ -86,3 +86,19 @@ The [shared-record follow-up](record-comparison.json) uses the same baseline
 and labels. It records the changed subjects and both partition denominators.
 The [analysis design](../../../docs/research/lifecycle-analysis-design.md) explains
 what each verdict and accuracy measure can establish.
+
+## Observe a deployed violation
+
+Enable runtime tracing on the existing corpus harness and run the controlled
+deployments. The application uses the same handlers, provider and terminal as
+the independent corpus oracle.
+
+```sh
+node benchmarks/corpora/lifecycle/deployment-oracle.mjs
+node benchmarks/corpora/lifecycle/deployment-oracle.mjs --traces
+```
+
+The checked receipts identify the exact selected invocation and its first
+forwarding ticket. They describe a particular run and are reported separately
+from static accuracy. The failed-activation, caught-error, spoofed-message,
+foreign-owner and rejected-first-use controls test the evidence boundary.

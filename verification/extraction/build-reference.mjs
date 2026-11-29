@@ -289,6 +289,7 @@ export async function withRocqReference(
               'LexicalRealmRank.v',
               'ReactiveCutJoint.v',
               'JointDirectProjection.v',
+              'OrderedContinuationHistory.v',
               'JointGenerationBudget.v',
               'RankedRootViews.v',
               'DirectCatalogRank.v',

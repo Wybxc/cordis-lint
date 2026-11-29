@@ -123,6 +123,7 @@ import {
   verifyLocalScopeProbes,
 } from './conformance/local-scope-evidence.mjs'
 import { runOrderedContinuationEvidence } from './conformance/ordered-continuation-evidence.mjs'
+import { runCorpusContinuationEvidence } from '../benchmarks/corpora/lifecycle/deployment-evidence.mjs'
 import { runPublicationCutEvidence } from './conformance/publication-cut-evidence.mjs'
 import {
   runPublicationLeaseEvidence,
@@ -398,6 +399,7 @@ await withRocqReference(
     const mixedStartup = await runMixedStructuredStartupEvidence(api)
     const leaseFreeStartup = await runLeaseFreeStructuredStartupEvidence(api)
     const ordered = await runOrderedContinuationEvidence(api)
+    const observedContinuations = await runCorpusContinuationEvidence(api)
     const agentHarness = await runAgentHarnessEvidence()
     const startupPolicy = await runAgentStartupPolicyEvidence()
     const realmEvidence = await runAgentRealmEvidence()
@@ -502,6 +504,14 @@ await withRocqReference(
       })),
     )
     await verifyDirectLifecycle(api, directReplay, [
+      ...observedContinuations.observations.map(({ id, input, trace }) => ({
+        note: `corpus ordered continuation ${id} at input ${input}`,
+        trace,
+      })),
+      ...observedContinuations.controls.map(({ test, trace }) => ({
+        note: `ordered continuation observation control ${test}`,
+        trace,
+      })),
       ...publicationCuts,
       dualRealm,
       {

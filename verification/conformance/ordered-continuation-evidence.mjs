@@ -413,6 +413,7 @@ async function runMiddleware(open, survivesRetirement) {
     // reuse 😀 at a different priority.
     for (const layer of ['endpoint', 'metadata', 'audit', 'auth']) await remove(layer)
     for (const layer of ['auth', 'audit', 'metadata', 'endpoint']) await add(layer)
+    mark('forwardStart')
     assert.deepEqual(await http.get('forward'), successful)
     assert.deepEqual(steps(world, 'forward'), normal)
 
@@ -584,6 +585,20 @@ function orderedProbes(trace, checkpoints) {
   )
   const routeEnd = reverse('route-end')
   assert.ok(admitted.every((event) => trace.indexOf(event) < routeEnd.index))
+  const forward = request('forwardStart')
+  const original = forward('ordered-next', ({ index }) => index === 0)
+  const repeated = forward('ordered-next-refused', ({ index }) => index === 0)
+  assert.deepEqual(repeated.event, { ...original.event, kind: 'ordered-next-refused' })
+  at(
+    'completed first use before the refused attempt',
+    ({ kind, call, action }) =>
+      kind === 'invocation' &&
+      call === original.event.call &&
+      action.kind === 'operation-finish' &&
+      action.ticket === original.event.work,
+    original.index + 1,
+    repeated.index,
+  )
   const beforeNext = request('beforeNextStart')
   const firstAdvance = beforeNext('ordered-next', ({ index }) => index === 0)
   const firstAudit = beforeNext('ordered-enter', ({ index }) => index === 1)
@@ -689,6 +704,21 @@ function orderedProbes(trace, checkpoints) {
       index: firstAdvance.index + 1,
       event: firstAdvance.event,
       reason: 'consume the same next permission twice',
+    },
+    {
+      index: original.index,
+      event: repeated.event,
+      reason: 'claim a refused repeat before the continuation was used',
+    },
+    {
+      index: repeated.index,
+      event: { ...repeated.event, work: repeated.event.work + 1 },
+      reason: 'report a refused repeat for a different work ticket',
+    },
+    {
+      index: repeated.index,
+      event: { ...repeated.event, call: repeated.event.call + 1 },
+      reason: 'report a refused repeat for a different call on the chain',
     },
     {
       index: successorAck.index,

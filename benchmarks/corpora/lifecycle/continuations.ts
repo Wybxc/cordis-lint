@@ -290,9 +290,13 @@ export async function runContinuation<Config>(
   component: ComponentRef<Config>,
   config: Config,
   input: number,
+  observe?: (trace: readonly import('cordis-safe').LifecycleTraceEvent[]) => void,
 ) {
   const log: number[] = []
-  const runtime = createLifecycleRuntime({ roots: [Provider, Terminal, component] })
+  const runtime = createLifecycleRuntime({
+    roots: [Provider, Terminal, component],
+    traceLifecycle: observe !== undefined,
+  })
   const provider = runtime.install(Provider, undefined)
   const terminal = runtime.install(Terminal, log)
   const owner = runtime.install(component, config)
@@ -313,5 +317,6 @@ export async function runContinuation<Config>(
     await runtime.dispose(owner)
     await runtime.dispose(terminal)
     await runtime.dispose(provider)
+    if (observe) observe(runtime.takeLifecycleTrace())
   }
 }

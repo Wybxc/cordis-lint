@@ -294,6 +294,14 @@ export type LifecycleTraceEvent =
       readonly work: number
     }
   | {
+      readonly kind: 'ordered-next-refused'
+      readonly request: number
+      readonly index: number
+      readonly call: number
+      /** The work ticket reserved by the earlier use. */
+      readonly work: number
+    }
+  | {
       readonly kind: 'local-scope'
       readonly parent: number
       readonly work: number
