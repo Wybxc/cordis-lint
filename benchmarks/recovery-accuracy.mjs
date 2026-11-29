@@ -4,7 +4,7 @@ import { createHash } from 'node:crypto'
 import { mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { tmpdir } from 'node:os'
-import { dirname, join, relative, resolve } from 'node:path'
+import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
 import { performance } from 'node:perf_hooks'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { parseArgs } from 'node:util'
@@ -88,7 +88,46 @@ const routeRegistration = {
   'report-c2': { operation: 'effect', marker: 'ctx.effect(() => release)' },
 }
 
-function reportPremises(item) {
+function reportLoader(pin) {
+  // Query Node from the fixture's own pinned host anchor, independently of the analyzer.
+  const anchorFile = realpathSync(join(root, pin.host, 'package.json'))
+  const hostRequire = createRequire(pathToFileURL(anchorFile))
+  const entryFile = realpathSync(hostRequire.resolve('cordis'))
+  const manifestFile = realpathSync(hostRequire.resolve('cordis/package.json'))
+  const installed = JSON.parse(readFileSync(manifestFile, 'utf8'))
+  assert.equal(installed.name, 'cordis')
+  assert.equal(installed.version, pin.version)
+  const declarationFile = realpathSync(join(dirname(manifestFile), installed.types))
+  const insidePackage = (path) => {
+    const offset = relative(dirname(manifestFile), path)
+    return !isAbsolute(offset) && offset !== '..' && !offset.startsWith('..' + sep)
+  }
+  assert.ok(insidePackage(entryFile) && insidePackage(declarationFile))
+  return {
+    kind: 'node-cordis-resolution',
+    package: installed.name,
+    version: installed.version,
+    anchorFile,
+    entryFile,
+    declarationFile,
+    entrySha256: digest(readFileSync(entryFile)),
+  }
+}
+
+function sameLoader(observed, expected) {
+  if (!observed || !expected) return false
+  return (
+    observed.kind === expected.kind &&
+    observed.package === expected.package &&
+    observed.version === expected.version &&
+    observed.anchorFile === expected.anchorFile &&
+    observed.entryFile === expected.entryFile &&
+    observed.declarationFile === expected.declarationFile &&
+    observed.entrySha256 === expected.entrySha256
+  )
+}
+
+function reportPremises(item, pin) {
   assert.equal(item.receipt.observed.kind, 'passed-test-assertions')
   const assertionLines = [
     "assert.deepEqual(await nativeGet(path), serving('native-settings-1'))",
@@ -102,6 +141,7 @@ function reportPremises(item) {
   ].map((marker) => anchor(item.text, marker).line)
   return {
     kind: 'pinned-executed-assertions',
+    loader: reportLoader(pin),
     assertionLines,
     sameContext: true,
     dependencyReplaced: true,
@@ -110,7 +150,7 @@ function reportPremises(item) {
   }
 }
 
-function nativePremises(items) {
+function nativePremises(items, manifest) {
   const result = new Map()
   const published = items.find(
     ({ fixture, profile }) => fixture === 'dsh-settings' && profile === 'native',
@@ -138,7 +178,7 @@ function nativePremises(items) {
   }
   for (const item of items) {
     if (item.fixture === 'report-c2' && item.profile === 'native') {
-      result.set(item.id, reportPremises(item))
+      result.set(item.id, reportPremises(item, manifest.report))
     }
   }
   return result
@@ -173,8 +213,11 @@ function outcome(item, report, hostEvidence) {
         operation === registration.operation && includesSite(item, registrationRange, site),
     )
     const expectedEntry = item.fixture === 'dsh-settings' ? 'plugin-exports' : 'cordis-registration'
+    const matchesHost =
+      hostEvidence &&
+      (item.fixture !== 'report-c2' || sameLoader(scope?.evidence.loader, hostEvidence.loader))
     outcome =
-      warning && reportsExactSkippedRoute && scope.evidence.entry === expectedEntry && hostEvidence
+      warning && reportsExactSkippedRoute && scope.evidence.entry === expectedEntry && matchesHost
         ? 'oracle-backed-detection'
         : 'source-candidate'
   }
@@ -219,7 +262,7 @@ function run() {
     ...(values['report-only'] ? ['--report-only'] : []),
   ])
   const items = readCases(manifest, observed)
-  const premises = nativePremises(items)
+  const premises = nativePremises(items, manifest)
   const scratch = mkdtempSync(join(tmpdir(), 'cordis-recovery-analysis-'))
   try {
     const projects = new Map()

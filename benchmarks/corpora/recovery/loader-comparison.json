@@ -1,0 +1,154 @@
+{
+  "schema": 1,
+  "property": "settled-route-recovery",
+  "manifestSha256": "d71989f4896bdb1a55cd0f9e3c028c20eb03b74607f3c604ba52ff69c02367f8",
+  "baselineRevision": "8f2918eb2a46ea096e04a57ee3149cbaf74fea38",
+  "node": "v24.22.3",
+  "platform": "darwin-arm64",
+  "baseline": {
+    "analyzerSha256": "57f942080970f6a7262bd0c0d837aebf6e37a208997be820aedd7325f54d1790",
+    "overall": {
+      "nativeSubjects": 2,
+      "oracleBackedDetections": 1,
+      "sourceCandidatesOnly": 0,
+      "unrecognized": 1,
+      "detectionRecall": 0.5,
+      "sourceRecognition": 0.5,
+      "managedControls": 2,
+      "nativeCandidatesAtControls": 0
+    },
+    "trials": [
+      {
+        "source": "examples/dsh-free-search-settings/fixture/node_modules/dsh-free-search/lib/index.js",
+        "ms": 520.303875,
+        "peakRssKb": 402720,
+        "typescript": "5.9.3"
+      },
+      {
+        "source": "examples/dsh-free-search-settings/fixture/managed-routes.ts",
+        "ms": 377.2135,
+        "peakRssKb": 367584,
+        "typescript": "5.9.3"
+      },
+      {
+        "source": "tests/integration/report-routes.test.mjs",
+        "ms": 312.529542,
+        "peakRssKb": 348400,
+        "typescript": "5.9.3"
+      }
+    ]
+  },
+  "candidate": {
+    "analyzerSha256": "4b2c397f44ff9289caac1205e0900a556266cd8d09ee137b5a6ff24e5d893da8",
+    "overall": {
+      "nativeSubjects": 2,
+      "oracleBackedDetections": 2,
+      "sourceCandidatesOnly": 0,
+      "unrecognized": 0,
+      "detectionRecall": 1,
+      "sourceRecognition": 1,
+      "managedControls": 2,
+      "nativeCandidatesAtControls": 0
+    },
+    "trials": [
+      {
+        "source": "examples/dsh-free-search-settings/fixture/node_modules/dsh-free-search/lib/index.js",
+        "ms": 515.555291,
+        "peakRssKb": 402512,
+        "typescript": "5.9.3"
+      },
+      {
+        "source": "examples/dsh-free-search-settings/fixture/managed-routes.ts",
+        "ms": 369.40595800000006,
+        "peakRssKb": 371632,
+        "typescript": "5.9.3"
+      },
+      {
+        "source": "tests/integration/report-routes.test.mjs",
+        "ms": 342.470167,
+        "peakRssKb": 359248,
+        "typescript": "5.9.3"
+      }
+    ]
+  },
+  "cases": [
+    {
+      "id": "dsh-native-automatic-recovery",
+      "truth": "violates",
+      "source": "examples/dsh-free-search-settings/fixture/node_modules/dsh-free-search/lib/index.js",
+      "sourceSha256": "fd3d010a13131ffe5700a5fcb97e5a84cf4ac350281364563a26cad76eb66083",
+      "line": 1546,
+      "baseline": "oracle-backed-detection",
+      "candidate": "oracle-backed-detection"
+    },
+    {
+      "id": "dsh-managed-automatic-recovery",
+      "truth": "satisfies",
+      "source": "examples/dsh-free-search-settings/fixture/managed-routes.ts",
+      "sourceSha256": "a74f5d7baab93ef0cf80a19c717f756f514ab7875ac25351defe391fa9885664",
+      "line": 70,
+      "baseline": "no-native-candidate-at-control",
+      "candidate": "no-native-candidate-at-control"
+    },
+    {
+      "id": "report-c2-native-automatic-recovery",
+      "truth": "violates",
+      "source": "tests/integration/report-routes.test.mjs",
+      "sourceSha256": "5304d727401ede57a3af6c8b6686230348d1b137d3057a36dadd9db71d14737f",
+      "line": 339,
+      "baseline": "unrecognized",
+      "candidate": "oracle-backed-detection"
+    },
+    {
+      "id": "report-c2-managed-automatic-recovery",
+      "truth": "satisfies",
+      "source": "tests/integration/report-routes.test.mjs",
+      "sourceSha256": "5304d727401ede57a3af6c8b6686230348d1b137d3057a36dadd9db71d14737f",
+      "line": 379,
+      "baseline": "no-native-candidate-at-control",
+      "candidate": "no-native-candidate-at-control"
+    }
+  ],
+  "c2": {
+    "sourceVerdict": "unknown",
+    "guardLine": 339,
+    "skippedSites": [
+      {
+        "operation": "effect",
+        "line": 343
+      }
+    ],
+    "loader": {
+      "kind": "node-cordis-resolution",
+      "package": "cordis",
+      "version": "4.0.0-rc.13",
+      "entrySha256": "c09e3471a0d5381d4dd2f540cd1f7b95f7cee4b72dea593e9dc28acd4ded0811",
+      "premises": [
+        "same-node-module-resolution",
+        "standard-node-loader-builtins",
+        "installed-cordis-api",
+        "native-methods-retained"
+      ],
+      "anchorFile": "examples/existing-cordis/package.json",
+      "entryFile": "node_modules/.pnpm/cordis@4.0.0-rc.13/node_modules/cordis/lib/index.js",
+      "declarationFile": "node_modules/.pnpm/cordis@4.0.0-rc.13/node_modules/cordis/lib/index.d.ts"
+    },
+    "hostEvidence": {
+      "kind": "pinned-executed-assertions",
+      "loader": {
+        "kind": "node-cordis-resolution",
+        "package": "cordis",
+        "version": "4.0.0-rc.13",
+        "entrySha256": "c09e3471a0d5381d4dd2f540cd1f7b95f7cee4b72dea593e9dc28acd4ded0811",
+        "anchorFile": "examples/existing-cordis/package.json",
+        "entryFile": "node_modules/.pnpm/cordis@4.0.0-rc.13/node_modules/cordis/lib/index.js",
+        "declarationFile": "node_modules/.pnpm/cordis@4.0.0-rc.13/node_modules/cordis/lib/index.d.ts"
+      },
+      "assertionLines": [353, 356, 357, 358, 359, 360, 361, 362],
+      "sameContext": true,
+      "dependencyReplaced": true,
+      "consumerReapplied": true,
+      "oldRouteWithdrawn": true
+    }
+  }
+}

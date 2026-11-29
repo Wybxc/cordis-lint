@@ -53,8 +53,9 @@ describes this cohort and cannot estimate general plugin defect prevalence.
 On the fixed cohort, the analyzer at `7722691` had zero oracle-backed detections
 among the two native failures. The context-guard analysis detects the published
 DSH failure. It reports the guard at line 1546 and the skipped webServer/settings
-setup at line 2445. The C2 fixture's dynamic import of Cordis still leaves its entry
-unrecognized. Both builds report zero native candidates at the two managed controls.
+setup at line 2445. At this revision, the C2 fixture's dynamic import of Cordis left its
+entry unrecognized. Both builds in this comparison reported zero native candidates at the
+two managed controls.
 
 The TypeScript program reports Unknown for the DSH deployment property. The
 matched source obligation and the independent host receipt support the
@@ -62,3 +63,19 @@ oracle-backed detection for that one schedule. The comparison records one
 timing and memory sample per project. These samples do not estimate a
 performance trend.
 [Machine-readable comparison](corpora/recovery/accuracy-comparison.json)
+
+## Finite Node loader comparison
+
+The unchanged C2 fixture gets its Cordis `Context` from a file URL selected
+by `createRequire.resolve`. Its source obligation now identifies the guard
+at line 339 and the skipped cleanup registration at line 343. To count the
+detection, the evaluator checks the resolver anchor, selected runtime
+entry, declaration path, Cordis version, and entry digest against the host
+selected independently by Node. It also runs the frozen C2 HTTP assertions.
+A missing or mismatched loader receipt leaves the result at source-candidate.
+
+The baseline at `8f2918e` detected one of the two native failures. Both
+failures are observed and linked to source in the new comparison. Neither
+engine emits a native candidate at the two managed controls. This is a
+four-case cohort with two related failure mechanisms.
+[Loader comparison](corpora/recovery/loader-comparison.json)

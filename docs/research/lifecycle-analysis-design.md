@@ -270,8 +270,9 @@ They leave the first comparison's frozen labels and denominators intact. The
 DSH and report C2 pairs with matched positive controls.
 The native analysis now reports the published DSH guard and the exact
 skipped settings route setup. The benchmark joins independently observed Context
-identity, provider replacement, guard execution and HTTP outcomes. The dynamic
-Cordis import in the C2 reproduction remains unrecognized by source provenance.
+identity, provider replacement, guard execution and HTTP outcomes. The C2
+profile also joins a statically resolved Cordis import with the independently
+observed host package, route withdrawal and failed reentry.
 [Native recovery evaluation](../../benchmarks/recovery-accuracy.md)
 
 - **Plugin recovery.** The published `dsh-free-search@0.9.82` settings route
