@@ -6,7 +6,8 @@ import { fileURLToPath } from 'node:url'
 
 const work = mkdtempSync(join(tmpdir(), 'cordis-free-search-settings-'))
 try {
-  const child = [process.execPath, fileURLToPath(new URL('./compare.mjs', import.meta.url))]
+  const scenario = process.argv[2] === 'coupled' ? './coupled.mjs' : './compare.mjs'
+  const child = [process.execPath, fileURLToPath(new URL(scenario, import.meta.url))]
   const network = [
     '(version 1)',
     '(allow default)',

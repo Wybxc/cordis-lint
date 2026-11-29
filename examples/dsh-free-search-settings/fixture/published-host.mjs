@@ -159,3 +159,31 @@ export function apply() {}
     throw error
   }
 }
+
+export function mountManagedIngress(host, managed, authRejection) {
+  const listener = host.root.webServer
+  return host.root.plugin((ctx) => {
+    for (const path of Object.values(routes)) {
+      ctx.effect(() =>
+        listener.register({
+          kind: 'exact',
+          path,
+          handler(request, response) {
+            const status = authRejection(request, host.root.connection)
+            if (status === undefined) return managed.dispatch(path, request, response)
+            const error =
+              status === 401 || status === 403
+                ? 'host authentication required'
+                : 'bridge admission unavailable'
+            response
+              .writeHead(status, {
+                'content-type': 'application/json; charset=utf-8',
+                'referrer-policy': 'no-referrer',
+              })
+              .end(JSON.stringify({ error }))
+          },
+        }),
+      )
+    }
+  })
+}

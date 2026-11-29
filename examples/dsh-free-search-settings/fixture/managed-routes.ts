@@ -7,6 +7,7 @@ import {
   defineComponent,
   defineService,
   operation,
+  type LifecycleOptions,
 } from '../../../packages/cordis-safe/lib/index.js'
 
 export const namespace = 'web-search-free'
@@ -109,13 +110,20 @@ const Competitor = defineComponent(
   },
 )
 
-export async function managedBridge(ports: Ports, factory: BridgeFactory) {
-  const runtime = createLifecycleRuntime({ roots: [Ingress, Profile, Editor, Competitor] })
+export async function managedBridge(
+  ports: Ports,
+  factory: BridgeFactory,
+  additionalRoots: LifecycleOptions['roots'] = [],
+) {
+  const runtime = createLifecycleRuntime({
+    roots: [Ingress, Profile, Editor, Competitor, ...additionalRoots],
+  })
   const ingress = runtime.install(Ingress, undefined)
   const profile = runtime.install(Profile, ports)
   const facade = runtime.bind(Router)
   await runtime.settle()
   return {
+    runtime,
     async dispatch(path: Route, request: IncomingMessage, response: ServerResponse) {
       const answer = await facade.handle(path, { request, response })
       if (answer.kind !== 'value') {

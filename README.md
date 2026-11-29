@@ -45,6 +45,9 @@ the prompt provider restarts. [Run the DSH comparison](examples/dsh-free-search-
 A second migration covers the plugin's settings editor. It verifies authenticated HTTP requests,
 persisted configuration edits, explicit route conflicts, and an admitted write that crosses
 provider replacement. [Run the DSH settings comparison](examples/dsh-free-search-settings)
+The coupled case follows that edit through the live settings event, an updated
+`cache_search` publication, and a real SQLite query in the same profile.
+[Run the coupled migration](examples/dsh-free-search-settings#one-profile-from-settings-edit-to-tool-invocation)
 
 ## Construction API
 

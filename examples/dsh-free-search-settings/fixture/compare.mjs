@@ -3,7 +3,7 @@ import { readFile } from 'node:fs/promises'
 import { setImmediate as tick } from 'node:timers/promises'
 import { withFileLock } from '@deepseek-ai/dsh-atomic-write'
 import { managedBridge, namespace, routes } from './managed-routes.ts'
-import { createHost, publishedBridge } from './published-host.mjs'
+import { createHost, mountManagedIngress, publishedBridge } from './published-host.mjs'
 
 // Cordis 4.1.0 inlines its FiberState const enum in the JavaScript release.
 const activeFiber = 2
@@ -155,31 +155,7 @@ async function managedCase(reference) {
     competingCalls += 1
   }
   try {
-    const listener = host.root.webServer
-    await host.root.plugin((ctx) => {
-      for (const path of Object.values(routes)) {
-        ctx.effect(() =>
-          listener.register({
-            kind: 'exact',
-            path,
-            handler(request, response) {
-              const status = authRejection(request, host.root.connection)
-              if (status === undefined) return managed.dispatch(path, request, response)
-              const error =
-                status === 401 || status === 403
-                  ? 'host authentication required'
-                  : 'bridge admission unavailable'
-              response
-                .writeHead(status, {
-                  'content-type': 'application/json; charset=utf-8',
-                  'referrer-policy': 'no-referrer',
-                })
-                .end(JSON.stringify({ error }))
-            },
-          }),
-        )
-      }
-    })
+    await mountManagedIngress(host, managed, authRejection)
     unmount = await managed.mount()
     const reply = await wireParity(host)
     assert.deepEqual(reply, reference)

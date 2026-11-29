@@ -63,3 +63,34 @@ The published packages are MIT-licensed. The fixture installs the pinned DSH
 the installed packages and the temporary copy. [Plugin license at the pinned source](https://github.com/DDDMUC/dsh-free-search/blob/adbbcbb2b91bf1b73b6535db8b24b0c33a6ceddb/LICENSE)
 · [DSH source repository](https://github.com/deepseek-ai/deepseek-harness)
 · [Dependency lock](fixture/package-lock.json)
+
+## One profile from settings edit to tool invocation
+
+The coupled comparison connects the same authenticated settings editor to the
+published plugin's `cache_search` tool in each profile. Run it after the installation
+above.
+
+```sh
+npm --prefix examples/dsh-free-search-settings/fixture run test:coupled
+```
+
+On native DSH, the persisted edit changes the same live `promptLanguage` reference
+inside the same plugin fiber. The native tool registry and system prompt assembly
+both show the new language. [Published tool registration](https://github.com/DDDMUC/dsh-free-search/blob/adbbcbb2b91bf1b73b6535db8b24b0c33a6ceddb/lib/research.js#L1375-L1415)
+· [Published volatile setting](https://github.com/DDDMUC/dsh-free-search/blob/adbbcbb2b91bf1b73b6535db8b24b0c33a6ceddb/lib/index.js#L1259-L1267)
+
+The managed HTTP bridge and tool publication share one Cordis Safe runtime and one
+native DSH profile. A host-owned worker reads the committed profile revision when
+DSH emits `settings/document-updated`. The revision drives a derived publication
+of the actual tool definition. Real DSH prompt assembly and execution both consume
+that definition. The managed profile's native tool registry stays empty.
+
+The test pauses a turn after English prompt assembly, writes Chinese through
+the real HTTP editor, and verifies the new revision on disk. A fresh turn uses the
+Chinese publication. The paused turn finishes with its English publication on both
+sides of the SQLite query. Both results and model-visible schemas match the native
+baseline. The test also confirms that a stale revision cannot undo the setting.
+This run uses the two supported languages and the upstream process-global SQLite
+cache. The operating system isolation and test coverage are the same as above.
+[Coupled comparison](fixture/coupled.mjs)
+· [Publication lease](fixture/managed-tools.ts)
