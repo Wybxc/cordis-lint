@@ -532,8 +532,14 @@ Chronological replay checks the planned order of stale roots, the augmented
 closure of each root, and the aggregate visibility cut. Publication leases
 keep their exact physical and draft pins while retired attachments drain.
 The upstream capture lemma covers an accepted `IReact` followed by `LBegin`
-with a nominated visible key. General Realm refinement and liveness of the
-host scheduler remain separate proof obligations.
+with a nominated visible key. The qualified capture bridge maps each
+`(source lane, provider generation)` to a distinct native provision in a
+checked ledger. A frozen handler specialization captures the exact
+nominated subject even when two physical providers share a public lane.
+The sealed-source fixture links two such native comparisons to actual
+host handles and captured generations. A whole-runtime simulation,
+general Realm refinement, and liveness of the host scheduler remain
+proof obligations.
 [Direct reaction checker](../../verification/rocq/ReactionReplay.v) ·
 [Attached startup checker](../../verification/rocq/ReactionStartupReplay.v) ·
 [Hold across startup traces](../../verification/rocq/ReactionStartupLifetimeTrace.v) ·
@@ -541,6 +547,8 @@ host scheduler remain separate proof obligations.
 [Exact sweep projection](../../verification/rocq/ReactionSweepProjection.v) ·
 [Reaction cleanup order](../../verification/rocq/ReactionRetirement.v) ·
 [Upstream subject capture](../../verification/rocq/IntersectSubjectCapture.v) ·
+[Qualified native capture](../../verification/rocq/QualifiedIntersectCapture.v) ·
+[Sealed reactions](../../verification/conformance/sealed-reaction-evidence.mjs) ·
 [Native DSH scope migration](../../examples/dsh-free-search-settings/README.md#two-ended-withdrawal-of-a-dsh-tool-restriction)
 
 The upstream EDSL runtime also checks payload-indexed scoped reactions against

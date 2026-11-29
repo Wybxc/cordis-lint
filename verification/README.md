@@ -95,6 +95,27 @@ plugin-first, scope-first, and overlapping closure.
 [Receipt conformance](conformance/reaction-replay-evidence.mjs) ·
 [DSH fixture](../examples/dsh-free-search-settings/README.md#two-ended-withdrawal-of-a-dsh-tool-restriction)
 
+The sealed reaction fixture matches the ordered declaration edges and each
+structural activation word to the pinned source. It checks the actual
+owner and subject handles before each host call, then matches the accepted
+attachment and its first Begin. The fixture keeps an equal-priority peer live
+and installs a new subject generation at the same root slot. The raw and
+chronological checkers both validate the history and reject a changed edge,
+an ordinary spawn in place of the attachment, and a capture of the peer.
+[Sealed reaction fixture](conformance/sealed-reaction-evidence.mjs)
+
+For the same captures, the extracted Intersect checker uses the physical
+coordinate `(source lane, provider generation)` as its native key. It
+checks the actual native owner and provision ID for each coordinate, then
+runs upstream `IReact` and `LBegin` against a frozen handler table.
+Both providers can be chosen independently in that native state with
+distinct provision IDs. A nominated peer with the original capture is
+refused. The finite fixture constructs a separate native state at each
+comparison. Extending this correspondence through arbitrary table changes,
+Realm imports, and the rest of runtime scheduling requires further proof.
+[Qualified capture proof](rocq/QualifiedIntersectCapture.v) ·
+[Native comparison](conformance/qualified-intersect-evidence.mjs)
+
 The startup checker reuses the joint reservation and release transitions. It
 checks the attached actor's current view against its exact subject and restores
 the parent's physical episode before committing. The SQLite fixture checks

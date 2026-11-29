@@ -281,44 +281,49 @@ function structuralActivation(row, sourceFactories, program, provenance) {
       )
     : [activate.body]
   requireEvidence(
-    expressions.length === row.word.length && expressions.length <= row.budget,
+    expressions.length <= row.budget && (!row.word || expressions.length === row.word.length),
     'The activation must contain exactly its sealed structural operations.',
   )
   const checker = program.getTypeChecker()
   const scopeSymbol = checker.getSymbolAtLocation(scope.name)
-  const declared = new Set(row.provisions.map(({ service }) => service.id))
-  const children = new Set(row.declaredChildren.map(({ id }) => id))
-  for (const [index, step] of row.word.entries()) {
-    const expression = expressions[index]
+  const remaining = new Map(row.provisions.map(({ service }) => [service.id, service]))
+  const result = []
+  for (const [index, expression] of expressions.entries()) {
+    const access = expression?.expression
     requireEvidence(
       expression &&
         ts.isCallExpression(expression) &&
-        ts.isPropertyAccessExpression(expression.expression) &&
+        ts.isPropertyAccessExpression(access) &&
         !ts.isOptionalChain(expression) &&
-        ts.isIdentifier(expression.expression.expression) &&
+        ts.isIdentifier(access.expression) &&
         scopeSymbol &&
-        checker.getSymbolAtLocation(expression.expression.expression) === scopeSymbol &&
-        expression.expression.name.text === step.op &&
+        checker.getSymbolAtLocation(access.expression) === scopeSymbol &&
         expression.arguments[0] &&
         ts.isIdentifier(expression.arguments[0]),
       'Expected a direct, unconditional scope provision or spawn.',
     )
-    const target = sourceFactories.get(exportSite(step.service ?? step.component))
+    const op = access.name.text
+    const target = provenance.singleton(expression.arguments[0])
+    const sealed = row.word?.[index]
+    const options = op === 'provide' ? remaining.values() : row.declaredChildren
+    const reference =
+      target && [...options].find((item) => sourceFactories.get(exportSite(item)) === target)
     requireEvidence(
-      target && provenance.singleton(expression.arguments[0]) === target,
+      reference &&
+        (!sealed || (sealed.op === op && (sealed.service ?? sealed.component).id === reference.id)),
       'The operation uses the exact sealed singleton reference.',
     )
-    if (step.op === 'provide') {
+    if (op === 'provide') {
       requireEvidence(
-        expression.arguments.length === 1 && declared.delete(step.service.id),
+        expression.arguments.length === 1 && remaining.delete(reference.id),
         'Expected a single provision of a declared service without an implementation.',
       )
+      result.push({ op, service: reference })
     } else {
       const argument = expression.arguments[1]
       const global = argument && ts.isIdentifier(argument) && checker.getSymbolAtLocation(argument)
       requireEvidence(
-        step.op === 'spawn' &&
-          children.has(step.component.id) &&
+        op === 'spawn' &&
           expression.arguments.length === 2 &&
           argument &&
           ts.isIdentifier(argument) &&
@@ -329,9 +334,11 @@ function structuralActivation(row, sourceFactories, program, provenance) {
           ),
         'Expected a declared spawn with the intrinsic undefined configuration.',
       )
+      result.push({ op, component: reference })
     }
   }
-  requireEvidence(!declared.size, 'Every sealed provision must occur once.')
+  requireEvidence(!remaining.size, 'Every sealed provision must occur once.')
+  return result
 }
 
 function buildGraph(bytes, entry) {
@@ -355,10 +362,12 @@ const exportSite = ({ file, offset }) => JSON.stringify([file, offset])
 export async function prepareSealedSourceCatalog(input) {
   const request = dataRecord(input)
   requireEvidence(
-    Object.keys(request).every((key) => ['files', 'entry', 'exportName'].includes(key)),
+    Object.keys(request).every((key) => ['files', 'entry', 'exportName', 'profile'].includes(key)),
     'Unexpected source preparation option.',
   )
-  const { files, entry: requested, exportName = 'roots' } = request
+  const { files, entry: requested, exportName = 'roots', profile = 'structural' } = request
+  requireEvidence(profile === 'structural' || profile === 'reactions', 'Unknown sealed source profile.')
+  const reactions = profile === 'reactions'
   requireEvidence(
     typeof exportName === 'string' && exportName.length > 0,
     'Expected a named roots export.',
@@ -472,10 +481,22 @@ export async function prepareSealedSourceCatalog(input) {
       exportName,
       lexical: true,
     })
-    requireEvidence(
-      assembly.lexical?.status === 'candidate',
-      `Unsupported source assembly. ${assembly.lexical?.issues[0]?.message ?? assembly.status}`,
-    )
+    if (reactions) {
+      requireEvidence(
+        assembly.reactionCatalog?.status === 'verified' &&
+          assembly.rows.some((row) => row.declaredReactions?.length),
+        'Expected a verified literal reaction declaration catalog.',
+      )
+    } else {
+      requireEvidence(
+        assembly.rows.every((row) => row.declaredReactions === undefined),
+        'Declared reactions require the separate sealed reaction profile.',
+      )
+      requireEvidence(
+        assembly.lexical?.status === 'candidate',
+        `Unsupported source assembly. ${assembly.lexical?.issues[0]?.message ?? assembly.status}`,
+      )
+    }
     requireEvidence(
       assembly.realms?.length === 1 && assembly.realms[0].imports.length === 0,
       'Expected one explicit Realm without imported protocols.',
@@ -484,14 +505,18 @@ export async function prepareSealedSourceCatalog(input) {
       assembly.rows.every(
         (row) =>
           row.realm &&
-          row.word &&
+          (row.word || (reactions && row.declaredReactions)) &&
           !row.resources.length &&
           row.requirements.every((dep) => !dep.optional && !dep.projections?.length) &&
-          row.word.every((step) => step.op !== 'provideAsync'),
+          row.declaredReactions?.every(({ projection }) => !projection) !== false &&
+          row.word?.every((step) => step.op !== 'provideAsync') !== false,
       ),
       'The source row falls outside the normal structural profile.',
     )
-    for (const row of assembly.rows) structuralActivation(row, sourceFactories, program, provenance)
+    const checkedRows = assembly.rows.map((row) => ({
+      ...row,
+      word: structuralActivation(row, sourceFactories, program, provenance),
+    }))
     const bytes = new Map(
       [...library]
         .filter(([name]) => name.endsWith('.js'))
@@ -518,6 +543,7 @@ export async function prepareSealedSourceCatalog(input) {
         row.component,
         ...row.requirements.map(({ service }) => service),
         ...row.provisions.map(({ service }) => service),
+        ...(row.declaredReactions ?? []).flatMap(({ component, service }) => [component, service]),
       )
     }
     for (const reference of roots) {
@@ -534,6 +560,7 @@ export async function prepareSealedSourceCatalog(input) {
       Object.fromEntries(Object.entries(modules).map(([name, content]) => [name, hash(content)])),
     )
     const manifest = Object.freeze({
+      profile,
       node: process.version,
       typescript: ts.version,
       typescriptDigest: hash(readFileSync(typescriptEngine)),
@@ -544,7 +571,13 @@ export async function prepareSealedSourceCatalog(input) {
       digests,
     })
     const artifact = Object.freeze({ manifest, modules })
-    artifacts.set(artifact, { assembly, exported, graph, main })
+    artifacts.set(artifact, {
+      assembly: { ...assembly, rows: checkedRows },
+      exported,
+      graph,
+      main,
+      reactions,
+    })
     return artifact
   } finally {
     rmSync(project, { recursive: true, force: true })
@@ -599,20 +632,63 @@ export async function withSealedSourceCatalog(artifact, run, candidate) {
       anchored.set(site, loaded[name])
     }
     const instances = new WeakMap()
+    const realm = anchored.get(exportSite(prepared.assembly.realms[0].reference))
+    const roots = new Set(prepared.assembly.roots.map((root) => anchored.get(exportSite(root))))
+    function issued(live) {
+      const state = instances.get(live)
+      requireEvidence(state, 'Expected a runtime issued by the sealed module evaluation.')
+      return state
+    }
     function observedTrace(live) {
-      const saved = instances.get(live)
-      requireEvidence(saved, 'Expected a runtime issued by the sealed module evaluation.')
-      for (const event of live.takeLifecycleTrace()) saved.push(event)
-      return saved
+      const { trace } = issued(live)
+      for (const event of live.takeLifecycleTrace()) trace.push(event)
+      return trace
+    }
+    function installRoot(live, component, slot) {
+      const { handles } = issued(live)
+      requireEvidence(prepared.reactions && roots.has(component), 'Expected a sealed reaction root.')
+      const handle = live.install(component, undefined, { realm, instance: slot })
+      const instance = live
+        .inspect()
+        .instances.find(
+          ({ scope }) => scope.length === 1 && scope[0][0] === 'root' && scope[0][1] === slot,
+        )
+      requireEvidence(instance, 'Expected the installed sealed root at its host slot.')
+      handles.set(handle, instance.instance)
+      return handle
+    }
+    function attachReaction(live, owner, component, subject) {
+      const { handles, attachments } = issued(live)
+      requireEvidence(prepared.reactions, 'Expected a sealed reaction runtime.')
+      const at = observedTrace(live).length
+      const { instances } = live.inspect()
+      const activeGeneration = (handle) => {
+        const anchor = handles.get(handle)
+        const endpoint = instances.find((row) => row.instance === anchor)
+        requireEvidence(endpoint?.phase === 'active', 'Expected an active sealed root handle.')
+        return endpoint.generation
+      }
+      const expected = {
+        at,
+        owner: activeGeneration(owner),
+        subject: activeGeneration(subject),
+        component: live.lifecycleTraceIdentity({ kind: 'placement', realm, component }),
+      }
+      requireEvidence(expected.component !== undefined, 'Expected a sealed reaction placement.')
+      const handle = live.react(owner, component, subject, undefined)
+      attachments.push(expected)
+      return handle
     }
     return await run(
       Object.freeze({
         entry,
         createRuntime(options) {
           const live = runtime.createLifecycleRuntime({ ...options, traceLifecycle: true })
-          instances.set(live, [])
+          instances.set(live, { trace: [], handles: new WeakMap(), attachments: [] })
           return live
         },
+        installRoot,
+        attachReaction,
         checkpoint(live) {
           return observedTrace(live).length
         },
@@ -623,6 +699,7 @@ export async function withSealedSourceCatalog(artifact, run, candidate) {
             structuredClone(observedTrace(live)),
             anchored,
             exportSite,
+            issued(live).attachments,
           )
         },
       }),

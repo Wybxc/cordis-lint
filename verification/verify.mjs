@@ -138,6 +138,8 @@ import {
 } from './conformance/structured-startup-evidence.mjs'
 import { verifyScopedCompiledEffects, verifyScopedReference } from './conformance/scoped-reference.mjs'
 import { verifyQueuedRuntime } from './conformance/queue.mjs'
+import { verifyQualifiedIntersectEvidence } from './conformance/qualified-intersect-evidence.mjs'
+import { runSealedReactionEvidence } from './conformance/sealed-reaction-evidence.mjs'
 import { runSealedSourceCatalogEvidence } from './conformance/sealed-source-evidence.mjs'
 import {
   runReactionReplayEvidence,
@@ -178,6 +180,7 @@ await withRocqReference(
       retirementBlockReplay,
       reactionReplay,
       reactionRetirementReplay,
+      qualifiedIntersectReplay,
     },
   ) => {
     const version = JSON.parse(run('version\n'))
@@ -253,6 +256,33 @@ await withRocqReference(
     )
     const realmReaction = verifyReactionTrace(reactionReplay, await runRealmReactionEvidence(api))
     console.log(`Rocq Realm reaction: ${realmReaction} receipts with separate own and captured lanes.`)
+    const sealedReactions = await runSealedReactionEvidence()
+    const sealedDirect = verifyReactionTrace(reactionReplay, sealedReactions.trace)
+    const sealedChronology = verifyReactionChronology(
+      reactionRetirementReplay,
+      sealedReactions.chronology,
+    )
+    const lifecyclePositions = sealedReactions.chronology
+      .map(({ kind }, index) => (kind === 'lifecycle' ? index : -1))
+      .filter((index) => index >= 0)
+    for (const { index, event } of sealedReactions.probes) {
+      const direct = sealedReactions.trace.toSpliced(index, 0, event)
+      const position = lifecyclePositions[index]
+      assert.ok(position !== undefined)
+      const chronological = sealedReactions.chronology.toSpliced(position, 0, {
+        kind: 'lifecycle',
+        event,
+      })
+      verifyReactionTrace(reactionReplay, direct, index)
+      verifyReactionChronology(reactionRetirementReplay, chronological, position)
+    }
+    console.log(
+      `Rocq sealed reactions: ${sealedDirect} direct and ${sealedChronology} chronological receipts, ${sealedReactions.attachments.length} host-anchored attachments and ${sealedReactions.probes.length} refused changes in both replays.`,
+    )
+    const nativeCaptures = verifyQualifiedIntersectEvidence(qualifiedIntersectReplay, sealedReactions)
+    console.log(
+      `Rocq native Intersect: ${nativeCaptures} captured subject comparisons and ${nativeCaptures} refused substitutions.`,
+    )
     const reactionStartup = await verifyReactionStartupReplay(
       api,
       reactionReplay,

@@ -9,12 +9,18 @@ const inert = new Set([
   'effect',
   'request',
   'clean',
-  'finish',
   'remove',
 ])
 
 /** Matches the observed physical catalog and every structural attempt to the sealed source rows. */
-export function observeSourceCatalog(assembly, runtime, trace, anchor, sourceSite) {
+export function observeSourceCatalog(
+  assembly,
+  runtime,
+  trace,
+  anchor,
+  sourceSite,
+  expectedAttachments = [],
+) {
   const definitions = trace.filter(({ kind }) => kind === 'declare')
   assert.equal(definitions.length, assembly.rows.length, 'Expected the full declared final catalog.')
   const declarations = new Map(definitions.map((row) => [row.component, row]))
@@ -80,6 +86,15 @@ export function observeSourceCatalog(assembly, runtime, trace, anchor, sourceSit
       row.provisions.map(({ service, priority }) => [lane(service), priority]),
     )
     assert.deepEqual(declaration.children, row.declaredChildren.map(componentId))
+    const edges = (row.declaredReactions ?? []).map(({ component, service }) => ({
+      component: componentId(component),
+      service: lane(service),
+    }))
+    assert.deepEqual(
+      declaration.reactions,
+      edges.length ? edges : undefined,
+      'Ordered reaction declarations must match the sealed source rows.',
+    )
     assert.deepEqual(declaration.resources, [])
     assert.equal(declaration.projectionGrants, undefined)
     assert.equal(declaration.published, undefined)
@@ -101,7 +116,13 @@ export function observeSourceCatalog(assembly, runtime, trace, anchor, sourceSit
 
   const instances = new Map()
   const current = new Map()
+  const active = new Map()
   const begun = new Set()
+  const attachments = []
+  function addInstance(instance, component, attachment) {
+    assert.ok(!instances.has(instance), 'A source attempt needs a fresh runtime instance.')
+    instances.set(instance, { component, attachment })
+  }
   function step(generation, operation) {
     const attempt = current.get(generation)
     assert.ok(attempt, 'An observed structural operation needs a begun source row.')
@@ -111,21 +132,57 @@ export function observeSourceCatalog(assembly, runtime, trace, anchor, sourceSit
       'Observed operation differs from the sealed source word.',
     )
   }
-  for (const event of trace) {
+  for (const [index, event] of trace.entries()) {
     if (inert.has(event.kind)) continue
     switch (event.kind) {
       case 'root':
         assert.ok(admitted.has(event.component) && event.realm === realmId)
-        instances.set(event.instance, event.component)
+        addInstance(event.instance, event.component)
         break
       case 'spawn':
         step(event.generation, `s:${event.component}`)
-        instances.set(event.instance, event.component)
+        addInstance(event.instance, event.component)
         break
+      case 'attach-reaction': {
+        const expected = expectedAttachments[attachments.length]
+        assert.deepEqual(
+          { at: index, owner: event.owner, subject: event.subject, component: event.component },
+          expected,
+          'A reaction must match an observed host attachment of the exact endpoint generations.',
+        )
+        const owner = variants.get(active.get(event.owner))?.declaration
+        const subject = variants.get(active.get(event.subject))?.declaration
+        assert.deepEqual(
+          owner?.reactions?.[event.edge],
+          { component: event.component, service: event.service },
+          'The active owner must declare the exact ordered reaction edge.',
+        )
+        assert.ok(
+          subject?.provisions.some(
+            ([service, priority]) => service === event.service && priority !== null,
+          ),
+          'The independently anchored subject must export the exact physical lane.',
+        )
+        const attachment = { at: index, event, begins: [] }
+        addInstance(event.instance, event.component, attachment)
+        attachments.push(attachment)
+        break
+      }
       case 'begin': {
-        const component = instances.get(event.instance)
-        assert.ok(variants.has(component) && !current.has(event.generation))
-        current.set(event.generation, { body: variants.get(component).body, offset: 0 })
+        const { component, attachment } = instances.get(event.instance) ?? {}
+        assert.ok(
+          variants.has(component) && !current.has(event.generation) && !active.has(event.generation),
+        )
+        if (attachment) {
+          const { service, subject } = attachment.event
+          assert.deepEqual(
+            event.view.filter(([lane]) => lane === service),
+            [[service, subject]],
+            'The reaction Begin must capture its independently anchored subject generation.',
+          )
+          attachment.begins.push(index)
+        }
+        current.set(event.generation, { component, body: variants.get(component).body, offset: 0 })
         begun.add(component)
         break
       }
@@ -145,19 +202,31 @@ export function observeSourceCatalog(assembly, runtime, trace, anchor, sourceSit
           'A publication must complete its source word.',
         )
         current.delete(event.generation)
+        active.set(event.generation, attempt.component)
         break
       }
       case 'close':
-        for (const generation of event.generations) current.delete(generation)
+        for (const generation of event.generations) {
+          current.delete(generation)
+          active.delete(generation)
+        }
+        break
+      case 'finish':
+        active.delete(event.generation)
         break
       default:
         assert.fail(`Unsupported runtime event ${event.kind} in the sealed structural source profile.`)
     }
   }
   assert.equal(current.size, 0, 'An unacknowledged source attempt has no complete observation.')
+  assert.equal(attachments.length, expectedAttachments.length, 'Missing observed reaction attachment.')
+  for (const { begins } of attachments) {
+    assert.ok(begins.length, 'Each sealed host attachment must reach an observed Begin.')
+  }
   return {
     trace,
     anchors,
+    ...(attachments.length && { attachments }),
     sourceRows: [...variants].map(([component, row]) => ({
       ...row,
       component,

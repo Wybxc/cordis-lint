@@ -363,6 +363,19 @@ export async function withRocqReference(
             'ocamlc',
           )
         : undefined
+    const qualifiedIntersectReplay = chronological
+      ? extensionReplay(
+          [
+            'QualifiedIntersectCapture.v',
+            'QualifiedIntersectExamples.v',
+            'QualifiedIntersectExtract.v',
+          ],
+          'qualified-intersect-replay.ml',
+          'qualified_intersect_reference',
+          'qualified_intersect_replay',
+          'ocamlc',
+        )
+      : undefined
     return await verify((input) => run(executable, [], { input }), {
       executable,
       queueReplay,
@@ -372,6 +385,7 @@ export async function withRocqReference(
       startupReplay,
       managedUpdateReplay,
       directReplay,
+      qualifiedIntersectReplay,
       directScopedReplay: directReplay && ((input) => directReplay(input, ['shadow'])),
       chronologicalReplay: chronological && ((input) => directReplay(input, ['reactive'])),
       retirementSchedulingReplay:
