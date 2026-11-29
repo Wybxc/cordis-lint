@@ -157,6 +157,18 @@ export function makeReport(reports: readonly AnalysisReport[], strict: boolean, 
             },
           }
         }
+        if (obligation.kind === 'native-recovery') {
+          const evidence = obligation.evidence
+          return {
+            ...relativeLocation(obligation),
+            evidence: {
+              ...evidence,
+              cache: relativeLocation(evidence.cache),
+              insertion: relativeLocation(evidence.insertion),
+              skipped: evidence.skipped.map((item) => ({ ...item, site: relativeLocation(item.site) })),
+            },
+          }
+        }
         return relativeLocation(obligation)
       }),
     )

@@ -3,6 +3,7 @@ import { dirname, resolve } from 'node:path'
 import ts from 'typescript'
 import {
   nativeIssue,
+  nativeRecoveryObligation,
   nativeScope,
   planObligation,
   report,
@@ -94,7 +95,11 @@ export function analyzeProject(
       let observations = reports.get(identity)
       if (!observations) reports.set(identity, (observations = []))
       if (mode === 'native') {
-        diagnostics.push(...analyzeNativeSource(program, source).map(nativeIssue))
+        for (const finding of analyzeNativeSource(program, source)) {
+          diagnostics.push(nativeIssue(finding))
+          const recovery = nativeRecoveryObligation(finding)
+          if (recovery) obligations.push(recovery)
+        }
       } else {
         observations.push(
           mode === 'effects' ? analyzeEffectsSource(program, source) : analyzeSource(program, source),
@@ -106,7 +111,13 @@ export function analyzeProject(
   analyzeConfig(config)
   if (mode === 'native') {
     const { diagnostic, obligation } = nativeScope(config)
-    return report(0, [...unique(diagnostics), diagnostic], [obligation], reports.size, mode)
+    return report(
+      0,
+      [...unique(diagnostics), diagnostic],
+      [...unique(obligations), obligation],
+      reports.size,
+      mode,
+    )
   }
   let declarations = 0
   for (const observations of reports.values()) {

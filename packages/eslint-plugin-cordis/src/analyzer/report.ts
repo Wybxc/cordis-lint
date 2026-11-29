@@ -1,5 +1,6 @@
 import { diagnosticCode, type Diagnostic } from 'cordis-safe'
 import type { NativeFinding } from './native.ts'
+import type { NativeRecoveryEvidence } from './native-recovery.js'
 
 const sourceCodes = {
   ROCQ_IMPORT: 'CL2001',
@@ -142,7 +143,7 @@ const nativeRules = {
     rule: 'native-audit-scope',
     title: 'Native lifecycle coverage is partial',
     description:
-      'This audit identifies supported migration cases in native TypeScript. Use closed plan admission for model verification.',
+      'This audit identifies supported lifecycle migration cases. Native application behavior requires separate deployment evidence.',
   },
   CL4001: {
     rule: 'native-service-snapshot',
@@ -155,6 +156,12 @@ const nativeRules = {
     title: 'Process listener without established lifecycle ownership',
     description:
       'Give the installing fiber an exact removal for this listener, or acquire it with a managed resource driver.',
+  },
+  CL4003: {
+    rule: 'native-context-setup-guard',
+    title: 'Context identity guard can skip lifecycle setup on reentry',
+    description:
+      'If a dependency restart reuses the Context and retires registrations, run the required setup for the replacement episode even when the Context was previously recorded.',
   },
 } as const
 
@@ -263,6 +270,12 @@ interface NativeObligation extends AnalysisLocation {
   readonly evidence: NativeEvidence
 }
 
+interface NativeRecoveryObligation extends AnalysisLocation {
+  readonly kind: 'native-recovery'
+  readonly verdict: 'unknown'
+  readonly evidence: NativeRecoveryEvidence
+}
+
 interface ElaborationObligation extends AnalysisLocation {
   readonly kind: 'effect-elaboration'
   readonly verdict: 'refuted' | 'unknown'
@@ -302,6 +315,7 @@ export interface ModuleInitializationObligation extends AnalysisLocation {
 export type AnalysisObligation =
   | PlanObligation
   | NativeObligation
+  | NativeRecoveryObligation
   | ElaborationObligation
   | DirectEffectObligation
   | ModuleInitializationObligation
@@ -385,6 +399,21 @@ export function nativeIssue({
   }
 }
 
+export function nativeRecoveryObligation(finding: NativeFinding): NativeRecoveryObligation | undefined {
+  if (finding.code !== 'CL4003') return
+  const { file, line, column, endLine, endColumn, evidence } = finding
+  return {
+    kind: 'native-recovery',
+    verdict: 'unknown',
+    file,
+    line,
+    column,
+    endLine,
+    endColumn,
+    evidence,
+  }
+}
+
 export function nativeScope(file: string): {
   diagnostic: AnalysisDiagnostic
   obligation: AnalysisObligation
@@ -442,6 +471,7 @@ function freezeObligation(item: AnalysisObligation): AnalysisObligation {
   if (item.kind === 'effect-elaboration') {
     return Object.freeze({ ...item, evidence: Object.freeze({ ...item.evidence }) })
   }
+  if (item.kind === 'native-recovery') return Object.freeze({ ...item })
   if (item.kind === 'native-lifecycle') {
     return Object.freeze({ ...item, evidence: Object.freeze({ ...item.evidence }) })
   }

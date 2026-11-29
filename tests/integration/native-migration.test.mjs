@@ -272,3 +272,59 @@ test('the flagged native Cordis source misses late service arrival and accumulat
   }
   assert.deepEqual(process.listeners(event), original)
 })
+
+test('native recovery recognizes a typed Cordis apply entry in the CLI and ESLint', async (context) => {
+  const root = fixture(context)
+  const source = `import { Context } from 'cordis'
+const seen = new WeakSet()
+const host = new Context()
+host.use({
+  inject: ['reportClock'],
+  apply(ctx) {
+    if (seen.has(ctx)) return
+    seen.add(ctx)
+    ctx.effect(() => () => {})
+  },
+})
+`
+  writeFileSync(join(root, 'recovery.ts'), source)
+  writeFileSync(
+    join(root, 'tsconfig.recovery.json'),
+    JSON.stringify({ compilerOptions, files: ['recovery.ts'] }),
+  )
+  const { status, report } = runCheck(root, 'tsconfig.recovery.json', '--native')
+  assert.equal(status, 1)
+  const scoped = report.obligations.find(({ kind }) => kind === 'native-recovery')
+  assert.equal(scoped.verdict, 'unknown')
+  assert.equal(scoped.evidence.entry, 'cordis-registration')
+  const guardLine = source.split('\n').findIndex((line) => line.includes('if (seen.has(ctx))')) + 1
+  assert.equal(scoped.line, guardLine)
+  assert.deepEqual(
+    scoped.evidence.skipped.map(({ operation }) => operation),
+    ['effect'],
+  )
+
+  const { default: plugin } = await import(
+    pathToFileURL(fromPlugin.resolve('eslint-plugin-cordis')).href
+  )
+  const eslint = new ESLint({
+    cwd: root,
+    overrideConfigFile: true,
+    overrideConfig: [
+      {
+        ...plugin.configs.native,
+        files: ['*.ts'],
+        languageOptions: {
+          parser,
+          parserOptions: { project: './tsconfig.recovery.json', tsconfigRootDir: root },
+        },
+      },
+    ],
+  })
+  const [linted] = await eslint.lintFiles(['recovery.ts'])
+  assert.equal(linted.errorCount, 0)
+  const warning = linted.messages.find(({ message }) => message.startsWith('CL4003 '))
+  assert.equal(warning.ruleId, 'cordis/native-lifecycle')
+  assert.equal(warning.severity, 1)
+  assert.equal(warning.line, guardLine)
+})

@@ -170,6 +170,15 @@ report has `mode: "native"`, and the coverage obligation remains unknown, even i
 the absence of findings. Findings exit 1. An audit with no findings exits 0 unless
 `--strict` is enabled.
 
+CL4003 identifies a context identity guard followed by lifecycle setup.
+The JSON `native-recovery` obligation names the private WeakSet, its insertion,
+and the setup calls that the early return bypasses. This can happen when
+dependency replacement reuses the same Context and retires setup owned by the
+old episode. The deployment verdict stays Unknown. Literal JavaScript plugin
+exports can supply a conditional source subject. A typed Cordis registration
+can establish the entry from its compiler bindings.
+[Measured recovery cases](../../benchmarks/recovery-accuracy.md)
+
 ## Exit codes and report formats
 
 | Exit | Meaning                                              |

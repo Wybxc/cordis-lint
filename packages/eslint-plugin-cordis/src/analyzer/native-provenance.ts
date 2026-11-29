@@ -141,3 +141,45 @@ export class NativeProvenance {
       return expression
   }
 }
+
+export interface NativeSourceRange {
+  readonly file: string
+  readonly start: number
+  readonly end: number
+  readonly line: number
+  readonly column: number
+  readonly endLine: number
+  readonly endColumn: number
+}
+
+export function nativeRange(source: ts.SourceFile, node: ts.Node): NativeSourceRange {
+  const start = node.getStart(source)
+  const end = node.getEnd()
+  const first = source.getLineAndCharacterOfPosition(start)
+  const last = source.getLineAndCharacterOfPosition(end)
+  return {
+    file: source.fileName,
+    start,
+    end,
+    line: first.line + 1,
+    column: first.character + 1,
+    endLine: last.line + 1,
+    endColumn: last.character + 1,
+  }
+}
+
+export function usesNativeBinding(
+  input: ts.Expression,
+  target: ts.Symbol,
+  provenance: NativeProvenance,
+  seen = new Set<ts.Symbol>(),
+): boolean {
+  const expression = unwrapNativeExpression(input)
+  if (!ts.isIdentifier(expression)) return false
+  const symbol = provenance.symbol(expression)
+  if (!symbol || seen.has(symbol) || seen.size >= 64) return false
+  if (symbol === target) return true
+  seen.add(symbol)
+  const initializer = constInitializer(symbol)
+  return !!initializer && usesNativeBinding(initializer, target, provenance, seen)
+}

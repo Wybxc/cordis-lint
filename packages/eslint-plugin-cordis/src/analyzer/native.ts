@@ -1,23 +1,36 @@
 import ts from 'typescript'
-import { constInitializer, NativeProvenance, unwrapNativeExpression } from './native-provenance.js'
+import { bindingsAreStable } from './effects-reachability.js'
+import {
+  constInitializer,
+  nativeRange,
+  NativeProvenance,
+  unwrapNativeExpression,
+  usesNativeBinding,
+  type NativeSourceRange,
+} from './native-provenance.js'
+import {
+  nativeRecoveryGuards,
+  type NativeRecoveryEntry,
+  type NativeRecoveryEvidence,
+} from './native-recovery.js'
 
-export interface NativeFinding {
-  readonly code: 'CL4001' | 'CL4002'
+interface NativeFindingBase extends NativeSourceRange {
   readonly message: string
   readonly subject: string
-  readonly file: string
-  readonly start: number
-  readonly end: number
-  readonly line: number
-  readonly column: number
-  readonly endLine: number
-  readonly endColumn: number
 }
+
+export type NativeFinding = NativeFindingBase &
+  (
+    | { readonly code: 'CL4001' | 'CL4002' }
+    | { readonly code: 'CL4003'; readonly evidence: NativeRecoveryEvidence }
+  )
 
 interface Setup {
   readonly body: ts.ConciseBody
   readonly context: ts.Symbol
   readonly injected: ReadonlySet<string>
+  readonly entry: NativeRecoveryEntry
+  readonly nativeContext: boolean
 }
 
 type SetupFunction =
@@ -70,7 +83,7 @@ function setupByFunction(
   node: SetupFunction,
   injected: ReadonlySet<string>,
   provenance: NativeProvenance,
-  contextual: boolean,
+  entry: NativeRecoveryEntry,
 ): Setup | undefined {
   const context = node.parameters[0]
   if (
@@ -79,14 +92,28 @@ function setupByFunction(
     !ts.isIdentifier(context.name) ||
     context.dotDotDotToken ||
     context.initializer ||
+    context.name.text === 'this' ||
     node.asteriskToken
   )
     return
   // Cordis use uses a generic parameter, so an inline callback can be typed as any
   // by the compiler. The known native call itself supplies the first Context.
-  if ((!contextual || context.type) && !provenance.contextType(context.name)) return
+  const nativeContext =
+    (entry === 'cordis-registration' && !context.type) || provenance.contextType(context.name)
+  // A JavaScript plugin can export a Cordis-compatible entry without naming
+  // the Context type. Its exported ABI supplies a conditional source subject.
+  const source = node.getSourceFile()
+  if (
+    !nativeContext &&
+    (entry !== 'plugin-exports' ||
+      !injected.size ||
+      !/\.(?:mjs|js)$/.test(source.fileName) ||
+      !ts.isExternalModule(source) ||
+      source.impliedNodeFormat === ts.ModuleKind.CommonJS)
+  )
+    return
   const symbol = provenance.symbol(context.name)
-  if (symbol) return { injected, context: symbol, body: node.body }
+  if (symbol) return { injected, context: symbol, body: node.body, entry, nativeContext }
 }
 
 function setupByCall(call: ts.CallExpression, provenance: NativeProvenance): Setup | undefined {
@@ -102,7 +129,7 @@ function setupByCall(call: ts.CallExpression, provenance: NativeProvenance): Set
   if (!arg) return
   const component = unwrapNativeExpression(arg)
   if (ts.isFunctionExpression(component) || ts.isArrowFunction(component)) {
-    return setupByFunction(component, new Set(), provenance, true)
+    return setupByFunction(component, new Set(), provenance, 'cordis-registration')
   }
   if (!ts.isObjectLiteralExpression(component)) return
 
@@ -125,7 +152,7 @@ function setupByCall(call: ts.CallExpression, provenance: NativeProvenance): Set
       }
     }
   }
-  if (apply) return setupByFunction(apply, injected, provenance, true)
+  if (apply) return setupByFunction(apply, injected, provenance, 'cordis-registration')
 }
 
 function directExport(source: ts.SourceFile, provenance: NativeProvenance, name: string) {
@@ -164,10 +191,12 @@ function exportedSetup(source: ts.SourceFile, provenance: NativeProvenance): Set
     (entry): entry is ts.FunctionDeclaration =>
       entry.getSourceFile() === source && ts.isFunctionDeclaration(entry) && !!entry.body,
   )
-  if (!declaration) return
+  if (!declaration?.name) return
+  const binding = provenance.symbol(declaration.name)
+  if (!binding || !bindingsAreStable(source, new Set([binding]), provenance)) return
 
   const injection = directExport(source, provenance, 'inject')
-  if (!injection) return setupByFunction(declaration, new Set(), provenance, false)
+  if (!injection) return setupByFunction(declaration, new Set(), provenance, 'plugin-exports')
   if (
     injection.valueDeclaration?.getSourceFile() !== source ||
     metadataIsUsed(source, injection, provenance)
@@ -175,23 +204,7 @@ function exportedSetup(source: ts.SourceFile, provenance: NativeProvenance): Set
     return
   const initializer = constInitializer(injection)
   const declared = initializer && injectedKeys(initializer)
-  if (declared) return setupByFunction(declaration, declared, provenance, false)
-}
-
-function usesContext(
-  input: ts.Expression,
-  target: ts.Symbol,
-  provenance: NativeProvenance,
-  seen = new Set<ts.Symbol>(),
-): boolean {
-  const expression = unwrapNativeExpression(input)
-  if (!ts.isIdentifier(expression)) return false
-  const symbol = provenance.symbol(expression)
-  if (!symbol || seen.has(symbol)) return false
-  if (symbol === target) return true
-  seen.add(symbol)
-  const initializer = constInitializer(symbol)
-  return !!initializer && usesContext(initializer, target, provenance, seen)
+  if (declared) return setupByFunction(declaration, declared, provenance, 'plugin-exports')
 }
 
 function auditSetup(
@@ -200,35 +213,19 @@ function auditSetup(
   provenance: NativeProvenance,
   emit: (finding: NativeFinding) => void,
 ): void {
-  const context = (expression: ts.Expression) => usesContext(expression, setup.context, provenance)
+  const context = (expression: ts.Expression) =>
+    usesNativeBinding(expression, setup.context, provenance)
   const candidates: NativeFinding[] = []
   let possibleCleanup = false
   let contextReassigned = false
 
   function finding(
-    code: NativeFinding['code'],
+    code: 'CL4001' | 'CL4002',
     call: ts.CallExpression,
     subject: string,
     message: string,
   ) {
-    const start = call.getStart(source)
-    const end = call.getEnd()
-    const first = source.getLineAndCharacterOfPosition(start)
-    const last = source.getLineAndCharacterOfPosition(end)
-    candidates.push(
-      Object.freeze({
-        code,
-        message,
-        subject,
-        file: source.fileName,
-        start,
-        end,
-        line: first.line + 1,
-        column: first.character + 1,
-        endLine: last.line + 1,
-        endColumn: last.character + 1,
-      }),
-    )
+    candidates.push(Object.freeze({ code, message, subject, ...nativeRange(source, call) }))
   }
 
   function visit(node: ts.Node, nested = false): void {
@@ -313,12 +310,33 @@ export function analyzeNativeSource(
   const provenance = new NativeProvenance(program.getTypeChecker())
   const findings = new Map<string, NativeFinding>()
   const emit = (finding: NativeFinding) => findings.set(finding.code + ':' + finding.start, finding)
+  function audit(setup: Setup): void {
+    if (setup.nativeContext) auditSetup(setup, source, provenance, emit)
+    if (!ts.isBlock(setup.body)) return
+    for (const { guard, evidence } of nativeRecoveryGuards(
+      program,
+      source,
+      { ...setup, body: setup.body },
+      provenance,
+    )) {
+      emit(
+        Object.freeze({
+          code: 'CL4003',
+          message:
+            'A previously recorded Context can skip lifecycle setup on reentry. If dependency replacement retires those registrations, the setup must run again.',
+          subject: 'dependency-reentry',
+          evidence,
+          ...guard,
+        }),
+      )
+    }
+  }
   const exported = exportedSetup(source, provenance)
-  if (exported) auditSetup(exported, source, provenance, emit)
+  if (exported) audit(exported)
   function visit(node: ts.Node): void {
     if (ts.isCallExpression(node)) {
       const setup = setupByCall(node, provenance)
-      if (setup) auditSetup(setup, source, provenance, emit)
+      if (setup) audit(setup)
     }
     ts.forEachChild(node, visit)
   }
