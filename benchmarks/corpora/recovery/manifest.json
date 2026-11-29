@@ -1,0 +1,83 @@
+{
+  "schema": 1,
+  "property": "settled-route-recovery",
+  "published": {
+    "fixture": "examples/dsh-free-search-settings/fixture",
+    "package": "dsh-free-search",
+    "version": "0.9.82",
+    "license": "MIT",
+    "integrity": "sha512-mV/ks9ezFC3P/NLtEfPPumXkV8wtpka2eSe4l8opmPJ843HJjgA5WP0L7GoCG1cWm3FwKawEY75NQyQi/HRYfA==",
+    "source": "lib/index.js",
+    "sha256": "fd3d010a13131ffe5700a5fcb97e5a84cf4ac350281364563a26cad76eb66083",
+    "sourceRevision": "adbbcbb2b91bf1b73b6535db8b24b0c33a6ceddb",
+    "host": {
+      "@deepseek-ai/cordis": "4.1.0",
+      "@deepseek-ai/dsh-app-boot": "0.2.2-rc.5"
+    }
+  },
+  "report": {
+    "test": "tests/integration/report-routes.test.mjs",
+    "name": "a native context guard loses the route on dependency restart while managed startup replays it",
+    "sha256": "5304d727401ede57a3af6c8b6686230348d1b137d3057a36dadd9db71d14737f",
+    "host": "examples/existing-cordis",
+    "version": "4.0.0-rc.13"
+  },
+  "cases": [
+    {
+      "id": "dsh-native-automatic-recovery",
+      "stratum": "published-plugin",
+      "fixture": "dsh-settings",
+      "profile": "native",
+      "source": "examples/dsh-free-search-settings/fixture/node_modules/dsh-free-search/lib/index.js",
+      "anchor": "if (appliedContexts.has(ctx)) {",
+      "truth": "violates",
+      "expected": { "beforeStatus": 200, "afterStatus": 404, "active": true },
+      "rationale": "After explicit plugin remount clears the setup precondition, replacing the native systemPrompt provider leaves an active plugin without its previously available Describe route."
+    },
+    {
+      "id": "dsh-managed-automatic-recovery",
+      "stratum": "published-plugin",
+      "fixture": "dsh-settings",
+      "profile": "managed",
+      "source": "examples/dsh-free-search-settings/fixture/managed-routes.ts",
+      "anchor": "ctx.use(Router).handle(path, async ({ request, response }, scope) => {",
+      "truth": "satisfies",
+      "expected": { "beforeStatus": 200, "duringStatus": 404, "afterStatus": 200, "active": true },
+      "rationale": "When the logical profile provider is ready again, the managed editor reconstructs its registrations and serves the latest persisted setting without reinstalling the editor."
+    },
+    {
+      "id": "report-c2-native-automatic-recovery",
+      "stratum": "report-reproduction",
+      "fixture": "report-c2",
+      "profile": "native",
+      "source": "tests/integration/report-routes.test.mjs",
+      "anchor": "if (seen.has(ctx)) return",
+      "truth": "violates",
+      "expectedAssertions": [
+        "assert.deepEqual(await nativeGet(path), serving('native-settings-1'))",
+        "assert.equal(contexts[0], contexts[1])",
+        "assert.deepEqual(generations[1].resolve(path), { kind: 'absent' })",
+        "assert.equal(host.get('reportSettingsRunning'), true)",
+        "assert.deepEqual(await nativeGet(path), unavailable)"
+      ],
+      "rationale": "Real native Cordis reinvokes apply on the same context. The WeakSet suppresses the route registration after the old provider releases it."
+    },
+    {
+      "id": "report-c2-managed-automatic-recovery",
+      "stratum": "report-reproduction",
+      "fixture": "report-c2",
+      "profile": "managed",
+      "source": "tests/integration/report-routes.test.mjs",
+      "anchor": "program: [{ op: 'put', key, slot: path, value: 'settings' }],",
+      "truth": "satisfies",
+      "expectedAssertions": [
+        "assert.deepEqual(await managedGet(path), serving('managed-settings-1'))",
+        "assert.notEqual(second.provision, first.provision)",
+        "assert.notEqual(second.token, first.token)",
+        "assert.deepEqual(consumer?.view, [{ key, provision: second.provision }])",
+        "assert.deepEqual(await managedGet(path), serving('managed-settings-2'))"
+      ],
+      "rationale": "The same consumer rebinds to a fresh provision and contribution token. The settled route answers with the new provider."
+    }
+  ]
+}

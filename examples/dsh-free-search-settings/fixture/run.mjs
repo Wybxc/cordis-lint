@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
-export function runFixture(test, { traceChronological = false } = {}) {
+export function runFixture(test, { traceChronological = false, observeRecovery = false } = {}) {
   const work = mkdtempSync(join(tmpdir(), 'cordis-free-search-settings-'))
   try {
     const scenario =
@@ -14,6 +14,7 @@ export function runFixture(test, { traceChronological = false } = {}) {
           ? './coupled.mjs'
           : './compare.mjs'
     const chronologyFile = traceChronological ? join(work, 'chronology.json') : undefined
+    const recoveryFile = observeRecovery ? join(work, 'recovery.json') : undefined
     const child = [process.execPath, fileURLToPath(new URL(scenario, import.meta.url))]
     const network = [
       '(version 1)',
@@ -55,15 +56,22 @@ export function runFixture(test, { traceChronological = false } = {}) {
         DSH_FREE_SEARCH_DEFAULT: 'bing',
         DSH_TELEMETRY_DISABLED: '1',
         ...(chronologyFile && { CORDIS_DSH_CHRONOLOGY: chronologyFile }),
+        ...(recoveryFile && { CORDIS_DSH_RECOVERY: recoveryFile }),
       },
-      ...(test === 'whale' && { timeout: 60_000, killSignal: 'SIGKILL' }),
-      stdio: 'inherit',
+      ...((test === 'whale' || observeRecovery) && { timeout: 60_000, killSignal: 'SIGKILL' }),
+      ...(observeRecovery ? { encoding: 'utf8' } : { stdio: 'inherit' }),
     })
+    if (observeRecovery && (result.error || result.status !== 0)) {
+      process.stderr.write(result.stdout ?? '')
+      process.stderr.write(result.stderr ?? '')
+    }
     if (result.error) throw result.error
     const status = result.status ?? 1
     const chronology =
       status === 0 && chronologyFile ? JSON.parse(readFileSync(chronologyFile, 'utf8')) : undefined
-    return { status, chronology }
+    const recovery =
+      status === 0 && recoveryFile ? JSON.parse(readFileSync(recoveryFile, 'utf8')) : undefined
+    return { status, chronology, ...(observeRecovery && { recovery }) }
   } finally {
     rmSync(work, { recursive: true, force: true })
   }

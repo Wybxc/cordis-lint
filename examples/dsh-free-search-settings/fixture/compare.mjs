@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { readFile } from 'node:fs/promises'
+import { readFile, writeFile } from 'node:fs/promises'
 import { setImmediate as tick } from 'node:timers/promises'
 import { withFileLock } from '@deepseek-ai/dsh-atomic-write'
 import { managedBridge, namespace, routes } from './managed-routes.ts'
@@ -10,9 +10,10 @@ const activeFiber = 2
 const work = process.env.DSH_HOME
 assert.ok(work && process.env.RESEARCH_CACHE_DIR, 'Start the test with the fixture launcher.')
 
-async function post(host, route, payload, status = 200) {
+async function post(host, route, payload, status = 200, observeStatus) {
   const response = await host.request(route, { body: JSON.stringify(payload ?? {}) })
   assert.equal(response.status, status)
+  observeStatus?.(response.status)
   const reply = await response.json()
   if (!reply.ok) return reply
   if (route === 'mutate') return { ...reply, value: canonicalDescriptor(reply.value) }
@@ -40,8 +41,8 @@ function canonicalDescriptor({ schema, ...descriptor }) {
   return { ...descriptor, schema: { uid: ref(schema.uid), refs } }
 }
 
-async function describe(host) {
-  const declaration = await post(host, 'describe')
+async function describe(host, observeStatus) {
+  const declaration = await post(host, 'describe', undefined, 200, observeStatus)
   assert.equal(declaration.ok, true)
   assert.equal(declaration.value.namespaces.length, 1)
   assert.equal(declaration.value.namespaces[0].ns, namespace)
@@ -122,7 +123,8 @@ async function nativeCase() {
     await plugin.update({ disabled: true })
     await plugin.update({ disabled: null })
     await host.root.loader.await()
-    await describe(host)
+    let beforeStatus
+    await describe(host, (status) => (beforeStatus = status))
     const prompt = host.entry('system-prompt')
     await prompt.update({ disabled: true })
     await prompt.update({ disabled: null })
@@ -130,7 +132,14 @@ async function nativeCase() {
     assert.equal(plugin.fiber.state, activeFiber)
     const missing = await host.request('describe')
     assert.equal(missing.status, 404)
-    return reference
+    return {
+      reference,
+      recovery: {
+        beforeStatus,
+        afterStatus: missing.status,
+        active: plugin.fiber.state === activeFiber,
+      },
+    }
   } finally {
     await host.close()
   }
@@ -159,7 +168,8 @@ async function managedCase(reference) {
     unmount = await managed.mount()
     const reply = await wireParity(host)
     assert.deepEqual(reply, reference)
-    const before = await describe(host)
+    let beforeStatus
+    const before = await describe(host, (status) => (beforeStatus = status))
     const restore = change(descriptor(before).revision, 'en')
 
     withdraw = await managed.compete(onCompetingCall)
@@ -184,6 +194,7 @@ async function managedCase(reference) {
     })
     let mutation
     let restarted
+    let duringStatus
     try {
       await Promise.race([
         fileLocked.promise,
@@ -204,7 +215,8 @@ async function managedCase(reference) {
         managed.inspect().instances.find(({ generation }) => generation === old.generation)?.phase,
         'draining',
       )
-      assert.equal((await host.request('describe')).status, 404)
+      duringStatus = (await host.request('describe')).status
+      assert.equal(duringStatus, 404)
     } finally {
       releaseLock.resolve()
       await lock
@@ -218,13 +230,23 @@ async function managedCase(reference) {
     assert.ok(fresh)
     assert.equal(fresh.phase, 'active')
     assert.notEqual(fresh.generation, old.generation)
-    assert.deepEqual(descriptor(await describe(host)), committed.value)
+    let afterStatus
+    const recovered = await describe(host, (status) => (afterStatus = status))
+    assert.deepEqual(descriptor(recovered), committed.value)
     const patch = await readFile(host.patch, 'utf8')
     assert.doesNotMatch(patch, /promptLanguage: zh/)
     await unmount()
     unmount = undefined
     assert.equal((await host.request('describe')).status, 404)
     assert.equal((await host.request('mutate')).status, 404)
+    return {
+      beforeStatus,
+      duringStatus,
+      afterStatus,
+      active: fresh.phase === 'active',
+      retiredGeneration: old.generation,
+      freshGeneration: fresh.generation,
+    }
   } finally {
     await withdraw?.()
     await unmount?.()
@@ -237,6 +259,9 @@ async function managedCase(reference) {
   }
 }
 
-const reference = await nativeCase()
-await managedCase(reference)
+const { reference, recovery: native } = await nativeCase()
+const managed = await managedCase(reference)
+if (process.env.CORDIS_DSH_RECOVERY) {
+  await writeFile(process.env.CORDIS_DSH_RECOVERY, JSON.stringify({ native, managed }))
+}
 console.log('DSH settings parity, route conflict and held-write restart comparison passed')
