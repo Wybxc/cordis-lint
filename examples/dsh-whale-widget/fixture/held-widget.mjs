@@ -189,6 +189,14 @@ try {
   assert.deepEqual(indexRows(host), [stockRow])
   await runtime.dispose(fresh)
   fresh = undefined
+  assert.deepEqual(effects, [
+    'enter:old',
+    'enter:fresh',
+    'leave:fresh',
+    'leave:old',
+    'release:old',
+    'release:fresh',
+  ])
   assert.deepEqual(indexRows(host), [stockRow])
   await runtime.dispose(outer)
   assert.equal(indexRows(host).length, 0)
@@ -211,6 +219,7 @@ try {
   await host.close()
 }
 
+assert.deepEqual(runtime.inspect(), { instances: [], cleanupFailures: [] })
 if (traceFile) {
   await writeFile(traceFile, JSON.stringify({ trace: runtime.takeChronologicalTrace(), oldGeneration }))
 }

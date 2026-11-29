@@ -56,6 +56,7 @@ export function runFixture(test, { traceChronological = false } = {}) {
         DSH_TELEMETRY_DISABLED: '1',
         ...(chronologyFile && { CORDIS_DSH_CHRONOLOGY: chronologyFile }),
       },
+      ...(test === 'whale' && { timeout: 60_000, killSignal: 'SIGKILL' }),
       stdio: 'inherit',
     })
     if (result.error) throw result.error
