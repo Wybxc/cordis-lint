@@ -23,9 +23,9 @@ The comparator executes the oracle first. It matches the static obligation and r
 
 ### Application source profiles
 
-Current runs report `runtime.sourceProfile.name` in the comparison and `sourceProfile.name` in the standalone oracle. The profile is `agent-file-pre-handoff-cleanup`. Its `sourceSha256` map records the actual checked bytes for every pinned file. The only override is `examples/agent-harness/domain.ts`, where the workspace lease now closes the acquired FileHandle if the opening audit write throws before the lease is handed to the runtime. The original manifest preserves its source digests, case anchors, and truth labels. Both analyzer workers use the repaired application sources from the same checkout.
+Current runs report `runtime.sourceProfile.name` in the comparison and `sourceProfile.name` in the standalone oracle. The profile is `agent-file-lease-handoff`. Its `sourceSha256` map records the checked bytes for every pinned file. Two overrides cover the workspace lease. In `examples/agent-harness/domain.ts`, the factory closes the acquired FileHandle if the opening audit write throws before handoff. In `examples/agent-harness/app.ts`, the driver passes the acquired lease to the runtime, which supplies that exact value to release. The original manifest preserves its source digests, case anchors, and truth labels. Both analyzer workers use the current application sources from the same checkout.
 
-To reproduce measurements with the original pinned sources, run the commands above in a separate checkout of commit `36cd256f6267aa2806db5146c81d11897960cb58`. That commit includes the pre-repair oracle and comparator. Selecting an older analyzer with `--baseline` in the current checkout compares analyzer versions on the current source profile.
+Run the commands above in a separate checkout of commit `1b077c7bcb82f3a11bad7e3507d34b055f2ea44a` to reproduce the earlier `agent-file-pre-handoff-cleanup` profile, which overrides only `domain.ts`. Commit `36cd256f6267aa2806db5146c81d11897960cb58` reproduces the original pinned sources and includes the original oracle and comparator. Selecting an older analyzer with `--baseline` in the current checkout compares analyzer versions on the current source profile.
 
 ## What was observed
 

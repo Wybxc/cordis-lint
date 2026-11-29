@@ -29,7 +29,6 @@ import {
   type Agent,
   type AgentConfig,
   type CatalogEntry,
-  type FileLease,
   type Job,
   type Outcome,
   type Policy,
@@ -55,6 +54,7 @@ const Conversation = defineService('SQLite conversation', {
   append: operation<(record: Transcript) => void>(),
   history: operation<(session: string) => Transcript[]>(),
 })
+// The invocation facade exposes the workspace read operation.
 const InputFile = defineService('workspace read lease', {
   read: operation<(limit: number) => Promise<Buffer>>(),
 })
@@ -158,14 +158,14 @@ function defineTool(name: string) {
         value: { name: tool.name, description: tool.description },
         handle: (job, scope) =>
           withWorkspaceOutcome(async () => {
-            let lease: FileLease
+            // Return the lease itself so release receives this exact acquisition.
             const file = await scope.acquire(InputFile, {
-              async acquire(signal) {
-                lease = await fileLease(config, tool, job, signal)
-                return { read: lease.read }
+              acquire(signal) {
+                return fileLease(config, tool, job, signal)
               },
-              release: () => lease.close(),
+              release: (lease) => lease.close(),
             })
+
             return executeTool(tool, job, file.read)
           }),
       })

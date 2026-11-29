@@ -223,6 +223,13 @@ export const lifecyclePropertyCatalog = Object.freeze({
     'invocation',
     'resource-lease',
   ),
+  'native-file-handoff': property(
+    'theorem-certification',
+    'One native acquisition and the two ownership paths of its managed driver',
+    'On supported finite paths after the native open, a setup failure joins compensation of the same handle, while a successful return gives that exact lease and its joined inverse to the runtime.',
+    'invocation',
+    'resource-lease',
+  ),
   'staged-rollback': property(
     'theorem-certification',
     'An admitted callback registration preceding an authentic acquisition in one activation',
@@ -281,6 +288,7 @@ export interface ClassifiedLifecycleObligation {
     | 'admitted-framework-work-at-site'
     | 'staged-ownership-at-site'
     | 'joined-native-release-at-site'
+    | 'protected-file-handoff'
     | 'native-release-witness'
     | 'source-joined-work-at-site'
     | 'no-conclusion'
@@ -321,6 +329,8 @@ function claimOf(obligation: AnalysisObligation): ClassifiedLifecycleObligation[
       }
     case 'managed-staged-rollback':
       return 'staged-ownership-at-site'
+    case 'native-file-handoff':
+      return 'protected-file-handoff'
     case 'native-file-release':
       return obligation.evidence.disposition === 'joined-close'
         ? 'joined-native-release-at-site'

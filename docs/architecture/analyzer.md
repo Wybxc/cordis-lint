@@ -113,6 +113,18 @@ it. The join is conditional on supported finite completion and the
 standard file intrinsics. A fulfilled close supplies the physical boundary.
 [Node FileHandle.close](https://nodejs.org/download/release/v24.22.2/docs/api/fs.html#filehandleclose)
 
+The handoff analysis follows an authenticated acquire wrapper to a named
+source factory and joins its returned lease to the release parameter. For
+the covered shape, the native allocation is followed by protected setup.
+A rejecting setup awaits close of the allocation, rethrows the setup
+error on successful compensation, and retains both errors if compensation
+rejects. Normal setup constructs a fresh lease. Its borrowing operations
+keep the handle private in the inspected source, and its inverse awaits
+the same handle's close. An opaque transfer or mismatching inverse leaves
+the handoff uncertified. Source evidence is consumed separately from the
+runtime ledger and physical completion observations.
+[Exact Agent Harness file handoff](../../verification/conformance/agent-file-lifetime.mjs)
+
 For a direct activation, the analyzer also joins the ordered structural words of normally
 returning paths. Two branches can share one word even when they call the API at different
 locations. They must preserve the same constructor occurrences and effect order. The

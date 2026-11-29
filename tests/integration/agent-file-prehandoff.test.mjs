@@ -91,3 +91,67 @@ test(
     }
   },
 )
+
+test(
+  'an audit rejection after native close still reports the exact managed cleanup failure',
+  { skip: process.platform === 'win32', timeout: 20_000 },
+  async () => {
+    const filesystem = await realpath(await mkdtemp(join(tmpdir(), 'cordis-agent-close-audit-')))
+    const path = join(filesystem, 'report.txt')
+    const auditError = new Error('closing audit write failed')
+    const actions = []
+    actions.push = (...events) => {
+      if (events.some((event) => event.startsWith('close:'))) throw auditError
+      return Array.prototype.push.apply(actions, events)
+    }
+
+    let harness
+    try {
+      await writeFile(path, 'workspace report\n')
+      const identity = await stat(path, { bigint: true })
+      harness = await createManagedHarness(
+        { filesystem, database: ':memory:', actions },
+        { traceLifecycle: true },
+      )
+      await harness.rule(reader.name, { allow: true, byteLimit: 1024 }, 1)
+      await harness.mount(reader)
+      harness.trace()
+
+      await assert.rejects(
+        harness.run('after-close', reader.name + ' report.txt'),
+        (error) =>
+          error instanceof AggregateError &&
+          error.errors.length === 1 &&
+          error.errors[0] === auditError,
+      )
+      const trace = harness.trace()
+      const failed = trace.filter(
+        (event) => event.kind === 'invocation' && event.action.kind === 'leaked',
+      )
+      assert.equal(failed.length, 1)
+      const [outcome] = failed
+      const resource = new Set(['reserve', 'acquired', 'claim', 'released', 'leaked'])
+      assert.deepEqual(
+        trace
+          .filter(
+            (event) =>
+              event.kind === 'invocation' &&
+              event.call === outcome.call &&
+              event.action.ticket === outcome.action.ticket &&
+              resource.has(event.action.kind),
+          )
+          .map((event) => event.action.kind),
+        ['reserve', 'acquired', 'claim', 'leaked'],
+      )
+      const ack = trace.findIndex((event) => event.kind === 'ack' && event.call === outcome.call)
+      assert.ok(trace.indexOf(outcome) < ack)
+      assert.deepEqual(openFileDescriptors(identity), [])
+    } finally {
+      try {
+        await harness?.close()
+      } finally {
+        await rm(filesystem, { recursive: true, force: true })
+      }
+    }
+  },
+)

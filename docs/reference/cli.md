@@ -84,6 +84,15 @@ lease. A wrong-target witness with two acquisition sites requires both
 opens to reach the selected path.
 [Native release and failure examples](../../benchmarks/corpora/native-file-release)
 
+A `native-file-handoff` obligation links a managed acquisition to an
+inspectable native file factory and its exact lease inverse. Verified
+covers a supported finite setup failure that awaits compensation and a
+successful return that transfers the lease to the runtime. The evidence
+identifies the native open, protected setup, compensation, returned lease
+and release sites. It assumes standard Node file and JavaScript
+intrinsics. Physical closure depends on native close fulfillment.
+[Agent Harness source and accepted ownership history](../../verification/conformance/agent-file-lifetime.mjs)
+
 The static checker follows genuine Cordis imports, immutable method and service aliases,
 plain literal data, branches and acyclic helpers whose bodies it can inspect. The closed
 callback fragment covers scope-owned registry calls, registry provisions, and spawns with

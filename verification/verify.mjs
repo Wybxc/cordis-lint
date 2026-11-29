@@ -17,6 +17,7 @@ import {
 import { runAgentRealmEvidence } from '../examples/agent-harness/realm-evidence.ts'
 import { runAgentStartupPolicyEvidence } from '../examples/agent-harness/policy-startup-evidence.ts'
 import {
+  analyzeProject,
   compileProject,
   inspectAsyncProviderSourcePaths,
   inspectAsyncSourcePaths,
@@ -29,6 +30,7 @@ import {
 import { verifyAsyncPathHttp } from './conformance/async-path-http-evidence.mjs'
 import { verifyProviderSourceHttp } from './conformance/provider-source-http-evidence.mjs'
 import { verifyAgentAsyncSourceEvidence } from './conformance/agent-async-source-evidence.mjs'
+import { verifyAgentFileLifetime } from './conformance/agent-file-lifetime.mjs'
 import { verifyCompiledEffects, verifyConstructedEffects } from './conformance/constructed-effects.mjs'
 import {
   verifyChronologicalGroupedObservations,
@@ -416,6 +418,10 @@ await withRocqReference(
     )
     console.log(
       `Rocq source-owned Agent scopes: ${agentSourceForks.forks} source forks, ${agentSourceForks.receipts} runtime receipts and ${agentSourceForks.rejectedProbes} refused probes.`,
+    )
+    const agentFiles = await verifyAgentFileLifetime(directReplay, analyzeProject)
+    console.log(
+      `Agent file handoff matched ${agentFiles.targets.length} physical handles and checked ${agentFiles.commands} Rocq commands. It refused ${agentFiles.physicalProbes.length} physical substitutions and ${agentFiles.replayProbes} lifecycle mutations.`,
     )
     const structuredStartup = await runStructuredStartupEvidence(api)
     const mixedStartup = await runMixedStructuredStartupEvidence(api)

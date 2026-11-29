@@ -32,13 +32,14 @@ if (option === '--coupled-worker') {
   assert.ok((option === '--agent-only' || option === undefined) && filename === undefined)
   const includeDsh = option !== '--agent-only'
   const observations = []
-  const profileName = 'agent-file-pre-handoff-cleanup'
-  const repairedSource = 'examples/agent-harness/domain.ts'
-  assert.ok(Object.hasOwn(manifest.sourceSha256, repairedSource))
-  const expectedSourceSha256 = {
-    ...manifest.sourceSha256,
-    [repairedSource]: '285484d24adcba3ac9ebfc9ebbbc2e59aadf5116b6f37821828e932d10627178',
+  const profileName = 'agent-file-lease-handoff'
+  const sourceOverrides = {
+    'examples/agent-harness/app.ts': 'd7123377e606af03b35e364b00c137544da54d8d1a9f658089d3997175062070',
+    'examples/agent-harness/domain.ts':
+      '285484d24adcba3ac9ebfc9ebbbc2e59aadf5116b6f37821828e932d10627178',
   }
+  assert.ok(Object.keys(sourceOverrides).every((file) => Object.hasOwn(manifest.sourceSha256, file)))
+  const expectedSourceSha256 = { ...manifest.sourceSha256, ...sourceOverrides }
   const sourceSha256 = Object.fromEntries(
     Object.entries(expectedSourceSha256).map(([file, expected]) => {
       const actual = digest(read(file))

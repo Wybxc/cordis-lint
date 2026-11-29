@@ -302,6 +302,27 @@ type NativeFileReleaseEvidence = {
   readonly physicalClose?: 'if-close-fulfills'
 }
 
+type NativeFileHandoffEvidence = {
+  readonly kind: 'native-file-handoff'
+  readonly acquisition: AnalysisLocation
+  readonly acquireCall: AnalysisLocation
+  readonly releaseCall: AnalysisLocation
+  readonly scopeCall: AnalysisLocation
+  readonly assumptions: readonly ['standard-node-file-intrinsics', 'standard-js-intrinsics']
+} & (
+  | {
+      readonly disposition: 'protected-transfer'
+      readonly protectedSetup: AnalysisLocation
+      readonly compensation: AnalysisLocation
+      readonly transfer: AnalysisLocation
+      readonly release: AnalysisLocation
+    }
+  | {
+      readonly disposition: 'unresolved'
+      readonly boundary: AnalysisLocation
+    }
+)
+
 type ManagedStagedRollbackEvidence = {
   readonly kind: 'managed-staged-rollback'
   readonly activation: AnalysisLocation
@@ -391,6 +412,7 @@ export interface DirectEffectObligation extends AnalysisLocation {
     | 'ordered-continuation'
     | 'async-work-ownership'
     | 'native-file-release'
+    | 'native-file-handoff'
     | 'staged-rollback'
   readonly verdict: 'verified' | 'refuted' | 'unknown'
   readonly conditionalOn?:
@@ -404,6 +426,7 @@ export interface DirectEffectObligation extends AnalysisLocation {
     | AsyncOwnershipEvidence
     | NativeFileWorkEvidence
     | NativeFileReleaseEvidence
+    | NativeFileHandoffEvidence
     | ManagedStagedRollbackEvidence
     | HostContractEvidence
 }
@@ -595,6 +618,27 @@ function freezeObligation(item: AnalysisObligation): AnalysisObligation {
           site: Object.freeze(evidence.site),
           boundary: Object.freeze(evidence.boundary),
           helpers: Object.freeze(evidence.helpers.map((site) => Object.freeze(site))),
+        }),
+      })
+    }
+    if (evidence.kind === 'native-file-handoff') {
+      return Object.freeze({
+        ...item,
+        evidence: Object.freeze({
+          ...evidence,
+          acquisition: Object.freeze(evidence.acquisition),
+          acquireCall: Object.freeze(evidence.acquireCall),
+          releaseCall: Object.freeze(evidence.releaseCall),
+          scopeCall: Object.freeze(evidence.scopeCall),
+          assumptions: Object.freeze(evidence.assumptions),
+          ...(evidence.disposition === 'protected-transfer'
+            ? {
+                protectedSetup: Object.freeze(evidence.protectedSetup),
+                compensation: Object.freeze(evidence.compensation),
+                transfer: Object.freeze(evidence.transfer),
+                release: Object.freeze(evidence.release),
+              }
+            : { boundary: Object.freeze(evidence.boundary) }),
         }),
       })
     }

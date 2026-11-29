@@ -2474,6 +2474,35 @@ function inspectComponent(
         nativeFiles: true,
       })) {
         const location = range(fact.helpers[0] ?? fact.node)
+        if ('fileHandoff' in fact) {
+          const source = fact.fileHandoff
+          obligations.push({
+            kind: 'direct-effects',
+            phase,
+            check: 'native-file-handoff',
+            verdict: fact.verdict,
+            ...(fact.verdict === 'verified' && { conditionalOn: 'native-file-opened' }),
+            evidence: {
+              kind: 'native-file-handoff',
+              acquisition: range(source.acquisition),
+              acquireCall: range(source.acquireCall),
+              releaseCall: range(source.releaseCall),
+              scopeCall: range(fact.node),
+              assumptions: ['standard-node-file-intrinsics', 'standard-js-intrinsics'],
+              ...(source.disposition === 'protected-transfer'
+                ? {
+                    disposition: source.disposition,
+                    protectedSetup: range(source.protectedSetup),
+                    compensation: range(source.compensation),
+                    transfer: range(source.transfer),
+                    release: range(source.release),
+                  }
+                : { disposition: source.disposition, boundary: range(source.boundary) }),
+            },
+            ...range(fact.node),
+          })
+          continue
+        }
         if ('fileRelease' in fact) {
           const release = fact.fileRelease
           obligations.push({

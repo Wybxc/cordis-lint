@@ -19,6 +19,7 @@ import {
   type LocalCompletion,
 } from './native-file-work.js'
 import { directFileDriver, fileReleaseAfter, type FileRelease } from './native-file-release.js'
+import { protectedFileHandoff, type FileHandoff } from './native-file-handoff.js'
 
 export interface AsyncForkAuthority {
   readonly root: ts.ParameterDeclaration
@@ -64,6 +65,13 @@ export type NativeFileRelease = {
   readonly ownership: 'source' | 'managed-driver'
 }
 
+type NativeFileHandoff = {
+  readonly verdict: 'verified' | 'unknown'
+  readonly node: ts.CallExpression
+  readonly helpers: readonly ts.CallExpression[]
+  readonly fileHandoff: FileHandoff
+}
+
 export type AsyncOwnership =
   | {
       readonly verdict: 'verified'
@@ -94,6 +102,7 @@ export type AsyncOwnership =
     }
   | NativeFileWork
   | NativeFileRelease
+  | NativeFileHandoff
   | {
       readonly verdict: 'unknown'
       readonly node: ts.CallExpression
@@ -638,7 +647,7 @@ class OwnershipSites {
   #record(fact: AsyncOwnership): void {
     if (this.#fileBoundary && !('nativeFile' in fact) && !('fileRelease' in fact)) return
     const key = JSON.stringify([
-      'fileRelease' in fact ? 'release' : 'work',
+      'fileRelease' in fact ? 'release' : 'fileHandoff' in fact ? 'handoff' : 'work',
       ...[...fact.helpers, fact.node].map((site) => [site.getSourceFile().fileName, site.pos]),
     ])
     const current = this.#facts.get(key)
@@ -658,7 +667,13 @@ class OwnershipSites {
                 verdict: 'unknown',
                 fileRelease: { disposition: 'unresolved', boundary: fact.fileRelease.boundary },
               }
-            : { verdict: 'unknown', node: fact.node, helpers: fact.helpers },
+            : 'fileHandoff' in fact
+              ? {
+                  ...fact,
+                  verdict: 'unknown',
+                  fileHandoff: { ...fact.fileHandoff, disposition: 'unresolved', boundary: fact.node },
+                }
+              : { verdict: 'unknown', node: fact.node, helpers: fact.helpers },
       )
     } else this.#facts.set(key, fact)
   }
@@ -712,7 +727,26 @@ class OwnershipSites {
       (input) => this.#nativeOpenCall(input, environment),
       this.syntax.provenance,
     )
-    if (!driver) return
+    if (!driver) {
+      const fileHandoff = protectedFileHandoff(call.arguments[1], {
+        provenance: this.syntax.provenance,
+        nativeOpen: (input) => this.#nativeOpenCall(input, environment),
+        functionAt: (input) => {
+          const target = this.#value(input, environment)
+          return target?.kind === 'closure' ? target.callback : undefined
+        },
+        isAggregateError: (input) => this.#global('AggregateError', input),
+      })
+      if (fileHandoff) {
+        this.#record({
+          verdict: fileHandoff.disposition === 'protected-transfer' ? 'verified' : 'unknown',
+          node: call,
+          helpers,
+          fileHandoff,
+        })
+      }
+      return
+    }
     const { acquisition, handle, release, ownerKey } = driver
     const result = fileReleaseAfter(
       handle,

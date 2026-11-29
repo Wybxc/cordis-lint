@@ -47,7 +47,7 @@ function unresolved(boundary: ts.Node): FileRelease {
   return { disposition: 'unresolved', boundary }
 }
 
-function inFileHandle(call: ts.CallExpression, provenance: NativeProvenance): boolean {
+export function inFileHandle(call: ts.CallExpression, provenance: NativeProvenance): boolean {
   const signature = provenance.checker.getResolvedSignature(call)?.declaration
   const container = signature?.parent
   return (
@@ -317,14 +317,14 @@ export function fileReleaseAfter(
   return attempt ? finish(attempt, source.returned) : unresolved(source.returned)
 }
 
-function ordinaryParameters(parameters: readonly ts.ParameterDeclaration[]): boolean {
+export function ordinaryParameters(parameters: readonly ts.ParameterDeclaration[]): boolean {
   return parameters.every(
     ({ name, initializer, dotDotDotToken }) =>
       ts.isIdentifier(name) && name.text !== 'this' && !initializer && !dotDotDotToken,
   )
 }
 
-function returnValue(body: ts.ConciseBody): ts.Expression | undefined {
+export function returnValue(body: ts.ConciseBody): ts.Expression | undefined {
   if (!ts.isBlock(body)) return body
   const [statement] = body.statements
   if (body.statements.length === 1 && ts.isReturnStatement(statement)) return statement.expression
@@ -391,17 +391,14 @@ function fileLeaseKey(
   return selected
 }
 
-/** Match exact native acquisition and release through two own driver operations. */
-export function directFileDriver(
-  input: ts.Expression,
-  authenticOpen: (input: ts.Expression) => ts.CallExpression | undefined,
-  provenance: NativeProvenance,
-) {
+/** Read the own operations of the literal driver before any effects. */
+export function fileDriverOperations(input: ts.Expression) {
   const definition = unwrap(input)
   if (!ts.isObjectLiteralExpression(definition) || definition.properties.length !== 2) return
   let acquire: ts.ConciseBody | undefined
   let release: ts.ConciseBody | undefined
   let handle: ts.Identifier | undefined
+  let signal: ts.Identifier | undefined
   for (const member of definition.properties) {
     if (!member.name || !(ts.isIdentifier(member.name) || ts.isStringLiteral(member.name))) return
     const operation = ts.isPropertyAssignment(member) ? unwrap(member.initializer) : member
@@ -419,6 +416,8 @@ export function directFileDriver(
     if (member.name.text === 'acquire') {
       if (acquire || operation.parameters.length > 1) return
       acquire = operation.body
+      const name = operation.parameters[0]?.name
+      if (name && ts.isIdentifier(name)) signal = name
     } else if (member.name.text === 'release') {
       if (release || operation.parameters.length !== 1) return
       const name = operation.parameters[0].name
@@ -428,6 +427,18 @@ export function directFileDriver(
     } else return
   }
   if (!acquire || !release || !handle) return
+  return { acquire, release, handle, signal }
+}
+
+/** Match exact native acquisition and release through two own driver operations. */
+export function directFileDriver(
+  input: ts.Expression,
+  authenticOpen: (input: ts.Expression) => ts.CallExpression | undefined,
+  provenance: NativeProvenance,
+) {
+  const driver = fileDriverOperations(input)
+  if (!driver) return
+  const { acquire, release, handle } = driver
   const value = returnValue(acquire)
   if (value) {
     const returned = unwrap(value)

@@ -1220,6 +1220,33 @@ resource refusal and acknowledgment, and checks the actual descriptor
 is gone. That compensation occurs before the runtime has a release
 callback for the lease.
 
+`accepted_resource_handoff_partitions_exact_ticket_receipts` gives the
+exact selected ticket history after an accepted reservation through
+physical acknowledgment. Refusal has only `AcquisitionRefused`. Transfer
+has `AcquisitionSucceeded`, one claim and the exact cleanup outcome.
+Actions of another invocation with the same ticket number are excluded.
+The theorem uses the existing accepted joint trace.
+[Exact resource handoff theorem](rocq/InvocationResourceTrace.v)
+
+The [Agent file handoff conformance check](conformance/agent-file-lifetime.mjs)
+matches the analyzer's source ranges to the loaded application and domain
+bytes. It observes the actual native handle for a refused acquisition, a
+held old lease and a fresh replacement. For refusal, the same physical
+handle closes before the refusal receipt. After a successful handoff the
+observed close precedes the release receipt and the selected call's
+acknowledgment. The observer compares native handle objects by identity
+and checks their physical descriptors. It also compares the lease
+received by the runtime with the release argument and the close method's
+receiver. The old lease stays open across the fresh request and physical
+cleanup of the fresh lease. The checker refuses handle and receiver
+substitutions, a changed ticket and an early release receipt. The
+extracted joint interpreter checks the corresponding runtime sequence
+and lifecycle mutations. A separate test observes a rejected audit after
+successful native close, with one exact `Leaked` outcome and no open
+descriptor. These observations exercise the theorem's application
+premises for the selected executions. They leave unrestricted
+TypeScript-to-lifecycle refinement open.
+
 The source-aware replay uses the same owned-child fact as the async ownership diagnostic.
 The authority path starts at the invocation parameter of the authenticated registration.
 Local aliases, fresh record fields, destructuring and known helper parameters can carry

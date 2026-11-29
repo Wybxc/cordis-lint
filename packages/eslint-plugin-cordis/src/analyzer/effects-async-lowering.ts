@@ -617,6 +617,7 @@ function inspectCandidates(
       if (
         'nativeFile' in fact ||
         'fileRelease' in fact ||
+        'fileHandoff' in fact ||
         fact.verdict !== 'verified' ||
         fact.ownership !== 'framework-child' ||
         fact.authority.root !== scope ||

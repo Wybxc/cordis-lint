@@ -525,6 +525,179 @@ Proof.
   exists allowed, view, pending. rewrite Resources in Authorized. tauto.
 Qed.
 
+
+(** Resource actions are matched by both call (in [selected_actions]) and
+    its local ticket. The post-reservation receipt word distinguishes an
+    unsuccessful handoff from transfer to the invocation's cleanup ledger. *)
+Definition uses_resource_ticket ticket action :=
+  match action with
+  | I.ReserveResource _ slot | I.AcquisitionSucceeded slot
+  | I.AcquisitionRefused slot | I.ClaimCleanup slot _ | I.FinishCleanup slot _ =>
+      Nat.eqb slot ticket
+  | _ => false
+  end.
+
+Definition ticket_actions call ticket word :=
+  filter (uses_resource_ticket ticket) (selected_actions call word).
+
+Definition transferred_cleanup ticket reason leaked :=
+  [I.AcquisitionSucceeded ticket; I.ClaimCleanup ticket reason; I.FinishCleanup ticket leaked].
+
+Definition ticket_history ticket (observed : list I.LocalAction) phase : Prop :=
+  match phase with
+  | I.Awaiting => observed = []
+  | I.Owned => observed = [I.AcquisitionSucceeded ticket]
+  | I.Releasing => exists reason,
+      observed = [I.AcquisitionSucceeded ticket; I.ClaimCleanup ticket reason]
+  | I.Refused => observed = [I.AcquisitionRefused ticket]
+  | I.Released => exists reason, observed = transferred_cleanup ticket reason false
+  | I.Leaked => exists reason, observed = transferred_cleanup ticket reason true
+  end.
+
+Lemma present_slot_appended_resource resources ticket (phase : I.ResourcePhase) :
+  nth_error resources ticket = Some phase ->
+  (length resources =? ticket) = false /\
+  nth_error (resources ++ [I.Awaiting]) ticket = Some phase.
+Proof.
+  intros Present.
+  assert (Earlier : ticket < length resources) by (apply nth_error_Some; congruence).
+  split; [apply Nat.eqb_neq; lia|now rewrite nth_error_app1].
+Qed.
+
+Lemma foreign_ticket_update_frame resources slot ticket (before after : I.ResourcePhase) :
+  slot <> ticket ->
+  nth_error resources ticket = Some before ->
+  (slot =? ticket) = false /\
+  nth_error (I.replace_at slot after resources) ticket = Some before.
+Proof.
+  intros Other Present. split; [now apply Nat.eqb_neq|now rewrite I.replace_at_other].
+Qed.
+
+Lemma local_step_extends_exact_ticket_history view before event after ticket phase observed :
+  I.local_step view before event after ->
+  nth_error (I.resources before) ticket = Some phase ->
+  ticket_history ticket observed phase ->
+  exists current, nth_error (I.resources after) ticket = Some current /\
+    ticket_history ticket (observed ++ filter (uses_resource_ticket ticket) [event]) current.
+Proof.
+  intros Step At History. destruct Step as
+    [s name g Entry Provider|s Entry|s work Busy|s driver Entry Allowed|
+      s slot Pending|s slot Pending|s slot reason Reason Owned|
+      s slot leaked Releasing|s|s Running|s Finishing Drained];
+    cbn [uses_resource_ticket filter I.with_work I.with_resources I.with_phase I.resources].
+  all: try solve [exists phase; now rewrite app_nil_r].
+  - destruct (present_slot_appended_resource _ _ _ At) as [Fresh Retained].
+    rewrite Fresh, app_nil_r. exists phase. auto.
+  - destruct (Nat.eq_dec slot ticket) as [->|Other].
+    + assert (phase = I.Awaiting) by congruence. subst phase.
+      cbn [ticket_history] in History. subst observed. rewrite Nat.eqb_refl.
+      exists I.Owned. split; [eapply I.replace_at_same; exact Pending|reflexivity].
+    + exists phase.
+      destruct (foreign_ticket_update_frame _ _ _ _ I.Owned Other At) as [NotSelected Present].
+      now rewrite NotSelected, app_nil_r.
+  - destruct (Nat.eq_dec slot ticket) as [->|Other].
+    + assert (phase = I.Awaiting) by congruence. subst phase.
+      cbn [ticket_history] in History. subst observed. rewrite Nat.eqb_refl.
+      exists I.Refused. split; [eapply I.replace_at_same; exact Pending|reflexivity].
+    + exists phase.
+      destruct (foreign_ticket_update_frame _ _ _ _ I.Refused Other At) as [NotSelected Present].
+      now rewrite NotSelected, app_nil_r.
+  - destruct (Nat.eq_dec slot ticket) as [->|Other].
+    + assert (phase = I.Owned) by congruence. subst phase.
+      cbn [ticket_history] in History. subst observed. rewrite Nat.eqb_refl.
+      exists I.Releasing. split; [eapply I.replace_at_same; exact Owned|].
+      now exists reason.
+    + exists phase.
+      destruct (foreign_ticket_update_frame _ _ _ _ I.Releasing Other At) as [NotSelected Present].
+      now rewrite NotSelected, app_nil_r.
+  - destruct (Nat.eq_dec slot ticket) as [->|Other].
+    + assert (phase = I.Releasing) by congruence. subst phase.
+      cbn [ticket_history] in History. destruct History as [reason ->]. rewrite Nat.eqb_refl.
+      destruct leaked.
+      * exists I.Leaked. split; [eapply I.replace_at_same; exact Releasing|now exists reason].
+      * exists I.Released. split; [eapply I.replace_at_same; exact Releasing|now exists reason].
+    + exists phase.
+      destruct (foreign_ticket_update_frame _ _ _ _ (if leaked then I.Leaked else I.Released)
+        Other At) as [NotSelected Present].
+      now rewrite NotSelected, app_nil_r.
+Qed.
+
+Lemma local_run_extends_exact_ticket_history view before events after ticket phase observed :
+  I.local_run view before events after ->
+  nth_error (I.resources before) ticket = Some phase ->
+  ticket_history ticket observed phase ->
+  exists current, nth_error (I.resources after) ticket = Some current /\
+    ticket_history ticket (observed ++ filter (uses_resource_ticket ticket) events) current.
+Proof.
+  intros Run. revert phase observed.
+  induction Run as [s|s middle last event rest Step Run IH]; intros phase observed At History.
+  - exists phase. cbn [filter]. now rewrite app_nil_r.
+  - destruct (local_step_extends_exact_ticket_history _ _ _ _ _ _ _ Step At History)
+      as (mid & Mid & MidHistory).
+    destruct (IH mid _ Mid MidHistory) as (final & Final & FinalHistory).
+    exists final. split; [exact Final|].
+    rewrite <- app_assoc in FinalHistory.
+    change (event :: rest) with ([event] ++ rest). now rewrite filter_app.
+Qed.
+
+(** At physical acknowledgment the observed ticket is terminal. A refused
+    acquisition never handed a payload to the invocation; any native handle
+    obtained before that refusal is still the acquisition driver's obligation.
+    [leaked] is the reported cleanup outcome, independent of OS disposition. *)
+Theorem accepted_resource_handoff_partitions_exact_ticket_receipts
+    before reserved word ready after call driver ticket view status :
+  scope_at (J.lifecycle before) call = Some (view, status) ->
+  J.next before (J.Local call (I.ReserveResource driver ticket)) = Some reserved ->
+  J.AcceptedTrace reserved word ready ->
+  J.next ready (J.Lifecycle (D.Ack call)) = Some after ->
+  In driver (I.permitted_resources view) /\
+  exists acknowledged,
+    scope_at (J.lifecycle ready) call = Some (view, acknowledged) /\
+    ((nth_error (I.resources acknowledged) ticket = Some I.Refused /\
+      ticket_actions call ticket word = [I.AcquisitionRefused ticket]) \/
+    (exists reason (leaked : bool),
+      nth_error (I.resources acknowledged) ticket =
+        Some (if leaked then I.Leaked else I.Released) /\
+      ticket_actions call ticket word = transferred_cleanup ticket reason leaked)).
+Proof.
+  intros Scoped Reserve Word OuterAck.
+  destruct (accepted_joined_step_projects_selected_scope _ _ _ _ _ _ Scoped Reserve)
+    as (waiting & Where & Enter).
+  cbn [select_action] in Enter. unfold on_call in Enter. rewrite Nat.eqb_refl in Enter.
+  cbn [change] in Enter. destruct Enter as [_ Allocated].
+  assert (Allowed : In driver (I.permitted_resources view)).
+  { inversion Allocated; subst; assumption. }
+  assert (Pending : nth_error (I.resources waiting) ticket = Some I.Awaiting).
+  { exact (proj2 (I.reserve_before_await _ _ _ _ _ Allocated)). }
+  assert (Live : I.live waiting).
+  { inversion Allocated; subst.
+    match goal with
+    | Entry : I.may_enter _ |- _ => destruct Entry as [Running _];
+        unfold I.live; cbn [I.with_resources I.phase]; congruence
+    end. }
+  destruct (accepted_joined_word_projects_selected_invocation _ _ _ _ _ _ Word Where)
+    as (ready_scope & Ready & Run).
+  apply J.accepted_ordered_projection in OuterAck as [OuterAck _].
+  cbn [J.lifecycle_projection J.plain_command] in OuterAck.
+  apply J.outer_ack_requires_local_scope_closed in OuterAck
+    as (captured & closed & Closed & Acknowledged & _).
+  change (scope_at (J.lifecycle ready) call = Some (captured, closed)) in Closed.
+  assert (closed = ready_scope) by congruence. subst closed.
+  pose proof (local_word_extends_acknowledged_drain _ _ _ _ Run
+    (fun impossible => False_rect _ (Live impossible)) Acknowledged)
+    as [_ Terminal].
+  destruct (local_run_extends_exact_ticket_history _ _ _ _ _ _ _ Run Pending
+    ltac:(reflexivity)) as (final & Final & History).
+  assert (Outcome : I.terminal_resource final).
+  { rewrite Forall_forall in Terminal. apply Terminal. eapply nth_error_In. exact Final. }
+  split; [exact Allowed|]. exists ready_scope. split; [exact Ready|].
+  cbn [app] in History. unfold ticket_actions.
+  destruct Outcome as [-> | [-> | ->]].
+  - left. auto.
+  - right. destruct History as (reason & Released). exists reason, false. auto.
+  - right. destruct History as (reason & Leaked). exists reason, true. auto.
+Qed.
+
 End ScopedResourceTrace.
 
 Print Assumptions ScopedResourceTrace.accepted_joined_step_projects_selected_scope.
@@ -533,3 +706,5 @@ Print Assumptions ScopedResourceTrace.accepted_reservation_uses_named_authority.
 Print Assumptions ScopedResourceTrace.owned_resource_has_exact_claim_and_outcome_before_outer_ack.
 Print Assumptions ScopedResourceTrace.accepted_named_resource_from_reservation_to_outer_ack.
 Print Assumptions ScopedResourceTrace.accepted_routed_resource_uses_its_owner_declaration.
+Print Assumptions ScopedResourceTrace.local_run_extends_exact_ticket_history.
+Print Assumptions ScopedResourceTrace.accepted_resource_handoff_partitions_exact_ticket_receipts.
