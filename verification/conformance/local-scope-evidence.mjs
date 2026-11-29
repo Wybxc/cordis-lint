@@ -5,6 +5,7 @@ import { createServer } from 'node:http'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
+import { wireChronological } from './chronological-managed.mjs'
 import { wireDirectLifecycle } from './direct-lifecycle.mjs'
 
 const absent = { status: 404, body: { error: 'absent' } }
@@ -52,7 +53,47 @@ async function listen(get) {
 const gate = () => Promise.withResolvers()
 const expected = (epoch) => ({ epoch, text: `SQLite note ${epoch}` })
 
-export async function runLocalScopeEvidence(api) {
+function retirementJoin(trace, child, checkpoint, childWord, parentWord) {
+  const parent = trace.find(({ kind, call }) => kind === 'call' && call === child.parent)
+  assert.ok(parent)
+  const [owner, provider] = [true, false].map((isOwner) => {
+    const retiring = checkpoint.instances.filter(
+      ({ generation, phase }) => phase === 'draining' && (generation === parent.owner) === isOwner,
+    )
+    assert.equal(retiring.length, 1)
+    assert.ok(parent.pins.includes(retiring[0].generation))
+    return retiring[0].generation
+  })
+
+  const paused = checkpoint.after
+  const acknowledged = (id) => trace.findIndex(({ kind, call }) => kind === 'ack' && call === id)
+  const childAck = acknowledged(child.call)
+  const parentAck = acknowledged(child.parent)
+  assert.ok(paused < childAck && childAck < parentAck)
+
+  function assertLocalWord(id, from, to, word) {
+    const actions = trace.slice(from, to).map((event) => {
+      assert.equal(event.kind, 'invocation', 'The host word must preserve the physical state.')
+      assert.equal(event.call, id, 'The host word must belong to the scope awaiting Ack.')
+      return event.action.kind
+    })
+    assert.deepEqual(actions, word)
+  }
+  assertLocalWord(child.call, paused, childAck, childWord)
+  assertLocalWord(child.parent, childAck + 1, parentAck, parentWord)
+
+  const step = (action, id) =>
+    trace.findIndex(({ kind, generation }) => kind === action && generation === id)
+  const ownerClean = step('clean', owner)
+  const ownerFinish = step('finish', owner)
+  const providerClean = step('clean', provider)
+  const providerFinish = step('finish', provider)
+  assert.ok(parentAck < ownerClean && ownerClean < ownerFinish)
+  assert.ok(ownerFinish < providerClean && providerClean < providerFinish)
+  return { paused, childAck, parentAck, ownerClean, generations: [owner, provider] }
+}
+
+export async function runLocalScopeEvidence(api, { chronological = false } = {}) {
   const { callback, createLifecycleRuntime, defineComponent, defineService, operation } = api
   const Routes = defineService('structured export routes', { get: callback() })
   const Notes = defineService('structured export SQLite', { read: operation() })
@@ -223,14 +264,24 @@ export async function runLocalScopeEvidence(api) {
       }
     },
   )
-  const runtime = createLifecycleRuntime({ roots: [Router, Store, Exporter], traceLifecycle: true })
+  const runtime = createLifecycleRuntime({
+    roots: [Router, Store, Exporter],
+    traceLifecycle: true,
+    traceChronological: chronological,
+  })
   const trace = []
+  const chronology = []
   const checkpoints = {}
   function point(name) {
     trace.push(...runtime.takeLifecycleTrace())
+    if (chronological) chronology.push(...runtime.takeChronologicalTrace())
     const snapshot = runtime.inspect()
     assert.deepEqual(snapshot.cleanupFailures, [])
-    checkpoints[name] = { after: trace.length, instances: snapshot.instances }
+    checkpoints[name] = {
+      after: trace.length,
+      chronological: chronology.length,
+      instances: snapshot.instances,
+    }
   }
 
   const live = []
@@ -386,7 +437,23 @@ export async function runLocalScopeEvidence(api) {
             event.action.kind === 'body-end',
         ),
     )
-    return { trace, checkpoints, children, lifetime }
+    const retirements = [
+      retirementJoin(
+        trace,
+        detachedChild,
+        checkpoints.detachedReleasing,
+        ['released', 'scope-closed'],
+        ['operation-finish', 'claim', 'released', 'scope-closed'],
+      ),
+      retirementJoin(
+        trace,
+        children.at(-1),
+        checkpoints.lateCompensation,
+        ['released', 'body-end', 'scope-closed'],
+        ['operation-finish', 'body-end', 'claim', 'released', 'scope-closed'],
+      ),
+    ]
+    return { trace, chronology, checkpoints, children, lifetime, retirements }
   } finally {
     abort.abort()
     detached.fork.resolve()
@@ -408,7 +475,7 @@ export async function runLocalScopeEvidence(api) {
   }
 }
 
-export function verifyLocalScopeProbes(replay, { trace, children }) {
+export function verifyLocalScopeProbes(replay, { trace, children, retirements }) {
   const [first] = children
   const last = children.at(-1)
   const ack = trace.findIndex((event) => event.kind === 'ack' && event.call === first.call)
@@ -479,6 +546,16 @@ export function verifyLocalScopeProbes(replay, { trace, children }) {
       ],
     ],
   ])
+  for (const { paused, childAck, parentAck, ownerClean } of retirements) {
+    const early = [
+      [paused, 'acknowledge the local file scope while its release is pending', trace[childAck]],
+      [childAck, 'acknowledge the retiring request before its child drops pins', trace[parentAck]],
+      [parentAck, 'clean the retiring owner before physical acknowledgment', trace[ownerClean]],
+    ]
+    for (const [index, reason, event] of early) {
+      probes.set(index, [...(probes.get(index) ?? []), [reason, event]])
+    }
+  }
   const commands = trace.flatMap((event, index) => [
     ...(probes.get(index) ?? []).map(([probe, event]) => ({ wire: wireDirectLifecycle(event), probe })),
     { wire: wireDirectLifecycle(event) },
@@ -492,7 +569,86 @@ export function verifyLocalScopeProbes(replay, { trace, children }) {
   for (const [index, { wire, probe }] of commands.entries()) {
     assert.equal(responses[index].accepted, probe === undefined, probe ?? wire)
   }
+  const rejected = commands.length - trace.length - 1
   console.log(
-    'Rocq local scope: 5 forged scope or work receipts refused with the original trace retained.',
+    'Rocq local scope: ' +
+      trace.length +
+      ' HTTP and SQLite receipts, ' +
+      retirements.length +
+      ' drains joined through physical acknowledgment, ' +
+      rejected +
+      ' forged receipts refused.',
+  )
+}
+
+export function verifyLocalScopeChronology(replay, { chronology, checkpoints, retirements, trace }) {
+  const positions = chronology.flatMap(({ kind }, index) => (kind === 'lifecycle' ? [index] : []))
+  assert.deepEqual(
+    positions.map((index) => chronology[index].event),
+    trace,
+  )
+  const boundaries = [
+    [checkpoints.detachedReleasing, checkpoints.reloaded],
+    [checkpoints.lateCompensation, checkpoints.retired],
+  ]
+  const probes = new Map()
+  function probe(at, command, accepted, note) {
+    const entries = probes.get(at) ?? []
+    entries.push({ command, accepted, note })
+    probes.set(at, entries)
+  }
+  for (const [index, retirement] of retirements.entries()) {
+    const [paused, settled] = boundaries[index]
+    for (const generation of retirement.generations) {
+      const cut = chronology.findIndex(
+        ({ kind, action, generations }) =>
+          kind === 'visibility-cut' && action === 'close' && generations.includes(generation),
+      )
+      assert.ok(
+        cut >= 0 &&
+          chronology.slice(cut + 1, paused.chronological).some(({ kind }) => kind === 'visibility-end'),
+        'The physical generation must finish its visibility cut before the host settles.',
+      )
+    }
+    const childAck = positions[retirement.childAck]
+    const parentAck = positions[retirement.parentAck]
+    const clean = positions[retirement.ownerClean]
+    for (const [from, to, directFrom, directTo] of [
+      [paused.chronological, childAck, retirement.paused, retirement.childAck],
+      [childAck + 1, parentAck, retirement.childAck + 1, retirement.parentAck],
+    ]) {
+      assert.deepEqual(
+        chronology.slice(from, to),
+        trace.slice(directFrom, directTo).map((event) => ({ kind: 'lifecycle', event })),
+      )
+    }
+    assert.ok(parentAck < clean && clean < settled.chronological)
+    probe(
+      parentAck,
+      wireChronological(chronology[clean]),
+      false,
+      'clean while the closed scope still pins its owner',
+    )
+    probe(parentAck, 'joint-complete', false, 'complete before the physical Ack')
+    probe(parentAck + 1, 'joint-complete', false, 'complete after Ack but before cleaning')
+    probe(settled.chronological, 'joint-complete', true, 'complete at the observed drain endpoint')
+  }
+  const commands = chronology.flatMap((event, index) => [
+    ...(probes.get(index) ?? []),
+    { command: wireChronological(event), accepted: true },
+  ])
+  commands.push(...(probes.get(chronology.length) ?? []))
+  const replies = replay(commands.map(({ command }) => command).join('\n') + '\n')
+    .trimEnd()
+    .split('\n')
+    .map(JSON.parse)
+  assert.equal(replies.length, commands.length)
+  for (const [index, { command, accepted, note }] of commands.entries()) {
+    assert.equal(replies[index].accepted, accepted, note ?? command)
+  }
+  console.log(
+    'Rocq local scope chronology: ' +
+      chronology.length +
+      ' receipts, two real drain endpoints and six early gates refused.',
   )
 }

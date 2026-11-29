@@ -336,6 +336,16 @@ continuations that spend structural work, start a generation, or begin a listed 
 the last root installation or restart. Host work, calls, and other uncounted receipts have
 separate obligations.
 
+[DirectAdministrativeBudget.v](rocq/DirectAdministrativeBudget.v) accounts for failure
+records, final startup settlement, and removal of dormant instances in direct replay.
+Install and spawn create instance credit. A physical begin or an explicit restart can
+restore fault-recording credit. Startup settlement spends the bit set at startup entry.
+[RankedAdministrativeWork.v](rocq/RankedAdministrativeWork.v) bounds structural and
+administrative work of accepted publication replay by `(23E + 7) × B + 2I`. Here `E` is the
+catalog effect cap, `B` bounds physical generations, and `I` bounds admitted root
+installations and restart requests. Chronological continuations spending those receipts,
+starting a generation or building a selected watch are well-founded after those inputs end.
+
 `joint-complete` checks a full replay endpoint. [ReactiveFinalQuiet.v](rocq/ReactiveFinalQuiet.v)
 checks current active captures and rejects pending starts, sweeps and removals. A dormant root
 with no viable required view or a saved failure in the same view can stay dormant. The grouped
@@ -495,6 +505,30 @@ replays exactly and its command count is bounded by the initial retirement poten
 There is no bound on idle ticks. Invocation completions and new application inputs are
 outside this schedule, and the actual TypeScript scheduler and host contracts still
 require separate evidence.
+
+[SweptAcknowledgment.v](rocq/SweptAcknowledgment.v) preserves the swept boundary when a
+physical acknowledgment removes its exact call row. Retirement and acknowledgment
+decrease the retirement potential plus the number of remaining call rows.
+[FairAcknowledgedRetirement.v](rocq/FairAcknowledgedRetirement.v) allows a finite checked
+host word before each physical acknowledgment or retirement action in actual joint replay.
+From a reachable swept state, finite host readiness, stable reports through polling and
+weak delivery fairness imply permanent absence of outer calls and retiring episodes.
+The proof bounds physical receipts and replays the selected suffix exactly. It leaves the
+length of host words and idle polling to their own contracts.
+
+[FairDrainCompletion.v](rocq/FairDrainCompletion.v) lifts that suffix to the chronological
+interpreter precisely when the selected word passes each managed-watch cleanup gate.
+It characterizes strict completion at the resulting drain boundary. A root still owing its
+first start prevents completion, while a root blocked by a missing required dependency can
+remain dormant. The theorem assumes the checked drain profile and establishes the residual
+completion conditions independently of arbitrary runtime scheduling.
+
+The HTTP and SQLite export fixture records nested acknowledgments during provider restart
+and disposal. It checks release of a live file and compensation of a late acquisition.
+Replaying one execution in the direct and chronological interpreters checks the closed local
+scope, physical acknowledgment, cleanup and both observed completion points. Mutations
+attempt early acknowledgment, cleanup or completion across these boundaries.
+[Local scope conformance](conformance/local-scope-evidence.mjs)
 
 The rank recurrence divides actual starts by placement. Roots at a given rank charge each
 installation and restart once overall. Each lower-rank generation contributes at most two

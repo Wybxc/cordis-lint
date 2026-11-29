@@ -118,6 +118,10 @@ counts initialization, ownership journal receipts and one-way lifecycle phase re
 under the same ranked envelope. It also bounds continuation segments that start a listed
 watcher, begin a physical generation, or spend one of these structural receipts after
 the final root installation or restart.
+[RankedAdministrativeWork.v](../../verification/rocq/RankedAdministrativeWork.v)
+includes accepted fault recording, startup settlement, and dormant-instance removal.
+The bound counts these receipts together with structural work in chronological and
+publication replay.
 [ChronologicalBucketCut.v](../../verification/rocq/ChronologicalBucketCut.v)
 derives each slot's exact membership from its captured physical provider, canonical
 position and active ownership at one checked cut. A grouped watch advances one revision for
@@ -167,6 +171,17 @@ bounded suffix reaches a state without retiring episodes.
 every swept retirement-only schedule with idle polls, explicit finite host readiness,
 and weak delivery fairness. It shows that the schedule eventually stays drained and
 that the counted physical retirement commands replay within the initial potential.
+[FairAcknowledgedRetirement.v](../../verification/rocq/FairAcknowledgedRetirement.v)
+extends the profile to the actual joint interpreter with outer-call acknowledgments.
+Each productive batch presents a finite checked host word and performs one physical
+acknowledgment or retirement step. With host readiness, reports stable across polls,
+and weak fairness, the schedule eventually stays free of outer calls and retiring episodes.
+[FairDrainCompletion.v](../../verification/rocq/FairDrainCompletion.v) lifts that drain
+to chronology exactly when the managed-watch gates permit every cleanup in its word.
+It characterizes the remaining checks for full completion, including pending routes,
+continuing captures, dormant instances, catalog rank, startup settlement and the managed ledger.
+General TypeScript scheduling and host termination remain open.
+[HTTP and SQLite conformance](../../verification/conformance/local-scope-evidence.mjs)
 [ProgressStutter.v](../../verification/rocq/ProgressStutter.v)
 exhibits authorized repeated startup reads and proves that they can be erased from an
 accepted trace while preserving the exact endpoint.

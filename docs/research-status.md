@@ -309,6 +309,15 @@ constructs its exact physical prefix after erasing polls. Host invocation comple
 and mixed TypeScript scheduling remain independent obligations.
 [Fair swept retirement](../verification/rocq/FairSweptRetirement.v)
 
+The joint drain result admits the finite host receipts required to close local scopes and
+acknowledge outer calls under the same readiness and fairness discipline. The chronological
+model also requires the cleanup gates for managed watches. Its completion criterion exposes
+the work still owed by routes, active or dormant instances and startup and managed ledgers.
+A real HTTP and SQLite run checks both ordinary file release and compensation of an acquisition
+that completed after cancellation, including the refusals before acknowledgment and cleanup.
+[Joint drain and completion](../verification/rocq/FairDrainCompletion.v) ·
+[HTTP and SQLite replay](../verification/conformance/local-scope-evidence.mjs)
+
 ### Bounds for configuration and scheduler work
 
 An accepted compound publication receipt expands to chronological receipts with the same checked
@@ -323,6 +332,11 @@ journal cleanup and phase changes. The publication replay preserves those receip
 A checked continuation that spends any of those receipts, begins a generation, or starts a
 listed watcher is well-founded after the final admitted root installation or restart.
 [Ranked structural work](../verification/rocq/PublicationLifecycleWorkBudget.v)
+
+Failure recording, startup settlement and removal of dormant instances now share the ranked
+budget. The proof charges these commands to admitted root and child instances, physical begins,
+restart requests and startup entries. Publication replay preserves their counts.
+[Ranked administrative work](../verification/rocq/RankedAdministrativeWork.v)
 
 In accepted joint replay, the number of build attempts for each watcher is bounded by
 the number of visibility cuts. At an accepted quiet endpoint, physical publication and

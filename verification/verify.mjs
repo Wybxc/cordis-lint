@@ -78,7 +78,11 @@ import {
   verifyLifecycleCompletion,
 } from './conformance/lifecycle-completion.mjs'
 import { verifyGroupedManagedUpdates, verifyManagedUpdates } from './conformance/managed-update.mjs'
-import { runLocalScopeEvidence, verifyLocalScopeProbes } from './conformance/local-scope-evidence.mjs'
+import {
+  runLocalScopeEvidence,
+  verifyLocalScopeChronology,
+  verifyLocalScopeProbes,
+} from './conformance/local-scope-evidence.mjs'
 import { runOrderedContinuationEvidence } from './conformance/ordered-continuation-evidence.mjs'
 import { runPublicationCutEvidence } from './conformance/publication-cut-evidence.mjs'
 import {
@@ -172,8 +176,9 @@ await withRocqReference(
     verifyScopedPendingFailureRestart(directScopedReplay, pendingFailureRestart)
     const providerScope = await runProviderScopeEvidence(api)
     verifyProviderScopeProbes(directReplay, providerScope)
-    const localScope = await runLocalScopeEvidence(api)
+    const localScope = await runLocalScopeEvidence(api, { chronological: true })
     verifyLocalScopeProbes(directReplay, localScope)
+    verifyLocalScopeChronology(chronologicalReplay, localScope)
     const structuredStartup = await runStructuredStartupEvidence(api)
     const mixedStartup = await runMixedStructuredStartupEvidence(api)
     const leaseFreeStartup = await runLeaseFreeStructuredStartupEvidence(api)
