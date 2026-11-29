@@ -146,8 +146,9 @@ The runtime exposes sealed data through `published` and the startup scope. Joint
 the active startup task, captured generation, declared member grant, and returned value. The
 proof establishes preservation of sealed values along accepted traces. Live business reads
 retain their ordinary invocation contract.
-[Live-read counterexample](../verification/rocq/StartupReadBoundary.v) ·
-[Sealed observation algebra](../verification/rocq/SealedObservation.v)
+[Upstream live-read counterexample](https://github.com/alpha-beta-eta/cordis-rocq/blob/8a88372292083dd047953a3c746b0ac990178577/theories/Examples/LiveReadSchedules.v) ·
+[Upstream frozen contribution algebra](https://github.com/alpha-beta-eta/cordis-rocq/blob/8a88372292083dd047953a3c746b0ac990178577/theories/Services/FrozenContrib.v) ·
+[Downstream startup handover](../verification/rocq/StartupReadBoundary.v)
 
 In Agent Harness, a live policy row changes within one SQLite provider while an old startup
 still reads the first sealed revision. At the switch to revision two, the stale index draft

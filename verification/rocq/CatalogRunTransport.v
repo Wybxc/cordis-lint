@@ -5,6 +5,7 @@
     when those targets have no current fibre. *)
 From Stdlib Require Import List Bool PeanoNat.
 From Cordis Require Import Prelude Service Calculus.
+From Cordis Require CatalogExtension Progress.
 From CordisKeys Require Import Scoped.
 Require Import Extract.
 Require DirectScopedBegin.
@@ -138,50 +139,75 @@ Proof.
   - eauto.
 Qed.
 
-Lemma current_target s n : live_old s ->
-  target Sigma (core old) s n =
-  target Sigma (core final) s n.
+Lemma compiled_body_old x cursor effects fail :
+  (forall c, In (B.Child c) effects -> admitted c) ->
+  body_old (Scoped.lift Nat.eq_dec Sigma (table old) x cursor (B.compile effects fail)).
 Proof.
-  intros H. unfold target, core. destruct (fibers Sigma s n) as [f|] eqn:Hf; [|reflexivity].
-  now rewrite (program_agrees _ (H _ _ Hf)).
+  revert cursor; induction effects as [|[name|c] rest IH]; intros j Hchildren.
+  - destruct fail; exact I.
+  - cbn [B.compile lift body_old]. apply IH. intros d Hd. apply Hchildren; now right.
+  - cbn [B.compile lift body_old]. split.
+    + apply Hchildren. now left.
+    + apply IH. intros d Hd. apply Hchildren; now right.
 Qed.
 
-Lemma current_conflict s x : live_old s -> old_instance x ->
-  conflict (Scoped.key_eq_dec Nat.eq_dec) Sigma (core old) s x =
-  conflict (Scoped.key_eq_dec Nat.eq_dec) Sigma (core final) s x.
+Lemma core_body_old x : old_instance x -> body_old (body Sigma (core old x)).
 Proof.
-  intros H Hx. unfold conflict, core. rewrite (program_agrees _ Hx).
-  induction (names Sigma s) as [|n rest IH]; cbn [existsb]; [reflexivity|].
-  destruct (fibers Sigma s n) as [f|] eqn:Hf; [|exact IH].
-  now rewrite (program_agrees _ (H _ _ Hf)), IH.
+  intros Hx. unfold core, Scoped.prog'.
+  change (body_old (Scoped.lift Nat.eq_dec Sigma (table old) x 0
+    (B.compile (B.body (B.row_at old (B.source (Scoped.base x))))
+               (B.fails (B.row_at old (B.source (Scoped.base x))))))).
+  apply compiled_body_old. intros c Hc. eapply child_closure; eauto.
 Qed.
-
-Lemma current_load s n f p u w : live_old s -> fibers Sigma s n = Some f ->
-  body_old p ->
-  load_step (Scoped.key_eq_dec Nat.eq_dec) Sigma (core old) s n f p u w =
-  load_step (Scoped.key_eq_dec Nat.eq_dec) Sigma (core final) s n f p u w.
-Proof.
-  intros H Hf Hp. destruct p; cbn [load_step].
-  - reflexivity.
-  - reflexivity.
-  - unfold core. now rewrite (program_agrees _ (H _ _ Hf)).
-  - unfold core. now rewrite (program_agrees _ (H _ _ Hf)).
-  - rewrite current_conflict by (simpl in Hp; tauto). reflexivity.
-Qed.
-
-
-Lemma current_target_is s n w : live_old s ->
-  target_is (Scoped.key_eq_dec Nat.eq_dec) Sigma (core old) s n w =
-  target_is (Scoped.key_eq_dec Nat.eq_dec) Sigma (core final) s n w.
-Proof. intros H; unfold target_is; now rewrite current_target. Qed.
-
-Lemma current_may_step s n p w : live_old s ->
-  may_step (Scoped.key_eq_dec Nat.eq_dec) Sigma (core old) s n p w =
-  may_step (Scoped.key_eq_dec Nat.eq_dec) Sigma (core final) s n p w.
-Proof. intros H; destruct p; try reflexivity; apply current_target_is; assumption. Qed.
 
 Lemma core_reacts rows x : reacts Sigma (core rows x) = [].
 Proof. reflexivity. Qed.
+
+Lemma body_old_is_catalog_program p :
+  body_old p <-> CatalogExtension.catalog_program Sigma old_instance p.
+Proof.
+  unfold CatalogExtension.catalog_program. split.
+  - intros Old child Spawn. induction Spawn; cbn [body_old] in Old.
+    + exact (proj1 Old).
+    + apply IHSpawn. exact (Old o).
+    + exact (IHSpawn Old).
+    + exact (IHSpawn (proj2 Old)).
+  - induction p as [| |k operation continue Later|k value rest Later|child rest Later];
+      cbn [body_old]; intro Supported; try exact I.
+    + intro result. apply Later. intros target Spawn.
+      apply Supported. eapply Progress.spi_op; exact Spawn.
+    + apply Later. intros target Spawn.
+      apply Supported. now apply Progress.spi_prov.
+    + split.
+      * apply Supported. apply Progress.spi_here.
+      * apply Later. intros target Spawn.
+        apply Supported. now apply Progress.spi_spawn.
+Qed.
+
+Lemma supported_is_catalog_state s :
+  supported s <-> CatalogExtension.catalog_state Sigma old_instance s.
+Proof.
+  split.
+  - intros [Live Residuals] n f Located. split; [exact (Live n f Located)|].
+    unfold CatalogExtension.catalog_life.
+    destruct (life Sigma f) as [failure|program undo view|undo view|undo view failure] eqn:Life;
+      try exact I.
+    apply body_old_is_catalog_program. eapply Residuals; eassumption.
+  - intro Supported. split.
+    + intros n f Located. exact (proj1 (Supported n f Located)).
+    + intros n f program undo view Located Life.
+      pose proof (proj2 (Supported n f Located)) as Body.
+      unfold CatalogExtension.catalog_life in Body. rewrite Life in Body.
+      now apply body_old_is_catalog_program.
+Qed.
+
+Lemma core_rows_have_closed_catalog x child :
+  old_instance x -> Progress.Spawns Sigma (core old) x child -> old_instance child.
+Proof.
+  intros Old [Spawn|Reaction].
+  - exact ((proj1 (body_old_is_catalog_program _)) (core_body_old _ Old) _ Spawn).
+  - rewrite core_reacts in Reaction. contradiction.
+Qed.
 
 Lemma current_core_step s (l : @Calculus.Label XC) :
   supported s ->
@@ -189,21 +215,11 @@ Lemma current_core_step s (l : @Calculus.Label XC) :
   step (Scoped.key_eq_dec Nat.eq_dec) Sigma (core old) s l =
   step (Scoped.key_eq_dec Nat.eq_dec) Sigma (core final) s l.
 Proof.
-  intros [Hlive Hres] Hl. destruct l; cbn [step]; try reflexivity.
-  - now rewrite current_conflict.
-  - destruct (fibers Sigma s n) as [f|] eqn:Hf; [|reflexivity].
-    rewrite current_target by exact Hlive.
-    unfold core. now rewrite (program_agrees _ (Hlive _ _ Hf)).
-  - destruct (fibers Sigma s n) as [f|] eqn:Hf; [|reflexivity].
-    destruct (life Sigma f) as [|p u w| |] eqn:Hlife; try reflexivity.
-    rewrite current_may_step by exact Hlive.
-    now rewrite (current_load _ _ _ _ _ _ Hlive Hf (Hres _ _ _ _ _ Hf Hlife)).
-  - destruct (fibers Sigma s n) as [f|]; [|reflexivity].
-    destruct (life Sigma f); try reflexivity. now rewrite current_target_is.
-  - destruct (fibers Sigma s n) as [f|]; [|reflexivity].
-    destruct (life Sigma f); try reflexivity. now rewrite current_target_is.
-  - destruct (fibers Sigma s n) as [f|]; [|reflexivity].
-    destruct (life Sigma f); try reflexivity. rewrite !core_reacts. destruct i; reflexivity.
+  intros H Hl.
+  apply (CatalogExtension.catalog_step (Scoped.key_eq_dec Nat.eq_dec) Sigma
+    (core old) (core final) old_instance program_agrees core_rows_have_closed_catalog).
+  - now apply supported_is_catalog_state.
+  - exact Hl.
 Qed.
 
 Lemma supported_replace s n f : supported s -> old_instance (comp Sigma f) ->
@@ -277,176 +293,17 @@ Proof.
 Qed.
 
 
-Lemma same_fibers_supported s after :
-  fibers Sigma s = fibers Sigma after -> supported s -> supported after.
-Proof. intros E [Hs Hr]; split; unfold live_old, residuals_old in *; rewrite <- E; assumption. Qed.
-
-Lemma supported_life s n f l : supported s -> fibers Sigma s n = Some f ->
-  (forall p u w, l = Loading Sigma p u w -> body_old p) ->
-  supported (set_life Sigma s n f l).
-Proof.
-  intros H Hf Hnew. unfold set_life. apply supported_replace; simpl; auto.
-  eapply (proj1 H); eauto.
-Qed.
-
-Lemma supported_life_after s after n f l : supported s -> fibers Sigma s n = Some f ->
-  supported after ->
-  (forall p u w, l = Loading Sigma p u w -> body_old p) ->
-  supported (set_life Sigma after n f l).
-Proof.
-  intros H Hf Hafter Hnew. unfold set_life. apply supported_replace; simpl; auto.
-  eapply (proj1 H); eauto.
-Qed.
-
-Lemma compiled_body_old x cursor effects fail :
-  (forall c, In (B.Child c) effects -> admitted c) ->
-  body_old (Scoped.lift Nat.eq_dec Sigma (table old) x cursor (B.compile effects fail)).
-Proof.
-  revert cursor; induction effects as [|[name|c] rest IH]; intros j Hchildren.
-  - destruct fail; exact I.
-  - cbn [B.compile lift body_old]. apply IH. intros d Hd. apply Hchildren; now right.
-  - cbn [B.compile lift body_old]. split.
-    + apply Hchildren. now left.
-    + apply IH. intros d Hd. apply Hchildren; now right.
-Qed.
-
-Lemma core_body_old x : old_instance x -> body_old (body Sigma (core old x)).
-Proof.
-  intros Hx. unfold core, Scoped.prog'.
-  change (body_old (Scoped.lift Nat.eq_dec Sigma (table old) x 0
-    (B.compile (B.body (B.row_at old (B.source (Scoped.base x))))
-               (B.fails (B.row_at old (B.source (Scoped.base x))))))).
-  apply compiled_body_old. intros c Hc. eapply child_closure; eauto.
-Qed.
-
-Lemma load_preserves_support s n f p u w : supported s -> fibers Sigma s n = Some f ->
-  body_old p ->
-  supported (load_step (Scoped.key_eq_dec Nat.eq_dec) Sigma (core old) s n f p u w).
-Proof.
-  intros H Hf Hp. destruct p as [| |k a continue|k value rest|x rest]; cbn [load_step].
-  - eapply supported_life; eauto. discriminate.
-  - eapply supported_life; eauto. discriminate.
-  - destruct (kmem (Scoped.key_eq_dec Nat.eq_dec) k (deps Sigma (core old (comp Sigma f)))) eqn:Hdep;
-      [destruct (lookup_view (Scoped.key_eq_dec Nat.eq_dec) k w) as [pid'|] eqn:Hlookup
-      |destruct (binds Sigma s k) as [b|] eqn:Hbind;
-         [destruct (Nat.eqb (owner Sigma b) n) eqn:Hown|]];
-      try match goal with |- context [binds Sigma s k] =>
-        destruct (binds Sigma s k) as [binding|] eqn:Hbound end;
-      try match goal with |- context [if Nat.eqb ?left ?right then _ else _] =>
-        destruct (Nat.eqb left right) end;
-      try match goal with |- context [run ?op ?token ?st] =>
-        destruct (run op token st) as [[[state' undo'] value']|] end;
-      try (eapply supported_life; [exact H|exact Hf|discriminate]).
-    all: eapply supported_life_after; [exact H|exact Hf|eapply same_fibers_supported; [reflexivity|exact H]|];
-      intros p u' w' Heq; try discriminate; inversion Heq; subst; apply Hp.
-  - destruct (kmem (Scoped.key_eq_dec Nat.eq_dec) k (provs Sigma (core old (comp Sigma f))));
-      [destruct (binds Sigma s k)|];
-      try (eapply supported_life; [exact H|exact Hf|discriminate]).
-    eapply supported_life_after; [exact H|exact Hf|eapply same_fibers_supported; [reflexivity|exact H]|].
-    intros p u' w' Heq. inversion Heq; subst; exact Hp.
-  - destruct Hp as [Hx Hrest].
-    destruct (conflict (Scoped.key_eq_dec Nat.eq_dec) Sigma (core old) s x).
-    + eapply supported_life; [exact H|exact Hf|discriminate].
-    + eapply supported_life_after; [exact H|exact Hf| |].
-      * change (supported (set_fiber Sigma (bump Sigma s) (next Sigma s)
-          (mkFiber Sigma x (Some n) false (Inactive Sigma None)))).
-        apply supported_replace; simpl; auto. discriminate.
-      * intros p u' w' Heq. inversion Heq; subst; exact Hrest.
-Qed.
-
-
-Lemma supported_dispose s n f : supported s -> fibers Sigma s n = Some f ->
-  supported (set_fiber Sigma s n
-    (mkFiber Sigma (comp Sigma f) (parent Sigma f) true (life Sigma f))).
-Proof.
-  intros H Hf. apply supported_replace; simpl; [exact H| |].
-  - eapply (proj1 H); eauto.
-  - intros p u w Hlife. exact (proj2 H n f p u w Hf Hlife).
-Qed.
-
-Lemma supported_remove s n : supported s ->
-  supported (with_fibers Sigma s (fupd Sigma (fibers Sigma s) n None)).
-Proof.
-  intros [Hs Hr]. split.
-  - intros m f Hf. cbn [with_fibers fibers] in Hf. unfold fupd in Hf.
-    destruct (Nat.eqb m n); [discriminate|eauto].
-  - intros m f p u w Hf Hl. cbn [with_fibers fibers] in Hf. unfold fupd in Hf.
-    destruct (Nat.eqb m n); [discriminate|eauto].
-Qed.
-
-Lemma undo_preserves_support s n f u rest w failure after : supported s ->
-  fibers Sigma s n = Some f ->
-  undo_step (Scoped.key_eq_dec Nat.eq_dec) Sigma s n f u rest w failure = Some after ->
-  supported after.
-Proof.
-  intros H Hf Hundo. destruct u; cbn [undo_step] in Hundo.
-  all: repeat match type of Hundo with context [if ?guard then _ else _] =>
-       destruct guard eqn:? in Hundo | context [binds Sigma ?current ?k] =>
-       destruct (binds Sigma current k) eqn:? in Hundo | context [fibers Sigma ?current ?m] =>
-       destruct (fibers Sigma current m) eqn:? in Hundo end.
-  all: try discriminate; inversion Hundo; subst.
-  all: eapply supported_life_after; [exact H|exact Hf|eapply same_fibers_supported; [reflexivity|exact H]|discriminate].
-Qed.
-
 Lemma core_step_preserves_support s (label : @Calculus.Label XC) after :
   supported s ->
   (match label with OInsert c => old_instance c | _ => True end) ->
   step (Scoped.key_eq_dec Nat.eq_dec) Sigma (core old) s label = Some after ->
   supported after.
 Proof.
-  intros H Hlabel Hstep. destruct label; cbn [step] in Hstep.
-  - destruct (conflict (Scoped.key_eq_dec Nat.eq_dec) Sigma (core old) s c); try discriminate.
-    inversion Hstep; subst.
-    change (supported (set_fiber Sigma (bump Sigma s) (next Sigma s)
-       (mkFiber Sigma c None false (Inactive Sigma None)))).
-    apply supported_replace; simpl; [exact H|exact Hlabel|discriminate].
-  - destruct (fibers Sigma s n) as [f|] eqn:Hf; try discriminate.
-    inversion Hstep; subst. eapply supported_dispose; eauto.
-  - destruct (fibers Sigma s n) as [f|] eqn:Hf; try discriminate.
-    destruct (life Sigma f) as [[|]| | |]; try discriminate.
-    inversion Hstep; subst. eapply supported_life; [exact H|exact Hf|discriminate].
-  - destruct (fibers Sigma s n) as [f|] eqn:Hf; try discriminate.
-    destruct (life Sigma f) as [[|]| | |]; try discriminate.
-    destruct (target Sigma (core old) s n); try discriminate.
-    inversion Hstep; subst. eapply supported_life; [exact H|exact Hf|].
-    intros p u w E. inversion E; subst. apply core_body_old. eapply (proj1 H); eauto.
-  - destruct (fibers Sigma s n) as [f|] eqn:Hf; try discriminate.
-    destruct (life Sigma f) as [|p u w| |] eqn:Hlife; try discriminate.
-    destruct (may_step (Scoped.key_eq_dec Nat.eq_dec) Sigma (core old) s n p w); try discriminate.
-    inversion Hstep; subst. eapply load_preserves_support; eauto. eapply (proj2 H); eauto.
-  - destruct (fibers Sigma s n) as [f|] eqn:Hf; try discriminate.
-    destruct (life Sigma f); try discriminate.
-    destruct (target_is (Scoped.key_eq_dec Nat.eq_dec) Sigma (core old) s n w); try discriminate.
-    inversion Hstep; subst. eapply supported_life; [exact H|exact Hf|discriminate].
-  - destruct (fibers Sigma s n) as [f|] eqn:Hf; try discriminate.
-    destruct (life Sigma f); try discriminate.
-    destruct (target_is (Scoped.key_eq_dec Nat.eq_dec) Sigma (core old) s n w); try discriminate.
-    inversion Hstep; subst. eapply supported_life; [exact H|exact Hf|discriminate].
-  - destruct (fibers Sigma s n) as [f|] eqn:Hf; try discriminate.
-    destruct (life Sigma f) as [| | |[|u undo] w failure]; try discriminate.
-    destruct (held Sigma s n (u :: undo)); try discriminate.
-    eapply undo_preserves_support; eauto.
-  - destruct (fibers Sigma s n) as [f|] eqn:Hf; try discriminate.
-    destruct (life Sigma f) as [| | |[|[| |m] rest] w failure]; try discriminate.
-    destruct (fibers Sigma s m) as [g|] eqn:Hg; try discriminate.
-    destruct (held Sigma s n (USpawn Sigma m :: rest) || disposed Sigma g); try discriminate.
-    inversion Hstep; subst. eapply supported_dispose; eauto.
-  - destruct (fibers Sigma s n) as [f|] eqn:Hf; try discriminate.
-    destruct (life Sigma f) as [| | |[|u undo] w failure]; try discriminate.
-    inversion Hstep; subst. eapply supported_life; [exact H|exact Hf|discriminate].
-  - destruct (fibers Sigma s n) as [f|] eqn:Hf; try discriminate.
-    destruct (life Sigma f); try discriminate.
-    destruct (disposed Sigma f && negb (has_child Sigma s n)); try discriminate.
-    inversion Hstep; subst. now apply supported_remove.
-  - destruct (fibers Sigma s n) as [f|] eqn:Hf; try discriminate.
-    destruct (life Sigma f); try discriminate.
-    rewrite core_reacts in Hstep. destruct i; discriminate.
-  - destruct (fibers Sigma s n) as [f|] eqn:Hf; try discriminate.
-    destruct (disposed Sigma f); try discriminate.
-    destruct (life Sigma f); try discriminate.
-    all: inversion Hstep; subst; eapply supported_life; [exact H|exact Hf|discriminate].
+  intros Before Label Step. apply supported_is_catalog_state.
+  exact (CatalogExtension.catalog_step_preserved (Scoped.key_eq_dec Nat.eq_dec) Sigma
+    (core old) old_instance core_rows_have_closed_catalog s after label
+    (proj1 (supported_is_catalog_state s) Before) Label Step).
 Qed.
-
 
 Lemma scoped_step_preserves_support s l after :
   supported s -> old_label l ->
@@ -625,6 +482,7 @@ End ExecutableWitness.
 
 End CatalogTransport.
 
+Print Assumptions CatalogTransport.supported_is_catalog_state.
 Print Assumptions CatalogTransport.scoped_step_catalog_extension.
 Print Assumptions CatalogTransport.old_run_is_exact_final_run.
 Print Assumptions CatalogTransport.checked_old_word_has_exact_final_state.

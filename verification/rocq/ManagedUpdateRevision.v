@@ -2,52 +2,64 @@
     observation without disturbing the captured provision ID. *)
 From Stdlib Require Import List PeanoNat Lia Permutation.
 From Cordis Require Import Service Calculus Progress Contrib.
-Require StartupReadBoundary.
+From Cordis Require Import Examples.LiveReadSchedules.
 Import ListNotations.
 
 Module ManagedUpdateRevision.
-Module W := StartupReadBoundary.LiveReadWitness.
-Local Abbreviation Sigma := W.Sigma.
+Module W := LiveReadSchedules.
+Local Abbreviation Sigma := W.live_service.
 Local Abbreviation State := (@Calculus.State nat Sigma nat).
-Local Abbreviation run := (run_labels Nat.eq_dec Sigma W.program (@Calculus.init nat Sigma nat)).
+Local Abbreviation run := (run_labels Nat.eq_dec Sigma W.components (@Calculus.init nat Sigma nat)).
 
-Definition before_write := W.opening ++ [LStep 3; LStep 3; LStep 3].
+Definition answer (s : State) :=
+  option_map (bst Sigma) (binds Sigma s W.result_key).
+
+Definition same_provider (s : State) :=
+  match binds Sigma s W.source_key with
+  | Some b => (pid Sigma b, bst Sigma b)
+  | None => (0, [])
+  end.
+
+Definition reader_capture (s : State) :=
+  match fibers Sigma s 3 with Some f => view_of Sigma (life Sigma f) | None => [] end.
+
+Definition before_write := W.startup_prefix ++ [LStep 3; LStep 3; LStep 3].
 Definition after_write := before_write ++ [LStep 2; LStep 2].
 Definition after_inverse := after_write ++ [ORestart 2; LUndo 2; LUnloaded 2].
 Definition observe (s : State) :=
   match binds Sigma s 0 with
-  | Some b => Some (resolve nat nat nat Nat.eq_dec Nat.eq_dec Nat.eq_dec W.Public
+  | Some b => Some (resolve nat nat nat Nat.eq_dec Nat.eq_dec Nat.eq_dec W.public_name
                       (fun n => n) (bst Sigma b) 0 0)
   | None => None
   end.
 Definition capture_and_target (s : State) :=
-  (W.reader_capture s, target Sigma W.program s 3).
+  (reader_capture s, target Sigma W.components s 3).
 Definition snapshot (labels : list (@Label nat)) :=
-  option_map (fun s => (next Sigma s, capture_and_target s, observe s, W.answer s)) (run labels).
+  option_map (fun s => (next Sigma s, capture_and_target s, observe s, answer s)) (run labels).
 
 Theorem one_provider_aba_and_global_token_counter_misses_inverse :
-  snapshot before_write = Some (6, ([(0, 1)], Some [(0, 1)]), Some RAbsent, Some (W.saved 0)) /\
-  snapshot after_write = Some (7, ([(0, 1)], Some [(0, 1)]), Some (ROne 4 7), Some (W.saved 0)) /\
-  snapshot after_inverse = Some (7, ([(0, 1)], Some [(0, 1)]), Some RAbsent, Some (W.saved 0)).
+  snapshot before_write = Some (6, ([(0, 1)], Some [(0, 1)]), Some RAbsent, Some (W.stored 0)) /\
+  snapshot after_write = Some (7, ([(0, 1)], Some [(0, 1)]), Some (ROne 4 7), Some (W.stored 0)) /\
+  snapshot after_inverse = Some (7, ([(0, 1)], Some [(0, 1)]), Some RAbsent, Some (W.stored 0)).
 Proof. vm_compute. auto. Qed.
 
 Example write_and_inverse_erase_to_the_original_contribution_state :
-  option_map (fun s => W.same_provider s) (run before_write) =
-  option_map (fun s => W.same_provider s) (run after_inverse).
+  option_map (fun s => same_provider s) (run before_write) =
+  option_map (fun s => same_provider s) (run after_inverse).
 Proof. vm_compute. reflexivity. Qed.
 
 Definition low := (8, 0, 3).
-Definition high := W.writer.
+Definition high := W.contribution.
 Definition ordering_program (c : nat) : @Component nat Sigma nat :=
   match c with
-  | 0 => W.program 0
+  | 0 => W.components 0
   | 1 => mkComponent [0] [] (POp (Σ:=Sigma) 0 (Contribute low) (fun _ => PDone)) []
-  | _ => W.program 1
+  | _ => W.components 1
   end.
 Definition order_prefix : list (@Label nat) :=
   [OInsert 0; LBegin 0; LStep 0; LStep 0; OInsert 1; OInsert 2; LBegin 2; LBegin 3].
 Definition order_run := run_labels Nat.eq_dec Sigma ordering_program (@Calculus.init nat Sigma nat).
-Definition ordered_state suffix := option_map W.same_provider (order_run (order_prefix ++ suffix)).
+Definition ordered_state suffix := option_map same_provider (order_run (order_prefix ++ suffix)).
 Definition ordered_observe suffix := option_map observe (order_run (order_prefix ++ suffix)).
 
 Definition low_first : list (@Label nat) := [LStep 2; LStep 2; LStep 3; LStep 3].
@@ -131,8 +143,8 @@ Definition revision_after prefix_run program tail :=
   end.
 
 Theorem actual_undo_keeps_history_of_equal_restored_values :
-  revision_after (run before_write) W.program [LStep 2; LStep 2] = Some 1 /\
-  revision_after (run before_write) W.program [LStep 2; LStep 2; ORestart 2; LUndo 2; LUnloaded 2] = Some 2.
+  revision_after (run before_write) W.components [LStep 2; LStep 2] = Some 1 /\
+  revision_after (run before_write) W.components [LStep 2; LStep 2; ORestart 2; LUndo 2; LUnloaded 2] = Some 2.
 Proof. vm_compute. auto. Qed.
 
 Theorem observable_revisions_across_same_ending_bag_depend_on_history :

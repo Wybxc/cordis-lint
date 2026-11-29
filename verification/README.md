@@ -142,22 +142,20 @@ The runtime records each ordinary close before notifying listeners, preserving
 the admitted call's old pins. The fixtures check absence during the handover
 and replay the close and routing sequence until completion.
 
-[StartupReadBoundary.v](rocq/StartupReadBoundary.v) executes two upstream label
-sequences with identical roots, provider generation, captured view and final
-contribution bag. Reading the live bag during startup makes the two quiescent
-reader provisions differ. The witness violates upstream `Covers` and shows why
-copying a live answer into immutable data gives weaker evidence than selecting
-an input fixed for the publication.
+Two upstream label sequences use identical roots, provider generation, captured view
+and final contribution bag. Reading the live bag during startup makes their quiet,
+failure-free reader provisions differ. The read and contribution violate the `Covers`
+premise. [Upstream live-read example](https://github.com/alpha-beta-eta/cordis-rocq/blob/8a88372292083dd047953a3c746b0ac990178577/theories/Examples/LiveReadSchedules.v)
 
-[SealedObservation.v](rocq/SealedObservation.v) pairs a fixed initializer with a
-mutable contribution bag. Reading the initializer commutes with insertion,
-and the product satisfies upstream `ConfHyps` for its stated actions. All runs
-and inverses preserve the initializer. This algebra specifies lookup of the
-captured provider's published input.
+The upstream frozen algebra pairs a fixed initializer with a mutable contribution bag.
+Reading the initializer commutes with insertion, and all runs and inverses preserve
+the initializer. The product satisfies `ConfHyps` for its stated actions.
+[Upstream frozen contribution algebra](https://github.com/alpha-beta-eta/cordis-rocq/blob/8a88372292083dd047953a3c746b0ac990178577/theories/Services/FrozenContrib.v)
 
-Four additional upstream runs check that writing before or after reading yields
-the same value at a fixed generation. They then retire the old provider and show
-that both orders read the replacement's new value and capture its fresh PID.
+The downstream handover fixture instantiates that service with a version and a value.
+Both orders read the same value within one generation. After the old provider retires,
+both orders read the replacement's new value and capture its fresh PID.
+[Startup handover](rocq/StartupReadBoundary.v)
 
 [PublishedObservation.v](rocq/PublishedObservation.v) and the joint checker require an
 exact staged provision for each seal and every declared member before publication.
@@ -1172,8 +1170,13 @@ manifest and the `theories`, `keys`, and `errors` directories used by downstream
 are byte-identical to the previous pin.
 [Upstream `138023d`](https://github.com/alpha-beta-eta/cordis-rocq/commit/138023d251723f2c7655404b5c4cfb5a3a09d186)
 
-The current `e53592e` pin includes the upstream dsh EDSL service ports and demo,
+The `e53592e` revision includes the upstream dsh EDSL service ports and demo,
 real checker updates, and differential fixtures. The root manifest and the
 `theories`, `keys`, and `errors` directories used by downstream verification
 are byte-identical to `138023d`.
 [Upstream `e53592e`](https://github.com/alpha-beta-eta/cordis-rocq/commit/e53592e1ab9986cf0d12c3fc01f18f5ca2283bf6)
+
+The current `8a88372` pin includes upstream's frozen contributions, tokenized contribution
+refinement, conservative Core catalogs, and lexical Scoped rank. The verification build
+compiles these modules through the upstream manifests.
+[Upstream `8a88372`](https://github.com/alpha-beta-eta/cordis-rocq/commit/8a88372292083dd047953a3c746b0ac990178577)
