@@ -58,7 +58,7 @@ const Conversation = defineService('SQLite conversation', {
 const InputFile = defineService('workspace read lease', {
   read: operation<(limit: number) => Promise<Buffer>>(),
 })
-const Client = defineService('agent host', {
+export const Client = defineService('agent host', {
   run: callback<[], TurnInput, Outcome>(),
   history: callback<[], string, Transcript[]>(),
 })
@@ -189,7 +189,7 @@ const JournalObserver = defineComponent(
     })
   },
 )
-const Driver = defineComponent(
+export const Driver = defineComponent(
   {
     name: 'session commands',
     exports: [Client],

@@ -162,7 +162,7 @@ const ConditionalRegistry = defineComponent({ name: 'conditional', requires: [Ro
   }
 })
 
-test('the real Agent Harness source produces the direct owned-child word with no minted runtime anchor', () => {
+test('the real Agent Harness Driver exports its direct owned-child word for registration zero', () => {
   const config = fileURLToPath(
     new URL('../../../examples/agent-harness/tsconfig.json', import.meta.url),
   )
@@ -181,7 +181,7 @@ test('the real Agent Harness source produces the direct owned-child word with no
   assert.ok(source)
   const result = inspectAsyncSourceWitness(program, source, { component: 'Driver', registration: 0 })
   assert.equal(result.status, 'candidate', result.reason)
-  assert.equal(result.evidence.componentExport, undefined)
+  assert.equal(result.evidence.componentExport, 'Driver')
   assert.equal(result.evidence.registration.member, 'run')
   assert.equal(result.evidence.registrationCount, 2)
   assert.match(source.text.slice(result.evidence.site.offset), /^scope\.withScope\(/)

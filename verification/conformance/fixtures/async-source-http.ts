@@ -1,14 +1,5 @@
 import { DatabaseSync } from 'node:sqlite'
-import {
-  callback,
-  createLifecycleRuntime,
-  defineComponent,
-  defineRealm,
-  defineService,
-  operation,
-} from 'cordis-safe'
-
-export { createLifecycleRuntime as runtimeIdentity }
+import { callback, defineComponent, defineRealm, defineService, operation } from 'cordis-safe'
 
 export const Tenant = defineRealm('source work witness')
 export const Http = defineService('http', {

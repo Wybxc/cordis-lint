@@ -22,6 +22,7 @@ import {
   runAsyncSourceEvidence,
   verifyAsyncSourceEvidence,
 } from './conformance/async-source-evidence.mjs'
+import { verifyAgentAsyncSourceEvidence } from './conformance/agent-async-source-evidence.mjs'
 import { verifyCompiledEffects, verifyConstructedEffects } from './conformance/constructed-effects.mjs'
 import {
   verifyChronologicalGroupedObservations,
@@ -190,6 +191,13 @@ await withRocqReference(
     const sourceForkChecks = verifyAsyncSourceEvidence(directReplay, sourceFork)
     console.log(
       `Rocq source-owned HTTP scopes: ${sourceForkChecks.forks} source forks, ${sourceForkChecks.receipts} runtime receipts and ${sourceForkChecks.rejectedProbes} refused probes.`,
+    )
+    const agentSourceForks = await verifyAgentAsyncSourceEvidence(
+      directReplay,
+      inspectAsyncSourceWitness,
+    )
+    console.log(
+      `Rocq source-owned Agent scopes: ${agentSourceForks.forks} source forks, ${agentSourceForks.receipts} runtime receipts and ${agentSourceForks.rejectedProbes} refused probes.`,
     )
     const structuredStartup = await runStructuredStartupEvidence(api)
     const mixedStartup = await runMixedStructuredStartupEvidence(api)

@@ -8,7 +8,8 @@ node verification/verify.mjs
 node verification/build-kernel.mjs
 ```
 
-The proof build uses Git, tar, Rocq 9.3 and OCaml with `ocamlopt`. The conformance gate
+Full conformance uses Node.js 24, matching CI. The proof build uses Git, tar, Rocq 9.3
+and OCaml with `ocamlopt`. The conformance gate
 compares the submodule gitlink against [rocq.lock.json](rocq.lock.json) and checks the submodule's
 checked-out revision. For reproduction, `CORDIS_ROCQ` can point at another checkout containing the
 locked commit. Extraction always reads an archive of that commit. Each invocation builds in its
@@ -666,17 +667,23 @@ The source-aware replay checks one additional link. The analyzer emits a candida
 straight-line ordinary callback that reaches `withScope` through local aliases, destructuring
 or known synchronous helpers. Its source word records how each binding derives from the
 handler's invocation facade. The HTTP fixture verifies which emitted module ran and joins the
-candidate to the runtime's registered owner, service lane and selected call.
+candidate to the runtime's registered owner, service lane and selected call. The Agent Harness
+compiles its actual application and domain modules and checks the resolved runtime import.
+Two tenants run real tools and read their own SQLite session history. Each tenant registers
+both `Driver.run` and `Driver.history`. The host joins the source registration ordinal to
+the registry contributions made during the actual activation and checks the selected token.
+During overlapping turns the checker refuses a valid origin from another tenant and the
+history token from the same owner.
 
 The extracted `source-fork` transition checks the claimed owner, registry generation and
 registration token against the actual parent call in the joint state. It checks the source
 word and runs the ordinary joint fork transition. An accepted fork preserves the parent
 snapshot in the child and ties it to an unfinished parent work ticket. A failed check leaves
-the replay state unchanged. The fixture checks source parsing, module loading and the
+the replay state unchanged. These fixtures check source parsing, module loading and the
 association of the source word with the registration. The Rocq result applies to the
 supplied word and observed execution. Other callback shapes, child bodies and host
 settlement still require evidence.
-[Source authority](rocq/SourceScopeAuthority.v) · [Joint transition](rocq/SourceScopeRefinement.v) · [HTTP evidence](conformance/async-source-evidence.mjs)
+[Source authority](rocq/SourceScopeAuthority.v) · [Joint transition](rocq/SourceScopeRefinement.v) · [HTTP evidence](conformance/async-source-evidence.mjs) · [Agent evidence](conformance/agent-async-source-evidence.mjs)
 
 [DirectScopedBegin.v](rocq/DirectScopedBegin.v) advances a reference state with the pinned
 `Scoped.kstep` while replaying required dependencies, publication, failure, and retirement. The
