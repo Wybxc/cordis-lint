@@ -1,4 +1,5 @@
 import ts from 'typescript'
+import { asyncOwnershipSites } from './effects-async.js'
 import { analyzeOrderedContinuation } from './effects-continuation.js'
 import {
   proveActivation,
@@ -1898,6 +1899,59 @@ function inspectComponent(
           { ...owner, symbols: new Set([...owner.symbols, ...driver.authority]) },
           driver.projection,
         )
+      }
+    }
+    if (parameter && (phase === 'handler' || (phase === 'operation' && providerScope))) {
+      const typedWithScope = (call: ts.CallExpression) =>
+        officialMethod(call, provenance, 'CallScope') === 'withScope' ||
+        officialMethod(call, provenance, 'ProviderScope') === 'withScope'
+      for (const fact of asyncOwnershipSites(callback, parameter, {
+        program,
+        provenance,
+        typedWithScope,
+      })) {
+        const location = range(fact.helpers[0] ?? fact.node)
+        obligations.push({
+          kind: 'direct-effects',
+          phase,
+          check: 'async-work-ownership',
+          verdict: fact.verdict,
+          evidence:
+            fact.verdict === 'verified'
+              ? {
+                  kind: 'async-work-ownership',
+                  ownership: fact.ownership,
+                  admission: 'conditional-on-success',
+                  site: range(fact.node),
+                  helpers: fact.helpers.map(range),
+                  ...(fact.ownership === 'source-joined' && {
+                    assumption: 'standard-scheduler-intrinsics',
+                  }),
+                }
+              : fact.verdict === 'refuted'
+                ? {
+                    kind: 'direct-effect-witness',
+                    property: 'detached-invocation-authority',
+                    sites: [range(fact.node), range(fact.borrow)],
+                    assumption: 'standard-scheduler-intrinsics',
+                  }
+                : { kind: 'direct-effect-source', runtimeGate: 'invocation-work-ownership' },
+          ...location,
+        })
+        if (fact.verdict === 'refuted') {
+          diagnostics.push(
+            sourceIssue(
+              {
+                code: 'EFFECTS_DETACHED_INVOCATION',
+                path: [],
+                message:
+                  'This raw scheduler retains an invocation capability after the synchronous handler closes. Join the work or use scope.withScope.',
+              },
+              'refusal',
+              location,
+            ),
+          )
+        }
       }
     }
     check(phase, callback, issues, callback, providerScope || continuationIndex !== undefined)

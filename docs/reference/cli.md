@@ -55,6 +55,13 @@ direct-effects rule reports Refused diagnostics, so CL6006 does not add an edito
 Calls through opaque initializers and dependencies outside the TypeScript source audit
 still require separate evidence.
 
+An `async-work-ownership` obligation describes a particular scheduling site. A successful
+`withScope` admission owns the child until it drains, including when the call is used as
+a statement. Source-joined promise evidence states the standard scheduler assumption.
+A CL6008 refusal identifies the raw scheduling site and the expression that captures
+invocation authority beyond synchronous exit. Host callback completion and physical resource release have
+their own obligations.
+
 The static checker follows genuine Cordis imports, immutable method and service aliases,
 plain literal data, branches and acyclic helpers whose bodies it can inspect. The closed
 callback fragment covers scope-owned registry calls, registry provisions, and spawns with

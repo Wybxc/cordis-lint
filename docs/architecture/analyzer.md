@@ -40,6 +40,18 @@ immutable callback aliases and reports child capabilities assigned outside that 
 returned from the child. Closed-world evidence for arbitrary child computation and raw
 detached promises remains Unknown.
 
+The async-work ownership check follows the section of each call site that transfers or
+retains authority. An authenticated `withScope` call reserves child work in the parent,
+so successful admission is tracked even when the caller discards the returned promise.
+Immutable scope and method aliases can carry that evidence through an inspected helper.
+The registered child body still has its own execution and cleanup obligations.
+
+For selected standard schedulers, the checker distinguishes a directly returned or awaited
+promise from raw scheduled work. A refusal requires a witnessed scheduling path that
+retains invocation authority at synchronous exit. The native-scheduler evidence states its
+standard-intrinsics assumption. Opaque helpers, uncertain completion and obligations about
+host resource release retain their existing evidence boundaries.
+
 For a direct activation, the analyzer also joins the ordered structural words of normally
 returning paths. Two branches can share one word even when they call the API at different
 locations. They must preserve the same constructor occurrences and effect order. The
@@ -115,3 +127,11 @@ The first recheck after the summary changes found these differences.
 The Agent Harness result establishes at most one call through `enforce`. Business policy and
 handler completion remain separate claims. All six projects retained their prior obligations,
 with no refusals. The new module obligations identify coverage gaps in the host code.
+
+The async-work check adds one conditional Verified obligation at the Agent Harness's
+`withScope` call around `performTurn`. It appears in both Agent configurations and gives
+72 Verified obligations in the stock configuration and 91 in the expanded one.
+All previous obligations and verdicts are retained in the checked projects. The receipt
+establishes ownership of the admitted child. The behavior of `performTurn` and the
+driver's external resource contract require their own evidence.
+[Agent Harness call](../../examples/agent-harness/app.ts)

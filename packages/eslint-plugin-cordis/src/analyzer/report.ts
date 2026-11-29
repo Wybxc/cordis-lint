@@ -22,6 +22,7 @@ const sourceCodes = {
   EFFECTS_DERIVATION_AUTHORITY: 'CL6005',
   EFFECTS_MODULE_INITIALIZATION: 'CL6006',
   EFFECTS_CONTINUATION_REUSE: 'CL6007',
+  EFFECTS_DETACHED_INVOCATION: 'CL6008',
 } as const
 
 export const sourceDiagnosticCatalog: Readonly<Record<string, { title: string; description: string }>> =
@@ -122,6 +123,11 @@ export const sourceDiagnosticCatalog: Readonly<Record<string, { title: string; d
       title: 'Ordered continuation reused',
       description: 'Call each ordered continuation at most once along a single invocation path.',
     },
+    CL6008: {
+      title: 'Invocation capability retained by a detached callback',
+      description:
+        'Join the work in the handler or start it with the invocation’s managed withScope capability.',
+    },
   }
 
 export function sourceDiagnosticCode(rawCode: string): string {
@@ -196,6 +202,7 @@ type DirectEffectEvidence =
         | 'derivation-lease-limit'
         | 'startup-observation'
         | 'derivation-observation'
+        | 'invocation-work-ownership'
     }
   | {
       readonly kind: 'static-effect-proof'
@@ -213,9 +220,19 @@ type DirectEffectEvidence =
     }
   | {
       readonly kind: 'direct-effect-witness'
-      readonly property: 'one-shot-continuation'
+      readonly property: 'one-shot-continuation' | 'detached-invocation-authority'
       readonly sites: readonly AnalysisLocation[]
+      readonly assumption?: 'standard-scheduler-intrinsics'
     }
+
+type AsyncOwnershipEvidence = {
+  readonly kind: 'async-work-ownership'
+  readonly ownership: 'framework-child' | 'source-joined'
+  readonly admission: 'conditional-on-success'
+  readonly site: AnalysisLocation
+  readonly helpers: readonly AnalysisLocation[]
+  readonly assumption?: 'standard-scheduler-intrinsics'
+}
 
 type ModuleInitializationEvidence = {
   readonly kind: 'module-initialization-effect'
@@ -227,6 +244,7 @@ export type AnalysisEvidence =
   | NativeEvidence
   | ElaborationEvidence
   | DirectEffectEvidence
+  | AsyncOwnershipEvidence
   | ModuleInitializationEvidence
 
 interface PlanObligation extends AnalysisLocation {
@@ -265,8 +283,9 @@ export interface DirectEffectObligation extends AnalysisLocation {
     | 'startup-read-authority'
     | 'derivation-authority'
     | 'ordered-continuation'
+    | 'async-work-ownership'
   readonly verdict: 'verified' | 'refuted' | 'unknown'
-  readonly evidence: DirectEffectEvidence
+  readonly evidence: DirectEffectEvidence | AsyncOwnershipEvidence
 }
 
 export interface ModuleInitializationObligation extends AnalysisLocation {
@@ -393,7 +412,27 @@ export function planObligation(
 
 function freezeObligation(item: AnalysisObligation): AnalysisObligation {
   if (item.kind === 'direct-effects') {
-    return Object.freeze({ ...item, evidence: Object.freeze({ ...item.evidence }) })
+    const evidence = item.evidence
+    if (evidence.kind === 'async-work-ownership') {
+      return Object.freeze({
+        ...item,
+        evidence: Object.freeze({
+          ...evidence,
+          site: Object.freeze(evidence.site),
+          helpers: Object.freeze(evidence.helpers.map((site) => Object.freeze(site))),
+        }),
+      })
+    }
+    if (evidence.kind === 'direct-effect-witness') {
+      return Object.freeze({
+        ...item,
+        evidence: Object.freeze({
+          ...evidence,
+          sites: Object.freeze(evidence.sites.map((site) => Object.freeze(site))),
+        }),
+      })
+    }
+    return Object.freeze({ ...item, evidence: Object.freeze({ ...evidence }) })
   }
   if (item.kind === 'effect-elaboration') {
     return Object.freeze({ ...item, evidence: Object.freeze({ ...item.evidence }) })
