@@ -215,6 +215,11 @@ with stable host reports, finite readiness for the actual chronological guard, a
 delivery fairness, the checked interleaved drain has a finite number of accepted work
 batches and preserves the entire state on all later polls. Strict completion still
 checks the residual endpoint. General TypeScript scheduling and host termination remain open.
+[GuardedLocalDischarge.v](../../verification/rocq/GuardedLocalDischarge.v) derives
+weak fairness from work conservation under the checked drain rank. It turns finite
+deadlines for named call, episode and draft receipts into the global readiness premise.
+It identifies the watches and drafts that can hold a physical cleanup. Host outcomes,
+physical receipt persistence and actual scheduler work conservation remain premises.
 [RankedGuardedChronology.v](../../verification/rocq/RankedGuardedChronology.v) composes
 this drain with checked productive work in the same fixed-catalog ranked chronology.
 Given the ranked suffix witness, an observed swept handoff, exact drain-job mapping

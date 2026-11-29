@@ -553,6 +553,15 @@ settlement or physical batch. The host prefix inside a physical batch has its ow
 finite receipt contract. Strict completion still depends on the residual endpoint.
 [Guarded fair drain](rocq/GuardedDrainProgress.v)
 
+At a swept idle state, an unfinished drain has an outer call, a retiring structural
+frontier, or incomplete managed work. The checker identifies the owning watch and
+unfinished draft when managed work blocks physical cleanup. A work-conserving dispatcher
+can poll only when no checked candidate is ready. The bounded drain rank then implies weak
+fairness. If a poll persists, the local deadline contract requires a checked receipt for an
+exact call, retiring generation or managed draft. This supplies the earlier readiness
+premise. Drivers and application work still supply acquisition, cleanup and call outcomes.
+[Local discharge theorem](rocq/GuardedLocalDischarge.v)
+
 The ranked chronology theorem follows the same accepted receipt stream from its reachable
 prefix through the drain. After the ranked productive work stops, the schedule must
 exhibit a swept idle handoff in that stream and map its later blocks to the checked drain
