@@ -1166,8 +1166,14 @@ for a retry. The proofs preserve Optional well-formedness under their stated pre
 The `740a0a4` revision synchronizes the upstream EDSL notes with the extension proofs.
 [Upstream `740a0a4`](https://github.com/alpha-beta-eta/cordis-rocq/commit/740a0a4c7ae669aaf938847545d784f4ef85e2a5)
 
-The current `138023d` pin adds upstream JavaScript EDSL runtime and differential test updates
+The `138023d` revision adds upstream JavaScript EDSL runtime and differential test updates
 covering restart, failures scoped to their view, and release failure reporting. The root Rocq
 manifest and the `theories`, `keys`, and `errors` directories used by downstream verification
 are byte-identical to the previous pin.
 [Upstream `138023d`](https://github.com/alpha-beta-eta/cordis-rocq/commit/138023d251723f2c7655404b5c4cfb5a3a09d186)
+
+The current `e53592e` pin includes the upstream dsh EDSL service ports and demo,
+real checker updates, and differential fixtures. The root manifest and the
+`theories`, `keys`, and `errors` directories used by downstream verification
+are byte-identical to `138023d`.
+[Upstream `e53592e`](https://github.com/alpha-beta-eta/cordis-rocq/commit/e53592e1ab9986cf0d12c3fc01f18f5ca2283bf6)
