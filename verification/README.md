@@ -727,6 +727,12 @@ If the required projection still permits the old program but its optional captur
 an obsolete `PFail` takes `Optional.LDivert` with no error before the projected restart.
 [Optional failure proofs](rocq/ScopedOptionalFailureLabels.v)
 
+The checked full-view retry projects the current physical capture into Optional and uses
+the upstream `OptionalViewFail.clear_failure`. It performs Optional's native reset,
+retains the saved view, and any immediately following accepted Optional Begin commits
+a capture different from that saved view. The local Scoped transport still derives the
+physical view and executes its own native reset.
+
 The HTTP and listener scenarios check absence, chosen providers, ties, priority replacement
 while the old provider still serves, and late rejection from a superseded startup. A losing
 candidate's publication or departure keeps the full saved view and starts no new attempt.
@@ -1081,6 +1087,14 @@ instance creation, conflicts on creation, and displaced loads. The reference bui
 the module through the upstream keys manifest.
 [Upstream `4c4726c`](https://github.com/alpha-beta-eta/cordis-rocq/commit/4c4726c4976ad8b6399b82e594d6a8b07803112d)
 
-The current pin also includes two fixes to the upstream Racket manager examples. It leaves the
+The `0345555` revision includes two fixes to the upstream Racket manager examples. It leaves the
 Rocq sources and project manifests unchanged.
 [Upstream `0345555`](https://github.com/alpha-beta-eta/cordis-rocq/commit/0345555b713eb83497662a9806edb60b56dc8864)
+
+The `4c9c199` revision adds the upstream Optional and ViewFail composition. It compares the
+committed capture for an explicit program failure and the prospective complete capture
+for a retry. The proofs preserve Optional well-formedness under their stated premises.
+[Upstream `4c9c199`](https://github.com/alpha-beta-eta/cordis-rocq/commit/4c9c199b8f2f33149b84a76a589d9f5dd43d2e82)
+
+The current pin also synchronizes the upstream EDSL notes with the current extension proofs.
+[Upstream `740a0a4`](https://github.com/alpha-beta-eta/cordis-rocq/commit/740a0a4c7ae669aaf938847545d784f4ef85e2a5)

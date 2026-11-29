@@ -420,6 +420,16 @@ Engineering tests check metadata encoding.
 [Agent Harness regression](../tests/integration/agent-harness.test.mjs) ·
 [Catalog algebra](../verification/rocq/CatalogedCallback.v)
 
+### Optional failure reuse
+
+Upstream merged the native Optional and ViewFail reset in PR #7. Direct replay uses
+that reset to check physical retry snapshots after the local Scoped projection.
+The resulting Optional Begin, when it succeeds, captures a view different from the
+historical failure. Scoped capture resolution and joint runtime replay retain their
+separate correctness obligations.
+[Scoped optional failure bridge](../verification/rocq/ScopedOptionalFailureLabels.v) ·
+[Upstream review](https://github.com/alpha-beta-eta/cordis-rocq/pull/7)
+
 ## Open composition questions
 
 - **Contribution, observation, and execution.** Callback and data members share keyed

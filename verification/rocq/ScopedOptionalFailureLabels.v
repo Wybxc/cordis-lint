@@ -2,8 +2,8 @@
     Tables at these checkpoints use the current selected physical keys.
     Only the separately retained full capture is a historical view. *)
 From Stdlib Require Import List Bool PeanoNat.
-From Cordis Require Import Prelude Service Calculus Ext.Optional.
-From CordisErr Require Import ViewFail Superseded.
+From Cordis Require Import Prelude Service Calculus Ext.Optional Ext.OptTermination.
+From CordisErr Require Import ViewFail Superseded OptionalViewFail.
 From CordisKeys Require Import Scoped.
 Require ScopedOptionalLabels.
 Import ListNotations.
@@ -489,15 +489,39 @@ Section ScopedSnapshot.
     : option (@ViewFail.VState K sigma OC) :=
     if O.snapshot_valid sigma state required optionals then
       let projected := O.project_availability sigma state in
-      match fibers sigma projected n with
-      | Some f =>
-          let table := O.snapshot_table sigma required optionals in
-          let refreshed := Optional.recomp sigma table projected n f in
-          ViewFail.vstep kdec sigma (Optional.prog' kdec sigma table)
-            (ViewFail.mkV sigma refreshed saved) (ViewFail.VClear n)
-      | None => None
-      end
+      let table := O.snapshot_table sigma required optionals in
+      OptionalViewFail.clear_failure kdec sigma table (ViewFail.mkV sigma projected saved) n
     else None.
+
+  Theorem checked_full_view_retry_uses_native_optional_reset
+      (state : Source) saved n required optionals after :
+    clear_on_full_snapshot state saved n required optionals = Some after ->
+    let projected := O.project_availability sigma state in
+    let table := O.snapshot_table sigma required optionals in
+    Optional.xstep kdec sigma table projected (OReset n) = Some (ViewFail.vcore sigma after) /\
+    ViewFail.fview sigma after = saved.
+  Proof.
+    unfold clear_on_full_snapshot.
+    destruct (O.snapshot_valid sigma state required optionals); [|discriminate].
+    intro Accepted. now apply OptionalViewFail.clear_failure_uses_optional_reset in Accepted as (Reset & History & _).
+  Qed.
+
+  Theorem checked_full_view_retry_then_begin_changes_capture
+      (state : Source) saved n required optionals reset begun :
+    clear_on_full_snapshot state saved n required optionals = Some reset ->
+    Optional.xstep kdec sigma (O.snapshot_table sigma required optionals)
+      (ViewFail.vcore sigma reset) (LBegin n) = Some begun ->
+    exists previous captured f,
+      saved n = Some previous /\ captured <> previous /\
+      fibers sigma begun n = Some f /\ view_of sigma (life sigma f) = captured.
+  Proof.
+    unfold clear_on_full_snapshot.
+    destruct (O.snapshot_valid sigma state required optionals); [|discriminate].
+    intros Clear Begin.
+    destruct (OptionalViewFail.clear_then_begin_changes_full_capture _ _ _ _ _ _ _ Clear Begin)
+      as (previous & captured & fiber & Saved & _ & Changed & At & Captured).
+    now exists previous, captured, fiber.
+  Qed.
 
   Theorem checked_full_view_retry_iff (state : Source) saved n f error previous required optionals :
     fibers sigma state n = Some f ->
@@ -524,9 +548,13 @@ Section ScopedSnapshot.
         now rewrite O.project_availability_keeps_visible. }
     assert (ActorFailed : life sigma actor = Inactive sigma (Some error)).
     { unfold actor. cbn [O.project_actor life]. now rewrite Failed. }
-    unfold clear_on_full_snapshot; rewrite Claims; fold candidate table; rewrite Actor.
-    rewrite (refreshed_viewfail_clear_exact kdec sigma table candidate saved n actor _ _ _
-      ActorFailed Saved Target).
+    assert (Prospective : OptTermination.bt kdec sigma table candidate n =
+      Some (required ++ O.resolved_optionals optionals)).
+    { now rewrite <- (OptTermination.bt_recomp kdec sigma table _ _ _ Actor). }
+    unfold clear_on_full_snapshot; rewrite Claims; fold candidate table.
+    rewrite (OptionalViewFail.clear_failure_exact kdec sigma table
+      (ViewFail.mkV sigma candidate saved) n actor error previous Actor ActorFailed Saved).
+    cbn [ViewFail.vcore]. rewrite Prospective. unfold OptionalViewFail.view_matches.
     destruct (view_eq_dec kdec previous (required ++ O.resolved_optionals optionals))
       as [Same|Different].
     - split.
@@ -576,3 +604,6 @@ Section ScopedSnapshot.
 End ScopedSnapshot.
 
 End OptionalFailure.
+
+Print Assumptions OptionalFailure.checked_full_view_retry_uses_native_optional_reset.
+Print Assumptions OptionalFailure.checked_full_view_retry_then_begin_changes_capture.
