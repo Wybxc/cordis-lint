@@ -452,7 +452,14 @@ class OwnershipSites {
       return { kind: 'closure', callback: node, environment }
     }
     const access = member(node)
-    if (access) return this.#field(this.#value(access.base, environment), access.key, node)
+    if (access) {
+      const local = this.#field(this.#value(access.base, environment), access.key, node)
+      if (local) return local
+      const callback = this.#functions.namespaceFunction(node)
+      if (callback && !this.syntax.program.isSourceFileFromExternalLibrary(callback.getSourceFile())) {
+        return { kind: 'closure', callback, environment: new Map() }
+      }
+    }
     if (ts.isCallExpression(node) && !ts.isOptionalChain(node)) {
       const called = member(node.expression)
       if (

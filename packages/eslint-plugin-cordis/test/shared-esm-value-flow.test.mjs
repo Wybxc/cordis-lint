@@ -26,17 +26,25 @@ export async function mutable<T>(begin: Begin<T>, work: Work<T>): Promise<T> {
 mutable = async () => { throw new Error('replaced') }
 
 export const ordinaryConst = async <T>(begin: Begin<T>, work: Work<T>): Promise<T> => begin(work)
+
+export async function selected<T>(this: unknown, begin: Begin<T>, work: Work<T>): Promise<T> {
+  if (this) return await begin(work)
+  return await work()
+}
 `
   const entries = {
     'helper.ts': helpers,
     'barrel.ts': `import { launch } from './helper.js'
 export { launch as forward }
-export { mutable, ordinaryConst } from './helper.js'`,
+export { mutable, ordinaryConst, selected } from './helper.js'`,
     'bridge.cts': "export { launch as legacy } from './helper.js'",
     'star.ts': "export * from './bridge.cjs'",
     'main.ts': `
 import { callback, createLifecycleRuntime, defineComponent, defineService } from 'cordis-safe'
 import { forward, mutable, ordinaryConst } from './barrel.js'
+import * as authored from './barrel.js'
+import * as common from './bridge.cjs'
+import type * as typeNamespace from './barrel.js'
 import { legacy } from './bridge.cjs'
 import { legacy as buried } from './star.js'
 import { type forward as erased } from './barrel.js'
@@ -47,6 +55,26 @@ const Handler = defineComponent({ name: 'handlers', requires: [Routes] }, ctx =>
   routes.get('known', (input, scope) => {
     const enter = forward
     return enter(scope.withScope, async () => input + '!')
+  })
+  routes.get('namespace', (input, scope) =>
+    authored.forward(scope.withScope, async () => input + '?'))
+  routes.get('namespace-alias', (input, scope) => {
+    const enter = authored['forward']
+    return enter(scope.withScope, async () => input + '.')
+  })
+  routes.get('namespace-receiver', (input, scope) =>
+    authored.selected(scope.withScope, async () => input))
+  routes.get('namespace-mutable', (input, scope) =>
+    authored.mutable(scope.withScope, async () => input))
+  routes.get('namespace-commonjs', (input, scope) =>
+    common.legacy(scope.withScope, async () => input))
+  routes.get('namespace-type-only', (input, scope) => {
+    // @ts-expect-error The namespace import is erased.
+    return typeNamespace.forward(scope.withScope, async () => input)
+  })
+  routes.get('namespace-impostor', (input, scope) => {
+    const authored = { get forward() { return forward } }
+    return authored.forward(scope.withScope, async () => input)
   })
   routes.get('stale', (input, scope) => {
     const tryBefore = () => later(scope.withScope, async () => input)
@@ -90,13 +118,17 @@ export function mount() {
   const facts = report.obligations.filter(
     ({ check, verdict }) => check === 'async-work-ownership' && verdict === 'verified',
   )
-  assert.equal(facts.length, 1)
-  const [fact] = facts
-  assert.equal(fact.evidence.admission, 'conditional-on-success')
-  assert.equal(fact.evidence.ownership, 'framework-child')
-  assert.equal(fact.evidence.site.file, join(root, 'helper.ts'))
-  assert.equal(fact.evidence.helpers[0].file, source.fileName)
-  assert.match(source.text.split('\n')[fact.evidence.helpers[0].line - 1], /enter\(scope\.withScope/)
+  assert.equal(facts.length, 3)
+  for (const fact of facts) {
+    assert.equal(fact.evidence.admission, 'conditional-on-success')
+    assert.equal(fact.evidence.ownership, 'framework-child')
+    assert.equal(fact.evidence.site.file, join(root, 'helper.ts'))
+    assert.equal(fact.evidence.helpers[0].file, source.fileName)
+    assert.match(
+      source.text.split('\n')[fact.evidence.helpers[0].line - 1],
+      /(?:enter|authored\.forward)\(scope\.withScope/,
+    )
+  }
 
   assert.equal(program.emit().emitSkipped, false)
   const { mount } = await import(pathToFileURL(join(root, 'main.js')).href)
@@ -105,6 +137,16 @@ export function mount() {
     assert.deepEqual(await live.routes.get('known', 'hello'), { kind: 'value', value: 'hello!' })
     const trace = live.runtime.takeLifecycleTrace()
     assert.equal(trace.filter(({ kind }) => kind === 'local-scope').length, 1)
+    for (const [key, value] of [
+      ['namespace', 'hello?'],
+      ['namespace-alias', 'hello.'],
+    ]) {
+      assert.deepEqual(await live.routes.get(key, 'hello'), { kind: 'value', value })
+      assert.equal(
+        live.runtime.takeLifecycleTrace().filter(({ kind }) => kind === 'local-scope').length,
+        1,
+      )
+    }
     await assert.rejects(live.routes.get('stale', 'hello'), ReferenceError)
     assert.equal(
       live.runtime.takeLifecycleTrace().some(({ kind }) => kind === 'local-scope'),

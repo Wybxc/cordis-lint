@@ -114,9 +114,22 @@ inspectable body and stable binding. For example, a barrel can forward
 `run(scope, job)` to an imported helper, which can in turn access the
 invocation scope through a local alias. The analyzer retains the outer call
 site as the subject and the inner operation as a separate source range.
-Type-only links, mutable bindings and unchecked module code leave the
-target open. Reads of local const values still depend on the interpreter
-having seen their initialization.
+A static member of a value namespace import follows the same named export
+chain. The current namespace query accepts a stable top-level function
+declaration whose body cannot use the namespace as its receiver. A local
+alias can carry the resolved function after it is initialized. Type-only
+imports, CommonJS, computed member names, and replaceable exports leave
+the target open.
+[ECMAScript module namespace objects](https://tc39.es/ecma262/2026/multipage/ordinary-and-exotic-objects-behaviours.html#sec-module-namespace-exotic-objects)
+
+The [ESM ownership regression](../../packages/eslint-plugin-cordis/test/shared-esm-value-flow.test.mjs)
+executes the same forwarding helper through a named import, a namespace
+member, and an alias of a namespace member. All three create one runtime
+child and retain both call sites in the source result. The
+[continuation regression](../../packages/eslint-plugin-cordis/test/affine-continuation.test.mjs)
+checks the bound of one for both namespace forms. A helper with two
+attempts still leaves an open source witness when callee initialization
+is unproved. The runtime test confirms the second attempt separately.
 
 These facts are shared inputs to distinct analyses. The continuation solver
 tracks possible completion and the particular token passed to a helper. The

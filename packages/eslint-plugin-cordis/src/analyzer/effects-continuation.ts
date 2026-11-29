@@ -379,6 +379,8 @@ class AffineAnalysis {
       if (!declaration.initializer) break
       input = this.unwrap(declaration.initializer)
     }
+    const namespace = this.#functions.namespaceFunction(input)
+    if (namespace) return this.#closure(namespace, state)
     return callable(input) && input.body ? this.#closure(input, state) : ordinary
   }
 
@@ -531,6 +533,11 @@ class AffineAnalysis {
     if (projected) {
       this.certificate?.reject()
       return result(projected)
+    }
+    const namespace = this.#functions.namespaceFunction(node)
+    if (namespace) {
+      const abstract = this.#uncertain(state, 'callee-initialization')
+      return [this.#normal(abstract, this.#closure(namespace, state)), this.#throw(abstract)]
     }
     if (ts.isArrowFunction(node) || ts.isFunctionExpression(node)) {
       return result(this.#closure(node, state))

@@ -78,7 +78,15 @@ export function namedValueBinding(
   seen: Set<ts.Symbol>,
   limit = 64,
 ): ts.Symbol | undefined {
-  let symbol = checker.getSymbolAtLocation(reference)
+  return followExportBinding(checker.getSymbolAtLocation(reference), checker, seen, limit)
+}
+
+function followExportBinding(
+  symbol: ts.Symbol | undefined,
+  checker: ts.TypeChecker,
+  seen: Set<ts.Symbol>,
+  limit: number,
+): ts.Symbol | undefined {
   while (symbol && (symbol.flags & ts.SymbolFlags.Alias) !== 0) {
     const [binding] = symbol.declarations ?? []
     if (
@@ -93,7 +101,7 @@ export function namedValueBinding(
     seen.add(symbol)
     if (ts.isImportSpecifier(binding)) {
       const clause = binding.parent.parent
-      if (binding.isTypeOnly || clause.isTypeOnly) return
+      if (binding.isTypeOnly || clause.phaseModifier !== undefined) return
       symbol = ownNamedExport(
         clause.parent.moduleSpecifier,
         (binding.propertyName ?? binding.name).text,
@@ -125,12 +133,64 @@ export function namedValueBinding(
 /** A fixed declaration can be called directly or copied into immutable lexical bindings. */
 export class FixedSourceFunctions {
   readonly #bindings = new Map<ts.Symbol, boolean>()
+  readonly #receiverIndependent = new WeakMap<ts.FunctionDeclaration, boolean>()
 
   constructor(
     readonly provenance: NativeProvenance,
     readonly unwrap: (input: ts.Expression) => ts.Expression,
     readonly tick: (node: ts.Node) => void,
   ) {}
+
+  /** An ordinary ESM namespace projects a live, authored export binding. */
+  namespaceFunction(input: ts.Expression): ts.FunctionDeclaration | undefined {
+    const access = staticMember(this.unwrap(input))
+    const reference = access && this.unwrap(access.base)
+    if (!access || !reference || !ts.isIdentifier(reference) || !nativeEsm(reference)) return
+    const { checker } = this.provenance
+    const binding = checker.getSymbolAtLocation(reference)
+    const [namespace] = binding?.declarations ?? []
+    if (!namespace || !ts.isNamespaceImport(namespace) || binding?.declarations?.length !== 1) return
+    const clause = namespace.parent
+    const statement = clause.parent
+    if (
+      clause.phaseModifier !== undefined ||
+      !ts.isImportDeclaration(statement) ||
+      statement.attributes
+    )
+      return
+    const exported = ownNamedExport(statement.moduleSpecifier, access.key, checker)
+    const symbol = followExportBinding(exported, checker, new Set(), 64)
+    const declaration = symbol?.valueDeclaration
+    if (
+      !symbol ||
+      !declaration ||
+      !ts.isFunctionDeclaration(declaration) ||
+      !ts.isSourceFile(declaration.parent) ||
+      declaration.parent.isDeclarationFile ||
+      !declaration.body ||
+      declaration.asteriskToken ||
+      !this.isFixed(symbol, declaration)
+    ) {
+      return
+    }
+    // A direct member call supplies the namespace as its receiver. The value
+    // flow consumers only interpret bodies whose behavior cannot depend on it.
+    let independent = this.#receiverIndependent.get(declaration)
+    if (independent === undefined) {
+      const inspect = (node: ts.Node, depth: number): boolean => {
+        this.tick(node)
+        if (depth > 128 || node.kind === ts.SyntaxKind.ThisKeyword) return false
+        if (ts.isTypeNode(node)) {
+          const base = runtimeClassBase(node)
+          return !base || inspect(base, depth + 1)
+        }
+        return !ts.forEachChild(node, (child) => (!inspect(child, depth + 1) ? true : undefined))
+      }
+      independent = inspect(declaration, 0)
+      this.#receiverIndependent.set(declaration, independent)
+    }
+    if (independent) return declaration
+  }
 
   isFixed(symbol: ts.Symbol, declaration: ts.FunctionDeclaration): boolean {
     const prior = this.#bindings.get(symbol)

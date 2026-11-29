@@ -1190,3 +1190,83 @@ defineComponent({ name: 'factory routes', requires: [Register] }, ctx => {
   assert.equal(item.obligations[0].evidence.continuationUpperBound, 1)
   assert.equal(item.obligations[2].evidence.unknownReason, 'precision-limitation')
 })
+
+test('the same authored namespace lookup transports a continuation through a helper', async (context) => {
+  const source =
+    setup.replace('executable<[],', 'executable<[string],') +
+    `
+import * as policy from './policy.js'
+const Provider = defineComponent({ name: 'provider', exports: [Pipeline] }, ctx => {
+  ctx.provide(Pipeline)
+})
+const Middleware = defineComponent({ name: 'middleware', requires: [Register] }, ctx => {
+  const { route } = ctx.use(Register)
+  route('namespace', { key: 'layer' }, (_job, next) => policy.one(next))
+  route('namespace alias', { key: 'layer' }, (_job, next) => {
+    const forward = policy['one']
+    return forward(next)
+  })
+  route('namespace repeat', { key: 'layer' }, (_job, next) => policy.two(next))
+  route('namespace receiver', { key: 'layer' }, (_job, next) => policy.receiver(next))
+  route('dynamic member', { key: 'layer' }, (job, next) => policy[job ? 'one' : 'two'](next))
+})
+const runtime = createLifecycleRuntime({ roots: [Provider, Middleware], traceLifecycle: true })
+const provider = runtime.install(Provider, undefined)
+const middleware = runtime.install(Middleware, undefined)
+export const dispatch = runtime.bind(Pipeline).route
+export const trace = () => runtime.takeLifecycleTrace()
+export async function close() {
+  await runtime.dispose(middleware)
+  await runtime.dispose(provider)
+}
+`
+  const { root, obligations } = fixture(context, source, {
+    'helpers.ts': `
+import type { Continuation } from 'cordis-safe'
+type Next = Continuation<string, string>
+export function one(next: Next) {
+  return next()
+}
+export function two(next: Next) {
+  void next()
+  return next()
+}
+export function receiver(this: unknown, next: Next) {
+  if (this) return two(next)
+  return one(next)
+}
+`,
+    'policy.ts': "export { one, two, receiver } from './helpers.js'",
+  })
+  const keys = [...source.matchAll(/route\('([^']+)'/g)].map((entry) => entry[1])
+  assert.deepEqual(Object.fromEntries(keys.map((key, index) => [key, obligations[index]?.verdict])), {
+    namespace: 'verified',
+    'namespace alias': 'verified',
+    'namespace repeat': 'unknown',
+    'namespace receiver': 'unknown',
+    'dynamic member': 'unknown',
+  })
+  assert.deepEqual(
+    obligations.slice(0, 2).map((entry) => entry.evidence.continuationUpperBound),
+    [1, 1],
+  )
+
+  const program = ts.createProgram([join(root, 'main.ts')], {
+    module: ts.ModuleKind.NodeNext,
+    target: ts.ScriptTarget.ES2022,
+    strict: true,
+  })
+  assert.equal(program.emit().emitSkipped, false)
+  const { dispatch, trace, close } = await import(join(root, 'main.js'))
+  try {
+    for (const key of ['namespace', 'namespace alias']) {
+      assert.deepEqual(await dispatch(key, ''), { kind: 'absent' })
+      assert.equal(trace().filter(({ kind }) => kind === 'ordered-next').length, 1)
+    }
+    for (const key of ['namespace repeat', 'namespace receiver', 'dynamic member']) {
+      await assert.rejects(dispatch(key, ''), /Continuation has already been used/)
+    }
+  } finally {
+    await close()
+  }
+})
