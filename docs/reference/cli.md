@@ -205,6 +205,16 @@ old episode. The deployment verdict stays Unknown. Literal JavaScript plugin
 exports can supply a conditional source subject. A typed Cordis registration
 can establish the entry from its compiler bindings.
 
+CL4004 identifies a native setup path that adds a fresh entry, runs an
+intervening effect, and only then enrolls the disposer that deletes that same
+entry. The JSON `native-rollback` obligation records the insertion, the
+intervening effect and its body, the enrollment, the deletion, and the
+chosen guard when applicable. The source finding depends on the native
+setup contract, reaching the chosen prefix, exact Set and entry identity,
+an intervening synchronous failure, and the absence of another removal.
+A runtime comparison can independently establish those conditions for one
+execution. [Prompt rollback and repair](../../benchmarks/corpora/application-lifetime)
+
 CL4003 also recognizes a finite Node loader expression. It follows the imported
 `createRequire` and `pathToFileURL` functions from a literal package anchor to
 the installed Cordis entry. It reads that entry and its same-package declarations.

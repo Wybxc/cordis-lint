@@ -557,6 +557,17 @@ adapts the dsh-ops host scenario to a controlled native Cordis and direct
 runtime comparison. The managed trace rolls back the failed prompt mode and
 its subscription. Replay refuses a proposed delivery to that subscription.
 
+The [rollback enrollment proof](rocq/RollbackEnrollment.v) derives the
+exact token sequence from an accepted, uninterrupted cleanup of one failed
+episode through `Finish`. If the host rows are keyed by exact operation
+identity and every applied inverse performs the corresponding withdrawal,
+a row enrolled before the failure is removed. A row inserted before the
+failure whose inverse was never enrolled survives. Other owners' rows stay
+present, including equal payloads under different tokens. The proof applies
+to the direct replay semantics. Matching ordinary Cordis enrollment and
+disposer execution to these hypotheses is a separate observation.
+[Native source and runtime comparison](../benchmarks/corpora/application-lifetime)
+
 The [managed prompt publication fixture](../examples/agent-harness/prompt-publication-evidence.ts)
 exercises a same-provider A→B→A update with an admitted HTTP call. Each draft acquires a file,
 then builds a separate SQLite index from that file. The latest A publishes while two obsolete

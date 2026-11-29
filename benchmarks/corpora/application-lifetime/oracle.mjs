@@ -6,7 +6,6 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { runAgentHarnessEvidence } from '../../../examples/agent-harness/acceptance.ts'
-import { runPromptOwnershipEvidence } from '../../../examples/agent-harness/prompt-ownership-evidence.mjs'
 
 const root = new URL('../../../', import.meta.url)
 const read = (path) => readFileSync(new URL(path, root))
@@ -171,13 +170,26 @@ if (option === '--coupled-worker') {
   assert.ok(audited.length > 0)
   record('agent-ordered-audit', 'satisfies', { registration: audit.token, audited })
 
-  const prompt = await runPromptOwnershipEvidence()
+  const { native: nativePrompt, managed: prompt } = JSON.parse(
+    execFileSync(
+      process.execPath,
+      [fileURLToPath(new URL('prompt-native-observer.mjs', import.meta.url))],
+      {
+        cwd: fileURLToPath(root),
+        encoding: 'utf8',
+        timeout: 30_000,
+      },
+    ),
+  )
   const promptFile = cases.get('native-prompt-rollback').file
   const failedNative = locate(
     promptFile,
     "assert.deepEqual(original.notified, [['failed', 'main'], ...repaired.notified])",
   )
+  assert.equal(nativePrompt.source, promptFile)
+  assert.equal(nativePrompt.sourceDigest, manifest.sourceSha256[promptFile])
   record('native-prompt-rollback', 'violates', {
+    receipt: nativePrompt,
     assertionLine: failedNative,
     survivingNotification: ['failed', 'main'],
   })

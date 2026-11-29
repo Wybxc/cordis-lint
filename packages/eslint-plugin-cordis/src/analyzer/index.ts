@@ -33,6 +33,7 @@ export {
 export { analyzeProject, type ProjectAnalysisOptions } from './project.ts'
 export { analyzeSource } from './source.ts'
 export { analyzeNativeSource, type NativeFinding } from './native.ts'
+export type { NativeRollbackEvidence } from './native-rollback.js'
 export { analyzeEffectsSource, inspectEffectsCertificates } from './effects-source.js'
 export type { EffectsCertificate, LexicalCertificateEvent } from './effects-certificate.js'
 

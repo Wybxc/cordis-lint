@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { parseArgs } from 'node:util'
+import { evaluateNativePrompt } from './prompt-native-match.mjs'
 
 const root = fileURLToPath(new URL('../../../', import.meta.url))
 const { values } = parseArgs({
@@ -68,7 +69,16 @@ try {
       .filter(({ verdict, conditionalOn }) => verdict === 'verified' && conditionalOn)
       .map(({ id, conditionalOn }) => ({ id, conditionalOn }))
   }
-  process.stdout.write(JSON.stringify({ runtime, static: report }, null, 2) + '\n')
+  const row = cases.find(({ id }) => id === 'native-prompt-rollback')
+  const native = (analyzer) => evaluateNativePrompt(root, resolve(analyzer), row, observed.get(row.id))
+  const nativeRollback = {
+    case: row.id,
+    ...(values.baseline && { baseline: await native(values.baseline) }),
+    candidate: await native(
+      values.analyzer ?? resolve(root, 'packages/eslint-plugin-cordis/lib/analyzer/index.js'),
+    ),
+  }
+  process.stdout.write(JSON.stringify({ runtime, static: report, nativeRollback }, null, 2) + '\n')
 } finally {
   rmSync(scratch, { recursive: true, force: true })
 }

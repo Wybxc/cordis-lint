@@ -105,7 +105,11 @@ establish for the actual source.
 The native migration audit shares the TypeScript Program and reporter. It authenticates
 resolved Cordis and Node declarations, then locates supported startup operations with
 source ranges. It emits review findings and an unknown native-lifecycle obligation.
-The ESLint rule projects findings to source warnings.
+Its rollback check follows the exact Set entry from insertion to deletion and
+the selected setup path to the point where that deletion is enrolled.
+A native host effect can interrupt that path before enrollment. The finding
+records the conditions under which the entry remains. The ESLint rule projects
+findings to source warnings. [Native audit reference](../reference/cli.md#audit-native-cordis-code)
 
 A resolved `ComponentAuthoring.defineComponent` call creates an elaboration obligation.
 The frontend recognizes specific direct ambient effects in the callback and leaves other

@@ -192,6 +192,24 @@ export function makeReport(reports: readonly AnalysisReport[], strict: boolean, 
             },
           }
         }
+        if (obligation.kind === 'native-rollback') {
+          const { evidence } = obligation
+          return {
+            ...relativeLocation(obligation),
+            evidence: {
+              ...evidence,
+              setup: relativeLocation(evidence.setup),
+              insertion: relativeLocation(evidence.insertion),
+              interruption: relativeLocation(evidence.interruption),
+              effectBody: relativeLocation(evidence.effectBody),
+              enrollment: relativeLocation(evidence.enrollment),
+              deletion: relativeLocation(evidence.deletion),
+              ...(evidence.guard && {
+                guard: { ...evidence.guard, site: relativeLocation(evidence.guard.site) },
+              }),
+            },
+          }
+        }
         if (obligation.kind === 'native-recovery') {
           const evidence = obligation.evidence
           return {

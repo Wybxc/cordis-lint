@@ -4,6 +4,7 @@ import ts from 'typescript'
 import {
   nativeIssue,
   nativeRecoveryObligation,
+  nativeRollbackObligation,
   nativeScope,
   planObligation,
   report,
@@ -97,8 +98,8 @@ export function analyzeProject(
       if (mode === 'native') {
         for (const finding of analyzeNativeSource(program, source)) {
           diagnostics.push(nativeIssue(finding))
-          const recovery = nativeRecoveryObligation(finding)
-          if (recovery) obligations.push(recovery)
+          const obligation = nativeRecoveryObligation(finding) ?? nativeRollbackObligation(finding)
+          if (obligation) obligations.push(obligation)
         }
       } else {
         observations.push(

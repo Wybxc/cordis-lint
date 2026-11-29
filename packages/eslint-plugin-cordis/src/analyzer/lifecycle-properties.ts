@@ -141,6 +141,11 @@ export const lifecyclePropertyCatalog = Object.freeze({
     'A native Context-keyed setup guard',
     'The recognized guard skips setup if the recorded Context, reentry, retirement and other reported premises hold.',
   ),
+  'native-rollback': property(
+    'bug-finding',
+    'A matched native insertion and its late cleanup enrollment',
+    'If the selected setup reaches an intervening synchronous failure with the same fresh entry and no competing cleanup, the identified disposer has not been enrolled.',
+  ),
   'effect-elaboration': property(
     'bug-finding',
     'A component render',
@@ -314,6 +319,7 @@ function reasonOf(obligation: AnalysisObligation): LifecycleUnknownReason | unde
   if (obligation.verdict !== 'unknown') return
   switch (obligation.evidence.kind) {
     case 'host-contract':
+    case 'late-cleanup-enrollment':
       return 'missing-contract'
     case 'direct-effect-source':
       return obligation.evidence.unknownReason ?? 'unattributed'

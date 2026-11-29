@@ -160,6 +160,7 @@ export async function withRocqReference(
       'ScopedSelection.v',
       'MiddlewareOrder.v',
       'DirectLifecycle.v',
+      'RollbackEnrollment.v',
       'ReactiveFinalQuiet.v',
       'CapabilityProjection.v',
       'PublishedObservation.v',

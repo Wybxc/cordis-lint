@@ -15,6 +15,7 @@ import {
   type NativeRecoveryEntry,
   type NativeRecoveryEvidence,
 } from './native-recovery.js'
+import { nativeRollbackCandidates, type NativeRollbackEvidence } from './native-rollback.js'
 
 interface NativeFindingBase extends NativeSourceRange {
   readonly message: string
@@ -25,6 +26,7 @@ export type NativeFinding = NativeFindingBase &
   (
     | { readonly code: 'CL4001' | 'CL4002' }
     | { readonly code: 'CL4003'; readonly evidence: NativeRecoveryEvidence }
+    | { readonly code: 'CL4004'; readonly evidence: NativeRollbackEvidence }
   )
 
 interface Setup {
@@ -356,6 +358,20 @@ export function analyzeNativeSource(
   function audit(setup: Setup): void {
     if (setup.nativeContext) auditSetup(setup, source, provenance, emit)
     if (!ts.isBlock(setup.body)) return
+    if (setup.nativeContext && setup.entry === 'cordis-registration') {
+      for (const evidence of nativeRollbackCandidates(setup.body, setup.context, provenance)) {
+        emit(
+          Object.freeze({
+            code: 'CL4004',
+            message:
+              'This entry is added before its disposer is enrolled. If the intervening native effect throws on this path, rollback can leave the entry installed.',
+            subject: 'rollback-enrollment',
+            evidence,
+            ...evidence.insertion,
+          }),
+        )
+      }
+    }
     for (const { guard, evidence } of nativeRecoveryGuards(
       program,
       source,

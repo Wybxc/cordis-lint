@@ -2,6 +2,7 @@ import { diagnosticCode, type Diagnostic } from 'cordis-safe'
 import type { ContinuationOpenPremise, ContinuationStopReason } from './effects-continuation.js'
 import type { NativeFinding } from './native.ts'
 import type { NativeRecoveryEvidence } from './native-recovery.js'
+import type { NativeRollbackEvidence } from './native-rollback.js'
 
 const sourceCodes = {
   ROCQ_IMPORT: 'CL2001',
@@ -164,6 +165,12 @@ const nativeRules = {
     description:
       'If a dependency restart reuses the Context and retires registrations, run the required setup for the replacement episode even when the Context was previously recorded.',
   },
+  CL4004: {
+    rule: 'native-late-cleanup-enrollment',
+    title: 'Cleanup is enrolled after an interruptible native effect',
+    description:
+      'On the identified setup path, an intervening native effect can throw after insertion and before the exact cleanup is enrolled.',
+  },
 } as const
 
 export const nativeDiagnosticCatalog: Readonly<Record<string, { title: string; description: string }>> =
@@ -274,6 +281,7 @@ type ModuleInitializationEvidence = {
 export type AnalysisEvidence =
   | PlanEvidence
   | NativeEvidence
+  | NativeRollbackEvidence
   | ElaborationEvidence
   | DirectEffectEvidence
   | AsyncOwnershipEvidence
@@ -296,6 +304,12 @@ interface NativeRecoveryObligation extends AnalysisLocation {
   readonly kind: 'native-recovery'
   readonly verdict: 'unknown'
   readonly evidence: NativeRecoveryEvidence
+}
+
+interface NativeRollbackObligation extends AnalysisLocation {
+  readonly kind: 'native-rollback'
+  readonly verdict: 'unknown'
+  readonly evidence: NativeRollbackEvidence
 }
 
 interface ElaborationObligation extends AnalysisLocation {
@@ -338,6 +352,7 @@ export type AnalysisObligation =
   | PlanObligation
   | NativeObligation
   | NativeRecoveryObligation
+  | NativeRollbackObligation
   | ElaborationObligation
   | DirectEffectObligation
   | ModuleInitializationObligation
@@ -436,6 +451,21 @@ export function nativeRecoveryObligation(finding: NativeFinding): NativeRecovery
   }
 }
 
+export function nativeRollbackObligation(finding: NativeFinding): NativeRollbackObligation | undefined {
+  if (finding.code !== 'CL4004') return
+  const { file, line, column, endLine, endColumn, evidence } = finding
+  return {
+    kind: 'native-rollback',
+    verdict: 'unknown',
+    file,
+    line,
+    column,
+    endLine,
+    endColumn,
+    evidence,
+  }
+}
+
 export function nativeScope(file: string): {
   diagnostic: AnalysisDiagnostic
   obligation: AnalysisObligation
@@ -505,7 +535,8 @@ function freezeObligation(item: AnalysisObligation): AnalysisObligation {
   if (item.kind === 'effect-elaboration') {
     return Object.freeze({ ...item, evidence: Object.freeze({ ...item.evidence }) })
   }
-  if (item.kind === 'native-recovery') return Object.freeze({ ...item })
+  if (item.kind === 'native-recovery' || item.kind === 'native-rollback')
+    return Object.freeze({ ...item })
   if (item.kind === 'native-lifecycle') {
     return Object.freeze({ ...item, evidence: Object.freeze({ ...item.evidence }) })
   }
