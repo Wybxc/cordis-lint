@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
-import { readFileSync } from 'node:fs'
+import { readFileSync, realpathSync } from 'node:fs'
 import ts from 'typescript'
 import {
   analyzeEffectsSource,
@@ -162,18 +162,46 @@ function checkedGuard(reads, current, event, expression) {
     if (
       (operator === 4 || operator === 5) &&
       ts.isTypeOfExpression(selected) &&
-      ts.isStringLiteral(other) &&
-      other.text === 'number'
+      ts.isStringLiteral(other)
     ) {
       const typed = precedingRead(reads, current, event, selected.expression)
-      if (typed && typed.value.kind !== 'opaque')
-        return ['check-is-number', ...address(typed), negated !== (operator === 5), event.result]
+      if (typed && typed.value.kind !== 'opaque') {
+        const invert = negated !== (operator === 5)
+        if (other.text === 'number') {
+          return ['check-is-number', ...address(typed), invert, event.result]
+        }
+        if (other.text === 'boolean') {
+          assert.equal(event.result !== invert, typed.value.kind === 'boolean', 'Checked Boolean type.')
+          return ['read', ...address(typed), valueWord(typed.value)]
+        }
+      }
     }
     const pivot = primitiveLiteralWord(other)
     const observed = precedingRead(reads, current, event, selected)
     if (pivot?.startsWith('f64:') && observed?.value.kind === 'numeric') {
       return ['check-order', ...address(observed), pivot, operator, reversed, negated, event.result]
     }
+  }
+}
+
+const effectDeclaration = new URL('../../packages/cordis-safe/lib/effects/', import.meta.url)
+
+function checkManagedCall(checker, call, action) {
+  const declaration = checker.getResolvedSignature(call)?.declaration
+  assert.ok(declaration)
+  const file = realpathSync(declaration.getSourceFile().fileName)
+  if (action === 'register') {
+    assert.equal(file, realpathSync(new URL('service-protocol.d.ts', effectDeclaration)))
+    assert.ok(ts.isFunctionTypeNode(declaration))
+    let owner = declaration.parent
+    while (ts.isConditionalTypeNode(owner)) owner = owner.parent
+    assert.ok(ts.isTypeAliasDeclaration(owner) && owner.name.text === 'RegistrationMember')
+  } else {
+    assert.equal(file, realpathSync(new URL('definitions.d.ts', effectDeclaration)))
+    assert.ok(ts.isMethodSignature(declaration) && ts.isIdentifier(declaration.name))
+    assert.ok(ts.isInterfaceDeclaration(declaration.parent))
+    assert.equal(declaration.parent.name.text, 'ActivationScope')
+    assert.equal(declaration.name.text, action, 'Managed call action.')
   }
 }
 
@@ -200,8 +228,10 @@ export function lexicalBindingCommands(program, certificate) {
   const closures = new Map()
   const commands = []
   const managed = []
+  const capabilities = new Set()
   const reads = new Map()
   let checkedGuards = 0
+  let uncheckedGuards = 0
   let foreignOwnerProbe = 0
   let wrongValueProbe = 0
   let reinitializeProbe = 0
@@ -257,8 +287,11 @@ export function lexicalBindingCommands(program, certificate) {
         if (event.kind === 'initialize') {
           assert.equal(at, binding.name)
           assert.equal(containingCallable(at), current.declaration)
-          const literal = primitiveLiteralWord(initExpression(at, current))
+          const initializer = unwrap(initExpression(at, current))
+          const literal = primitiveLiteralWord(initializer)
           if (literal !== undefined) assert.equal(encoded, literal)
+          if (capabilities.has(initializer))
+            assert.equal(encoded, 'opaque', 'Managed capability value.')
           if (!reinitializeProbe) {
             commands.push({
               command: ['read', word(event.frame), word(event.slot), word(event.frame), encoded].join(
@@ -312,12 +345,18 @@ export function lexicalBindingCommands(program, certificate) {
             })
           }
           checkedGuards++
+        } else {
+          uncheckedGuards++
         }
         continue
       }
       case 'managed': {
         assert.equal(event.frame, current?.id)
-        exactNode(sources, event, ts.isCallExpression, 'Exact managed effect call.')
+        const call = exactNode(sources, event, ts.isCallExpression, 'Exact managed effect call.')
+        checkManagedCall(checker, call, event.action)
+        if (event.reference)
+          exactNode(sources, event.reference, ts.isCallExpression, 'Exact reference.')
+        if (event.action === 'use') capabilities.add(call)
         managed.push(event.action)
         continue
       }
@@ -331,7 +370,7 @@ export function lexicalBindingCommands(program, certificate) {
     }
   }
   assert.deepEqual(active, [])
-  return { commands, managed, checkedGuards }
+  return { commands, managed, checkedGuards, uncheckedGuards }
 }
 
 export function verifyLexicalBindingCertificate(replay, program, certificate, note) {
@@ -425,6 +464,30 @@ export async function verifyGuardedSourceBindings(replay) {
 
   const activation = verifyLexicalBindingCertificate(replay, program, widget[0], 'guarded widget')
   const continuation = verifyLexicalBindingCertificate(replay, program, cached[0], 'cached closure')
+  const booleanTypeGuard = cached[0].events.find(
+    ({ kind, start, end }) =>
+      kind === 'guard' && source.text.slice(start, end) === "typeof refresh === 'boolean'",
+  )
+  assert.ok(booleanTypeGuard)
+  const mutated = {
+    ...cached[0],
+    events: cached[0].events.map((event) =>
+      event === booleanTypeGuard ? { ...event, result: !event.result } : event,
+    ),
+  }
+  assert.throws(() => lexicalBindingCommands(program, mutated), /Checked Boolean type/)
+  const provide = widget[0].events.find(
+    (event) => event.kind === 'managed' && event.action === 'provide',
+  )
+  const spawn = widget[0].events.find((event) => event.kind === 'managed' && event.action === 'spawn')
+  assert.ok(provide && spawn)
+  const misattributed = {
+    ...widget[0],
+    events: widget[0].events.map((event) =>
+      event === provide ? { ...spawn, action: 'provide' } : event,
+    ),
+  }
+  assert.throws(() => lexicalBindingCommands(program, misattributed), /Managed call action/)
   const { branch } = runtime.activation
   const charges = new Map([
     [branch.provision, 'provide'],
@@ -440,8 +503,9 @@ export async function verifyGuardedSourceBindings(replay) {
   const commands = [...activation.commands, ...continuation.commands]
   const refused = commands.filter(({ probe }) => probe).length
   const guards = activation.checkedGuards + continuation.checkedGuards
+  const unchecked = activation.uncheckedGuards + continuation.uncheckedGuards
   console.log(
-    `Rocq guarded source bindings: ${commands.length - refused} accepted reports, ${guards} primitive guards and ${refused} refused changes.`,
+    `Rocq guarded source bindings: ${commands.length - refused} accepted reports, ${guards} checked guards, ${unchecked} unchecked guard reports and ${refused} refused changes.`,
   )
   return runtime
 }

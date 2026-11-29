@@ -281,7 +281,8 @@ slots used by a finite lexical trace. Closure invocation follows the frame at
 definition, and an uninitialized declaration stops lookup. The checked
 projection supplies an immutable valuation to the guarded affine theorem.
 The executable gate checks source digests, authored spans, binding symbols,
-selected closure targets and supported guards on two exercised callbacks.
+selected closure targets and supported guards on two exercised callbacks. The
+gate counts compound and other unvalidated guard reports separately.
 
 A weather widget supplies a private service, spawns its child and registers a
 route. A cached middleware body reads a Boolean from a completed factory call.
