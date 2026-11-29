@@ -606,6 +606,16 @@ set. The checker refuses omission of that close and a synthetic split that inser
 revision between stale roots. The fixture also exercises abort callbacks that can reenter after
 a visibility cut.
 
+An abort listener can also make a second provider stale and install its consumer
+while the first sweep is notifying listeners. The runtime sweeps again before
+resolving new roots. Children can still inherit a live lexical owner's view.
+The root consumer's resource is acquired only after the replacement provider
+publishes. The chronological checker requires an idle state with an empty sweep
+itinerary at a root `Begin`. The fixture inserts the old capture into
+the same trace. The physical checker can accept it, while the chronological
+checker rejects it and accepts the unmodified strict completion.
+[Sweep boundary theorem](rocq/ActualSweepBoundary.v) · [Reentrant retirement](conformance/scheduler-origin-evidence.mjs)
+
 [The adjacent-key and grouped-close fixtures](../tests/integration/prompt-publication.test.mjs)
 show genuine nearby data and nested withdrawal. The two contributors withdraw in one
 observable change. [The priority fixture](conformance/chronological-priority-evidence.mjs)

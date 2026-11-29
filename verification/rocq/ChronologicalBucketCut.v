@@ -296,10 +296,24 @@ Definition active_watch_drained (s : State) generation :=
       end
     else true) (intents s).
 
+Definition root_begin_guard d instance :=
+  match D.get (D.instances d) instance with
+  | Some x =>
+      match D.root_scope x with
+      | Some _ => match Sweep.itinerary d with [] => true | _ => false end
+      | None => true
+      end
+  | None => true
+  end.
+
 Definition physical_guard model s command label :=
   negb (is_data_label label) &&
   (negb (physical_complete model command) || M.complete (managed s)) &&
-  match label with Some (D.Clean g) => active_watch_drained s g | _ => true end.
+  match label with
+  | Some (D.Begin i _ _) => root_begin_guard (physical_state model (base s)) i
+  | Some (D.Clean g) => active_watch_drained s g
+  | _ => true
+  end.
 
 Definition due_retire s event :=
   match event with
@@ -415,6 +429,23 @@ Definition next (model : Adapter) (s : State) command :=
 
 Definition replay_one model s command :=
   match next model s command with Some after => (true, after) | None => (false, s) end.
+
+Theorem accepted_root_begin_requires_an_idle_swept_view model s command after i g captured x slot :
+  physical_label model command = Some (D.Begin i g captured) ->
+  D.get (D.instances (physical_state model (base s))) i = Some x ->
+  D.root_scope x = Some slot ->
+  next model s (Lifecycle command) = Some after ->
+  frame s = Idle /\ Sweep.itinerary (physical_state model (base s)) = [].
+Proof.
+  intros Label Instance Root Accepted. unfold next in Accepted.
+  destruct (frame s) as [|root rest seen|cut|events retiring] eqn:Frame;
+    rewrite ?Label in Accepted; try discriminate.
+  - unfold physical_guard, root_begin_guard in Accepted. rewrite Instance, Root in Accepted.
+    destruct (Sweep.itinerary (physical_state model (base s))) as [|root rest] eqn:Plan.
+    + now split.
+    + rewrite andb_false_r in Accepted. discriminate.
+  - destruct events, retiring as [[id draft]|]; discriminate.
+Qed.
 
 Theorem accepted_full_physical_completion model s command after :
   next model s (Lifecycle command) = Some after ->
@@ -805,3 +836,4 @@ Print Assumptions ChronologicalBucket.CutWitness.actual_joined_membership_witnes
 Print Assumptions ChronologicalBucket.every_group_observes_one_physical_state.
 Print Assumptions ChronologicalBucket.a_watch_announces_at_most_once_per_physical_cut.
 Print Assumptions ChronologicalBucket.GroupWitness.simultaneous_inputs_have_one_revision_and_reject_torn_attempts.
+Print Assumptions ChronologicalBucket.accepted_root_begin_requires_an_idle_swept_view.

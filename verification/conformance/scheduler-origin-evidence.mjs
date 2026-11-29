@@ -193,3 +193,88 @@ export async function runSchedulerOriginEvidence(api) {
   assert.equal(chronologicalTrace[reentryRequest + 1]?.event?.kind, 'close')
   return { chronologicalTrace, gateRequest, origin, cut, end, observerGeneration, reentryRequest }
 }
+
+export async function runReentrantSweepEvidence(api) {
+  const { createLifecycleRuntime, defineComponent, defineService, operation } = api
+  const Trigger = defineService('trigger gate', {})
+  const Gate = defineService('provider gate', { read: operation() })
+  const Value = defineService('gated value', { read: operation() })
+  const TriggerOwner = defineComponent({ name: 'trigger owner', exports: [Trigger] }, (ctx) =>
+    ctx.provide(Trigger),
+  )
+  const GateOwner = defineComponent({ name: 'gate owner', exports: [Gate] }, (ctx, value) =>
+    ctx.provide(Gate, { read: () => value }),
+  )
+  const Provider = defineComponent(
+    { name: 'gated provider', requires: [Gate], exports: [Value] },
+    (ctx) => ctx.provide(Value, { read: () => 'ready' }),
+  )
+  const Listener = defineComponent(
+    { name: 'retirement listener', requires: [Trigger] },
+    (ctx, onClose) => onAbort(ctx, onClose),
+  )
+  const resources = []
+  const Consumer = defineComponent({ name: 'gated consumer', requires: [Value] }, (ctx) => {
+    ctx.acquire({
+      acquire() {
+        resources.push('acquire')
+      },
+      release() {
+        resources.push('release')
+      },
+    })
+  })
+  const runtime = createLifecycleRuntime({
+    roots: [TriggerOwner, GateOwner, Provider, Listener, Consumer],
+    traceChronological: true,
+  })
+  const trigger = runtime.install(TriggerOwner, undefined)
+  const oldGate = runtime.install(GateOwner, 'old')
+  const provider = runtime.install(Provider, undefined)
+  const row = (component) => runtime.inspect().instances.find((entry) => entry.component === component)
+  const old = row('gated provider').generation
+  let consumer
+  const listener = runtime.install(Listener, () => {
+    runtime.requestDispose(oldGate)
+    consumer = runtime.install(Consumer, undefined)
+  })
+  await runtime.dispose(trigger)
+  await runtime.settle()
+  assert.ok(consumer)
+  const target = row('gated consumer')
+  assert.equal(target.phase, 'waiting')
+  assert.equal(target.generation, undefined)
+  assert.deepEqual(resources, [], 'The stale provider must never start the new consumer.')
+
+  const newGate = runtime.install(GateOwner, 'replacement')
+  await runtime.settle()
+  const replacement = row('gated provider').generation
+  assert.notEqual(replacement, old)
+  assert.equal(row('gated consumer').phase, 'active')
+  assert.deepEqual(resources, ['acquire'])
+  for (const handle of [consumer, listener, provider, newGate]) await runtime.dispose(handle)
+  assert.deepEqual(resources, ['acquire', 'release'])
+  assert.deepEqual(runtime.inspect(), { instances: [], cleanupFailures: [] })
+
+  const trace = runtime.takeChronologicalTrace()
+  const isLifecycle = (kind) => (entry) => entry.kind === 'lifecycle' && entry.event.kind === kind
+  const installedAt = trace.findIndex(
+    (entry) => isLifecycle('root')(entry) && entry.event.instance === target.instance,
+  )
+  const sweepAt = trace.findIndex(
+    (entry, index) => index > installedAt && entry.kind === 'close-origin' && entry.mode === 'sweep',
+  )
+  const started = trace.filter(
+    (entry) => isLifecycle('begin')(entry) && entry.event.instance === target.instance,
+  )
+  assert.ok(installedAt >= 0)
+  assert.equal(sweepAt, installedAt + 1)
+  assert.equal(trace[sweepAt + 1]?.event?.generation, old)
+  assert.equal(started.length, 1)
+  const [begin] = started
+  assert.equal(begin.event.view.length, 1)
+  const [[lane, generation]] = begin.event.view
+  assert.equal(generation, replacement)
+  const premature = { ...begin, event: { ...begin.event, view: [[lane, old]] } }
+  return { trace, sweepAt, premature }
+}

@@ -316,6 +316,24 @@ function verifySplitSweep(replay, trace) {
   rejectVariant(replay, trace, origin, origin + 1, [], 'emit a stale close with no scheduler origin')
 }
 
+export function verifyReentrantSweep(directReplay, chronologicalReplay, { trace, sweepAt, premature }) {
+  verifyChronology(chronologicalReplay, trace, 'reentrant retirement sweep')
+  const prefix = trace.slice(0, sweepAt)
+  const physical = prefix
+    .filter(({ kind }) => kind === 'lifecycle')
+    .map(({ event }) => wireDirectLifecycle(event))
+  assert.ok(replayReceipts(directReplay, [...physical, wireChronological(premature)]).every(Boolean))
+  const actual = [...prefix, premature, ...trace.slice(sweepAt)]
+  const checked = replayReceipts(chronologicalReplay, [
+    ...actual.map(wireChronological),
+    'joint-complete',
+  ])
+  assert.equal(checked[sweepAt], false, 'Begin cannot overtake a newly required stale-view sweep.')
+  checked.splice(sweepAt, 1)
+  assert.ok(checked.every(Boolean))
+  return trace.length
+}
+
 function verifySchedulerOrigins(replay, evidence) {
   const {
     chronologicalTrace: trace,

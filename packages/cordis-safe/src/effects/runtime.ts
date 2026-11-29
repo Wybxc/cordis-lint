@@ -1598,6 +1598,10 @@ class DirectRuntime implements LifecycleRuntime {
     return view !== undefined && sameView(view, episode.view)
   }
 
+  #stale(episode: Episode | undefined): episode is Episode {
+    return (episode?.phase === 'active' || episode?.phase === 'starting') && !this.#current(episode)
+  }
+
   #startupBinding(episode: Episode, reference: ServiceAccess): Binding {
     if (!episode.instance.definition.grants.has(reference)) {
       throw new TypeError('Service is outside this startup’s declared dependencies.')
@@ -2496,16 +2500,17 @@ class DirectRuntime implements LifecycleRuntime {
           before = stale.length
           for (const instance of this.#instances) {
             const episode = instance.episode
-            if (episode?.phase !== 'active' && episode?.phase !== 'starting') continue
-            if (!this.#current(episode)) {
+            if (this.#stale(episode)) {
               if (!stale.length) this.#chronological?.emit({ kind: 'close-origin', mode: 'sweep' })
               for (const closed of this.#markClosed(episode)) stale.push(closed)
             }
           }
         } while (stale.length !== before)
         changed = stale.length !== 0
-        // Cancellation listeners can reenter. Finish propagating stale views before notifying them.
         this.#notifyClosed(stale)
+        // A notification can invalidate other providers. New roots resolve the global view,
+        // while children still inherit bindings from their live lexical owner.
+        const rootsReady = !changed || ![...this.#instances].some(({ episode }) => this.#stale(episode))
         for (const instance of this.#instances) {
           const episode = instance.episode
           if (
@@ -2528,7 +2533,7 @@ class DirectRuntime implements LifecycleRuntime {
             this.#lifecycle?.emit({ kind: 'remove', instance: instance.id })
             instance.resolveRetired()
             changed = true
-          } else {
+          } else if (instance.parent || rootsReady) {
             const view = this.#view(instance)
             if (view && (!instance.failure || !sameView(view, instance.failure.view))) {
               delete instance.failure

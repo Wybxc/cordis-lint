@@ -5,7 +5,14 @@ import {
   observeTransientCandidate,
   runSpawnRestartEvidence,
 } from '../../verification/conformance/causal-generation-evidence.mjs'
-import { runSchedulerOriginEvidence } from '../../verification/conformance/scheduler-origin-evidence.mjs'
+import {
+  runReentrantSweepEvidence,
+  runSchedulerOriginEvidence,
+} from '../../verification/conformance/scheduler-origin-evidence.mjs'
+
+test('retirement reentry sweeps a newly stale provider before starting its consumer', async () => {
+  await runReentrantSweepEvidence(api)
+})
 
 test('unchanged settled captures can surround an automatic optional-provider rebuild', async () => {
   const { previous, rebuilt, providerGenerations, survivorAtObserverClose } = observeTransientCandidate(

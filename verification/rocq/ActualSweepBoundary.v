@@ -104,6 +104,19 @@ Proof.
   rewrite Empty in Marks. inversion Marks. apply Sweep.settled_has_no_stale_instances.
 Qed.
 
+Theorem accepted_actual_root_begin_has_no_stale_candidates s command after i g capture x root :
+  Joined.physical_label command = Some (D.Begin i g capture) ->
+  D.get (D.instances (direct s)) i = Some x ->
+  D.root_scope x = Some root ->
+  X.next Joined.adapter s (X.Lifecycle command) = Some after ->
+  X.frame s = X.Idle /\ Sweep.no_stale (direct s).
+Proof.
+  intros Label Instance Root Accepted.
+  destruct (X.accepted_root_begin_requires_an_idle_swept_view Joined.adapter s command after i g capture
+    x root Label Instance Root Accepted) as [Idle Empty].
+  split; [exact Idle|now apply empty_itinerary_means_already_swept].
+Qed.
+
 Lemma close_batch_episode_lookup rows generation members :
   D.get (map (fun '(g, episode) =>
     (g, if D.member g members then D.set_phase episode D.Draining (D.startup_pending episode) else episode)) rows)
@@ -259,3 +272,4 @@ Print Assumptions CheckedSweepBoundary.empty_itinerary_means_already_swept.
 Print Assumptions CheckedSweepBoundary.completed_checked_sweep_supplies_fair_handoff.
 Print Assumptions CheckedSweepBoundary.idle_swept_prefix_can_wait_on_activation.
 Print Assumptions CheckedSweepBoundary.witnessed_handoff_is_swept.
+Print Assumptions CheckedSweepBoundary.accepted_actual_root_begin_has_no_stale_candidates.

@@ -28,9 +28,13 @@ import {
   verifyChronologicalGroupedObservations,
   verifyChronologicalManagedUpdates,
   verifyReactiveProgress,
+  verifyReentrantSweep,
 } from './conformance/chronological-managed.mjs'
 import { runChronologicalPriorityEvidence } from './conformance/chronological-priority-evidence.mjs'
-import { runSchedulerOriginEvidence } from './conformance/scheduler-origin-evidence.mjs'
+import {
+  runReentrantSweepEvidence,
+  runSchedulerOriginEvidence,
+} from './conformance/scheduler-origin-evidence.mjs'
 import {
   runSpawnRestartEvidence,
   verifyCausalGenerationEvidence,
@@ -259,6 +263,14 @@ await withRocqReference(
     const promptBatch = await runPromptBatchPublicationEvidence()
     const priorityEvidence = await runChronologicalPriorityEvidence(api)
     const schedulerEvidence = await runSchedulerOriginEvidence(api)
+    const reentrantSweep = verifyReentrantSweep(
+      directReplay,
+      chronologicalReplay,
+      await runReentrantSweepEvidence(api),
+    )
+    console.log(
+      `Rocq reentrant retirement sweep: ${reentrantSweep} receipts and one refused early Begin.`,
+    )
     verifyChronologicalManagedUpdates(
       chronologicalReplay,
       promptPublication.dynamic,
