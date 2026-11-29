@@ -530,6 +530,19 @@ first start prevents completion, while a root blocked by a missing required depe
 remain dormant. The theorem assumes the checked drain profile and establishes the residual
 completion conditions independently of arbitrary runtime scheduling.
 
+The checked mixed schedule connects the finite ranked productive segments to that drain on
+one chronological state stream. An accepted sweep and visibility cut can witness the handoff,
+provided no activation is underway. Once a schedule satisfying the selected drain profile
+and host fairness assumptions has drained, all later blocks are empty and preserve the
+entire chronological state. The residual endpoint predicate still governs strict completion.
+[Checked handoff](rocq/ActualSweepBoundary.v) · [Productive tail](rocq/MixedScheduleProgress.v) · [Exact drain projection](rocq/MixedDrainProgress.v) · [Composed schedule](rocq/MixedFairSchedule.v)
+
+The chronological checker also accepts some interleaved managed receipts at this boundary.
+For an admitted word it preserves the exact physical subsequence and checks each cleanup
+against the managed state at that point. A further progress result needs a measure for
+managed work and a readiness premise that includes the chronological cleanup guard.
+[Interleaved receipt projection](rocq/MixedDrainInterleaving.v)
+
 The HTTP and SQLite export fixture records nested acknowledgments during provider restart
 and disposal. It checks release of a live file and compensation of a late acquisition.
 Replaying one execution in the direct and chronological interpreters checks the closed local

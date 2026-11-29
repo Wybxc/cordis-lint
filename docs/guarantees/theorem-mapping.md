@@ -183,7 +183,23 @@ and weak fairness, the schedule eventually stays free of outer calls and retirin
 to chronology exactly when the managed-watch gates permit every cleanup in its word.
 It characterizes the remaining checks for full completion, including pending routes,
 continuing captures, dormant instances, catalog rank, startup settlement and the managed ledger.
-General TypeScript scheduling and host termination remain open.
+[ActualSweepBoundary.v](../../verification/rocq/ActualSweepBoundary.v) checks the handoff after
+an actual completed sweep. Closing the reported tree and completing the visibility cut
+establish the stale and routing conditions for the drain. The proof requires no activation
+already in progress. A computed trace shows that an empty itinerary and an idle visibility
+frame can still coexist with a running activation.
+
+[MixedFairSchedule.v](../../verification/rocq/MixedFairSchedule.v) joins ranked productive
+segments with the checked acknowledgment and retirement suffix. Under the fixed catalog,
+finite input, witnessed handoff, selected suffix profile, stable host readiness and
+weak delivery fairness premises, the physical drain has a finite bound. Every later poll in
+that profile has an empty receipt block and leaves the full chronological state unchanged.
+Strict completion still requires the residual endpoint checks in `FairDrainCompletion`.
+[MixedDrainInterleaving.v](../../verification/rocq/MixedDrainInterleaving.v) projects an
+accepted interleaving of managed and physical receipts to its exact Joint subsequence.
+The chronological checker applies the managed cleanup guard at each original position.
+Fair progress for that wider profile needs managed-work accounting and readiness for the
+actual cleanup guard. General TypeScript scheduling and host termination remain open.
 [HTTP and SQLite conformance](../../verification/conformance/local-scope-evidence.mjs)
 [ProgressStutter.v](../../verification/rocq/ProgressStutter.v)
 exhibits authorized repeated startup reads and proves that they can be erased from an
