@@ -298,6 +298,7 @@ export async function withRocqReference(
               'ChronologicalBucketCut.v',
               'ReactiveCutAutomatic.v',
               'JointLifecycle.v',
+              'InvocationResourceTrace.v',
               'ReactionReplay.v',
               'SourceScopeAuthority.v',
               'PublicationProjection.v',

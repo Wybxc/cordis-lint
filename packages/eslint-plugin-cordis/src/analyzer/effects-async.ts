@@ -4,6 +4,7 @@ import { bindingsAreStable, immediateNodes, literalTruth, unwrap } from './effec
 import { precedingConst, type NativeProvenance } from './native-provenance.js'
 import { staticMember, valueSymbol } from './lifecycle-value-flow.js'
 import { PlainRecordSyntax, type PlainRecord } from './plain-record.js'
+import { joinsCallback } from './joined-callback.js'
 
 export interface AsyncForkAuthority {
   readonly root: ts.ParameterDeclaration
@@ -20,7 +21,13 @@ export type ResolvedAsyncValue = {
   | { readonly kind: 'record'; readonly fields: readonly string[] }
   | {
       readonly kind:
-        'scope' | 'withScope' | 'withPublication' | 'closure' | 'invocation-method' | 'literal'
+        | 'scope'
+        | 'withScope'
+        | 'withPublication'
+        | 'acquire'
+        | 'closure'
+        | 'invocation-method'
+        | 'literal'
     }
 )
 
@@ -42,7 +49,7 @@ export type AsyncOwnership =
     }
   | {
       readonly verdict: 'verified'
-      readonly ownership: 'source-joined'
+      readonly ownership: 'source-joined' | 'framework-resource'
       readonly node: ts.CallExpression
       readonly helpers: readonly ts.CallExpression[]
     }
@@ -73,7 +80,7 @@ interface ActivationConfig {
 type Closure = Extract<Callback, ts.ArrowFunction | ts.FunctionExpression>
 type Authority =
   | { readonly kind: 'scope' | 'withScope'; readonly authority: AsyncForkAuthority }
-  | { readonly kind: 'withPublication' | 'invocation-method' }
+  | { readonly kind: 'withPublication' | 'acquire' | 'invocation-method' }
   | { readonly kind: 'facade' }
 type RecordField = Exclude<Authority, { readonly kind: 'facade' }> | { readonly kind: 'literal' }
 type HostOrigin = { readonly kind: 'host-config'; readonly path: readonly string[] }
@@ -243,6 +250,7 @@ function carriesInvocation(value: Value | undefined): boolean {
     value?.kind === 'scope' ||
     value?.kind === 'withScope' ||
     value?.kind === 'withPublication' ||
+    value?.kind === 'acquire' ||
     value?.kind === 'invocation-method' ||
     value?.kind === 'facade'
   )
@@ -305,7 +313,7 @@ class OwnershipSites {
       if (field === 'withScope') {
         return { kind: 'withScope', authority: step(value.authority, 'with-scope', at) }
       }
-      return { kind: field === 'withPublication' ? 'withPublication' : 'invocation-method' }
+      return { kind: field === 'withPublication' || field === 'acquire' ? field : 'invocation-method' }
     }
   }
 
@@ -474,6 +482,7 @@ class OwnershipSites {
         if (
           value?.kind === 'withScope' ||
           value?.kind === 'withPublication' ||
+          value?.kind === 'acquire' ||
           value?.kind === 'invocation-method'
         )
           return node
@@ -536,7 +545,9 @@ class OwnershipSites {
       return ts.isArrowFunction(body) || (ts.isFunctionExpression(body) && !body.asteriskToken)
     }
     return (
-      (target?.kind === 'invocation-method' || target?.kind === 'withPublication') &&
+      (target?.kind === 'invocation-method' ||
+        target?.kind === 'withPublication' ||
+        target?.kind === 'acquire') &&
       call.arguments.every((argument) => this.#closedArgument(argument, environment, closure.callback))
     )
   }
@@ -590,6 +601,7 @@ class OwnershipSites {
             argument?.kind === 'facade' ||
             argument?.kind === 'withScope' ||
             argument?.kind === 'withPublication' ||
+            argument?.kind === 'acquire' ||
             argument?.kind === 'invocation-method'
           )
         })
@@ -631,7 +643,32 @@ class OwnershipSites {
           helpers,
           ...(child?.kind === 'closure' && { child: child.callback }),
         })
+      } else if (
+        target?.kind === 'acquire' &&
+        node.arguments.length === 2 &&
+        !node.arguments.some(ts.isSpreadElement)
+      ) {
+        this.#record({ verdict: 'verified', ownership: 'framework-resource', node, helpers })
       } else {
+        const callback =
+          this.hasInvocationParameter &&
+          !target &&
+          node.arguments.length === 1 &&
+          this.#value(node.arguments[0], environment)
+        if (
+          callback &&
+          callback.kind === 'closure' &&
+          helpers.length < 12 &&
+          joinsCallback(node.expression, this.syntax.program, this.syntax.provenance)
+        ) {
+          const captured = new Map([...environment, ...callback.environment])
+          if (consumption === 'awaited' || consumption === 'returned') {
+            this.#body(callback.callback, [], captured, 'returned', [...helpers, node])
+          } else if (this.#capture(callback, environment)) {
+            this.#record({ verdict: 'unknown', node, helpers })
+          }
+          return
+        }
         const native = this.hasInvocationParameter ? this.#nativeScheduler(node) : undefined
         const work = native && this.#value(node.arguments[0], environment)
         if (work && work.kind === 'closure') {

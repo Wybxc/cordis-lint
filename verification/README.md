@@ -1169,6 +1169,17 @@ parent return and throw, a failed release, and late physical file acquisition af
 The extracted checker refuses early work completion and invalid or revoked forks.
 [Structured scope trace](conformance/local-scope-evidence.mjs) · [Joint proof](rocq/JointLifecycle.v)
 
+The [invocation resource trace proof](rocq/InvocationResourceTrace.v) projects
+an accepted joint run to the already admitted physical invocation while other
+calls and lifecycle steps interleave. A named reservation must be authorized
+by the captured declaration of the selected owner. The reservation, acquisition,
+claim and outcome all refer to the same invocation and ticket. Its outer
+acknowledgment needs one claim and one terminal release outcome for that slot.
+An equal ticket number in another invocation supplies neither event. The
+terminal outcome records release or leak according to the driver. The runtime
+closure and the operating system supply the facts relating those receipts to an
+actual file and a successful close. [Agent Harness file receipts](../benchmarks/corpora/application-lifetime)
+
 The source-aware replay uses the same owned-child fact as the async ownership diagnostic.
 The authority path starts at the invocation parameter of the authenticated registration.
 Local aliases, fresh record fields, destructuring and known helper parameters can carry

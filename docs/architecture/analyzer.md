@@ -61,6 +61,25 @@ use its English draft after a replacement has published the Chinese draft.
 [Free Search tool](../../examples/dsh-free-search-settings/fixture/managed-tools.ts) ·
 [Publication replacement and drain](../../tests/integration/publication-lease.test.mjs)
 
+A call to the authentic `scope.acquire` method can establish
+`framework-resource` ownership. The report identifies both the acquisition
+and any inspected wrapper that joins the callback. The Agent Harness tool
+returns `withWorkspaceOutcome`, a stable ESM function that directly invokes
+and awaits its sole callback. Its error handler can change the result
+after the callback settles. The analyzer checks that the wrapper has no other
+use of that callback. An awaited or returned wrapper call can carry the scope
+into the actual acquisition site.
+[Tool callback](../../examples/agent-harness/app.ts) ·
+[ESM wrapper](../../examples/agent-harness/domain.ts)
+
+This evidence is conditional on admission of the invocation and its resource
+work. The runtime owns a successful acquisition and waits for the matching
+release outcome before acknowledging. The file driver's acquisition, physical
+close, and eventual settlement have separate contracts. The held workspace test
+observes each physical open and close and checks that a newer tool can finish
+while the old file is still in use.
+[Application resource observation](../../benchmarks/corpora/application-lifetime)
+
 For selected standard schedulers, the checker distinguishes a directly returned or awaited
 promise from raw scheduled work. A refusal requires a witnessed scheduling path that
 retains invocation authority at synchronous exit. The native-scheduler evidence states its
@@ -110,6 +129,15 @@ the selected setup path to the point where that deletion is enrolled.
 A native host effect can interrupt that path before enrollment. The finding
 records the conditions under which the entry remains. The ESLint rule projects
 findings to source warnings. [Native audit reference](../reference/cli.md#audit-native-cordis-code)
+
+The opt-in `inspectReactionSourceAuthority` query starts from an exported host
+entry and an exact `runtime.react` expression. It follows stable local install
+wrappers and their own handle fields to the two endpoint definitions. It checks
+the declared reaction, the subject's physical service and the exact projection
+required by the child. A namespace supplied by an overridable default is an
+explicit premise. The witness still needs the actual admitted endpoints and
+their withdrawal order. The DSH migration checks three executed attachments
+against that source candidate. [DSH source and runtime evidence](../../benchmarks/corpora/application-lifetime)
 
 A resolved `ComponentAuthoring.defineComponent` call creates an elaboration obligation.
 The frontend recognizes specific direct ambient effects in the callback and leaves other

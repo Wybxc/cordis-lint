@@ -2345,6 +2345,7 @@ function inspectComponent(
         return (
           method === 'withScope' ||
           method === 'withPublication' ||
+          method === 'acquire' ||
           officialMethod(call, provenance, 'ProviderScope') === 'withScope'
         )
       }
@@ -2378,7 +2379,7 @@ function inspectComponent(
           check: 'async-work-ownership',
           verdict: fact.verdict,
           ...(fact.verdict === 'verified' &&
-            fact.ownership === 'framework-publication' && {
+            (fact.ownership === 'framework-publication' || fact.ownership === 'framework-resource') && {
               conditionalOn: 'admitted-invocation',
             }),
           evidence:

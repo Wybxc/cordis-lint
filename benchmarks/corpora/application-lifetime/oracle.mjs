@@ -6,6 +6,8 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { runAgentHarnessEvidence } from '../../../examples/agent-harness/acceptance.ts'
+import { captureDshAttachments } from './reaction-receipts.mjs'
+import { fileWork, occurrence, reactionCalls, reactionSite } from './source-anchor.mjs'
 
 const root = new URL('../../../', import.meta.url)
 const read = (path) => readFileSync(new URL(path, root))
@@ -126,30 +128,124 @@ if (option === '--coupled-worker') {
   assert.notEqual(old.owner, replacement.owner)
   assert.notEqual(old.registration, replacement.registration)
   assert.equal(old.registry, replacement.registry)
-  const released = action(trace, old.call, 'released', 0)
+  function fileUse(call) {
+    const admission = exactly(
+      trace,
+      (event) => event.kind === 'select' && event.request === call.request,
+      'selected tool callback',
+    )
+    assert.deepEqual(admission.registrations, [call.registration])
+    assert.ok(call.pins.includes(call.owner))
+    assert.ok(call.pins.includes(call.registry))
+    const registration = exactly(
+      trace,
+      (event) =>
+        event.kind === 'own' && event.generation === call.owner && event.token === call.registration,
+      'owned workspace tool',
+    )
+    const route = exactly(
+      trace,
+      (event) => event.kind === 'route' && event.request === call.request,
+      'workspace tool route',
+    )
+    assert.equal(route.generation, call.registry)
+    assert.deepEqual(registration.binding, [route.service, call.registry])
+    const began = exactly(
+      trace,
+      (event) => event.kind === 'begin' && event.generation === call.owner,
+      'workspace tool generation',
+    )
+    const root = exactly(
+      trace,
+      (event) => event.kind === 'root' && event.instance === began.instance,
+      'workspace tool root',
+    )
+    const declaration = exactly(
+      trace,
+      (event) => event.kind === 'declare' && event.component === root.component,
+      'workspace tool declaration',
+    )
+    const reserved = action(trace, call.call, 'reserve')
+    assert.deepEqual(declaration.resources, [reserved.action.resource])
+    const ticket = reserved.action.ticket
+    const acquired = action(trace, call.call, 'acquired', ticket)
+    const readStart = action(trace, call.call, 'operation-start', ticket)
+    const readFinish = action(trace, call.call, 'operation-finish', ticket)
+    const claim = action(trace, call.call, 'claim', ticket)
+    assert.equal(claim.action.reason, 'body')
+    const released = action(trace, call.call, 'released', ticket)
+    const closed = action(trace, call.call, 'scope-closed')
+    const acknowledged = ack(trace, call.call)
+    const offsets = ordered(trace, [
+      registration,
+      admission,
+      call,
+      reserved,
+      acquired,
+      readStart,
+      readFinish,
+      claim,
+      released,
+      closed,
+      acknowledged,
+    ])
+    return {
+      call,
+      registration,
+      declaration,
+      reserved,
+      acquired,
+      readStart,
+      readFinish,
+      claim,
+      released,
+      closed,
+      acknowledged,
+      offsets,
+    }
+  }
+  const heldFile = fileUse(old)
+  const freshFile = fileUse(replacement)
+  assert.equal(heldFile.declaration.component, freshFile.declaration.component)
+  assert.equal(heldFile.reserved.action.resource, freshFile.reserved.action.resource)
   const finish = exactly(
     trace,
     (e) => e.kind === 'finish' && e.generation === old.owner,
     'old file owner finish',
   )
-  ordered(trace, [
-    old,
-    action(trace, old.call, 'acquired', 0),
+  const overlap = ordered(trace, [
+    heldFile.acquired,
     oldClose,
-    replacement,
-    ack(trace, replacement.call),
-    released,
-    ack(trace, old.call),
+    freshFile.call,
+    freshFile.released,
+    freshFile.acknowledged,
+    heldFile.readStart,
+    heldFile.released,
+    heldFile.acknowledged,
     finish,
   ])
-  assert.equal(managedActions.filter((item) => item === 'close:review:reader-blue').length, 1)
-  ordered(managedActions, [
+  const physical = [
     'open:review:reader-blue',
     'open:fresh:reader-green',
     'close:fresh:reader-green',
     'close:review:reader-blue',
-  ])
-  record('agent-file-tool', 'satisfies', { old, replacement, released, finish })
+  ]
+  for (const item of physical)
+    assert.equal(managedActions.filter((action) => action === item).length, 1)
+  ordered(managedActions, physical)
+  const fileCase = cases.get('agent-file-tool')
+  const fileSource = read(fileCase.file).toString()
+  record('agent-file-tool', 'satisfies', {
+    enclosing: occurrence(fileSource, fileCase.file, fileCase.anchor.text),
+    wrapper: occurrence(fileSource, fileCase.file, fileWork.wrapper),
+    work: occurrence(fileSource, fileCase.file, fileCase.subject, fileWork.acquire),
+    heldFile,
+    freshFile,
+    oldClose,
+    finish,
+    overlap,
+    physical,
+  })
 
   const audit = exactly(trace, (e) => e.kind === 'own' && e.orderKey === 'audit', 'audit registration')
   const auditCalls = trace.filter(
@@ -321,9 +417,32 @@ if (option === '--coupled-worker') {
       rmSync(scratch, { recursive: true, force: true })
     }
 
-    const { runScopedReactionEvidence } =
-      await import('../../../examples/dsh-free-search-settings/fixture/scoped-reactions.mjs')
-    const scoped = await runScopedReactionEvidence()
+    const { scoped, captured } = JSON.parse(
+      execFileSync(
+        process.execPath,
+        [fileURLToPath(new URL('reaction-observer.mjs', import.meta.url))],
+        {
+          cwd: fileURLToPath(root),
+          encoding: 'utf8',
+          timeout: 30_000,
+        },
+      ),
+    )
+    const reactionCase = cases.get('dsh-scope-withdrawal')
+    assert.equal(captured.file, reactionCase.file)
+    assert.equal(captured.sourceDigest, manifest.sourceSha256[reactionCase.file])
+    const source = read(reactionCase.file).toString()
+    const site = occurrence(source, reactionCase.file, reactionSite, 'runtime.react')
+    for (const [index, { frames }] of captured.captures.entries()) {
+      const [operation, caller] = frames
+      assert.equal(operation.file, site.file)
+      assert.equal(operation.line, site.line)
+      assert.ok(
+        operation.column >= site.column && operation.column < site.column + 'runtime.react'.length,
+      )
+      const expected = occurrence(source, reactionCase.file, reactionCalls[index])
+      assert.deepEqual(caller, { file: expected.file, line: expected.line, column: expected.column })
+    }
     const withdrawal = scoped.audit.filter((step) => step.startsWith('restriction-withdrawn:'))
     assert.deepEqual(withdrawal, [
       'restriction-withdrawn:alpha',
@@ -340,7 +459,9 @@ if (option === '--coupled-worker') {
     ])
     record('dsh-scope-withdrawal', 'satisfies', {
       audit: scoped.audit,
-      attachments: scoped.attachments,
+      attachmentSite: site,
+      attachedSource: captured,
+      attachments: captureDshAttachments(scoped),
     })
   }
   assert.deepEqual(

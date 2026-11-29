@@ -6,6 +6,8 @@ import { join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { parseArgs } from 'node:util'
 import { evaluateNativePrompt } from './prompt-native-match.mjs'
+import { evaluateDshReaction } from './reaction-source-match.mjs'
+import { fileWork } from './source-anchor.mjs'
 
 const root = fileURLToPath(new URL('../../../', import.meta.url))
 const { values } = parseArgs({
@@ -38,7 +40,9 @@ const cases = manifest.cases
     ...row,
     // Async ownership is expressed at the originating work site, while the runtime subject
     // also carries the enclosing registration. Both byte-exact sites preceded analysis.
-    ...(row.property === 'async-work-ownership' && { anchor: { text: row.subject } }),
+    ...(row.property === 'async-work-ownership' && {
+      anchor: { text: row.id === 'agent-file-tool' ? fileWork.wrapper : row.subject },
+    }),
   }))
 assert.equal(cases.length, observed.size)
 const scratch = mkdtempSync(join(tmpdir(), 'cordis-application-lifetime-'))
@@ -63,22 +67,62 @@ try {
       assert.equal(row.truth, actual.truth)
       assert.equal(row.file, actual.file)
       assert.equal(row.sourceDigest, actual.sourceDigest)
-      assert.equal(row.line, row.property === 'async-work-ownership' ? actual.subjectLine : actual.line)
+      if (row.id === 'agent-file-tool') {
+        const { enclosing, wrapper, work } = actual.observed
+        assert.equal(enclosing.line, actual.line)
+        assert.equal(work.line, actual.subjectLine)
+        assert.equal(row.line, wrapper.line)
+        if (row.verdict === 'verified') {
+          assert.equal(row.conditionalOn, 'admitted-invocation')
+          assert.equal(row.evidence.kind, 'async-work-ownership')
+          assert.equal(row.evidence.ownership, 'framework-resource')
+          assert.equal(row.evidence.admission, 'conditional-on-success')
+          const sameSite = (site, expected) =>
+            ['file', 'line', 'column'].every((part) => site[part] === expected[part])
+          assert.ok(
+            sameSite(row.evidence.site, work),
+            'The verified site must be the exact admitted acquire.',
+          )
+          assert.ok(
+            row.evidence.helpers.some((site) => sameSite(site, wrapper)),
+            'Expected the actual joined wrapper.',
+          )
+        }
+      } else {
+        assert.equal(
+          row.line,
+          row.property === 'async-work-ownership' ? actual.subjectLine : actual.line,
+        )
+      }
     }
     result.verifiedConditional = result.cases
       .filter(({ verdict, conditionalOn }) => verdict === 'verified' && conditionalOn)
       .map(({ id, conditionalOn }) => ({ id, conditionalOn }))
   }
+  const defaultAnalyzer = resolve(root, 'packages/eslint-plugin-cordis/lib/analyzer/index.js')
+  const candidate = values.analyzer ?? defaultAnalyzer
   const row = cases.find(({ id }) => id === 'native-prompt-rollback')
   const native = (analyzer) => evaluateNativePrompt(root, resolve(analyzer), row, observed.get(row.id))
   const nativeRollback = {
     case: row.id,
     ...(values.baseline && { baseline: await native(values.baseline) }),
-    candidate: await native(
-      values.analyzer ?? resolve(root, 'packages/eslint-plugin-cordis/lib/analyzer/index.js'),
-    ),
+    candidate: await native(candidate),
   }
-  process.stdout.write(JSON.stringify({ runtime, static: report, nativeRollback }, null, 2) + '\n')
+  const dsh = cases.find(({ id }) => id === 'dsh-scope-withdrawal')
+  const evaluateReaction = (analyzer) =>
+    evaluateDshReaction(root, resolve(analyzer), dsh, observed.get(dsh.id))
+  const reactionSource = dsh && {
+    case: dsh.id,
+    ...(values.baseline && { baseline: await evaluateReaction(values.baseline) }),
+    candidate: await evaluateReaction(candidate),
+  }
+  process.stdout.write(
+    JSON.stringify(
+      { runtime, static: report, nativeRollback, ...(reactionSource && { reactionSource }) },
+      null,
+      2,
+    ) + '\n',
+  )
 } finally {
   rmSync(scratch, { recursive: true, force: true })
 }

@@ -85,3 +85,9 @@ export {
   type AsyncScopeSourceEvidence,
   type AsyncScopeWord,
 } from './effects-async-lowering.js'
+
+export {
+  inspectReactionSourceAuthority,
+  type ReactionSourceAuthority,
+  type ReactionSourceAuthorityEvidence,
+} from './reaction-source.js'

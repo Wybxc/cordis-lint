@@ -213,6 +213,7 @@ export const lifecyclePropertyCatalog = Object.freeze({
     'invocation',
     'local-scope',
     'publication',
+    'resource-lease',
     'provider-operation',
   ),
   'host-lifecycle-wait': property(

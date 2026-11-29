@@ -606,8 +606,11 @@ component({ name: 'managed provider child', exports: [LocalOperations] }, (ctx) 
   assert.deepEqual(
     children
       .filter(({ check }) => check === 'async-work-ownership')
-      .map(({ verdict, line }) => [verdict, line]),
-    [['unknown', at('void Promise.resolve().then')]],
+      .map(({ verdict, line, evidence }) => [verdict, line, evidence.ownership]),
+    [
+      ['verified', at('const lease = await child.acquire'), 'framework-resource'],
+      ['unknown', at('void Promise.resolve().then'), undefined],
+    ],
   )
   assert.ok(result.diagnostics.some(({ message }) => /including detached promises/.test(message)))
 })
