@@ -1421,6 +1421,64 @@ export const reassign = (signal: AbortSignal, different: AbortSignal, target: Li
   )
 })
 
+test('follows genuine cancellation signals through destructuring', (context) => {
+  const item = fixture(
+    context,
+    `
+import {
+  callback, createLifecycleRuntime, defineComponent, defineService,
+  type CallScope, type LifecycleRuntime,
+} from 'cordis-safe'
+import { attach } from './events.js'
+const Routes = defineService('routes', { get: callback<[string], null, null>() })
+const Host = defineComponent({ name: 'host', exports: [Routes] }, ctx => ctx.provide(Routes))
+const unowned = new AbortController().signal
+const Consumer = defineComponent({ name: 'consumer', requires: [Routes] }, ctx => {
+  const routes = ctx.use(Routes)
+  routes.get('/parameter', (_request, { signal: cancelled }) => {
+    cancelled.addEventListener('abort', () => { void runtime.settle() })
+    return null
+  })
+  routes.get('/local', (_request, scope) => {
+    const alias = scope
+    const { signal: cancelled } = alias
+    cancelled.addEventListener('abort', () => { void runtime.drainRetired() })
+    return null
+  })
+  routes.get('/helper', (_request, scope) => {
+    attach(scope, runtime)
+    attach({ signal: unowned }, runtime)
+    return null
+  })
+  routes.get('/unowned', (_request, scope) => {
+    let { signal } = scope
+    signal = unowned
+    signal.addEventListener('abort', () => { void runtime.settle() })
+    return null
+  })
+})
+const runtime = createLifecycleRuntime({ roots: [Host, Consumer] })
+`,
+    {
+      'events.ts': `
+import type { CallScope, LifecycleRuntime } from 'cordis-safe'
+export const attach = ({ signal: abort }: Pick<CallScope, 'signal'>, target: LifecycleRuntime) => {
+  abort.addEventListener('abort', () => { void target.drainRetired() })
+}
+`,
+    },
+  )
+  assert.deepEqual(ts.getPreEmitDiagnostics(item.program), [])
+  const result = analyzeEffectsSource(item.program, item.source)
+  const refusals = refused(result).filter(({ stableCode }) => stableCode === 'CL6003')
+  assert.deepEqual(
+    refusals.map(({ message }) => message.match(/^runtime\.(\w+)/)?.[1]),
+    ['settle', 'drainRetired', 'drainRetired'],
+  )
+  assert.ok(refusals.every(({ message }) => message.includes('cancellation listener')))
+  assert.match(refusals.at(-1).message, /known helper/)
+})
+
 test('opaque targets, rebound parameters and unexecuted helpers stay unknown', (context) => {
   const item = fixture(
     context,

@@ -291,14 +291,23 @@ function scopeSymbols(
   return symbols
 }
 
+function hasManagedSignal(base: ts.Node, provenance: NativeProvenance): boolean {
+  const type = provenance.checker.getTypeAtLocation(base)
+  const property = provenance.checker.getPropertyOfType(type, 'signal')
+  return !!property?.declarations?.some((node) => origin(node) || derivationOrigin(node))
+}
+
 function signalMember(
   accessed: { base: ts.Expression; name: string },
   provenance: NativeProvenance,
 ): boolean {
-  if (accessed.name !== 'signal') return false
-  const type = provenance.checker.getTypeAtLocation(accessed.base)
-  const property = provenance.checker.getPropertyOfType(type, 'signal')
-  return !!property?.declarations?.some((node) => origin(node) || derivationOrigin(node))
+  return accessed.name === 'signal' && hasManagedSignal(accessed.base, provenance)
+}
+
+function isSignalBinding(element: ts.BindingElement): boolean {
+  if (element.dotDotDotToken || element.initializer || !ts.isIdentifier(element.name)) return false
+  const key = element.propertyName ?? element.name
+  return (ts.isIdentifier(key) || ts.isStringLiteral(key)) && key.text === 'signal'
 }
 
 function owned(
@@ -1023,6 +1032,25 @@ class LifecycleWaits {
     })
   }
 
+  #isScope(input: ts.Expression, parameters: ReadonlyMap<ts.Symbol, WaitBinding>): boolean {
+    const receiver = constAliasValue(input, this.provenance)
+    const symbol = receiver && provenSymbol(receiver, this.provenance)
+    return !!symbol && parameters.get(symbol) === 'scope'
+  }
+
+  #bindScope(name: ts.BindingName, bindings: Map<ts.Symbol, WaitBinding>): void {
+    if (ts.isIdentifier(name)) {
+      const symbol = this.provenance.symbol(name)
+      if (symbol) bindings.set(symbol, 'scope')
+    } else if (ts.isObjectBindingPattern(name) && hasManagedSignal(name, this.provenance)) {
+      for (const element of name.elements) {
+        if (!isSignalBinding(element)) continue
+        const symbol = this.provenance.symbol(element.name)
+        if (symbol) bindings.set(symbol, 'signal')
+      }
+    }
+  }
+
   #binding(
     input: ts.Expression,
     parameters: ReadonlyMap<ts.Symbol, WaitBinding>,
@@ -1033,10 +1061,24 @@ class LifecycleWaits {
     const known = symbol && parameters.get(symbol)
     if (known) return known
     const signal = member(value)
-    if (signal && signalMember(signal, this.provenance)) {
-      const receiver = constAliasValue(signal.base, this.provenance)
-      const scope = receiver && provenSymbol(receiver, this.provenance)
-      if (scope && parameters.get(scope) === 'scope') return 'signal'
+    if (signal && signalMember(signal, this.provenance) && this.#isScope(signal.base, parameters)) {
+      return 'signal'
+    }
+    const entry = symbol?.valueDeclaration
+    if (entry && ts.isBindingElement(entry) && isSignalBinding(entry)) {
+      const pattern = entry.parent
+      const declaration = pattern.parent
+      if (
+        ts.isObjectBindingPattern(pattern) &&
+        ts.isVariableDeclaration(declaration) &&
+        ts.isVariableDeclarationList(declaration.parent) &&
+        (declaration.parent.flags & ts.NodeFlags.Const) !== 0 &&
+        declaration.initializer &&
+        this.#isScope(declaration.initializer, parameters) &&
+        hasManagedSignal(declaration.initializer, this.provenance)
+      ) {
+        return 'signal'
+      }
     }
     if (authenticRuntime(value, this.provenance)) return 'runtime'
   }
@@ -1092,17 +1134,27 @@ class LifecycleWaits {
           !target?.body ||
           ('asteriskToken' in target && target.asteriskToken) ||
           node.arguments.some(ts.isSpreadElement) ||
-          target.parameters.some(
-            (parameter) =>
-              !ts.isIdentifier(parameter.name) || parameter.initializer || parameter.dotDotDotToken,
-          )
+          target.parameters.some((parameter) => parameter.initializer || parameter.dotDotDotToken)
         )
           return
         const bindings = new Map(parameters)
         for (const [index, parameter] of target.parameters.entries()) {
           const argument = node.arguments[index]
           const binding = argument && this.#binding(argument, parameters)
-          const symbol = binding && this.provenance.symbol(parameter.name)
+          const { name } = parameter
+          if (!ts.isIdentifier(name)) {
+            if (
+              binding !== 'scope' ||
+              !ts.isObjectBindingPattern(name) ||
+              name.elements.length !== 1 ||
+              !isSignalBinding(name.elements[0])
+            ) {
+              return
+            }
+            this.#bindScope(name, bindings)
+            continue
+          }
+          const symbol = binding && this.provenance.symbol(name)
           if (symbol) bindings.set(symbol, binding)
         }
         if (bindingsAreStable(target, new Set(bindings.keys()), this.provenance)) {
@@ -1112,11 +1164,9 @@ class LifecycleWaits {
       active.delete(callback)
     }
     const initial = new Map<ts.Symbol, WaitBinding>()
-    if (invocation && ts.isIdentifier(invocation.name)) {
-      const symbol = this.provenance.symbol(invocation.name)
-      if (symbol && bindingsAreStable(entry, new Set([symbol]), this.provenance)) {
-        initial.set(symbol, 'scope')
-      }
+    if (invocation) this.#bindScope(invocation.name, initial)
+    if (initial.size > 0 && !bindingsAreStable(entry, new Set(initial.keys()), this.provenance)) {
+      initial.clear()
     }
     scan(entry, initial, [])
   }
