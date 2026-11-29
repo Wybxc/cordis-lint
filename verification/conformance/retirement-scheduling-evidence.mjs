@@ -239,3 +239,112 @@ export function verifyRetirementScheduling(replay, chronologicalReplay, evidence
   }
   return { receipts: trace.length, probes: probes.length }
 }
+
+export async function runRoutingCleanupQueueEvidence(api) {
+  const slowRelease = gate()
+  const releases = []
+  let duringProjector
+  let oldestRetirement
+  const Routes = api.defineService('reentrant route', {
+    get: api.callback({
+      key(path) {
+        const action = duringProjector
+        duringProjector = undefined
+        action?.()
+        return path
+      },
+    }),
+  })
+  const Router = api.defineComponent({ name: 'reentrant router', exports: [Routes] }, (ctx) =>
+    ctx.provide(Routes),
+  )
+  const Handler = api.defineComponent({ name: 'reentrant handler', requires: [Routes] }, (ctx) => {
+    ctx.use(Routes).get('/queue', () => 'handled')
+  })
+  const worker = (name, release) =>
+    api.defineComponent({ name }, (ctx) => {
+      ctx.acquire({ acquire: () => name, release })
+    })
+  let newest
+  const Oldest = worker('oldest cleanup', async () => {
+    releases.push('oldest starts')
+    runtime.requestDispose(newest)
+    slowRelease.entered.resolve()
+    await slowRelease.resume.promise
+    releases.push('oldest finishes')
+  })
+  const Peer = worker('queued peer', () => {
+    releases.push('peer finishes')
+  })
+  const Newest = worker('reentrantly queued cleanup', () => {
+    releases.push('newest finishes')
+  })
+  const runtime = api.createLifecycleRuntime({
+    roots: [Router, Handler, Oldest, Peer, Newest],
+    traceRetirementScheduling: true,
+  })
+  const router = runtime.install(Router, undefined)
+  const handler = runtime.install(Handler, undefined)
+  const oldest = runtime.install(Oldest, undefined)
+  const peer = runtime.install(Peer, undefined)
+  newest = runtime.install(Newest, undefined)
+  const ids = Object.fromEntries(
+    runtime.inspect().instances.map(({ component, generation }) => [component, generation]),
+  )
+  await runtime.settle()
+  duringProjector = () => {
+    oldestRetirement = runtime.dispose(oldest)
+  }
+  try {
+    const response = runtime.bind(Routes).get('/queue', null)
+    runtime.requestDispose(peer)
+    await completes(slowRelease.entered.promise, 'Oldest cleanup start')
+    await completes(runtime.dispose(peer), 'Previously queued peer')
+    await completes(runtime.dispose(newest), 'Reentrantly queued cleanup')
+    assert.deepEqual(releases, ['oldest starts', 'peer finishes', 'newest finishes'])
+    assert.deepEqual(await completes(response, 'Reentrant route'), { kind: 'value', value: 'handled' })
+    assert.ok(oldestRetirement)
+  } finally {
+    slowRelease.resume.resolve()
+    await Promise.all([oldest, peer, newest, handler, router].map((handle) => runtime.dispose(handle)))
+  }
+  await oldestRetirement
+  assert.deepEqual(releases, ['oldest starts', 'peer finishes', 'newest finishes', 'oldest finishes'])
+  assert.deepEqual(runtime.inspect(), { instances: [], cleanupFailures: [] })
+
+  const trace = runtime.takeChronologicalTrace()
+  const first = (kind) => trace.findIndex((row) => row.kind === 'lifecycle' && row.event.kind === kind)
+  const queued = (generation) =>
+    trace.findIndex((row) => row.kind === 'cleanup-queued' && row.generation === generation)
+  const physical = (kind, generation) =>
+    trace.findIndex(
+      (row) =>
+        row.kind === 'lifecycle' && row.event.kind === kind && row.event.generation === generation,
+    )
+  const firstGeneration = ids['oldest cleanup']
+  const peerGeneration = ids['queued peer']
+  const lastGeneration = ids['reentrantly queued cleanup']
+  const route = first('route')
+  const select = first('select')
+  const call = first('call')
+  const routeEnd = first('route-end')
+  assert.ok(route >= 0 && route < queued(firstGeneration) && queued(firstGeneration) < select)
+  assert.ok(trace.slice(route + 1, select).some(({ kind }) => kind === 'retirement-pump-end'))
+  assert.equal(call, select + 1)
+  assert.equal(routeEnd, call + 1)
+  assert.ok(queued(peerGeneration) < physical('clean', firstGeneration))
+  assert.ok(physical('clean', firstGeneration) < queued(lastGeneration))
+  assert.ok(queued(lastGeneration) < physical('clean', peerGeneration))
+  assert.ok(physical('clean', peerGeneration) < physical('clean', lastGeneration))
+  assert.ok(physical('finish', lastGeneration) < physical('finish', firstGeneration))
+  return { trace, call, routeEnd }
+}
+
+export function verifyRoutingCleanupQueue(replay, { trace, call, routeEnd }) {
+  const tape = [...trace.map(wireChronological), 'joint-complete']
+  checkTape(replay, tape)
+  for (const at of [call, routeEnd]) {
+    checkTape(replay, [...tape.slice(0, at), 'retirement-pump-end', ...tape.slice(at)], at)
+  }
+  return { receipts: trace.length, probes: 2 }
+}

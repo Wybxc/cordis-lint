@@ -595,8 +595,8 @@ an offer or an identified local wait. Future host outcomes remain premises.
 [Retirement receipt bridge](rocq/RetirementReceiptBridge.v) connects a recorded
 cleanup enqueue to the executable `Clean` offer and an accepted FIFO start to the
 exact guarded cleanup job when the host receipt profile admits an empty word. An accepted
-scope-close receipt exposes the matching outer acknowledgment offer. Closing a publication across its physical call and managed draft
-spends at least two units of the combined drain rank.
+scope-close receipt exposes the matching outer acknowledgment offer. Closing a publication
+across its physical call and managed draft spends at least two units of the combined drain rank.
 
 [Tracked retirement receipts](rocq/TrackedRetirementReceipts.v) show that `StartupDone`
 consumes the pending marker for the exact episode. An accepted release or leak updates
@@ -611,6 +611,36 @@ cleanup enqueues and completed pump passes in the chronological trace. The extra
 cleanup offer and that new cleanup jobs start in queue order. At an observed pump
 boundary, every currently enabled cleanup has been queued. The audit preserves the
 original publication trace and checks an empty queue at strict completion.
+
+[Pump coverage](rocq/RetirementPumpCoverage.v) proves that at a reachable state,
+a pump boundary is accepted exactly when the chronological frame is Idle, no routing
+batch is locked, and every enabled `Clean` appears in the queue. A cleanup starts
+exactly when it is the FIFO head and its checked offer is enabled. A computed execution reaches a ready head
+and then accepts any finite number of identical pump boundaries without delivering
+that job. An accepted boundary therefore supplies admission coverage. Event-loop
+delivery and completion of asynchronous host work require their own contracts.
+
+[Foreign retirement frames](rocq/ForeignRetirementFrame.v) show that accepted
+cleanup for other generations, acknowledgments, and removals preserve a ready
+target's physical guard. An accepted draft-local settlement also preserves the
+target's closed and settled managed watches. [Queued cleanup persistence](rocq/QueuedCleanPersistence.v)
+lifts these results through actual accepted chronology and FIFO enqueues. A queued
+offer remains in the queue and enabled across a finite interlude of these receipts,
+including an earlier job starting. The interlude excludes new admissions, visibility
+cuts, and consumption of the target job itself. An already enabled FIFO head
+remains at the head with an accepted start after such a word.
+[FIFO head persistence](rocq/QueuedCleanHead.v)
+
+The routing fixture enters a host projector before selection has locked the routing
+batch. Its legitimate reentrant pump queues work. Subsequent cleanup starts remain
+in FIFO order even when a later release finishes first. Inserting a pump boundary
+inside either part of the locked selection is refused.
+[Routing queue regression](conformance/retirement-scheduling-evidence.mjs)
+
+The [Whale widget comparison](../examples/dsh-whale-widget) holds a real authenticated
+request across route-owner replacement. Its recorded queue reaches strict completion,
+and the checker refuses a cleanup enqueue while the old request still holds the owner.
+After preparing both fixture installations, run it with `CORDIS_VERIFY_WHALE=1 pnpm verify`.
 
 The SQLite fixture keeps a physical release, a startup acquisition, and a managed
 draft outstanding in one runtime. An independent peer completes while the first

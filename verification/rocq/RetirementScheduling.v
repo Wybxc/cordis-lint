@@ -32,7 +32,11 @@ Definition unqueued_frontier s :=
   filter (unqueued_clean_enabled s) (map fst (D.episodes (P.direct (publication s)))).
 
 Definition at_pump_boundary s :=
-  match X.frame (P.timeline (publication s)) with X.Idle => true | _ => false end.
+  match X.frame (P.timeline (publication s)),
+        D.active_batch (D.routing_state (P.direct (publication s))) with
+  | X.Idle, None => true
+  | _, _ => false
+  end.
 
 Definition consume_clean queue generation :=
   match queue with
@@ -119,13 +123,16 @@ Qed.
 Theorem accepted_pump_end_has_no_unqueued_offer s after :
   next s PumpEnd = Some after ->
   after = s /\ X.frame (P.timeline (publication s)) = X.Idle /\
+  D.active_batch (D.routing_state (P.direct (publication s))) = None /\
   forall generation target, P.next (publication s) (clean generation) = Some target ->
     In generation (queued s).
 Proof.
   cbn [next]. intros Accepted. apply D.guarded_accept in Accepted as [Guard ->].
   apply andb_true_iff in Guard as [Boundary Empty]. unfold at_pump_boundary in Boundary.
   destruct (X.frame (P.timeline (publication s))) eqn:Frame; try discriminate.
-  split; [reflexivity|]. split; [reflexivity|].
+  destruct (D.active_batch (D.routing_state (P.direct (publication s)))) eqn:Batch;
+    [discriminate|].
+  split; [reflexivity|]. split; [reflexivity|]. split; [reflexivity|].
   apply negb_true_iff in Empty.
   intros generation target Ready.
   destruct (D.member generation (queued s)) eqn:Member.
@@ -136,6 +143,14 @@ Proof.
       split; [eapply recorded_clean_generation; exact Ready|].
       unfold unqueued_clean_enabled, clean_enabled. now rewrite Member, Ready. }
     destruct (unqueued_frontier s); cbn [D.nonempty In] in *; contradiction || discriminate.
+Qed.
+
+Theorem locked_routing_batch_refuses_pump_end s batch :
+  D.active_batch (D.routing_state (P.direct (publication s))) = Some batch ->
+  next s PumpEnd = None.
+Proof.
+  intro Batch. cbn [next]. unfold at_pump_boundary. rewrite Batch.
+  now destruct (X.frame (P.timeline (publication s))).
 Qed.
 
 Lemma consumed_clean_is_at_head queue generation rest :
@@ -197,6 +212,7 @@ End RetirementScheduling.
 
 Print Assumptions RetirementScheduling.accepted_enqueue_has_a_fresh_guarded_offer.
 Print Assumptions RetirementScheduling.accepted_pump_end_has_no_unqueued_offer.
+Print Assumptions RetirementScheduling.locked_routing_batch_refuses_pump_end.
 Print Assumptions RetirementScheduling.accepted_clean_starts_the_oldest_queued_job.
 Print Assumptions RetirementScheduling.accepted_schedule_projects_exact_publication_trace.
 Print Assumptions RetirementScheduling.accepted_schedule_completion_checks_empty_queue.

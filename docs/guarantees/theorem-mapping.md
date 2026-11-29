@@ -247,6 +247,17 @@ recorded physical cleanup enqueues, FIFO starts and absence of unqueued cleanups
 pump boundaries. It preserves the exact publication replay. This is evidence for
 work-conserving cleanup admission at recorded boundaries. Delivery and settlement
 of host work remain separate premises.
+[RetirementPumpCoverage.v](../../verification/rocq/RetirementPumpCoverage.v) proves both
+directions of pump-boundary coverage on accepted histories. Coverage requires an Idle
+timeline and no locked routing batch. A cleanup starts at an enabled FIFO head. Its computed accepted trace can
+keep that head queued for arbitrarily many repeated pump boundaries.
+[QueuedCleanPersistence.v](../../verification/rocq/QueuedCleanPersistence.v)
+proves that the same enabled cleanup remains queued across accepted foreign drain
+work. Its profile includes label-free host receipts and existing managed settlement.
+New admissions, visibility cuts, and consuming the target itself fall outside the
+frame theorem. The [Whale widget regression](../../examples/dsh-whale-widget) checks
+the admission and retirement receipts of a real DSH HTTP request held across
+replacement of its owner.
 [HTTP and SQLite conformance](../../verification/conformance/local-scope-evidence.mjs)
 [ProgressStutter.v](../../verification/rocq/ProgressStutter.v)
 exhibits authorized repeated startup reads and proves that they can be erased from an
