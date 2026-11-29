@@ -268,6 +268,11 @@ without running the analyzer. They belong to a separate validation cohort.
 They leave the first comparison's frozen labels and denominators intact. The
 [recovery evaluation](../../benchmarks/corpora/recovery) executes the published
 DSH and report C2 pairs with matched positive controls.
+The native analysis now reports the published DSH guard and the exact
+skipped settings route setup. The benchmark joins independently observed Context
+identity, provider replacement, guard execution and HTTP outcomes. The dynamic
+Cordis import in the C2 reproduction remains unrecognized by source provenance.
+[Native recovery evaluation](../../benchmarks/recovery-accuracy.md)
 
 - **Plugin recovery.** The published `dsh-free-search@0.9.82` settings route
   initially responds with HTTP 200. After a real system-prompt dependency

@@ -126,18 +126,61 @@ async function nativeCase() {
     let beforeStatus
     await describe(host, (status) => (beforeStatus = status))
     const prompt = host.entry('system-prompt')
+    const observePremises = process.env.CORDIS_DSH_RECOVERY_PREMISES === '1'
+    const before = plugin.fiber
+    const beforeContext = observePremises ? before.ctx : undefined
+    const beforeProvider = observePremises ? before.committed?.systemPrompt : undefined
+    const beforeApply = observePremises ? before.runtime.callback : undefined
+    const publishedApply = observePremises ? plugin.moduleNamespace.apply : undefined
+    const logIndex = observePremises ? (host.root.logger.buffer.at(-1)?.sn ?? -1) : -1
     await prompt.update({ disabled: true })
+    const withdrawnStatus = observePremises ? (await host.request('describe')).status : undefined
     await prompt.update({ disabled: null })
     await host.root.loader.await()
     assert.equal(plugin.fiber.state, activeFiber)
     const missing = await host.request('describe')
     assert.equal(missing.status, 404)
+    let premises
+    if (observePremises) {
+      const after = plugin.fiber
+      const afterProvider = after.committed?.systemPrompt
+      const guardLogs = host.root.logger.buffer.filter(({ sn, type, args, fiber }) => {
+        const owner = fiber?.deref()
+        return (
+          sn > logIndex &&
+          type === 'warn' &&
+          owner?.uid === after.uid &&
+          owner?.ctx === after.ctx &&
+          args[0] === 'free-search: apply() already ran on this context — skipping the re-entry'
+        )
+      })
+      premises = {
+        sameContext: beforeContext === after.ctx,
+        samePublishedApply:
+          typeof publishedApply === 'function' &&
+          beforeApply === publishedApply &&
+          after.runtime.callback === publishedApply,
+        dependencyReplaced: !!beforeProvider && !!afterProvider && beforeProvider !== afterProvider,
+        consumerReapplied: guardLogs.length === 1,
+        guardTaken: guardLogs.length === 1,
+        withdrawnStatus,
+      }
+      assert.deepEqual(premises, {
+        sameContext: true,
+        samePublishedApply: true,
+        dependencyReplaced: true,
+        consumerReapplied: true,
+        guardTaken: true,
+        withdrawnStatus: 404,
+      })
+    }
     return {
       reference,
       recovery: {
         beforeStatus,
         afterStatus: missing.status,
         active: plugin.fiber.state === activeFiber,
+        ...(premises && { premises }),
       },
     }
   } finally {

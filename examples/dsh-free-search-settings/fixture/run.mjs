@@ -4,7 +4,13 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
-export function runFixture(test, { traceChronological = false, observeRecovery = false } = {}) {
+export function runFixture(
+  test,
+  { traceChronological = false, observeRecovery = false, observeRecoveryPremises = false } = {},
+) {
+  if (observeRecoveryPremises && (!observeRecovery || test !== 'settings')) {
+    throw new TypeError('Recovery premises require the isolated settings recovery observation.')
+  }
   const work = mkdtempSync(join(tmpdir(), 'cordis-free-search-settings-'))
   try {
     const scenario =
@@ -57,6 +63,7 @@ export function runFixture(test, { traceChronological = false, observeRecovery =
         DSH_TELEMETRY_DISABLED: '1',
         ...(chronologyFile && { CORDIS_DSH_CHRONOLOGY: chronologyFile }),
         ...(recoveryFile && { CORDIS_DSH_RECOVERY: recoveryFile }),
+        ...(observeRecoveryPremises && { CORDIS_DSH_RECOVERY_PREMISES: '1' }),
       },
       ...((test === 'whale' || observeRecovery) && { timeout: 60_000, killSignal: 'SIGKILL' }),
       ...(observeRecovery ? { encoding: 'utf8' } : { stdio: 'inherit' }),

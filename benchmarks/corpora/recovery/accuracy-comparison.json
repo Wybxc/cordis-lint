@@ -1,0 +1,136 @@
+{
+  "schema": 1,
+  "property": "settled-route-recovery",
+  "manifestSha256": "d71989f4896bdb1a55cd0f9e3c028c20eb03b74607f3c604ba52ff69c02367f8",
+  "baselineRevision": "77226913d93f9a31e5474384ffdece8978efaa2a",
+  "node": "v24.22.3",
+  "platform": "darwin-arm64",
+  "baseline": {
+    "analyzerSha256": "a166f3554534ca998bfaf7fea42cb1fdbb0e3a1b700dc53dc829b1cbbe307965",
+    "overall": {
+      "nativeSubjects": 2,
+      "oracleBackedDetections": 0,
+      "sourceCandidatesOnly": 0,
+      "unrecognized": 2,
+      "detectionRecall": 0,
+      "sourceRecognition": 0,
+      "managedControls": 2,
+      "nativeCandidatesAtControls": 0
+    },
+    "trials": [
+      {
+        "source": "examples/dsh-free-search-settings/fixture/node_modules/dsh-free-search/lib/index.js",
+        "ms": 1575.713792,
+        "peakRssKb": 400544,
+        "typescript": "5.9.3"
+      },
+      {
+        "source": "examples/dsh-free-search-settings/fixture/managed-routes.ts",
+        "ms": 746.62025,
+        "peakRssKb": 372640,
+        "typescript": "5.9.3"
+      },
+      {
+        "source": "tests/integration/report-routes.test.mjs",
+        "ms": 606.555166,
+        "peakRssKb": 357040,
+        "typescript": "5.9.3"
+      }
+    ]
+  },
+  "candidate": {
+    "analyzerSha256": "57f942080970f6a7262bd0c0d837aebf6e37a208997be820aedd7325f54d1790",
+    "overall": {
+      "nativeSubjects": 2,
+      "oracleBackedDetections": 1,
+      "sourceCandidatesOnly": 0,
+      "unrecognized": 1,
+      "detectionRecall": 0.5,
+      "sourceRecognition": 0.5,
+      "managedControls": 2,
+      "nativeCandidatesAtControls": 0
+    },
+    "trials": [
+      {
+        "source": "examples/dsh-free-search-settings/fixture/node_modules/dsh-free-search/lib/index.js",
+        "ms": 1792.760208,
+        "peakRssKb": 407488,
+        "typescript": "5.9.3"
+      },
+      {
+        "source": "examples/dsh-free-search-settings/fixture/managed-routes.ts",
+        "ms": 918.8699999999999,
+        "peakRssKb": 376880,
+        "typescript": "5.9.3"
+      },
+      {
+        "source": "tests/integration/report-routes.test.mjs",
+        "ms": 804.2405,
+        "peakRssKb": 355376,
+        "typescript": "5.9.3"
+      }
+    ]
+  },
+  "cases": [
+    {
+      "id": "dsh-native-automatic-recovery",
+      "truth": "violates",
+      "source": "examples/dsh-free-search-settings/fixture/node_modules/dsh-free-search/lib/index.js",
+      "sourceSha256": "fd3d010a13131ffe5700a5fcb97e5a84cf4ac350281364563a26cad76eb66083",
+      "line": 1546,
+      "baseline": "unrecognized",
+      "candidate": "oracle-backed-detection"
+    },
+    {
+      "id": "dsh-managed-automatic-recovery",
+      "truth": "satisfies",
+      "source": "examples/dsh-free-search-settings/fixture/managed-routes.ts",
+      "sourceSha256": "a74f5d7baab93ef0cf80a19c717f756f514ab7875ac25351defe391fa9885664",
+      "line": 70,
+      "baseline": "no-native-candidate-at-control",
+      "candidate": "no-native-candidate-at-control"
+    },
+    {
+      "id": "report-c2-native-automatic-recovery",
+      "truth": "violates",
+      "source": "tests/integration/report-routes.test.mjs",
+      "sourceSha256": "5304d727401ede57a3af6c8b6686230348d1b137d3057a36dadd9db71d14737f",
+      "line": 339,
+      "baseline": "unrecognized",
+      "candidate": "unrecognized"
+    },
+    {
+      "id": "report-c2-managed-automatic-recovery",
+      "truth": "satisfies",
+      "source": "tests/integration/report-routes.test.mjs",
+      "sourceSha256": "5304d727401ede57a3af6c8b6686230348d1b137d3057a36dadd9db71d14737f",
+      "line": 379,
+      "baseline": "no-native-candidate-at-control",
+      "candidate": "no-native-candidate-at-control"
+    }
+  ],
+  "dsh": {
+    "guardLine": 1546,
+    "cacheLine": 220,
+    "insertionLine": 1550,
+    "skippedRegistration": {
+      "operation": "inject",
+      "line": 2445,
+      "dependencies": ["webServer", "settings"]
+    },
+    "sourceVerdict": "unknown",
+    "hostEvidence": {
+      "kind": "published-loader-receipt",
+      "beforeStatus": 200,
+      "afterStatus": 404,
+      "active": true,
+      "sameContext": true,
+      "samePublishedApply": true,
+      "dependencyReplaced": true,
+      "consumerReapplied": true,
+      "guardTaken": true,
+      "withdrawnStatus": 404,
+      "oldRouteWithdrawn": true
+    }
+  }
+}
