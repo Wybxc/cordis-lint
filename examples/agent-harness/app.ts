@@ -1,13 +1,13 @@
 import assert from 'node:assert/strict'
 import {
   callback,
+  catalogedCallback,
   createLifecycleRuntime,
   defineComponent,
   defineRealm,
   defineService,
   executable,
   multicast,
-  multiset,
   operation,
   orderedContinuations,
   priorityRegister,
@@ -38,12 +38,13 @@ import {
   type TurnInput,
 } from './domain.ts'
 
+const ToolCatalog = catalogedCallback<[tool: string, priority: number], Job, Outcome, CatalogEntry>({
+  key: (tool, priority) => ({ key: tool, priority }),
+})
 export const Tools = defineService('agent tool environment', {
-  directory: multiset<[slot: 'tools'], CatalogEntry>(),
+  directory: ToolCatalog.entries,
   policy: priorityRegister<[tool: string], Policy>(),
-  tool: callback<[tool: string, priority: number], Job, Outcome>({
-    key: (tool, priority) => ({ key: tool, priority }),
-  }),
+  tool: ToolCatalog.callback,
   pipeline: executable<[entry: 'tool'], Job, Outcome>(orderedContinuations()),
   completed: multicast<Transcript>(),
 })
@@ -68,7 +69,7 @@ const PolicyWrite = select(Tools, { activate: ['policy'] })
 const PipelineRun = select(Tools, { invoke: ['pipeline'] })
 const PipelineRegister = select(Tools, { activate: ['pipeline'] })
 const ToolRun = select(Tools, { invoke: ['tool'] })
-const ToolRegister = select(Tools, { activate: ['directory', 'tool'] })
+const ToolRegister = select(Tools, { activate: ['tool'] })
 const ModelRead = select(Model, { invoke: ['infer'] })
 const JournalAccess = select(Conversation, { invoke: ['append', 'history'] })
 const SessionPublish = select(Tools, { invoke: ['completed'] })
@@ -153,23 +154,21 @@ function defineTool(name: string) {
     { name, requires: [ToolRegister], resources: [InputFile] },
     (ctx, { tool, config }: { tool: Tool; config: AgentConfig }) => {
       const toolbox = ctx.use(ToolRegister)
-      toolbox.directory('tools', {
-        name: tool.name,
-        description: tool.description,
+      toolbox.tool(tool.name, tool.priority, {
+        value: { name: tool.name, description: tool.description },
+        handle: (job, scope) =>
+          withWorkspaceOutcome(async () => {
+            let lease: FileLease
+            const file = await scope.acquire(InputFile, {
+              async acquire(signal) {
+                lease = await fileLease(config, tool, job, signal)
+                return { read: lease.read }
+              },
+              release: () => lease.close(),
+            })
+            return executeTool(tool, job, file.read)
+          }),
       })
-      toolbox.tool(tool.name, tool.priority, (job, scope) =>
-        withWorkspaceOutcome(async () => {
-          let lease: FileLease
-          const file = await scope.acquire(InputFile, {
-            async acquire(signal) {
-              lease = await fileLease(config, tool, job, signal)
-              return { read: lease.read }
-            },
-            release: () => lease.close(),
-          })
-          return executeTool(tool, job, file.read)
-        }),
-      )
     },
   )
 }
@@ -202,7 +201,7 @@ const Driver = defineComponent(
       scope.withScope((turn) =>
         performTurn(input, {
           async discover() {
-            const directory = unwrap(await turn.use(CatalogRead).directory('tools'))
+            const directory = unwrap(await turn.use(CatalogRead).directory())
             return directory.map(({ value }) => value)
           },
           infer: (prompt, catalog) => turn.use(ModelRead).infer(prompt, catalog),
@@ -255,7 +254,7 @@ function installHarness(
       return () => runtime.dispose(handle)
     },
     async catalog() {
-      return unwrap(await runtime.bind(CatalogRead, placement).directory('tools'))
+      return unwrap(await runtime.bind(CatalogRead, placement).directory())
     },
     async run(session, prompt, hold) {
       return unwrap(await runtime.bind(Client, placement).run({ session, prompt, hold }))

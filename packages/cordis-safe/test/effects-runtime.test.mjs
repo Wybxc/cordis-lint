@@ -4,6 +4,7 @@ import { test } from 'node:test'
 import {
   callback,
   callbackNamespace,
+  catalogedCallback,
   createLifecycleRuntime,
   defineCallbackService,
   defineComponent,
@@ -391,6 +392,55 @@ test('detached emission drains inside its caller and cannot be restarted through
   assert.deepEqual(await response, { kind: 'value', value: 'queued' })
   await retirement
   assert.throws(emitAgain, /scope is closed/)
+})
+
+test('cataloged callbacks bind their observer to the exact writer and validate before registering', async () => {
+  const pair = catalogedCallback()
+  const foreign = catalogedCallback()
+  assert.throws(
+    () => defineService('mismatched catalog', { run: pair.callback, list: foreign.entries }),
+    /associated registration member/,
+  )
+  assert.throws(
+    () => defineService('repeated writer', { run: pair.callback, alias: pair.callback }),
+    /more than one writer/,
+  )
+
+  const Tool = defineService('cataloged tools', { run: pair.callback, list: pair.entries })
+  const provider = defineComponent({ name: 'tool provider', exports: [Tool] }, (ctx) =>
+    ctx.provide(Tool),
+  )
+  const description = { label: 'registered' }
+  const good = defineComponent({ name: 'good', requires: [Tool] }, (ctx) => {
+    ctx.use(Tool).run('good', { value: description, handle: () => 'ok' })
+  })
+  let reads = 0
+  const invalid = defineComponent({ name: 'invalid', requires: [Tool] }, (ctx) => {
+    ctx.use(Tool).run('invalid', {
+      value: {
+        get label() {
+          reads++
+          return 'invalid'
+        },
+      },
+      handle: () => 'unexpected',
+    })
+  })
+  const runtime = createLifecycleRuntime({ roots: [provider, good, invalid] })
+  runtime.install(provider, undefined)
+  runtime.install(good, undefined)
+  runtime.install(invalid, undefined)
+  await runtime.settle()
+  description.label = 'changed externally'
+
+  const tools = runtime.bind(Tool)
+  assert.equal(reads, 0)
+  assert.deepEqual(await tools.run('invalid', null), { kind: 'absent' })
+  assert.deepEqual(await tools.run('good', null), { kind: 'value', value: 'ok' })
+  assert.deepEqual(await tools.list(), {
+    kind: 'value',
+    value: [{ value: Object.assign(Object.create(null), { label: 'registered' }), count: 1 }],
+  })
 })
 
 test('a mixed protocol shares a generation while each operation retains its phase and ownership', async () => {

@@ -38,6 +38,10 @@ active session and the completion of work holding the old file lease. Its Realm 
 two tool catalogs and SQLite sessions on one runtime while sharing a Model generation.
 [Run the Agent Harness](examples/agent-harness)
 
+The DSH migration runs the published `dsh-free-search` SQLite cache tool against both
+runtimes. It compares the model-visible schema, actual execution results and behavior while
+the prompt provider restarts. [Run the DSH comparison](examples/dsh-free-search-cache)
+
 ## Construction API
 
 Define components and service identities in ordinary TypeScript. A component callback runs when

@@ -117,14 +117,24 @@ export class DataCatalog<Owner> {
     key: RegistryKey,
     isActive: (owner: Owner) => boolean,
   ): { readonly kind: 'value'; readonly value: readonly MultisetEntry<JsonValue>[] } {
-    const groups = new Map<string, { value: JsonValue; count: number }>()
-    for (const { owner, value, code } of this.#contributions.entries(key)) {
-      if (!isActive(owner)) continue
-      const group = groups.get(code)
-      if (group) group.count++
-      else groups.set(code, { value, count: 1 })
-    }
-    const value = [...groups.keys()].sort().map((code) => Object.freeze(groups.get(code)!))
-    return Object.freeze({ kind: 'value', value: Object.freeze(value) })
+    return observeMultisetEntries(this.#contributions.entries(key), ({ owner }) => isActive(owner))
   }
+}
+
+export function observeMultisetEntries<
+  Entry extends { readonly value: JsonValue; readonly code: string },
+>(
+  entries: Iterable<Entry>,
+  isActive: (entry: Entry) => boolean = () => true,
+): { readonly kind: 'value'; readonly value: readonly MultisetEntry<JsonValue>[] } {
+  const groups = new Map<string, { value: JsonValue; count: number }>()
+  for (const entry of entries) {
+    if (!isActive(entry)) continue
+    const { value, code } = entry
+    const group = groups.get(code)
+    if (group) group.count++
+    else groups.set(code, { value, count: 1 })
+  }
+  const value = [...groups.keys()].sort().map((code) => Object.freeze(groups.get(code)!))
+  return Object.freeze({ kind: 'value', value: Object.freeze(value) })
 }

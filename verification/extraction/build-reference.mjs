@@ -278,6 +278,7 @@ export async function withRocqReference(
               'RankedChildLevelBudget.v',
               'RankedGenerationBound.v',
               'JointRankedGenerationBound.v',
+              'CatalogedCallback.v',
               'CyclicOptionalCutWitness.v',
               'RealmReplayWitness.v',
               'OrderedBatchTrace.v',

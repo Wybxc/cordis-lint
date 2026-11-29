@@ -175,7 +175,7 @@ export async function runAgentHarnessEvidence() {
       extensions: [authorityAudit],
       traceLifecycle: true,
     })
-    await harness.runtime.bind(UndeclaredCatalogRead).directory('tools')
+    await harness.runtime.bind(UndeclaredCatalogRead).directory()
     const audit = harness.runtime.install(authorityAudit, undefined)
     await harness.runtime.settle()
     return {

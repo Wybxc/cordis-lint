@@ -1,5 +1,7 @@
 import { ContributionStore } from './contributions.js'
-import type { RegistryKey } from './key-space.js'
+import type { JsonValue } from '../model/program.js'
+import { observeMultisetEntries } from './data-catalog.js'
+import type { IdentityKey, RegistryKey } from './key-space.js'
 
 export type Selection<Value> =
   { readonly kind: 'absent' | 'conflict' } | { readonly kind: 'value'; readonly value: Value }
@@ -23,12 +25,19 @@ export function selectByPriority<Value>(
   return result
 }
 
+export interface RegistrationMetadata {
+  readonly namespace: IdentityKey
+  readonly value: JsonValue
+  readonly code: string
+}
+
 export interface RegistryEntry<Owner, Handler> {
   readonly owner: Owner
   readonly handler: Handler
   readonly registration?: number
   readonly priority: number
   readonly orderKey?: string
+  readonly metadata?: RegistrationMetadata
 }
 
 export class CallbackRegistry<Owner, Handler> {
@@ -42,6 +51,7 @@ export class CallbackRegistry<Owner, Handler> {
     registration?: number,
     observePosition?: (canonical: string) => void,
     orderKey?: string,
+    metadata?: RegistrationMetadata,
   ): () => void {
     const entry = Object.freeze({
       owner,
@@ -49,6 +59,7 @@ export class CallbackRegistry<Owner, Handler> {
       priority,
       ...(orderKey !== undefined && { orderKey }),
       ...(registration !== undefined && { registration }),
+      ...(metadata && { metadata }),
     })
     return this.#contributions.add(key, entry, observePosition)
   }
@@ -59,6 +70,14 @@ export class CallbackRegistry<Owner, Handler> {
     observePosition?: (canonical: string) => void,
   ): readonly RegistryEntry<Owner, Handler>[] {
     return [...this.#contributions.entries(key, observePosition)].filter(({ owner }) => isActive(owner))
+  }
+
+  observeCatalog(namespace: IdentityKey, isActive: (owner: Owner) => boolean) {
+    const entries: RegistrationMetadata[] = []
+    for (const { owner, metadata } of this.#contributions.values()) {
+      if (metadata?.namespace === namespace && isActive(owner)) entries.push(metadata)
+    }
+    return observeMultisetEntries(entries)
   }
 
   select(

@@ -31,8 +31,14 @@
 权限来源及服务代际，并拒绝插入的 7 条非法记录。这组早期对照使用独立运行时实例。
 [运行方式](../examples/agent-harness) · [对照验收](../tests/integration/agent-harness.test.mjs)
 
+发布版 `dsh-free-search@0.9.82` 的 `cache_search` 工具已接入受管协议。两端复用同一工具定义、DSH
+执行器与 SQLite 数据，对照模型可见的 schema、真实查询结果、参数错误和语言切换。重启 prompt 提供者后，
+原生端失去工具，需要重装插件。受管端停止新准入，同时保留两条已准入调用及其原代际，排空后自动恢复目录与执行。
+缓存仍由上游模块持有，这组实验覆盖工具注册、调用与提供者代际。
+[锁定依赖及复现命令](../examples/dsh-free-search-cache)
+
 使用 `cordis-lint check --effects --project examples/agent-harness/tsconfig.json --format json`
-可复验静态分析覆盖。当前 29 个声明的 184 项义务中，60 项有证据、124 项为 Unknown，0 项被拒绝。
+可复验静态分析覆盖。改为目录与执行共用登记后，重新测得 29 个声明、184 项义务，其中 60 项有证据、124 项为 Unknown，0 项被拒绝。
 启动读取站点的声明权限已获得证据。主要缺口包括有序中间件的顺序与回调、子作用域中的异步工作和不透明宿主资源，
 严格认证仍拒绝这些 Unknown。
 
@@ -150,6 +156,12 @@ SQLite 回归覆盖未发布的父代际及尚未启动即被撤回的子实例�
 Realm Agent Harness 基准分别测量无 I/O 调用、实际文件与 SQLite 工作，以及撤回后排空。
 [工程基准](../benchmarks/README.md)
 
+Agent Harness 中的目录与执行现在直接观察同一份回调登记。真实文件与 SQLite 对照用同名工具、相同优先级及
+不同实现产生竞争。撤回后，新目录和执行只看到剩余工具，旧调用继续持有原文件，关闭一次。
+在取消通知重入时，即使组件仍标为活跃，只要其依赖进入退役，目录和分派都会排除该候选。Rocq 证明单令牌
+撤销精确移除一项可见元数据，其他键的选择保持。轨迹回放核对所有权和调用收据，元数据编码目前由工程测试检查。
+[工程回归](../tests/integration/agent-harness.test.mjs) · [代数证明](../verification/rocq/CatalogedCallback.v)
+
 ## 当前组合问题
 
 - **贡献、观察、执行。** 回调与数据成员共用按键存储。每次登记有独立撤销凭据。Rocq 连接精确撤销、
@@ -160,6 +172,26 @@ Realm Agent Harness 基准分别测量无 I/O 调用、实际文件与 SQLite �
   自定义读取契约仍需独立证据。动态装配与响应式派生需要有限外部输入后的收敛条件。
 - **工程验收。** 在 Agent Harness 的租户隔离和增量准入对照上继续加入响应式派生。
   比较退役行为、生命周期账本、静态分析覆盖和同负载开销。保留 Notebook 与 HTTP 对照作为独立回归。
+
+## 上游评审
+
+这些独立分支以原始 `alpha-beta-eta/cordis-rocq` 的 `4c4726c` 为基线，经 `Wybxc/cordis-rocq`
+提交至原始仓库的 `main` 评审。源码、完整构建命令、假设审计和适用前提见各 PR。
+
+| 上游贡献                                                                  | 已验证的范围                                                                      |
+| ------------------------------------------------------------------------- | --------------------------------------------------------------------------------- |
+| [冻结贡献代数 #1](https://github.com/alpha-beta-eta/cordis-rocq/pull/1)   | 泛型冻结值与贡献袋，全部操作相遇的 `ConfHyps`，实时读取违反 `Covers` 的可计算反例 |
+| [令牌贡献精化 #2](https://github.com/alpha-beta-eta/cordis-rocq/pull/2)   | 成功操作与仍有效的精确撤回擦除到逻辑贡献袋，保留私有标签和重数                    |
+| [词法依赖秩 #3](https://github.com/alpha-beta-eta/cordis-rocq/pull/3)     | 上下文重命名保持操作寻址作用域，恢复已有秩和重命名表上的终止定理                  |
+| [保守目录扩展 #4](https://github.com/alpha-beta-eta/cordis-rocq/pull/4)   | Core 的闭合旧目录前缀保持，包括分支续体和反应，切换后的后缀可使用新声明           |
+| [逻辑观测修订 #5](https://github.com/alpha-beta-eta/cordis-rocq/pull/5)   | 受检切点的修订可擦除，实际贡献与撤销构成同一代际中的 ABA                          |
+| [异步资源账本 #6](https://github.com/alpha-beta-eta/cordis-rocq/pull/6)   | 封账后保留迟到预约，已排空轨迹中的成功获取只有一次清理结果                        |
+| [可选依赖失败 #7](https://github.com/alpha-beta-eta/cordis-rocq/pull/7)   | 完整 Optional 捕获区分真正失败和过时启动，并核对改变后的重试捕获                  |
+| [调用准入与排空 #8](https://github.com/alpha-beta-eta/cordis-rocq/pull/8) | 原子固定依赖、局部继承、撤销后停止新准入及子调用先排空                            |
+
+Scoped 目录传输依赖核心扩展。初步证明覆盖实际 `kstep`、选择与平局，精确续体相等需要显式外延性前提。
+词法重命名的完整源执行模拟、调用及启动模型与现有演算的组合、开放世界静态装配和响应式收敛仍分别跟踪。
+上游接受相关定义后，按验证锁更新子模块和理论对应，再复验下游精化与工程回归。
 
 ## 外部研究线索
 

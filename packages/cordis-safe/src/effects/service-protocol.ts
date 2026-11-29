@@ -39,6 +39,8 @@ export { method as operation }
 
 declare const executableType: unique symbol
 declare const callbackType: unique symbol
+declare const callbackCatalogType: unique symbol
+declare const catalogEntriesType: unique symbol
 declare const multicastType: unique symbol
 declare const dataType: unique symbol
 declare const publishedType: unique symbol
@@ -51,6 +53,19 @@ export interface ExecutableDescriptor<Keys extends readonly RegistryKey[], Input
 
 export interface CallbackDescriptor<Keys extends readonly RegistryKey[], Input, Output> {
   readonly [callbackType]: readonly [Keys, Input, Output]
+}
+
+export interface CatalogedCallbackDescriptor<
+  Keys extends readonly RegistryKey[],
+  Input,
+  Output,
+  Value,
+> {
+  readonly [callbackCatalogType]: readonly [Keys, Input, Output, Value]
+}
+
+export interface CatalogEntriesDescriptor<Value> {
+  readonly [catalogEntriesType]: Value
 }
 
 export interface MulticastDescriptor<Payload> {
@@ -73,11 +88,19 @@ export interface PublishedDescriptor<Value> {
 }
 
 type AnyCallback = CallbackDescriptor<readonly RegistryKey[], unknown, unknown>
+type AnyCatalogedCallback = CatalogedCallbackDescriptor<
+  readonly RegistryKey[],
+  unknown,
+  unknown,
+  unknown
+>
 type AnyMulticast = MulticastDescriptor<unknown>
 type AnyOperation = MethodDescriptor<MethodSignature>
 type AnyDataMember = DataMemberDescriptor<readonly RegistryKey[], unknown, DataPolicy>
 type AnyExecutable = ExecutableDescriptor<readonly RegistryKey[], unknown, unknown>
-type ManagedDescriptor = AnyCallback | AnyMulticast | AnyDataMember | AnyExecutable
+type ActivatableDescriptor =
+  AnyCallback | AnyCatalogedCallback | AnyMulticast | AnyDataMember | AnyExecutable
+type ManagedDescriptor = ActivatableDescriptor | CatalogEntriesDescriptor<unknown>
 type AnyPublished = PublishedDescriptor<unknown>
 type MemberDescriptor = ManagedDescriptor | AnyOperation | AnyPublished
 
@@ -161,22 +184,32 @@ type RegistrationMember<Member, Available extends ServiceAccess, Resources exten
           body: ExecutableHandler<Input, Output, Available, Resources>,
         ]
       ) => void
-    : Member extends CallbackDescriptor<infer Keys, infer Input, infer Output>
+    : Member extends CatalogedCallbackDescriptor<infer Keys, infer Input, infer Output, infer Value>
       ? (
-          ...args: [...keys: Keys, handler: RegistryHandler<Input, Output, Available, Resources>]
+          ...args: [
+            ...keys: Keys,
+            contribution: {
+              readonly value: ImmutableData<Value>
+              readonly handle: RegistryHandler<Input, Output, Available, Resources>
+            },
+          ]
         ) => void
-      : Member extends MulticastDescriptor<infer Payload>
-        ? (handler: EventHandler<Payload, Available, Resources>) => void
-        : Member extends DataMemberDescriptor<infer Keys, infer Value, infer Policy>
-          ? (
-              ...args: [
-                ...keys: Keys,
-                contribution: Policy extends 'priority'
-                  ? PriorityContribution<Value>
-                  : ImmutableData<Value>,
-              ]
-            ) => void
-          : never
+      : Member extends CallbackDescriptor<infer Keys, infer Input, infer Output>
+        ? (
+            ...args: [...keys: Keys, handler: RegistryHandler<Input, Output, Available, Resources>]
+          ) => void
+        : Member extends MulticastDescriptor<infer Payload>
+          ? (handler: EventHandler<Payload, Available, Resources>) => void
+          : Member extends DataMemberDescriptor<infer Keys, infer Value, infer Policy>
+            ? (
+                ...args: [
+                  ...keys: Keys,
+                  contribution: Policy extends 'priority'
+                    ? PriorityContribution<Value>
+                    : ImmutableData<Value>,
+                ]
+              ) => void
+            : never
 
 export type ActivationOf<
   Protocol extends AnyServiceProtocol,
@@ -184,7 +217,7 @@ export type ActivationOf<
   Resources extends EffectService = never,
 > = {
   readonly [
-    Name in keyof MembersOf<Protocol> as MembersOf<Protocol>[Name] extends ManagedDescriptor
+    Name in keyof MembersOf<Protocol> as MembersOf<Protocol>[Name] extends ActivatableDescriptor
       ? MemberName<Name>
       : never
   ]: RegistrationMember<MembersOf<Protocol>[Name], Available, Resources>
@@ -198,7 +231,9 @@ export type ActivationOf<
 type HostMember<Member> =
   Member extends ExecutableDescriptor<infer Keys, infer Input, infer Output>
     ? (...args: [...keys: Keys, input: Input]) => Promise<DispatchResult<Output>>
-    : Member extends CallbackDescriptor<infer Keys, infer Input, infer Output>
+    : Member extends
+          | CallbackDescriptor<infer Keys, infer Input, infer Output>
+          | CatalogedCallbackDescriptor<infer Keys, infer Input, infer Output, unknown>
       ? (...args: [...keys: Keys, input: Input]) => Promise<DispatchResult<Output>>
       : Member extends MulticastDescriptor<infer Payload>
         ? (payload: Payload) => Promise<EmissionResult>
@@ -208,7 +243,9 @@ type HostMember<Member> =
             ) => Promise<
               Policy extends 'priority' ? PriorityObservation<Value> : MultisetObservation<Value>
             >
-          : never
+          : Member extends CatalogEntriesDescriptor<infer Value>
+            ? () => Promise<MultisetObservation<Value>>
+            : never
 
 export type HostOf<Protocol extends AnyServiceProtocol> = {
   readonly [
@@ -229,12 +266,14 @@ export interface CallbackOptions<Keys extends readonly RegistryKey[], Input, Out
 interface CallbackSpec {
   readonly namespace?: IdentityKey
   readonly projector?: CallbackProjector
+  readonly cataloged?: true
 }
 
 export type ProtocolMember =
   | { readonly kind: 'executable'; readonly namespace: IdentityKey }
   | { readonly kind: 'operation' }
   | { readonly kind: 'published' }
+  | { readonly kind: 'catalog-entries'; readonly namespace: IdentityKey }
   | ({ readonly kind: 'callback'; readonly namespace: IdentityKey } & CallbackSpec)
   | { readonly kind: 'multicast'; readonly namespace: IdentityKey }
   | { readonly kind: 'data'; readonly namespace: IdentityKey; readonly policy: DataPolicy }
@@ -247,6 +286,7 @@ export interface ServiceProtocolMetadata {
 const executableDescriptors = new WeakSet<object>()
 const publishedDescriptors = new WeakSet<object>()
 const callbackSpecs = new WeakMap<object, CallbackSpec>()
+const catalogEntries = new WeakMap<object, IdentityKey>()
 const multicastDescriptors = new WeakSet<object>()
 const dataDescriptors = new WeakMap<object, DataPolicy>()
 const protocols = new WeakMap<object, ServiceProtocolMetadata>()
@@ -255,7 +295,7 @@ function identity<Value extends object>(): Value {
   return Object.freeze(Object.create(null)) as Value
 }
 
-function ownData(input: unknown, subject: string): ReadonlyMap<string, unknown> {
+export function ownData(input: unknown, subject: string): ReadonlyMap<string, unknown> {
   if (typeof input !== 'object' || input === null || types.isProxy(input)) {
     throw new TypeError(`Expected a plain ${subject} object.`)
   }
@@ -284,9 +324,7 @@ export function executable<Keys extends readonly RegistryKey[], Input, Output>(
   return descriptor
 }
 
-export function callback<Keys extends readonly RegistryKey[], Input, Output>(
-  options?: CallbackOptions<Keys, Input, Output>,
-): CallbackDescriptor<Keys, Input, Output> {
+function callbackSpec(options: unknown): CallbackSpec {
   let namespace: IdentityKey | undefined
   let projector: CallbackProjector | undefined
   if (options !== undefined) {
@@ -306,12 +344,35 @@ export function callback<Keys extends readonly RegistryKey[], Input, Output>(
       }
     }
   }
-  const descriptor = identity<CallbackDescriptor<Keys, Input, Output>>()
-  callbackSpecs.set(descriptor, {
+  return {
     ...(namespace === undefined ? {} : { namespace }),
     ...(projector === undefined ? {} : { projector }),
-  })
+  }
+}
+
+export function callback<Keys extends readonly RegistryKey[], Input, Output>(
+  options?: CallbackOptions<Keys, Input, Output>,
+): CallbackDescriptor<Keys, Input, Output> {
+  const descriptor = identity<CallbackDescriptor<Keys, Input, Output>>()
+  callbackSpecs.set(descriptor, callbackSpec(options))
   return descriptor
+}
+
+/** Both members observe registrations in one private namespace. */
+export function catalogedCallback<Keys extends readonly RegistryKey[], Input, Output, Value>(
+  options?: Pick<CallbackOptions<Keys, Input, Output>, 'key'>,
+): {
+  readonly callback: CatalogedCallbackDescriptor<Keys, Input, Output, Value>
+  readonly entries: CatalogEntriesDescriptor<Value>
+} {
+  const spec = callbackSpec(options)
+  const descriptor = identity<CatalogedCallbackDescriptor<Keys, Input, Output, Value>>()
+  if (spec.namespace) throw new TypeError('A cataloged callback requires its own namespace.')
+  const namespace = defineIdentityKey('cataloged callback')
+  const entries = identity<CatalogEntriesDescriptor<Value>>()
+  callbackSpecs.set(descriptor, { ...spec, namespace, cataloged: true })
+  catalogEntries.set(entries, namespace)
+  return Object.freeze({ callback: descriptor, entries })
 }
 
 export function multicast<Payload>(): MulticastDescriptor<Payload> {
@@ -364,6 +425,7 @@ function buildProtocol<Members>(
       throw new TypeError(`Expected a protocol descriptor for ${member}.`)
     }
     const spec = callbackSpecs.get(descriptor)
+    const catalog = catalogEntries.get(descriptor)
     const policy = dataDescriptors.get(descriptor)
     if (isMethodDescriptor(descriptor)) {
       definitions.set(member, { kind: 'operation' })
@@ -372,6 +434,8 @@ function buildProtocol<Members>(
     } else if (spec) {
       const namespace = spec.namespace ?? defineIdentityKey(member)
       definitions.set(member, { ...spec, kind: 'callback', namespace })
+    } else if (catalog) {
+      definitions.set(member, { kind: 'catalog-entries', namespace: catalog })
     } else if (executableDescriptors.has(descriptor)) {
       definitions.set(member, { kind: 'executable', namespace: defineIdentityKey(member) })
     } else if (multicastDescriptors.has(descriptor)) {
@@ -381,6 +445,17 @@ function buildProtocol<Members>(
     } else {
       throw new TypeError(`Expected a protocol descriptor for ${member}.`)
     }
+  }
+  const catalogs = new Set<IdentityKey>()
+  for (const definition of definitions.values()) {
+    if (definition.kind !== 'callback' || !definition.cataloged) continue
+    if (catalogs.has(definition.namespace))
+      throw new TypeError('A protocol has more than one writer for a callback catalog.')
+    catalogs.add(definition.namespace)
+  }
+  for (const definition of definitions.values()) {
+    if (definition.kind === 'catalog-entries' && !catalogs.has(definition.namespace))
+      throw new TypeError('A callback catalog requires its associated registration member.')
   }
   const protocol = identity<ServiceProtocol<Members>>()
   protocols.set(protocol, { name, members: definitions })

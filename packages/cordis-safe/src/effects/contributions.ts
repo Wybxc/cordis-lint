@@ -27,6 +27,10 @@ export class ContributionStore<Entry> {
     return () => this.#slots.get(position)?.values() ?? []
   }
 
+  *values(): Iterable<Entry> {
+    for (const bag of this.#slots.values()) yield* bag.values()
+  }
+
   entries(key: RegistryKey, observePosition?: (canonical: string) => void): Iterable<Entry> {
     const position = this.#keys.canonical(key)
     observePosition?.(position)

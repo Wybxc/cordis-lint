@@ -15,8 +15,8 @@ export function createCatalogAuthorityAudit(observed: string[]) {
       assert.deepEqual(Reflect.ownKeys(Counterfeit), Reflect.ownKeys(CatalogRead))
       const catalog = ctx.use(CatalogRead)
       assert.throws(
-        // @ts-expect-error Observing the directory cannot register a tool.
-        () => catalog.directory('tools', { name: 'forged', description: 'unauthorized' }),
+        // @ts-expect-error Directory observation is unavailable during activation.
+        () => catalog.directory(),
         TypeError,
       )
       ctx.use(SessionSubscribe).completed(async (record, scope) => {
@@ -34,7 +34,7 @@ export function createCatalogAuthorityAudit(observed: string[]) {
         )
         assert.throws(() => scope.use(Counterfeit), TypeError)
         assert.throws(() => scope.use(UndeclaredCatalogRead), TypeError)
-        const directory = await scope.use(CatalogRead).directory('tools')
+        const directory = await scope.use(CatalogRead).directory()
         assert.equal(directory.kind, 'value')
         observed.push(...directory.value.map(({ value }) => value.name).sort())
       })

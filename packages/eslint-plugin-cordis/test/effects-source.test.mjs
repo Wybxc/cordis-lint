@@ -1913,6 +1913,38 @@ component({ name: 'returning a promise' }, () => Promise.resolve())
   )
 })
 
+test('cataloged registrations preserve handler scope analysis through the owned record', (context) => {
+  const item = fixture(
+    context,
+    `import { catalogedCallback, defineComponent, defineService, select } from 'cordis-safe'
+const entries = catalogedCallback<[string], string, string, { description: string }>()
+const Tools = defineService('tools', { directory: entries.entries, tool: entries.callback })
+const Writer = select(Tools, { activate: ['tool'] })
+let escaped: unknown
+defineComponent({ name: 'plugin', requires: [Writer] }, (ctx) => {
+  const tools = ctx.use(Writer)
+  tools.tool('read', {
+    value: { description: 'Read' },
+    handle(input, scope) {
+      escaped = scope
+      return input
+    },
+  })
+})
+`,
+  )
+  const result = analyzeEffectsSource(item.program, item.source)
+  assert.ok(
+    result.obligations.some(
+      ({ phase, check, verdict }) =>
+        phase === 'handler' && check === 'scope-lifetime' && verdict === 'refuted',
+    ),
+  )
+  assert.ok(
+    refused(result).some(({ message }) => /assigned to storage outside this callback/.test(message)),
+  )
+})
+
 test('check --effects and the typed ESLint rule share source refusals without interpreting code', (context) => {
   const item = fixture(
     context,

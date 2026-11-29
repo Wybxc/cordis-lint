@@ -123,7 +123,7 @@ function permissions(
       !member ||
       (phase === 'startup' && member.kind !== 'published') ||
       (phase !== 'startup' && member.kind === 'published') ||
-      (phase === 'activate' && member.kind === 'operation')
+      (phase === 'activate' && (member.kind === 'operation' || member.kind === 'catalog-entries'))
     ) {
       throw new TypeError(`Expected a declared ${phase} member name.`)
     }

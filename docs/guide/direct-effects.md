@@ -117,6 +117,44 @@ invocation permission. Projections constrain named operations. Members that
 explicitly share a callback namespace also share the registry behind those names.
 [Agent Harness example](../../examples/agent-harness)
 
+## Cataloged callbacks
+
+Create a callback and a read-only catalog from one registration source. Use the callback name
+for activation and dispatch. Give discovery its own name and invocation permission.
+
+```ts
+const commands = catalogedCallback<
+  [name: string],
+  string,
+  string,
+  { name: string; description: string }
+>()
+const Commands = defineService('commands', {
+  run: commands.callback,
+  directory: commands.entries,
+})
+const Discover = select(Commands, { invoke: ['directory'] })
+
+const Echo = defineComponent({ name: 'echo', requires: [Commands] }, (ctx) => {
+  ctx.use(Commands).run('echo', {
+    value: { name: 'echo', description: 'Return the input' },
+    handle: (input) => input,
+  })
+})
+```
+
+A registration snapshots the JSON metadata and owns the metadata and handler in one entry.
+`scope.use(Discover).directory()` returns a multiset of metadata from currently admissible
+registrations. Equal metadata contributes to the same count. Dispatch selects a unique
+highest-priority entry at its key, so multiple directory entries can still produce a
+dispatch conflict.
+
+Both operations use the same generation and registration eligibility checks at the point
+of the operation. During withdrawal a later discovery and a later dispatch both exclude
+the retired entry. A call already accepted holds its owner and dependencies until it
+finishes. A directory result and a subsequent dispatch can observe different states if a
+lifecycle cut occurs between them.
+
 ## Owned data members
 
 Use a priority register for an override and a multiset for contributions that should coexist.

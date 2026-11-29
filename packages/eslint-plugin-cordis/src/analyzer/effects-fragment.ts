@@ -17,13 +17,15 @@ export type Callback =
   ts.ArrowFunction | ts.FunctionExpression | ts.FunctionDeclaration | ts.MethodDeclaration
 
 export type ProtocolRegistration =
-  'callback' | 'multicast' | 'projected' | 'priority' | 'multiset' | 'executable'
-export type ProtocolSignature = 'callback' | 'multicast' | 'data' | 'executable'
+  'callback' | 'cataloged' | 'multicast' | 'projected' | 'priority' | 'multiset' | 'executable'
+export type ProtocolSignature = 'callback' | 'cataloged' | 'multicast' | 'data' | 'executable'
 
 export interface ProtocolShape {
   readonly registrations: ReadonlyMap<string, ProtocolRegistration>
   readonly operations: ReadonlySet<string>
   readonly published: ReadonlySet<string>
+  readonly observations: ReadonlySet<string>
+  readonly catalogWriters: ReadonlySet<ts.CallExpression>
   readonly projection?: {
     readonly invocationMembers: ReadonlySet<string>
     readonly invocationRegistrations: ReadonlyMap<string, ProtocolRegistration>
@@ -782,6 +784,9 @@ class Fragment {
           node,
           'Ordered continuation registration requires separate order and body evidence.',
         )
+      }
+      if (registration === 'cataloged') {
+        return outside(node, 'Cataloged registration requires separate metadata and handler evidence.')
       }
       const tail = args.at(-1)
       const keys = args.slice(0, -1)

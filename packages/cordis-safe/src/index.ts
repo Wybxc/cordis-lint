@@ -158,6 +158,7 @@ export { method } from './effects/operational.js'
 export type { MethodDescriptor } from './effects/operational.js'
 export {
   callback,
+  catalogedCallback,
   defineProtocol,
   defineService,
   extendProtocol,
@@ -173,6 +174,8 @@ export type {
   AnyServiceProtocol,
   CallbackDescriptor,
   CallbackOptions,
+  CatalogedCallbackDescriptor,
+  CatalogEntriesDescriptor,
   DataMemberDescriptor,
   ExecutableDescriptor,
   HostOf,

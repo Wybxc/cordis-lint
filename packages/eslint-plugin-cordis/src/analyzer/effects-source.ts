@@ -771,6 +771,8 @@ function protocolRegistrationSignature(
   switch (descriptor.text) {
     case 'CallbackDescriptor':
       return 'callback'
+    case 'CatalogedCallbackDescriptor':
+      return 'cataloged'
     case 'MulticastDescriptor':
       return 'multicast'
     case 'DataMemberDescriptor':
@@ -883,7 +885,9 @@ function hostProtocolCall(call: ts.CallExpression, provenance: NativeProvenance)
   const protocol = constructionReference(host.arguments[0], provenance)
   if (
     typeof protocol === 'object' &&
-    (protocol.projection?.hostMembers ?? protocol.registrations).has(registration.name)
+    (protocol.projection
+      ? protocol.projection.hostMembers.has(registration.name)
+      : protocol.registrations.has(registration.name) || protocol.observations.has(registration.name))
   ) {
     return 'bound host protocol member ' + JSON.stringify(registration.name)
   }
@@ -899,7 +903,10 @@ function protocolShape(
   const registrations = new Map<string, ProtocolRegistration>(base?.registrations)
   const operations = new Set(base?.operations)
   const published = new Set(base?.published)
-  const names = new Set([...registrations.keys(), ...operations, ...published])
+  const observations = new Set(base?.observations)
+  const catalogWriters = new Set(base?.catalogWriters)
+  const catalogReaders = new Set<ts.CallExpression>()
+  const names = new Set([...registrations.keys(), ...operations, ...published, ...observations])
   for (const item of table.properties) {
     const initial = ts.isPropertyAssignment(item)
       ? item.initializer
@@ -916,6 +923,25 @@ function protocolShape(
     const name = item.name.text
     if (name === '__proto__' || name === 'then' || !name.trim() || names.has(name)) return
     names.add(name)
+    const part = member(unwrap(initial))
+    if (part?.name === 'callback' || part?.name === 'entries') {
+      const pair = knownCall(part.base, provenance)
+      if (
+        pair &&
+        pair.arguments.length <= 1 &&
+        directFactory(pair.expression, provenance, protocolOrigin) === 'catalogedCallback'
+      ) {
+        if (part.name === 'callback') {
+          if (catalogWriters.has(pair)) return
+          catalogWriters.add(pair)
+          registrations.set(name, 'cataloged')
+        } else {
+          catalogReaders.add(pair)
+          observations.add(name)
+        }
+        continue
+      }
+    }
     const descriptor = knownCall(initial, provenance)
     if (!descriptor) return
     const factory = directFactory(descriptor.expression, provenance, protocolOrigin)
@@ -951,7 +977,8 @@ function protocolShape(
       operations.add(name)
     } else return
   }
-  return { registrations, operations, published }
+  if ([...catalogReaders].some((reader) => !catalogWriters.has(reader))) return
+  return { registrations, operations, published, observations, catalogWriters }
 }
 
 function projectionOrigin(node: ts.Node): boolean {
@@ -985,7 +1012,8 @@ function projectionShape(specification: ts.Expression, base: ProtocolShape): Pro
         name.text === 'startup'
           ? base.published.has(entry.text)
           : base.registrations.has(entry.text) ||
-            (name.text === 'invoke' && base.operations.has(entry.text))
+            (name.text === 'invoke' &&
+              (base.operations.has(entry.text) || base.observations.has(entry.text)))
       if (!exists) return
       phase.add(entry.text)
     }
@@ -994,12 +1022,16 @@ function projectionShape(specification: ts.Expression, base: ProtocolShape): Pro
     registrations: new Map([...base.registrations].filter(([member]) => activate.has(member))),
     operations: new Set(),
     published: startup,
+    observations: new Set([...base.observations].filter((name) => invoke.has(name))),
+    catalogWriters: base.catalogWriters,
     projection: {
       invocationMembers: invoke,
       invocationRegistrations: new Map(
         [...base.registrations].filter(([member]) => invoke.has(member)),
       ),
-      hostMembers: new Set([...invoke].filter((member) => base.registrations.has(member))),
+      hostMembers: new Set(
+        [...invoke].filter((member) => base.registrations.has(member) || base.observations.has(member)),
+      ),
     },
   }
 }
@@ -1282,6 +1314,7 @@ function inspectComponent(
             !shape.projection &&
             shape.operations.size > 0 &&
             shape.registrations.size === 0 &&
+            shape.observations.size === 0 &&
             shape.published.size === 0
           ? 'verified'
           : 'refuted'
@@ -1670,7 +1703,14 @@ function inspectComponent(
           protocolHandlerScopeIndex(node, owner, provenance) ??
           (isDomainRegistration(node, owner, provenance) ? 1 : undefined)
         if (scopeIndex !== undefined) {
-          const handler = callbackOf(node.arguments.at(-1), provenance)
+          const contribution = node.arguments.at(-1)
+          const signature = protocolRegistrationSignature(
+            provenance.checker.getResolvedSignature(node)?.declaration,
+          )
+          const handler =
+            signature === 'cataloged'
+              ? methodsOf(contribution, provenance).find(({ name }) => name === 'handle')?.callback
+              : callbackOf(contribution, provenance)
           if (handler)
             inspect(handler, 'handler', scopeIndex, owner, false, scopeIndex === 2 ? 1 : undefined)
           return

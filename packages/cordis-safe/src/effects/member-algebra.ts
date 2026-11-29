@@ -2,13 +2,14 @@ import { types } from 'node:util'
 import { callbackPosition, lastHandler, type Register } from './capability.js'
 import type { EmissionResult } from './definitions.js'
 import { executableOrder, type ExecutableHandler } from './executable.js'
+import { canonicalJson, normalizeJson } from './json-data.js'
 import type { IdentityKey, RegistryKey } from './key-space.js'
 import type { LifecycleTraceDispatchMode } from './lifecycle-trace.js'
-import type { Selection } from './registry.js'
-import type { ProtocolMember, ServiceProtocolMetadata } from './service-protocol.js'
+import type { RegistrationMetadata, Selection } from './registry.js'
+import { ownData, type ProtocolMember, type ServiceProtocolMetadata } from './service-protocol.js'
 
 interface ActivationEffects {
-  register(member: string, ...args: Parameters<Register>): void
+  register(member: string, ...args: [...Parameters<Register>, metadata?: RegistrationMetadata]): void
   contribute(member: string, key: RegistryKey, value: unknown, priority?: number): void
 }
 
@@ -39,11 +40,12 @@ export interface MemberCalls<Binding, Context> {
   ): Promise<Selection<unknown>>
   priority(binding: Binding, key: RegistryKey): Selection<unknown>
   multiset(binding: Binding, key: RegistryKey): Selection<unknown>
+  catalog(binding: Binding, namespace: IdentityKey): Selection<unknown>
 }
 
 export interface MemberAlgebra {
   readonly routing?: LifecycleTraceDispatchMode
-  activate(effects: ActivationEffects, args: unknown[], member: string): void
+  activate?(effects: ActivationEffects, args: unknown[], member: string): void
   call<Binding, Context>(
     calls: MemberCalls<Binding, Context>,
     binding: Binding,
@@ -92,9 +94,24 @@ function callbackAlgebra(member: Extract<ManagedMember, { kind: 'callback' }>): 
   return {
     routing: 'selection',
     activate(effects, args, name) {
-      const handler = lastHandler(args)
-      const { key, priority } = callbackPosition(member, args)
-      effects.register(name, key, handler, priority)
+      if (member.cataloged) {
+        const fields = ownData(args.pop(), 'callback contribution')
+        if (!fields.has('value') || !fields.has('handle') || fields.size !== 2) {
+          throw new TypeError('Expected a callback contribution with value and handle.')
+        }
+        const handler = lastHandler([fields.get('handle')])
+        const value = normalizeJson(fields.get('value'))
+        const { key, priority } = callbackPosition(member, args)
+        effects.register(name, key, handler, priority, undefined, {
+          namespace: member.namespace,
+          value,
+          code: canonicalJson(value),
+        })
+      } else {
+        const handler = lastHandler(args)
+        const { key, priority } = callbackPosition(member, args)
+        effects.register(name, key, handler, priority)
+      }
     },
     call(calls, binding, args, signal, request, context) {
       if (args.length === 0) throw new TypeError('Expected a callback request.')
@@ -159,6 +176,16 @@ function dataAlgebra({ namespace, policy }: Extract<ManagedMember, { kind: 'data
   }
 }
 
+function catalogAlgebra(namespace: IdentityKey): MemberAlgebra {
+  return {
+    async call(calls, binding, args, signal) {
+      if (args.length !== 0) throw new TypeError('Expected a catalog observation with no arguments.')
+      signal?.throwIfAborted()
+      return calls.catalog(binding, namespace)
+    },
+  }
+}
+
 const compiled = new WeakMap<ServiceProtocolMetadata, ReadonlyMap<string, MemberAlgebra>>()
 
 export function memberAlgebras(protocol: ServiceProtocolMetadata): ReadonlyMap<string, MemberAlgebra> {
@@ -182,6 +209,9 @@ export function memberAlgebras(protocol: ServiceProtocolMetadata): ReadonlyMap<s
       case 'data':
         members.set(name, dataAlgebra(member))
         break
+      case 'catalog-entries':
+        members.set(name, catalogAlgebra(member.namespace))
+        break
     }
   }
   compiled.set(protocol, members)
@@ -196,8 +226,9 @@ export function protocolActivation(
 ): object {
   const activation: Record<string, (...args: unknown[]) => void> = Object.create(null)
   for (const [name, member] of memberAlgebras(protocol)) {
-    if (permissions && !permissions.has(name)) continue
-    activation[name] = (...args) => effect(() => member.activate(effects, args, name))
+    const activate = member.activate
+    if (!activate || (permissions && !permissions.has(name))) continue
+    activation[name] = (...args) => effect(() => activate(effects, args, name))
   }
   return Object.freeze(activation)
 }

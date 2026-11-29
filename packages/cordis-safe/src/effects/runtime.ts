@@ -89,7 +89,13 @@ import {
 } from './provider-operation.js'
 import { continueOnce, executableResult, orderExecutables } from './executable.js'
 import { protocolMetadata, type AnyServiceProtocol, type HostOf } from './service-protocol.js'
-import { CallbackRegistry, selectByPriority, type RegistryEntry, type Selection } from './registry.js'
+import {
+  CallbackRegistry,
+  selectByPriority,
+  type RegistryEntry,
+  type Selection,
+  type RegistrationMetadata,
+} from './registry.js'
 import {
   isStartupBody,
   startupOperations,
@@ -365,6 +371,8 @@ class DirectRuntime implements LifecycleRuntime {
       this.#catalog(binding).observePriority(key, (owner) => owner.phase === 'active'),
     multiset: (binding, key) =>
       this.#catalog(binding).observeMultiset(key, (owner) => owner.phase === 'active'),
+    catalog: (binding, namespace) =>
+      binding.registry.observeCatalog(namespace, this.#registrationEligibility(binding)),
   }
 
   #catalog(binding: Binding): DataCatalog<Episode> {
@@ -794,6 +802,11 @@ class DirectRuntime implements LifecycleRuntime {
     return true
   }
 
+  #registrationEligibility(binding: Binding): (owner: Episode) => boolean {
+    const available = this.#activeLineage(binding.episode)
+    return (owner) => available && this.#activeView(owner)
+  }
+
   async #dispatch(
     binding: Binding,
     key: RegistryKey,
@@ -803,13 +816,13 @@ class DirectRuntime implements LifecycleRuntime {
     path?: ProviderPath,
   ): Promise<DispatchResult<unknown>> {
     const trace = this.#lifecycle
-    const available = this.#activeLineage(binding.episode)
+    const isEligible = this.#registrationEligibility(binding)
     let position: number | undefined
     let entry: Selection<RegistryEntry<Episode, Callback>>
     try {
       entry = binding.registry.select(
         key,
-        (owner) => available && this.#activeView(owner),
+        isEligible,
         trace &&
           ((canonical) => {
             position = trace.position(binding.registry, canonical)
@@ -843,13 +856,13 @@ class DirectRuntime implements LifecycleRuntime {
     path?: ProviderPath,
   ): Promise<EmissionResult> {
     const trace = this.#lifecycle
-    const available = this.#activeLineage(binding.episode)
+    const isEligible = this.#registrationEligibility(binding)
     let position: number | undefined
     let listeners: readonly RegistryEntry<Episode, Callback>[]
     try {
       listeners = binding.registry.activeEntries(
         topic,
-        (owner) => available && this.#activeView(owner),
+        isEligible,
         trace &&
           ((canonical) => {
             position = trace.position(binding.registry, canonical)
@@ -966,10 +979,10 @@ class DirectRuntime implements LifecycleRuntime {
         AbortSignal.prototype.throwIfAborted.call(signal)
         signal = AbortSignal.any([signal])
       }
-      const available = this.#activeLineage(binding.episode)
+      const isEligible = this.#registrationEligibility(binding)
       const eligible = binding.registry.activeEntries(
         key,
-        (owner) => available && this.#activeView(owner),
+        isEligible,
         trace &&
           ((canonical) => {
             position = trace.position(binding.registry, canonical)
@@ -1786,6 +1799,7 @@ class DirectRuntime implements LifecycleRuntime {
         priority?: number,
         orderKey?: string,
         member?: string,
+        metadata?: RegistrationMetadata,
       ) => {
         if (typeof handler !== 'function') throw new TypeError('Expected a registration callback.')
         const registration = trace ? this.#nextToken++ : undefined
@@ -1802,6 +1816,7 @@ class DirectRuntime implements LifecycleRuntime {
               position = trace.position(binding.registry, canonical)
             }),
           orderKey,
+          metadata,
         )
         this.#own(
           episode,
@@ -1820,8 +1835,8 @@ class DirectRuntime implements LifecycleRuntime {
         return protocolActivation(
           protocol,
           {
-            register: (member, key, handler, priority, orderKey) =>
-              commit(key, handler, priority, orderKey, member),
+            register: (member, key, handler, priority, orderKey, metadata) =>
+              commit(key, handler, priority, orderKey, member, metadata),
             contribute: (member, key, value, priority) => {
               const token = trace ? this.#nextToken++ : undefined
               const catalog = this.#catalog(binding)
