@@ -1,0 +1,15 @@
+{
+  "name": "cordis-safe-dsh-whale-widget-comparison",
+  "private": true,
+  "type": "module",
+  "version": "0.0.0",
+  "engines": {
+    "node": ">=24"
+  },
+  "scripts": {
+    "test": "node ../../dsh-free-search-settings/fixture/run.mjs whale"
+  },
+  "dependencies": {
+    "dsh-whale-widget": "0.4.2"
+  }
+}

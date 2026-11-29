@@ -37,7 +37,7 @@ The plugin prints `Available commands: help` as the result of the command.
 
 - The [HTTP and SQLite application](docs/tutorials/building-an-http-app.md) serves notebooks with separate configurations, private services, and an async database startup.
 - The [Agent Harness](docs/tutorials/building-an-agent.md) runs real file tools, stores SQLite sessions, and compares managed retirement with a native Cordis adapter.
-- The [DSH migrations](examples/dsh-free-search-settings) exercise authenticated settings changes, route competition, and real tool publications. The [coupled example](examples/dsh-free-search-settings#one-profile-from-settings-edit-to-tool-invocation) follows an edit through the settings event to a new tool version in the same profile. The [cache tool comparison](examples/dsh-free-search-cache) includes a matching workload benchmark.
+- The [DSH migrations](examples/dsh-free-search-settings) exercise authenticated settings changes, route competition, and real tool publications. The [coupled example](examples/dsh-free-search-settings#one-profile-from-settings-edit-to-tool-invocation) follows an edit through the settings event to a new tool version in the same profile. The [cache tool comparison](examples/dsh-free-search-cache) includes a matching workload benchmark. The [Whale widget comparison](examples/dsh-whale-widget) holds a real HTTP request through replacement of its route owner.
 
 ## Development and verification
 

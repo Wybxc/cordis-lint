@@ -96,7 +96,9 @@ import {
 } from './conformance/managed-clean-evidence.mjs'
 import {
   runRetirementSchedulingEvidence,
+  runRoutingCleanupQueueEvidence,
   verifyRetirementScheduling,
+  verifyRoutingCleanupQueue,
 } from './conformance/retirement-scheduling-evidence.mjs'
 import { verifyGroupedManagedUpdates, verifyManagedUpdates } from './conformance/managed-update.mjs'
 import {
@@ -209,6 +211,13 @@ await withRocqReference(
     console.log(
       `Rocq retirement scheduling: ${retirementScheduling.receipts} receipts and ${retirementScheduling.probes} refused scheduling probes.`,
     )
+    const routingQueue = verifyRoutingCleanupQueue(
+      retirementSchedulingReplay,
+      await runRoutingCleanupQueueEvidence(api),
+    )
+    console.log(
+      `Rocq routing cleanup queue: ${routingQueue.receipts} receipts and ${routingQueue.probes} refused locked pump boundaries.`,
+    )
     const releasedClean = await runManagedCleanEvidence(api)
     const leakedClean = await runManagedCleanEvidence(api, { throwAfterRelease: true })
     compareManagedCleanOutcomes(releasedClean, leakedClean)
@@ -302,6 +311,10 @@ await withRocqReference(
       const { verifyCoupledChronology } =
         await import('../examples/dsh-free-search-settings/fixture/verify-coupled.mjs')
       verifyCoupledChronology(chronologicalReplay)
+    }
+    if (process.env.CORDIS_VERIFY_WHALE === '1') {
+      const { verifyWhaleRetirement } = await import('../examples/dsh-whale-widget/fixture/verify.mjs')
+      verifyWhaleRetirement(retirementSchedulingReplay)
     }
     verifyReactiveProgress(chronologicalReplay, await runReactiveProgressEvidence(api))
     verifyCausalGenerationEvidence(

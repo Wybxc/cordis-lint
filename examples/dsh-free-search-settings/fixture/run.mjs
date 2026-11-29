@@ -7,7 +7,12 @@ import { fileURLToPath } from 'node:url'
 export function runFixture(test, { traceChronological = false } = {}) {
   const work = mkdtempSync(join(tmpdir(), 'cordis-free-search-settings-'))
   try {
-    const scenario = test === 'coupled' ? './coupled.mjs' : './compare.mjs'
+    const scenario =
+      test === 'whale'
+        ? '../../dsh-whale-widget/fixture/held-widget.mjs'
+        : test === 'coupled'
+          ? './coupled.mjs'
+          : './compare.mjs'
     const chronologyFile = traceChronological ? join(work, 'chronology.json') : undefined
     const child = [process.execPath, fileURLToPath(new URL(scenario, import.meta.url))]
     const network = [
