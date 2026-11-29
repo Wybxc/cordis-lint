@@ -1,0 +1,274 @@
+{
+  "schema": 1,
+  "cases": [
+    {
+      "id": "signed-zero",
+      "split": "development",
+      "group": "numeric-partition",
+      "project": "benchmarks/corpora/primitive-guards/tsconfig.json",
+      "file": "benchmarks/corpora/primitive-guards/programs.ts",
+      "property": "ordered-continuation",
+      "phase": "handler",
+      "anchor": {
+        "text": "(signedZero, next) => {"
+      },
+      "truth": "satisfies",
+      "behavior": "ordered-numbers",
+      "rationale": "The disjoint comparisons use the same mathematical zero. NaN satisfies neither. A runtime type check excludes coercion.",
+      "oracle": {
+        "kind": "actual-ordered-runtime-and-source-reasoning",
+        "detail": "oracle.mjs invokes the original registered callback through production cordis-safe with fresh ECMAScript inputs and inspects the exact continuation ticket and terminal entry."
+      }
+    },
+    {
+      "id": "reversed-alias",
+      "split": "development",
+      "group": "numeric-partition",
+      "project": "benchmarks/corpora/primitive-guards/tsconfig.json",
+      "file": "benchmarks/corpora/primitive-guards/programs.ts",
+      "property": "ordered-continuation",
+      "phase": "handler",
+      "anchor": {
+        "text": "(reversedInput, next) => {"
+      },
+      "truth": "satisfies",
+      "behavior": "ordered-numbers",
+      "rationale": "Operand reversal preserves each inequality and the const alias has the same value. Both signed zeros share the pivot.",
+      "oracle": {
+        "kind": "actual-ordered-runtime-and-source-reasoning",
+        "detail": "oracle.mjs invokes the original registered callback through production cordis-safe with fresh ECMAScript inputs and inspects the exact continuation ticket and terminal entry."
+      },
+      "variantOf": "signed-zero"
+    },
+    {
+      "id": "equality-complement",
+      "split": "development",
+      "group": "numeric-partition",
+      "project": "benchmarks/corpora/primitive-guards/tsconfig.json",
+      "file": "benchmarks/corpora/primitive-guards/programs.ts",
+      "property": "ordered-continuation",
+      "phase": "handler",
+      "anchor": {
+        "text": "(equalityInput, next) => {"
+      },
+      "truth": "satisfies",
+      "behavior": "all-numbers",
+      "rationale": "Strict equality and inequality against the same numeric zero partition all numbers, including NaN.",
+      "oracle": {
+        "kind": "actual-ordered-runtime-and-source-reasoning",
+        "detail": "oracle.mjs invokes the original registered callback through production cordis-safe with fresh ECMAScript inputs and inspects the exact continuation ticket and terminal entry."
+      }
+    },
+    {
+      "id": "short-circuit-complement",
+      "split": "development",
+      "group": "boolean-completion",
+      "project": "benchmarks/corpora/primitive-guards/tsconfig.json",
+      "file": "benchmarks/corpora/primitive-guards/programs.ts",
+      "property": "ordered-continuation",
+      "phase": "handler",
+      "anchor": {
+        "text": "(shortInput, next) => {"
+      },
+      "truth": "satisfies",
+      "behavior": "all-numbers",
+      "rationale": "The short-circuit RHS executes only on the saved true predicate; its exact complement controls the second site.",
+      "oracle": {
+        "kind": "actual-ordered-runtime-and-source-reasoning",
+        "detail": "oracle.mjs invokes the original registered callback through production cordis-safe with fresh ECMAScript inputs and inspects the exact continuation ticket and terminal entry."
+      },
+      "variantOf": "equality-complement"
+    },
+    {
+      "id": "disjunction-complement",
+      "split": "development",
+      "group": "boolean-completion",
+      "project": "benchmarks/corpora/primitive-guards/tsconfig.json",
+      "file": "benchmarks/corpora/primitive-guards/programs.ts",
+      "property": "ordered-continuation",
+      "phase": "handler",
+      "anchor": {
+        "text": "(disjunctive, next) => {"
+      },
+      "truth": "satisfies",
+      "behavior": "all-numbers",
+      "rationale": "A pure disjunction and its negation are complementary on the same numeric input. NaN takes the negated branch.",
+      "oracle": {
+        "kind": "actual-ordered-runtime-and-source-reasoning",
+        "detail": "oracle.mjs invokes the original registered callback through production cordis-safe with fresh ECMAScript inputs and inspects the exact continuation ticket and terminal entry."
+      }
+    },
+    {
+      "id": "different-pivots",
+      "split": "development",
+      "group": "numeric-partition",
+      "project": "benchmarks/corpora/primitive-guards/tsconfig.json",
+      "file": "benchmarks/corpora/primitive-guards/programs.ts",
+      "property": "ordered-continuation",
+      "phase": "handler",
+      "anchor": {
+        "text": "(twoPivots, next) => {"
+      },
+      "truth": "satisfies",
+      "behavior": "outside-minus-one-to-one",
+      "rationale": "Values strictly below minus one and values at least one are disjoint even though the pivots differ.",
+      "oracle": {
+        "kind": "actual-ordered-runtime-and-source-reasoning",
+        "detail": "oracle.mjs invokes the original registered callback through production cordis-safe with fresh ECMAScript inputs and inspects the exact continuation ticket and terminal entry."
+      }
+    },
+    {
+      "id": "inline-type-guard",
+      "split": "development",
+      "group": "numeric-partition",
+      "project": "benchmarks/corpora/primitive-guards/tsconfig.json",
+      "file": "benchmarks/corpora/primitive-guards/programs.ts",
+      "property": "ordered-continuation",
+      "phase": "handler",
+      "anchor": {
+        "text": "(inlineType, next) => {"
+      },
+      "truth": "satisfies",
+      "behavior": "ordered-numbers",
+      "rationale": "Each lazy operand is reached only for a genuine number. Both conditions use the same zero pivot.",
+      "oracle": {
+        "kind": "actual-ordered-runtime-and-source-reasoning",
+        "detail": "oracle.mjs invokes the original registered callback through production cordis-safe with fresh ECMAScript inputs and inspects the exact continuation ticket and terminal entry."
+      },
+      "variantOf": "signed-zero"
+    },
+    {
+      "id": "zero-overlap",
+      "split": "development",
+      "group": "numeric-overlap",
+      "project": "benchmarks/corpora/primitive-guards/tsconfig.json",
+      "file": "benchmarks/corpora/primitive-guards/programs.ts",
+      "property": "ordered-continuation",
+      "phase": "handler",
+      "anchor": {
+        "text": "(zeroOverlap, next) => {"
+      },
+      "truth": "violates",
+      "behavior": "overlap-zero",
+      "rationale": "Both non-strict comparisons accept positive and negative zero. NaN accepts neither.",
+      "oracle": {
+        "kind": "actual-ordered-runtime-and-source-reasoning",
+        "detail": "oracle.mjs invokes the original registered callback through production cordis-safe with fresh ECMAScript inputs and inspects the exact continuation ticket and terminal entry."
+      }
+    },
+    {
+      "id": "unordered-overlap",
+      "split": "development",
+      "group": "numeric-overlap",
+      "project": "benchmarks/corpora/primitive-guards/tsconfig.json",
+      "file": "benchmarks/corpora/primitive-guards/programs.ts",
+      "property": "ordered-continuation",
+      "phase": "handler",
+      "anchor": {
+        "text": "(unorderedInput, next) => {"
+      },
+      "truth": "violates",
+      "behavior": "overlap-nan",
+      "rationale": "Both unnegated comparisons are false at NaN, so both negations are true.",
+      "oracle": {
+        "kind": "actual-ordered-runtime-and-source-reasoning",
+        "detail": "oracle.mjs invokes the original registered callback through production cordis-safe with fresh ECMAScript inputs and inspects the exact continuation ticket and terminal entry."
+      }
+    },
+    {
+      "id": "short-circuit-repeat",
+      "split": "development",
+      "group": "boolean-completion",
+      "project": "benchmarks/corpora/primitive-guards/tsconfig.json",
+      "file": "benchmarks/corpora/primitive-guards/programs.ts",
+      "property": "ordered-continuation",
+      "phase": "handler",
+      "anchor": {
+        "text": "(guardedNumber, next) => {"
+      },
+      "truth": "violates",
+      "behavior": "overlap-positive",
+      "rationale": "Positive inputs reach the lazy RHS and then the non-strict second test. Zero reaches only the second.",
+      "oracle": {
+        "kind": "actual-ordered-runtime-and-source-reasoning",
+        "detail": "oracle.mjs invokes the original registered callback through production cordis-safe with fresh ECMAScript inputs and inspects the exact continuation ticket and terminal entry."
+      }
+    },
+    {
+      "id": "erased-number-contract",
+      "split": "development",
+      "group": "external-value",
+      "project": "benchmarks/corpora/primitive-guards/tsconfig.json",
+      "file": "benchmarks/corpora/primitive-guards/programs.ts",
+      "property": "ordered-continuation",
+      "phase": "handler",
+      "anchor": {
+        "text": "(typedOnly, next) => {"
+      },
+      "truth": "contract-dependent",
+      "behavior": "erased-contract",
+      "rationale": "A number-only host makes the two comparisons exclusive. An object can yield positive then negative on genuine coercions. The TypeScript assertion has no runtime check.",
+      "oracle": {
+        "kind": "actual-ordered-runtime-and-source-reasoning",
+        "detail": "oracle.mjs invokes the original registered callback through production cordis-safe with fresh ECMAScript inputs and inspects the exact continuation ticket and terminal entry."
+      }
+    },
+    {
+      "id": "getter-snapshot",
+      "split": "development",
+      "group": "external-value",
+      "project": "benchmarks/corpora/primitive-guards/tsconfig.json",
+      "file": "benchmarks/corpora/primitive-guards/programs.ts",
+      "property": "ordered-continuation",
+      "phase": "handler",
+      "anchor": {
+        "text": "(boxedSnapshot, next) => {"
+      },
+      "truth": "satisfies",
+      "behavior": "getter-snapshot",
+      "rationale": "Both comparisons use one captured read, so even an accessor returning different values cannot change the primitive between guards.",
+      "oracle": {
+        "kind": "actual-ordered-runtime-and-source-reasoning",
+        "detail": "oracle.mjs invokes the original registered callback through production cordis-safe with fresh ECMAScript inputs and inspects the exact continuation ticket and terminal entry."
+      }
+    },
+    {
+      "id": "getter-twice",
+      "split": "development",
+      "group": "external-value",
+      "project": "benchmarks/corpora/primitive-guards/tsconfig.json",
+      "file": "benchmarks/corpora/primitive-guards/programs.ts",
+      "property": "ordered-continuation",
+      "phase": "handler",
+      "anchor": {
+        "text": "(boxedTwice, next) => {"
+      },
+      "truth": "violates",
+      "behavior": "getter-twice",
+      "rationale": "A JavaScript getter can return positive and then non-positive on distinct accesses, reaching both attempts.",
+      "oracle": {
+        "kind": "actual-ordered-runtime-and-source-reasoning",
+        "detail": "oracle.mjs invokes the original registered callback through production cordis-safe with fresh ECMAScript inputs and inspects the exact continuation ticket and terminal entry."
+      }
+    },
+    {
+      "id": "written-predicate",
+      "split": "development",
+      "group": "external-value",
+      "project": "benchmarks/corpora/primitive-guards/tsconfig.json",
+      "file": "benchmarks/corpora/primitive-guards/programs.ts",
+      "property": "ordered-continuation",
+      "phase": "handler",
+      "anchor": {
+        "text": "(recordInput, next) => {"
+      },
+      "truth": "violates",
+      "behavior": "all-inputs",
+      "rationale": "The own Boolean field is overwritten before testing it, so the first attempt and the following attempt are both reached.",
+      "oracle": {
+        "kind": "actual-ordered-runtime-and-source-reasoning",
+        "detail": "oracle.mjs invokes the original registered callback through production cordis-safe with fresh ECMAScript inputs and inspects the exact continuation ticket and terminal entry."
+      }
+    }
+  ]
+}

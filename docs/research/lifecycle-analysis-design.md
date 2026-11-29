@@ -293,6 +293,22 @@ separate analysis. The selected examples are now regression cases.
 [Notebook source](../../examples/lifecycle-effects/app.ts) ·
 [Comparison](../../benchmarks/corpora/lifecycle/deployment-comparison.json)
 
+## Primitive guards and lexical frames
+
+The [primitive guard cohort](../../benchmarks/corpora/primitive-guards)
+pairs 14 independently labeled subjects with 322 controlled deployments.
+Inputs include signed zero, NaN, infinities, and objects with changing
+coercion or getter results. The current analyzer certifies six of eight
+safe subjects and recognizes all five violations as Unknown.
+
+A separate runtime regression exercises a closure from one factory
+invocation during a second invocation of the same factory. The old analyzer
+reported zero continuation attempts after reading the second invocation's
+flag. The actual runtime reached the duplicate guard. The current
+analysis keeps the saved frame and identifies the repeat. A late
+initializer can supply a slot only from its defining invocation.
+[Affine regression](../../packages/eslint-plugin-cordis/test/affine-continuation.test.mjs)
+
 ## Independently witnessed application failures
 
 Three additional subjects were selected from working applications and replayed
