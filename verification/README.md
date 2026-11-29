@@ -1132,5 +1132,11 @@ committed capture for an explicit program failure and the prospective complete c
 for a retry. The proofs preserve Optional well-formedness under their stated premises.
 [Upstream `4c9c199`](https://github.com/alpha-beta-eta/cordis-rocq/commit/4c9c199b8f2f33149b84a76a589d9f5dd43d2e82)
 
-The current pin also synchronizes the upstream EDSL notes with the current extension proofs.
+The `740a0a4` revision synchronizes the upstream EDSL notes with the extension proofs.
 [Upstream `740a0a4`](https://github.com/alpha-beta-eta/cordis-rocq/commit/740a0a4c7ae669aaf938847545d784f4ef85e2a5)
+
+The current `138023d` pin adds upstream JavaScript EDSL runtime and differential test updates
+covering restart, failures scoped to their view, and release failure reporting. The root Rocq
+manifest and the `theories`, `keys`, and `errors` directories used by downstream verification
+are byte-identical to the previous pin.
+[Upstream `138023d`](https://github.com/alpha-beta-eta/cordis-rocq/commit/138023d251723f2c7655404b5c4cfb5a3a09d186)
