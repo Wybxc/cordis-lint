@@ -1304,8 +1304,39 @@ export const ordinaryRoots = Object.freeze([Host])
   assert.equal(assembly.ranks, undefined)
   assert.deepEqual(
     assembly.rows.map(({ name }) => name),
-    ['host'],
+    ['host', 'plugin', 'effect'],
   )
+  assert.equal(assembly.reactionCatalog.status, 'verified')
+  const [host, owner, effect] = assembly.rows
+  const [edge] = owner.declaredReactions
+  assert.equal(edge.component.id, effect.component.id)
+  assert.equal(edge.service.id, host.provisions[0].service.id)
+  assert.equal(edge.projection.id, effect.requirements[0].projections[0].reference.id)
+  assert.deepEqual(assembly.reactionCatalog.ranks, [
+    [host.component.id, 0],
+    [owner.component.id, 0],
+    [effect.component.id, 1],
+  ])
+  const lexicalCli = spawnSync(
+    process.execPath,
+    [
+      bin,
+      'inspect',
+      '--effects',
+      '--lexical',
+      '--project',
+      item.config,
+      '--entry',
+      'effects.ts',
+      '--format',
+      'json',
+    ],
+    { cwd: item.root, encoding: 'utf8' },
+  )
+  assert.equal(lexicalCli.status, 1, lexicalCli.stderr)
+  const json = JSON.parse(lexicalCli.stdout)
+  assert.equal(json.status, 'unknown')
+  assert.deepEqual(json.reactionCatalog, assembly.reactionCatalog)
   const ordinary = inspectEffectsAssembly(item.config, {
     entry: 'effects.ts',
     exportName: 'ordinaryRoots',
@@ -1313,6 +1344,160 @@ export const ordinaryRoots = Object.freeze([Host])
   })
   assert.equal(ordinary.status, 'candidate')
   assert.equal(ordinary.lexical.status, 'candidate')
+})
+
+test('reaction placement resolves imported subject lanes and independent lexical private lanes', async (context) => {
+  const item = fixture(
+    context,
+    `
+import { defineComponent, defineRealm, defineService, local, select } from 'cordis-safe'
+const Tools = defineService('tools', {})
+const Exact = select(Tools, {})
+const Shared = defineRealm('shared')
+const Tenant = defineRealm('tenant', { imports: [{ service: Tools, from: Shared, allow: [Exact] }] })
+const Agent = defineComponent({ name: 'agent', exports: [Tools] }, ctx => ctx.provide(Tools))
+const Private = defineComponent({ name: 'local branch', requires: [local(Tools)] }, () => {})
+const Effect = defineComponent({
+  name: 'effect',
+  requires: [Exact],
+  provides: [Tools],
+  children: [Private],
+}, ctx => {
+  ctx.provide(Tools)
+  ctx.spawn(Private, undefined)
+})
+const Plugin = defineComponent({ name: 'plugin', reactions: [{ component: Effect, subject: Exact }] }, () => {})
+export const roots = Object.freeze([
+  Object.freeze({ realm: Shared, component: Agent }),
+  Object.freeze({ realm: Tenant, component: Plugin }),
+])
+`,
+  )
+  assert.deepEqual(ts.getPreEmitDiagnostics(item.program), [])
+  const result = inspectEffectsAssembly(item.config, { entry: 'effects.ts', lexical: true })
+  assert.equal(result.reactionCatalog.status, 'verified', JSON.stringify(result.issues))
+  assert.equal(result.lexical.status, 'unknown')
+  const [agent, plugin, effect, branch] = result.rows
+  assert.equal(plugin.declaredReactions[0].service.id, agent.provisions[0].service.id)
+  assert.equal(effect.requirements[0].service.id, agent.provisions[0].service.id)
+  assert.equal(branch.requirements[0].service.id, effect.provisions[0].service.id)
+  assert.notEqual(effect.provisions[0].service.id, agent.provisions[0].service.id)
+  assert.deepEqual(
+    result.reactionCatalog.ranks.map(([, rank]) => rank),
+    [0, 0, 1, 2],
+  )
+  const output = join(item.root, 'effects.mjs')
+  writeFileSync(
+    output,
+    ts.transpileModule(item.contents, {
+      compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2022 },
+    }).outputText,
+  )
+  const { roots } = await import(pathToFileURL(output))
+  assert.doesNotThrow(() => createLifecycleRuntime({ roots }))
+})
+
+test('reaction declaration audit refuses unsafe closure and keeps opaque edges unknown', (context) => {
+  const item = fixture(
+    context,
+    `
+import { defineComponent, defineService, select } from 'cordis-safe'
+const Tools = defineService('tools', {})
+const Policy = defineService('policy', {})
+const Exact = select(Tools, {})
+const Equivalent = select(Tools, {})
+const Effect = defineComponent({ name: 'effect', requires: [Exact] }, () => {})
+const Wrong = defineComponent({ name: 'wrong subject alias', requires: [Equivalent] }, () => {})
+const WrongDirect = defineComponent({
+  name: 'wrong direct grant',
+  reactions: [{ component: Wrong, subject: Exact }],
+}, () => {})
+const Optional = defineComponent({ name: 'optional subject', optional: [Exact] }, () => {})
+const WrongOptional = defineComponent({
+  name: 'wrong optional grant',
+  reactions: [{ component: Optional, subject: Exact }],
+}, () => {})
+const PrivateUser = defineComponent({ name: 'missing private', requires: [Exact, Policy] }, () => {})
+const WrongInheritance = defineComponent({
+  name: 'missing inherited global',
+  reactions: [{ component: PrivateUser, subject: Exact }],
+}, () => {})
+
+const Leaf = defineComponent({ name: 'broad leaf', requires: [Tools] }, () => {})
+const Middle = defineComponent({ name: 'middle', optional: [Exact], children: [Leaf] }, () => {})
+const Descendant = defineComponent({ name: 'effect with descendant', requires: [Exact], children: [Middle] }, () => {})
+const WrongDescendant = defineComponent({
+  name: 'wrong descendant grant',
+  reactions: [{ component: Descendant, subject: Exact }],
+}, () => {})
+
+const Shadow = defineComponent({ name: 'own shadow', requires: [Exact], provides: [Tools] }, ctx => ctx.provide(Tools))
+const WrongShadow = defineComponent({
+  name: 'wrong provisions',
+  reactions: [{ component: Shadow, subject: Exact }],
+}, () => {})
+const Exporting = defineComponent({ name: 'exporting effect', requires: [Exact], exports: [Policy] }, ctx => ctx.provide(Policy))
+const WrongRank = defineComponent({
+  name: 'cycle through reaction edge',
+  requires: [Policy],
+  reactions: [{ component: Exporting, subject: Exact }],
+}, () => {})
+const Duplicate = defineComponent({
+  name: 'duplicate target',
+  reactions: [{ component: Effect, subject: Exact }, { component: Effect, subject: Exact }],
+}, () => {})
+const indirect = () => Exact
+const opaqueSubject = indirect()
+const Opaque = defineComponent({
+  name: 'opaque subject expression',
+  reactions: [{ component: Effect, subject: opaqueSubject }],
+}, () => {})
+export const wrongDirect = Object.freeze([WrongDirect])
+export const wrongOptional = Object.freeze([WrongOptional])
+export const wrongInheritance = Object.freeze([WrongInheritance])
+export const wrongDescendant = Object.freeze([WrongDescendant])
+export const wrongShadow = Object.freeze([WrongShadow])
+export const wrongRank = Object.freeze([WrongRank])
+export const duplicate = Object.freeze([Duplicate])
+export const opaque = Object.freeze([Opaque])
+`,
+  )
+  assert.deepEqual(ts.getPreEmitDiagnostics(item.program), [])
+  function inspect(exportName) {
+    return inspectEffectsAssembly(item.config, { entry: 'effects.ts', exportName, lexical: true })
+  }
+  for (const [entry, message] of [
+    ['wrongDirect', /must require its exact global subject grant/],
+    ['wrongOptional', /must require its exact global subject grant/],
+    ['wrongInheritance', /cannot inherit global service/],
+    ['wrongDescendant', /broad leaf must inherit the exact reaction subject grant/],
+    ['wrongShadow', /own shadow cannot provide its captured reaction subject lane/],
+    ['wrongRank', /child and reaction edges and export dependencies contain a cycle/],
+    ['duplicate', /can declare a reaction target only once/],
+  ]) {
+    const value = inspect(entry)
+    assert.equal(value.status, 'refused')
+    assert.equal(value.lexical.status, 'refused')
+    assert.equal(value.reactionCatalog.status, 'refused')
+    assert.equal(value.reactionCatalog.ranks, undefined)
+    assert.ok(
+      value.issues.some(
+        ({ check, verdict, message: actual, at }) =>
+          check === 'reactions' &&
+          verdict === 'refused' &&
+          at?.file === 'effects.ts' &&
+          message.test(actual),
+      ),
+      JSON.stringify(value.issues),
+    )
+  }
+  const opaque = inspect('opaque')
+  assert.equal(opaque.status, 'unknown')
+  assert.equal(opaque.reactionCatalog.status, 'unknown')
+  const issue = opaque.issues.find(({ check }) => check === 'reactions')
+  assert.equal(issue.verdict, 'unknown')
+  assert.match(issue.message, /immutable service or projection for the reaction subject/)
+  assert.match(item.contents.split('\n')[issue.at.line - 1], /subject: opaqueSubject/)
 })
 
 test('managed callbacks and drivers reject only authentic host reaction calls', (context) => {

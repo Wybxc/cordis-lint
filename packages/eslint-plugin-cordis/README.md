@@ -99,6 +99,18 @@ identity. Use `analyzeNativeSource(program, source)` for migration findings or
 `analyzeProject('./tsconfig.json', { mode: 'native' })` for a coverage-aware project audit.
 Native coverage receives an unknown verdict and contributes zero verified obligations.
 
+## Inspecting direct reaction declarations
+
+Pass an exported frozen root array to `cordis-lint inspect --effects --project tsconfig.json --entry src/app.ts --format json`.
+The report lists each literal reaction target with its resolved subject lane and
+exact projection, when present. `reactionCatalog` checks the selected placement
+graph, including dormant declared descendants. It reports the ranks when the
+subject grants, inheritance, and ownership constraints can all be established.
+
+A verified declaration catalog is independent of checking activation bodies and
+attached generations at runtime. Reaction-bearing selections keep the existing
+source certificate unknown. The inspection command exits with status 1 in this case.
+
 ## CLI
 
 ```sh

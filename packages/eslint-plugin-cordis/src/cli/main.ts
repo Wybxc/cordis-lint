@@ -276,6 +276,7 @@ function inspectEffectSource(
             exportName: assembly.exportName,
             realms: assembly.realms,
             programBound: assembly.programBound,
+            reactionCatalog: assembly.reactionCatalog,
             rawStatus: assembly.status,
           }
         : assembly,
@@ -289,6 +290,8 @@ function inspectEffectSource(
     } else {
       for (const [check, verdict] of Object.entries(assembly.checks)) io.out(`  ${check} ${verdict}\n`)
     }
+    if (assembly.reactionCatalog)
+      io.out('  Reaction declaration catalog ' + assembly.reactionCatalog.status + '\n')
     if (assembly.programBound !== undefined)
       io.out(`Structural program bound ${assembly.programBound}\n`)
     for (const issue of candidate.issues) {

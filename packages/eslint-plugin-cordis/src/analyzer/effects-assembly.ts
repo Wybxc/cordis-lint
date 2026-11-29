@@ -3,6 +3,7 @@ import { dirname, isAbsolute, relative, resolve, sep } from 'node:path'
 import { DEFAULT_ACTIVATION_EFFECT_LIMIT } from 'cordis-safe'
 import ts from 'typescript'
 import { expandLexicalCatalog, type LexicalContext } from './lexical-catalog.js'
+import { rankReactionCatalog } from './effects-reaction-catalog.js'
 import { effectDeclarations } from './effects-source.js'
 import { constInitializer } from './native-provenance.js'
 import { parseProject } from './project.js'
@@ -49,6 +50,13 @@ type Step =
     }
   | { readonly op: 'spawn'; readonly component: Reference; readonly at: SourceOccurrence }
 
+export interface DeclaredReaction {
+  readonly component: Reference
+  readonly service: Reference
+  readonly projection?: Reference
+  readonly at: SourceOccurrence
+}
+
 export interface Row {
   readonly component: Reference
   readonly realm?: Reference
@@ -65,12 +73,13 @@ export interface Row {
   }[]
   readonly provisions: readonly { readonly service: Reference; readonly priority: number | null }[]
   readonly declaredChildren: readonly Reference[]
+  readonly declaredReactions?: readonly DeclaredReaction[]
   readonly resources: readonly Reference[]
   readonly word?: readonly Step[]
 }
 
 interface Issue {
-  readonly check: Check
+  readonly check: Check | 'reactions'
   readonly verdict: 'refused' | 'unknown'
   readonly message: string
   readonly at?: SourceOccurrence
@@ -105,6 +114,11 @@ export interface EffectsAssembly {
     readonly imports: readonly RealmImport[]
   }[]
   readonly rows: readonly Row[]
+  /** Covers literal declaration edges only. Attachments and their bodies require separate evidence. */
+  readonly reactionCatalog?: {
+    readonly status: Judgment
+    readonly ranks?: readonly (readonly [component: string, rank: number])[]
+  }
   readonly lexical?: LexicalAssembly
   /** Bound on the structural provide, provideAsync and spawn projection. */
   readonly programBound?: number
@@ -243,6 +257,7 @@ const userRows = [
   'provides',
   'exports',
   'children',
+  'reactions',
   'resources',
 ]
 
@@ -404,6 +419,7 @@ export function inspectEffectsAssembly(
   >()
   const realms = new Map<ts.CallExpression, RealmDefinition>()
   const resolving = new Set<ts.CallExpression>()
+  let hasReactionMetadata = false
   const paths = new Map<ts.SourceFile, string>()
   const sources = new Map<string, number>()
   const relativePath = (file: string) => relative(directory, file).split(sep).join('/')
@@ -543,7 +559,7 @@ export function inspectEffectsAssembly(
     realms.set(call, realm)
     return realm
   }
-  function addUnknown(check: Check, error: Unknown): void {
+  function addUnknown(check: Issue['check'], error: Unknown): void {
     let at: SourceOccurrence | undefined
     try {
       if (error.at) at = site(error.at)
@@ -552,10 +568,63 @@ export function inspectEffectsAssembly(
     }
     issues.push({ check, at, verdict: 'unknown', message: error.message })
   }
+  function refuseReaction(at: SourceOccurrence, message: string): void {
+    issues.push({ check: 'reactions', at, verdict: 'refused', message })
+  }
+  function reactionEdges(
+    input: ts.Expression | undefined,
+    realm: RealmDefinition | undefined,
+  ): readonly DeclaredReaction[] | undefined {
+    if (!input) return
+    hasReactionMetadata = true
+    const reactions: DeclaredReaction[] = []
+    const components = new Set<string>()
+    try {
+      for (const entry of elements(input)) {
+        const record = fields(entry, ['component', 'subject'])
+        const effect = record.get('component')
+        const subject = record.get('subject')
+        if (!effect || !subject) {
+          throw new Unknown(entry, 'Expected component and subject in the reaction declaration.')
+        }
+        const component = token(effect, 'component', realm)
+        const constructor = declarations.singleton(subject)
+        if (!constructor || declarations.kind(constructor) === 'component') {
+          throw new Unknown(
+            subject,
+            'Expected an immutable service or projection for the reaction subject.',
+          )
+        }
+        const access = reference(constructor, 'service')
+        const protocol = protocolOf(constructor)
+        const imported = realm?.imports.get(protocol.id)
+        if (imported?.allow && !imported.allow.some(({ id }) => id === access.id)) {
+          refuseReaction(site(subject), 'Realm does not grant this exact reaction subject reference.')
+        }
+        const at = site(entry)
+        if (components.has(component.id)) {
+          refuseReaction(at, 'A component can declare a reaction target only once.')
+          continue
+        }
+        components.add(component.id)
+        reactions.push({
+          component,
+          service: laneOf(protocol, imported?.origin ?? realm?.reference),
+          ...(declarations.projection(constructor) && { projection: access }),
+          at,
+        })
+      }
+    } catch (error) {
+      if (!(error instanceof Unknown)) throw error
+      addUnknown('reactions', error)
+    }
+    return reactions
+  }
   function row(call: ts.CallExpression, component: Reference, realm?: RealmDefinition): Row {
     if (call.arguments.length !== 2)
       throw new Unknown(call, 'Expected a two-argument component definition.')
     const data = fields(call.arguments[0], userRows)
+    const declaredReactions = reactionEdges(data.get('reactions'), realm)
     const title = data.get('name')
     const name = title && unwrap(title)
     if (!name || !ts.isStringLiteralLike(name) || !name.text.trim()) {
@@ -763,6 +832,7 @@ export function inspectEffectsAssembly(
       requirements,
       provisions,
       declaredChildren,
+      ...(declaredReactions && { declaredReactions }),
       resources,
       word,
     }
@@ -814,8 +884,23 @@ export function inspectEffectsAssembly(
     }
   }
   const allRows = roots.length > 0 && rows.length === pending.size
-  const complete = allRows && rows.every((item) => item.word !== undefined)
-  const ranks = rowChecks(roots, rows, complete, issues)
+  const complete = !hasReactionMetadata && allRows && rows.every((item) => item.word !== undefined)
+  const ranks = hasReactionMetadata ? undefined : rowChecks(roots, rows, complete, issues)
+  let reactionCatalog: EffectsAssembly['reactionCatalog']
+  if (hasReactionMetadata) {
+    const refusal = () =>
+      issues.some(
+        ({ check, verdict }) => (check === 'reactions' || check === 'source') && verdict === 'refused',
+      )
+    const known = allRows && !issues.some(({ check }) => check === 'reactions')
+    const reactionRanks =
+      known && !refusal() ? rankReactionCatalog(roots, rows, refuseReaction) : undefined
+    reactionCatalog = refusal()
+      ? { status: 'refused' }
+      : reactionRanks
+        ? { status: 'verified', ranks: reactionRanks }
+        : { status: 'unknown' }
+  }
   const judge = (check: Check, eligible: boolean): Judgment =>
     issues.some((issue) => issue.check === check && issue.verdict === 'refused')
       ? 'refused'
@@ -831,11 +916,12 @@ export function inspectEffectsAssembly(
     localCapture: judge('localCapture', ranks !== undefined),
     requiredOnly: judge('requiredOnly', allRows),
   }
-  const status = Object.values(checks).includes('refused')
-    ? 'refused'
-    : Object.values(checks).includes('unknown')
-      ? 'unknown'
-      : 'candidate'
+  const status =
+    reactionCatalog?.status === 'refused' || Object.values(checks).includes('refused')
+      ? 'refused'
+      : Object.values(checks).includes('unknown')
+        ? 'unknown'
+        : 'candidate'
   const lexical = expandLexical ? lexicalAssembly(roots, rows, complete, issues) : undefined
   const programBound = complete
     ? rows.reduce((max, item) => Math.max(max, item.word!.length), 0)
@@ -854,6 +940,7 @@ export function inspectEffectsAssembly(
       })),
     }),
     rows,
+    ...(reactionCatalog && { reactionCatalog }),
     ...(lexical && { lexical }),
     programBound,
     ranks,

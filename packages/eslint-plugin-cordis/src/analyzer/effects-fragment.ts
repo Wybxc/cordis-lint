@@ -1062,7 +1062,7 @@ export function proveActivation(
       obstruction: {
         node: reactions,
         reason:
-          'Declared reactions require separate source evidence for their endpoint ranks and grants.',
+          'Declared reactions require separate evidence for their endpoint ranks and grants, and for attachment execution.',
       },
     }),
     synchronous: activation.complete || synchronousReturn(callback, syntax),
