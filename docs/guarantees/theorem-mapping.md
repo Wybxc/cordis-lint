@@ -309,10 +309,10 @@ The remaining reference tables describe the extracted kernel and its checked tra
 | Schedule independence    | `summary_confluence` assumes `ConfHyps G`, `Covers G`, `Obligations`, and `TotalProv`. Two core orchestrated runs with the same inputs and quiet, failure-free endpoints agree up to renaming and service equivalence.                                                             | Startup programs cannot inspect mutable contributions. The service observation erases allocation tokens and resolves the resulting bag deterministically. The conformance suite tests several schedules with equal inputs.                                                                               |
 | Static assembly          | `summary_static` has the same conditions. The quiet, failure-free dynamic endpoint agrees with static assembly of the surviving roots. `Dynamic.Input` covers root insert, dispose, restart, and reset.                                                                            | The comparison runs install and disposal sequences, then compares the result with a fresh runtime installing the surviving roots. The comparison uses component state and service observations with allocator identities erased.                                                                         |
 
-[Summary.v](https://github.com/alpha-beta-eta/cordis-rocq/blob/4c4726c4976ad8b6399b82e594d6a8b07803112d/theories/Summary.v)
-[Ordering.v](https://github.com/alpha-beta-eta/cordis-rocq/blob/4c4726c4976ad8b6399b82e594d6a8b07803112d/theories/Ordering.v)
-[Runtime.v](https://github.com/alpha-beta-eta/cordis-rocq/blob/4c4726c4976ad8b6399b82e594d6a8b07803112d/theories/Runtime.v)
-[Dynamic.v](https://github.com/alpha-beta-eta/cordis-rocq/blob/4c4726c4976ad8b6399b82e594d6a8b07803112d/theories/Dynamic.v)
+[Summary.v](https://github.com/alpha-beta-eta/cordis-rocq/blob/0345555b713eb83497662a9806edb60b56dc8864/theories/Summary.v)
+[Ordering.v](https://github.com/alpha-beta-eta/cordis-rocq/blob/0345555b713eb83497662a9806edb60b56dc8864/theories/Ordering.v)
+[Runtime.v](https://github.com/alpha-beta-eta/cordis-rocq/blob/0345555b713eb83497662a9806edb60b56dc8864/theories/Runtime.v)
+[Dynamic.v](https://github.com/alpha-beta-eta/cordis-rocq/blob/0345555b713eb83497662a9806edb60b56dc8864/theories/Dynamic.v)
 
 For the scoped profile in which all provisions are exported, all dependencies are global, and
 children inherit only dependencies declared by their parent, `ScopedCons.back_run` relates each
@@ -321,7 +321,7 @@ provisions of all present fibers. `ScopedCons.fwd_run` covers the reverse direct
 excluding reused instance IDs, conflicting creation, and displaced loads. The relation drops
 scope from keys while preserving fiber state, views, and undo items. These are results about
 the scoped and core Rocq machines under their stated premises.
-[ScopedCons.v](https://github.com/alpha-beta-eta/cordis-rocq/blob/4c4726c4976ad8b6399b82e594d6a8b07803112d/keys/theories/ScopedCons.v)
+[ScopedCons.v](https://github.com/alpha-beta-eta/cordis-rocq/blob/0345555b713eb83497662a9806edb60b56dc8864/keys/theories/ScopedCons.v)
 
 ## Premise ownership
 
@@ -357,9 +357,9 @@ all scoped labels and relates both reference executions on accepted traces.
 `RevAfter` is the confluence premise for an inverse after its contribution is present. Exact
 recovery needs the stronger `RevertIndep` premise. The finite run comparison across confluence
 schedules uses the erased service observation, while recovery traces include the actual tokens.
-[Service.v](https://github.com/alpha-beta-eta/cordis-rocq/blob/4c4726c4976ad8b6399b82e594d6a8b07803112d/theories/Service.v)
-[Compose.v](https://github.com/alpha-beta-eta/cordis-rocq/blob/4c4726c4976ad8b6399b82e594d6a8b07803112d/theories/Compose.v)
-[ContribConf.v](https://github.com/alpha-beta-eta/cordis-rocq/blob/4c4726c4976ad8b6399b82e594d6a8b07803112d/theories/Services/ContribConf.v)
+[Service.v](https://github.com/alpha-beta-eta/cordis-rocq/blob/0345555b713eb83497662a9806edb60b56dc8864/theories/Service.v)
+[Compose.v](https://github.com/alpha-beta-eta/cordis-rocq/blob/0345555b713eb83497662a9806edb60b56dc8864/theories/Compose.v)
+[ContribConf.v](https://github.com/alpha-beta-eta/cordis-rocq/blob/0345555b713eb83497662a9806edb60b56dc8864/theories/Services/ContribConf.v)
 
 ## Extensions and error profiles
 
@@ -381,21 +381,21 @@ schedules uses the erased service observation, while recovery traces include the
 | Scoped dynamic and static assembly        | `ScopedDynamic.kdynamic_agree` and `kstatic_assembly` compare quiet, failure-free runs with the same surviving instance rows under their scope, rank and service hypotheses.                                                                                                                                                                                                                                                                                                                                               | The finite table theorem transports concrete typed inputs and the root ledger through erasure. An exact replay compares an interleaved temporary export and provider handover to static assembly. [ScopedDynamicConfluence.v](../../verification/rocq/ScopedDynamicConfluence.v)                                                                                                                                                                                                                                                     |
 | Recorded effect elaboration               | `compile_checked_effects_sound` gives `Bounded`, declared and total provisioning, access availability and exact operation and spawn occurrences for accepted recorded effects. It applies to the extracted replay compiler after recording and name encoding.                                                                                                                                                                                                                                                              | Trusted TypeScript authoring and the bounded source interpreter both generate admitted lifecycle IR. Separate replay compares each with the extracted model. The Rocq bridge starts at the recorded effects and its context.                                                                                                                                                                                                                                                                                                         |
 
-[ExtSummary.v](https://github.com/alpha-beta-eta/cordis-rocq/blob/4c4726c4976ad8b6399b82e594d6a8b07803112d/theories/Ext/ExtSummary.v)
-[Superseded.v](https://github.com/alpha-beta-eta/cordis-rocq/blob/4c4726c4976ad8b6399b82e594d6a8b07803112d/errors/theories/Superseded.v)
-[ViewFail.v](https://github.com/alpha-beta-eta/cordis-rocq/blob/4c4726c4976ad8b6399b82e594d6a8b07803112d/errors/theories/ViewFail.v)
-[Classify.v](https://github.com/alpha-beta-eta/cordis-rocq/blob/4c4726c4976ad8b6399b82e594d6a8b07803112d/errors/theories/Classify.v)
-[DynamicF.v](https://github.com/alpha-beta-eta/cordis-rocq/blob/4c4726c4976ad8b6399b82e594d6a8b07803112d/errors/theories/DynamicF.v)
-[Queue.v](https://github.com/alpha-beta-eta/cordis-rocq/blob/4c4726c4976ad8b6399b82e594d6a8b07803112d/errors/theories/Queue.v)
-[Async.v](https://github.com/alpha-beta-eta/cordis-rocq/blob/4c4726c4976ad8b6399b82e594d6a8b07803112d/errors/theories/Async.v)
-[Resource.v](https://github.com/alpha-beta-eta/cordis-rocq/blob/4c4726c4976ad8b6399b82e594d6a8b07803112d/errors/theories/Resource.v)
-[Scoped.v](https://github.com/alpha-beta-eta/cordis-rocq/blob/4c4726c4976ad8b6399b82e594d6a8b07803112d/keys/theories/Scoped.v)
-[ScopedSafety.v](https://github.com/alpha-beta-eta/cordis-rocq/blob/4c4726c4976ad8b6399b82e594d6a8b07803112d/keys/theories/ScopedSafety.v)
-[ScopedTerm.v](https://github.com/alpha-beta-eta/cordis-rocq/blob/4c4726c4976ad8b6399b82e594d6a8b07803112d/keys/theories/ScopedTerm.v)
-[ScopedProgress.v](https://github.com/alpha-beta-eta/cordis-rocq/blob/4c4726c4976ad8b6399b82e594d6a8b07803112d/keys/theories/ScopedProgress.v)
-[ScopedConf.v](https://github.com/alpha-beta-eta/cordis-rocq/blob/4c4726c4976ad8b6399b82e594d6a8b07803112d/keys/theories/ScopedConf.v)
-[ScopedSpawn.v](https://github.com/alpha-beta-eta/cordis-rocq/blob/4c4726c4976ad8b6399b82e594d6a8b07803112d/keys/theories/ScopedSpawn.v)
-[ScopedDynamic.v](https://github.com/alpha-beta-eta/cordis-rocq/blob/4c4726c4976ad8b6399b82e594d6a8b07803112d/keys/theories/ScopedDynamic.v)
+[ExtSummary.v](https://github.com/alpha-beta-eta/cordis-rocq/blob/0345555b713eb83497662a9806edb60b56dc8864/theories/Ext/ExtSummary.v)
+[Superseded.v](https://github.com/alpha-beta-eta/cordis-rocq/blob/0345555b713eb83497662a9806edb60b56dc8864/errors/theories/Superseded.v)
+[ViewFail.v](https://github.com/alpha-beta-eta/cordis-rocq/blob/0345555b713eb83497662a9806edb60b56dc8864/errors/theories/ViewFail.v)
+[Classify.v](https://github.com/alpha-beta-eta/cordis-rocq/blob/0345555b713eb83497662a9806edb60b56dc8864/errors/theories/Classify.v)
+[DynamicF.v](https://github.com/alpha-beta-eta/cordis-rocq/blob/0345555b713eb83497662a9806edb60b56dc8864/errors/theories/DynamicF.v)
+[Queue.v](https://github.com/alpha-beta-eta/cordis-rocq/blob/0345555b713eb83497662a9806edb60b56dc8864/errors/theories/Queue.v)
+[Async.v](https://github.com/alpha-beta-eta/cordis-rocq/blob/0345555b713eb83497662a9806edb60b56dc8864/errors/theories/Async.v)
+[Resource.v](https://github.com/alpha-beta-eta/cordis-rocq/blob/0345555b713eb83497662a9806edb60b56dc8864/errors/theories/Resource.v)
+[Scoped.v](https://github.com/alpha-beta-eta/cordis-rocq/blob/0345555b713eb83497662a9806edb60b56dc8864/keys/theories/Scoped.v)
+[ScopedSafety.v](https://github.com/alpha-beta-eta/cordis-rocq/blob/0345555b713eb83497662a9806edb60b56dc8864/keys/theories/ScopedSafety.v)
+[ScopedTerm.v](https://github.com/alpha-beta-eta/cordis-rocq/blob/0345555b713eb83497662a9806edb60b56dc8864/keys/theories/ScopedTerm.v)
+[ScopedProgress.v](https://github.com/alpha-beta-eta/cordis-rocq/blob/0345555b713eb83497662a9806edb60b56dc8864/keys/theories/ScopedProgress.v)
+[ScopedConf.v](https://github.com/alpha-beta-eta/cordis-rocq/blob/0345555b713eb83497662a9806edb60b56dc8864/keys/theories/ScopedConf.v)
+[ScopedSpawn.v](https://github.com/alpha-beta-eta/cordis-rocq/blob/0345555b713eb83497662a9806edb60b56dc8864/keys/theories/ScopedSpawn.v)
+[ScopedDynamic.v](https://github.com/alpha-beta-eta/cordis-rocq/blob/0345555b713eb83497662a9806edb60b56dc8864/keys/theories/ScopedDynamic.v)
 [EffectElaboration.v](../../verification/rocq/EffectElaboration.v)
 
 The extracted scoped trace theorem establishes the erasure bridge on certified finite declarations.

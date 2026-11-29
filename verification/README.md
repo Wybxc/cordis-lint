@@ -1033,9 +1033,13 @@ lets children inherit their parent's selection and extends scoped confluence to 
 consolidates the scoped history and adds explicit root instance identity, dynamic scoped
 confluence, and static assembly. Runtime instance IDs and allocation IDs are tracked separately.
 
-The current pin adds `ScopedCons.v`. Its backward simulation covers scoped runs with only
+The `4c4726c` revision adds `ScopedCons.v`. Its backward simulation covers scoped runs with only
 exported names, only global dependencies, inherited child dependencies, and disjoint declared
 provisions at every prefix. Its forward simulation covers core runs that avoid duplicate
 instance creation, conflicts on creation, and displaced loads. The reference build compiles
 the module through the upstream keys manifest.
 [Upstream `4c4726c`](https://github.com/alpha-beta-eta/cordis-rocq/commit/4c4726c4976ad8b6399b82e594d6a8b07803112d)
+
+The current pin also includes two fixes to the upstream Racket manager examples. It leaves the
+Rocq sources and project manifests unchanged.
+[Upstream `0345555`](https://github.com/alpha-beta-eta/cordis-rocq/commit/0345555b713eb83497662a9806edb60b56dc8864)
