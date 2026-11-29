@@ -2176,7 +2176,10 @@ defineComponent({ name: 'layers', requires: [Layers] }, ctx => {
     })
     checks.delete(name)
   }
-  assert.equal(checks.size, 10)
+  assert.equal(checks.get('object').verdict, 'verified')
+  assert.equal(checks.get('object').evidence.continuationUpperBound, 1)
+  checks.delete('object')
+  assert.equal(checks.size, 9)
   for (const obligation of checks.values()) {
     assert.equal(obligation.verdict, 'unknown')
     assert.deepEqual(obligation.evidence, {

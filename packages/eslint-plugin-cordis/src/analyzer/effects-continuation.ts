@@ -1,6 +1,14 @@
 import ts from 'typescript'
 import type { Callback } from './effects-fragment.js'
 import { constInitializer, type NativeProvenance } from './native-provenance.js'
+import { literalTruth } from './effects-reachability.js'
+import {
+  PlainRecordSyntax,
+  simpleBindings,
+  staticMember,
+  valueSymbol,
+  type PlainRecord,
+} from './plain-record.js'
 
 export type ContinuationAnalysis =
   | { readonly verdict: 'verified'; readonly upperBound: 0 | 1; readonly helperCalls: number }
@@ -11,9 +19,10 @@ export type ContinuationAnalysis =
   | { readonly verdict: 'unknown'; readonly at?: ts.Node }
 
 type Callable = ts.ArrowFunction | ts.FunctionExpression | ts.FunctionDeclaration
+type RecordField = { readonly kind: 'next' } | { readonly kind: 'ordinary'; readonly truth?: boolean }
 type Value =
-  | { readonly kind: 'next' }
-  | { readonly kind: 'ordinary'; readonly truth?: boolean }
+  | RecordField
+  | PlainRecord<RecordField>
   | {
       readonly kind: 'closure'
       readonly body: Callable
@@ -99,21 +108,21 @@ class AffineAnalysis {
   readonly #functionBindings = new Map<ts.Symbol, boolean>()
   #budget = 8192
   #possibleRepeat?: ts.Node
+  readonly #records: PlainRecordSyntax
 
   constructor(
     readonly provenance: NativeProvenance,
     readonly unwrap: (node: ts.Expression) => ts.Expression,
-  ) {}
+  ) {
+    this.#records = new PlainRecordSyntax(provenance)
+  }
 
   #tick(node: ts.Node): void {
     if (--this.#budget < 0) throw new Unknown(node)
   }
 
   #symbol(node: ts.Identifier): ts.Symbol | undefined {
-    const parent = node.parent
-    return ts.isShorthandPropertyAssignment(parent) && parent.name === node
-      ? this.provenance.checker.getShorthandAssignmentValueSymbol(parent)
-      : this.provenance.symbol(node)
+    return valueSymbol(node, this.provenance)
   }
 
   #bind(state: State, name: ts.Identifier, value: Value): State {
@@ -155,7 +164,7 @@ class AffineAnalysis {
     if (ts.isIdentifier(node)) {
       const symbol = this.#symbol(node)
       const value = symbol && environment.get(symbol)
-      if (value?.kind === 'next') return true
+      if (value && this.#carriesRecord(value)) return true
       if (value?.kind === 'closure') {
         return this.#containsAuthority(
           value.body,
@@ -182,9 +191,16 @@ class AffineAnalysis {
     )
   }
 
-  #carries(value: Value, state: State): boolean {
+  #carriesRecord(value: Value): boolean {
     return (
       value.kind === 'next' ||
+      (value.kind === 'record' && [...value.fields.values()].some(({ kind }) => kind === 'next'))
+    )
+  }
+
+  #carries(value: Value, state: State): boolean {
+    return (
+      this.#carriesRecord(value) ||
       (value.kind === 'closure' &&
         this.#containsAuthority(value.body, new Map([...value.environment, ...state.environment])))
     )
@@ -323,6 +339,53 @@ class AffineAnalysis {
     return outcomes
   }
 
+  #literalRecord(node: ts.ObjectLiteralExpression, state: State): PlainRecord<RecordField> | undefined {
+    const properties = this.#records.fields(node)
+    if (!properties) return
+    const fields = new Map<string, RecordField>()
+    for (const { key, input } of properties) {
+      const initializer = this.unwrap(input)
+      this.#tick(initializer)
+      this.#guard(initializer)
+      if (ts.isIdentifier(initializer)) {
+        const symbol = this.#symbol(initializer)
+        const value = symbol && state.environment.get(symbol)
+        if (value?.kind !== 'next') return
+        fields.set(key, value)
+      } else {
+        const truth = literalTruth(initializer)
+        if (truth === undefined) return
+        fields.set(key, { kind: 'ordinary', truth })
+      }
+    }
+    return { kind: 'record', fields }
+  }
+
+  #recordProjection(node: ts.Expression, state: State): RecordField | undefined {
+    const access = staticMember(node)
+    if (!access) return
+    const receiver = this.unwrap(access.base)
+    if (ts.isObjectLiteralExpression(receiver)) {
+      return this.#literalRecord(receiver, state)?.fields.get(access.key)
+    }
+    if (!ts.isIdentifier(receiver)) return
+    const symbol = this.#symbol(receiver)
+    const value = symbol && state.environment.get(symbol)
+    if (value?.kind === 'record') return value.fields.get(access.key)
+  }
+
+  #constBinding(name: ts.BindingName, value: Value, state: State): State {
+    if (ts.isIdentifier(name)) return this.#bind(state, name, value)
+    const parts = simpleBindings(name)
+    if (!parts || value.kind !== 'record') throw new Unknown(name)
+    for (const part of parts) {
+      const field = value.fields.get(part.key)
+      if (!field) throw new Unknown(name)
+      state = this.#bind(state, part.name, field)
+    }
+    return state
+  }
+
   #expression(input: ts.Expression, state: State, joined = false): Result[] {
     const node = this.unwrap(input)
     this.#tick(node)
@@ -336,6 +399,12 @@ class AffineAnalysis {
       const abstract = this.#uncertain(state)
       return [this.#normal(abstract, identified), this.#throw(abstract)]
     }
+    if (ts.isObjectLiteralExpression(node)) {
+      const record = this.#literalRecord(node, state)
+      if (record) return result(record)
+    }
+    const projected = this.#recordProjection(node, state)
+    if (projected) return result(projected)
     if (ts.isArrowFunction(node) || ts.isFunctionExpression(node)) {
       return result({ kind: 'closure', body: node, environment: state.environment })
     }
@@ -397,15 +466,17 @@ class AffineAnalysis {
   }
 
   #call(node: ts.CallExpression, state: State, joined: boolean): Result[] {
-    const target = this.#callee(node.expression, state)
+    const callee = this.unwrap(node.expression)
+    const projected = this.#recordProjection(callee, state)
+    const target = projected ?? this.#callee(node.expression, state)
     if (target.kind === 'ordinary' && this.#containsAuthority(node.expression, state.environment)) {
       throw new Unknown(node.expression)
     }
-    const callee = this.unwrap(node.expression)
     const name = ts.isIdentifier(callee) ? this.#symbol(callee) : undefined
     const initialized =
       target.kind !== 'ordinary' &&
-      (ts.isArrowFunction(callee) ||
+      (projected !== undefined ||
+        ts.isArrowFunction(callee) ||
         ts.isFunctionExpression(callee) ||
         (name !== undefined && state.environment.has(name)))
     type Arguments = { exit: 'continue'; state: State; args: readonly Value[] }
@@ -426,7 +497,7 @@ class AffineAnalysis {
     return paths.flatMap((path): Result[] => {
       if (path.exit === 'throw') return [path]
       const { state, args } = path
-      if (args.some((value) => value.kind === 'closure' && this.#carries(value, state)))
+      if (args.some((value) => value.kind !== 'next' && this.#carries(value, state)))
         throw new Unknown(node)
       const borrowed = args.some((value) => value.kind === 'next')
       if (target.kind === 'next') {
@@ -510,14 +581,14 @@ class AffineAnalysis {
       let paths: Result[] = [this.#normal(state)]
       for (const declaration of node.declarationList.declarations) {
         const { name, initializer } = declaration
-        if (!ts.isIdentifier(name) || !initializer) throw new Unknown(declaration)
+        if (!initializer) throw new Unknown(declaration)
         paths = paths.flatMap((path) =>
           path.exit === 'throw'
             ? [path]
             : this.#expression(initializer, path.state).map((entry) =>
                 entry.exit === 'throw'
                   ? entry
-                  : this.#normal(this.#bind(entry.state, name, entry.value)),
+                  : this.#normal(this.#constBinding(name, entry.value, entry.state)),
               ),
         )
       }

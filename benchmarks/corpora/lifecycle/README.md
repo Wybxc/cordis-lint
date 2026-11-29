@@ -82,5 +82,7 @@ node benchmarks/lifecycle-accuracy.mjs --split all \
 
 The [first comparison](completion-comparison.json) records the baseline
 `f79a1c0`, the two analyzer digests, per-case transitions and the worker samples.
+The [shared-record follow-up](record-comparison.json) uses the same baseline
+and labels. It records the changed subjects and both partition denominators.
 The [analysis design](../../../docs/research/lifecycle-analysis-design.md) explains
 what each verdict and accuracy measure can establish.

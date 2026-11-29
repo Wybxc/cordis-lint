@@ -345,3 +345,96 @@ try {
     assert.match(result.stdout, expected, name)
   }
 })
+
+test('fresh record fields preserve affine identity without treating const as deep immutability', (context) => {
+  const item = fixture(
+    context,
+    setup +
+      `
+const Host = defineComponent({ name: 'host', exports: [Pipeline] }, ctx => ctx.provide(Pipeline))
+const Layer = defineComponent({ name: 'layer', requires: [Register] }, ctx => {
+  ctx.use(Register).route({ key: 'static projection', priority: 10 }, (_job, next) => {
+    const forwarded = { next, label: 'route' }
+    const { next: proceed } = forwarded
+    if (_job === 'input') return empty
+    return proceed()
+  })
+  ctx.use(Register).route({ key: 'direct projection', priority: 9 }, (_job, next) =>
+    ({ resume: next } as const)['resume']())
+  ctx.use(Register).route({ key: 'two fields one token', priority: 20 }, (_job, next) => {
+    const tape = { first: next, second: next }
+    const { second } = tape
+    void tape.first()
+    return second()
+  })
+  ctx.use(Register).route({ key: 'write' }, (_job, next) => {
+    const tape = { next } as const
+    const mutable = tape as { next: typeof next }
+    mutable.next = () => Promise.resolve(empty)
+    void tape.next()
+    return tape.next()
+  })
+  ctx.use(Register).route({ key: 'direct write' }, (_job, next) => {
+    const tape = { next }
+    tape.next = () => Promise.resolve(empty)
+    return tape.next()
+  })
+  ctx.use(Register).route({ key: 'destructuring write' }, (_job, next) => {
+    const tape = { next }
+    ;[tape.next] = [() => Promise.resolve(empty)]
+    return tape.next()
+  })
+  ctx.use(Register).route({ key: 'accessor' }, (_job, next) => {
+    const tape = { get step() { return next } }
+    return tape.step()
+  })
+  ctx.use(Register).route({ key: 'computed' }, (_job, next) => {
+    const tape = { ['step']: next }
+    return tape.step()
+  })
+  ctx.use(Register).route({ key: 'reflect' }, (_job, next) => {
+    const tape = { next }
+    Object.defineProperty(tape, 'next', { value: () => Promise.resolve(empty) })
+    return tape.next()
+  })
+  ctx.use(Register).route({ key: 'deferred' }, (_job, next) => {
+    const tape = { next }
+    queueMicrotask(() => { void tape.next() })
+    return empty
+  })
+  ctx.use(Register).route({ key: 'late binding' }, (_job, next) => {
+    const ahead = () => { void tape.next(); return tape.next() }
+    return ahead()
+    const tape = { next }
+  })
+})
+const runtime = createLifecycleRuntime({ roots: [Host, Layer] })
+const host = runtime.install(Host, undefined)
+const layer = runtime.install(Layer, undefined)
+try {
+  await runtime.settle()
+  await runtime.bind(Pipeline).route('input')
+} catch (error) {
+  console.log(String(error))
+} finally {
+  await runtime.dispose(layer)
+  await runtime.dispose(host)
+}
+`,
+  )
+  assert.deepEqual(
+    item.obligations.map(({ verdict }) => verdict),
+    ['verified', 'verified', 'refuted', ...Array(8).fill('unknown')],
+  )
+  assert.equal(item.obligations[0].evidence.continuationUpperBound, 1)
+  assert.equal(item.obligations[1].evidence.continuationUpperBound, 1)
+  assert.equal(item.obligations[2].evidence.kind, 'direct-effect-witness')
+  const execution = spawnSync(process.execPath, [item.file], {
+    cwd: item.root,
+    encoding: 'utf8',
+    timeout: 5000,
+  })
+  assert.ifError(execution.error)
+  assert.equal(execution.status, 0, execution.stderr)
+  assert.match(execution.stdout, /Continuation has already been used/)
+})

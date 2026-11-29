@@ -2,6 +2,7 @@ import ts from 'typescript'
 import type { Callback } from './effects-fragment.js'
 import { immediateNodes, literalTruth, unwrap } from './effects-reachability.js'
 import type { NativeProvenance } from './native-provenance.js'
+import { PlainRecordSyntax, staticMember, valueSymbol, type PlainRecord } from './plain-record.js'
 
 export type AsyncOwnership =
   | {
@@ -24,8 +25,10 @@ export type AsyncOwnership =
 
 type Closure = Extract<Callback, ts.ArrowFunction | ts.FunctionExpression>
 type Authority = 'scope' | 'withScope' | 'invocation-method' | 'facade'
+type RecordField = { readonly kind: Exclude<Authority, 'facade'> | 'literal' }
 type Value =
   | { readonly kind: Authority }
+  | PlainRecord<RecordField>
   | { readonly kind: 'closure'; readonly callback: Closure; readonly environment: Environment }
 type Environment = ReadonlyMap<ts.Symbol, Value>
 type Consumption = 'joined' | 'discarded' | 'opaque'
@@ -34,6 +37,7 @@ interface Syntax {
   readonly program: ts.Program
   readonly provenance: NativeProvenance
   readonly typedWithScope: (call: ts.CallExpression) => boolean
+  readonly providerScope?: boolean
 }
 
 const invocationMethods = new Set([
@@ -76,18 +80,8 @@ function isConst(list: ts.Node): boolean {
   )
 }
 
-function member(input: ts.Expression): { base: ts.Expression; key: string } | undefined {
-  const value = unwrap(input)
-  if (ts.isPropertyAccessExpression(value) && !ts.isOptionalChain(value)) {
-    return { base: value.expression, key: value.name.text }
-  }
-  if (
-    ts.isElementAccessExpression(value) &&
-    !ts.isOptionalChain(value) &&
-    ts.isStringLiteral(value.argumentExpression)
-  ) {
-    return { base: value.expression, key: value.argumentExpression.text }
-  }
+function member(input: ts.Expression) {
+  return staticMember(unwrap(input))
 }
 
 function inlineOrdinaryCallback(callback: Callback): callback is ts.FunctionExpression {
@@ -174,23 +168,79 @@ class OwnershipSites {
   readonly #facts = new Map<string, AsyncOwnership>()
   readonly #active = new Set<Callback>()
   #fuel = 4096
+  readonly #records: PlainRecordSyntax
 
-  constructor(readonly syntax: Syntax) {}
+  constructor(readonly syntax: Syntax) {
+    this.#records = new PlainRecordSyntax(syntax.provenance)
+  }
 
   #identifier(node: ts.Identifier, environment: Environment): Value | undefined {
-    const symbol = this.syntax.provenance.symbol(node)
+    const symbol = valueSymbol(node, this.syntax.provenance)
     return symbol && environment.get(symbol)
   }
 
   #field(value: Value | undefined, field: string): Value | undefined {
-    if (value?.kind === 'scope' && invocationMethods.has(field)) {
+    if (value?.kind === 'record') {
+      const projected = value.fields.get(field)
+      if (projected && projected.kind !== 'literal') return { kind: projected.kind }
+    }
+    if (
+      value?.kind === 'scope' &&
+      invocationMethods.has(field) &&
+      (field !== 'self' || this.syntax.providerScope)
+    ) {
       return { kind: field === 'withScope' ? 'withScope' : 'invocation-method' }
     }
+  }
+
+  #literalRecord(
+    node: ts.ObjectLiteralExpression,
+    environment: Environment,
+  ): PlainRecord<RecordField> | undefined {
+    const properties = this.#records.fields(node)
+    if (!properties) return
+    const fields = new Map<string, RecordField>()
+    for (const { key, input } of properties) {
+      const initializer = unwrap(input)
+      if (--this.#fuel < 0) throw new AnalysisLimit()
+      if (literalTruth(initializer) !== undefined) {
+        fields.set(key, { kind: 'literal' })
+        continue
+      }
+      let authority
+      if (
+        ts.isIdentifier(initializer) &&
+        initializer.text !== 'eval' &&
+        initializer.text !== 'arguments'
+      ) {
+        authority = this.#identifier(initializer, environment)
+      } else {
+        const access = staticMember(initializer)
+        const receiver = access && unwrap(access.base)
+        if (
+          receiver &&
+          ts.isIdentifier(receiver) &&
+          this.#identifier(receiver, environment)?.kind === 'scope'
+        ) {
+          authority = this.#field({ kind: 'scope' }, access.key)
+        }
+      }
+      if (
+        !authority ||
+        authority.kind === 'record' ||
+        authority.kind === 'closure' ||
+        authority.kind === 'facade'
+      )
+        return
+      fields.set(key, { kind: authority.kind })
+    }
+    return { kind: 'record', fields }
   }
 
   #value(input: ts.Expression, environment: Environment): Value | undefined {
     const node = unwrap(input)
     if (ts.isIdentifier(node)) return this.#identifier(node, environment)
+    if (ts.isObjectLiteralExpression(node)) return this.#literalRecord(node, environment)
     if (ts.isArrowFunction(node) || ts.isFunctionExpression(node)) {
       return { kind: 'closure', callback: node, environment }
     }
@@ -201,7 +251,7 @@ class OwnershipSites {
       if (
         called &&
         (called.key === 'use' || called.key === 'self') &&
-        this.#value(called.base, environment)?.kind === 'scope'
+        this.#field(this.#value(called.base, environment), called.key)?.kind === 'invocation-method'
       )
         return { kind: 'facade' }
     }
@@ -302,6 +352,54 @@ class OwnershipSites {
     return scan(callback.body)
   }
 
+  #closedArgument(input: ts.Expression, environment: Environment, callback: Closure): boolean {
+    const node = unwrap(input)
+    if (literalTruth(node) !== undefined || ts.isArrowFunction(node) || ts.isFunctionExpression(node)) {
+      return true
+    }
+    if (!ts.isIdentifier(node)) return false
+    if (this.#identifier(node, environment)) return true
+    const declaration = valueSymbol(node, this.syntax.provenance)?.valueDeclaration
+    if (
+      !declaration ||
+      declaration.getSourceFile() !== callback.getSourceFile() ||
+      !ts.isVariableDeclaration(declaration) ||
+      !declaration.initializer ||
+      !isConst(declaration.parent) ||
+      !ts.isVariableStatement(declaration.parent.parent) ||
+      ts
+        .getModifiers(declaration.parent.parent)
+        ?.some(({ kind }) => kind === ts.SyntaxKind.DeclareKeyword) ||
+      !ts.isSourceFile(declaration.parent.parent.parent)
+    ) {
+      return false
+    }
+    // Inside a later top-level variable initializer, an earlier const in the
+    // same module has initialized. A hoisted function can run before that const.
+    let boundary: ts.Node = callback
+    while (boundary.parent && !ts.isSourceFile(boundary.parent)) boundary = boundary.parent
+    return ts.isVariableStatement(boundary) && declaration.parent.parent.end <= boundary.pos
+  }
+
+  #exactDeferredCall(
+    call: ts.CallExpression,
+    closure: Extract<Value, { kind: 'closure' }>,
+    caller: Environment,
+  ): boolean {
+    if (ts.isOptionalChain(call)) return false
+    const environment = new Map([...closure.environment, ...caller])
+    const target = this.#value(call.expression, environment)
+    if (target?.kind === 'withScope') {
+      if (call.arguments.length !== 1) return false
+      const body = unwrap(call.arguments[0])
+      return ts.isArrowFunction(body) || (ts.isFunctionExpression(body) && !body.asteriskToken)
+    }
+    return (
+      target?.kind === 'invocation-method' &&
+      call.arguments.every((argument) => this.#closedArgument(argument, environment, closure.callback))
+    )
+  }
+
   #record(fact: AsyncOwnership): void {
     const key = [...fact.helpers, fact.node].map((site) => site.pos).join('/')
     const current = this.#facts.get(key)
@@ -363,7 +461,8 @@ class OwnershipSites {
             ts.isArrowFunction(work.callback) &&
             !ts.isBlock(work.callback.body) &&
             borrow === unwrap(work.callback.body) &&
-            ts.isCallExpression(borrow)
+            ts.isCallExpression(borrow) &&
+            this.#exactDeferredCall(borrow, work, environment)
           ) {
             this.#record({ verdict: 'refuted', node, borrow, helpers })
           } else if (borrow) {

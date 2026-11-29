@@ -2184,6 +2184,7 @@ function inspectComponent(
         program,
         provenance,
         typedWithScope,
+        providerScope,
       })) {
         const location = range(fact.helpers[0] ?? fact.node)
         obligations.push({

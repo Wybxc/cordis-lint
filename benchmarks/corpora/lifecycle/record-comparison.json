@@ -1,0 +1,223 @@
+{
+  "schema": 1,
+  "baselineRevision": "f79a1c0e343cbbb45adf5b6855a52ae731161cbd",
+  "manifestDigest": "3fcc6f8e0bf146c8ffbd1bc272d298ef2799a088d0316d61a5f34b1a9a142cd6",
+  "node": "v24.22.3",
+  "platform": "darwin-arm64",
+  "baseline": {
+    "analyzerDigest": "a97e22e6320d02c98793c42a2895ecb850ffcdc998787e830a088ac505654065",
+    "bySplit": {
+      "development": {
+        "cases": 25,
+        "matrix": {
+          "satisfies": {
+            "verified": 8,
+            "refuted": 0,
+            "unknown": 3,
+            "unrecognized": 0
+          },
+          "violates": {
+            "verified": 2,
+            "refuted": 0,
+            "unknown": 8,
+            "unrecognized": 0
+          },
+          "contract-dependent": {
+            "verified": 0,
+            "refuted": 0,
+            "unknown": 2,
+            "unrecognized": 0
+          },
+          "out-of-scope": {
+            "verified": 0,
+            "refuted": 0,
+            "unknown": 1,
+            "unrecognized": 1
+          }
+        },
+        "falseCertifications": 2,
+        "falseRefutations": 0,
+        "detectionRecall": 0,
+        "certificationCoverage": 0.7272727272727273,
+        "recognitionCoverage": 0.96
+      },
+      "holdout": {
+        "cases": 6,
+        "matrix": {
+          "satisfies": {
+            "verified": 4,
+            "refuted": 0,
+            "unknown": 0,
+            "unrecognized": 0
+          },
+          "violates": {
+            "verified": 0,
+            "refuted": 0,
+            "unknown": 0,
+            "unrecognized": 0
+          },
+          "contract-dependent": {
+            "verified": 0,
+            "refuted": 0,
+            "unknown": 1,
+            "unrecognized": 1
+          },
+          "out-of-scope": {
+            "verified": 0,
+            "refuted": 0,
+            "unknown": 0,
+            "unrecognized": 0
+          }
+        },
+        "falseCertifications": 0,
+        "falseRefutations": 0,
+        "detectionRecall": null,
+        "certificationCoverage": 1,
+        "recognitionCoverage": 0.8333333333333334
+      }
+    },
+    "projects": [
+      {
+        "project": "benchmarks/corpora/lifecycle/tsconfig.json",
+        "ms": 291.831,
+        "peakRssKb": 303168,
+        "typescript": "5.9.3"
+      },
+      {
+        "project": "examples/agent-harness/tsconfig.json",
+        "ms": 631.464,
+        "peakRssKb": 397200,
+        "typescript": "5.9.3"
+      },
+      {
+        "project": "examples/lifecycle-effects/tsconfig.json",
+        "ms": 344.792167,
+        "peakRssKb": 326272,
+        "typescript": "5.9.3"
+      }
+    ]
+  },
+  "candidate": {
+    "analyzerDigest": "70f2db8a6de0ed5d10ede76956dd27963117a044f138ae927b6705975c782558",
+    "bySplit": {
+      "development": {
+        "cases": 25,
+        "matrix": {
+          "satisfies": {
+            "verified": 10,
+            "refuted": 0,
+            "unknown": 1,
+            "unrecognized": 0
+          },
+          "violates": {
+            "verified": 0,
+            "refuted": 0,
+            "unknown": 10,
+            "unrecognized": 0
+          },
+          "contract-dependent": {
+            "verified": 0,
+            "refuted": 0,
+            "unknown": 2,
+            "unrecognized": 0
+          },
+          "out-of-scope": {
+            "verified": 0,
+            "refuted": 0,
+            "unknown": 1,
+            "unrecognized": 1
+          }
+        },
+        "falseCertifications": 0,
+        "falseRefutations": 0,
+        "detectionRecall": 0,
+        "certificationCoverage": 0.9090909090909091,
+        "recognitionCoverage": 0.96
+      },
+      "holdout": {
+        "cases": 6,
+        "matrix": {
+          "satisfies": {
+            "verified": 4,
+            "refuted": 0,
+            "unknown": 0,
+            "unrecognized": 0
+          },
+          "violates": {
+            "verified": 0,
+            "refuted": 0,
+            "unknown": 0,
+            "unrecognized": 0
+          },
+          "contract-dependent": {
+            "verified": 0,
+            "refuted": 0,
+            "unknown": 1,
+            "unrecognized": 1
+          },
+          "out-of-scope": {
+            "verified": 0,
+            "refuted": 0,
+            "unknown": 0,
+            "unrecognized": 0
+          }
+        },
+        "falseCertifications": 0,
+        "falseRefutations": 0,
+        "detectionRecall": null,
+        "certificationCoverage": 1,
+        "recognitionCoverage": 0.8333333333333334
+      }
+    },
+    "projects": [
+      {
+        "project": "benchmarks/corpora/lifecycle/tsconfig.json",
+        "ms": 304.65433300000007,
+        "peakRssKb": 304160,
+        "typescript": "5.9.3"
+      },
+      {
+        "project": "examples/agent-harness/tsconfig.json",
+        "ms": 645.1817500000001,
+        "peakRssKb": 398304,
+        "typescript": "5.9.3"
+      },
+      {
+        "project": "examples/lifecycle-effects/tsconfig.json",
+        "ms": 348.681042,
+        "peakRssKb": 350848,
+        "typescript": "5.9.3"
+      }
+    ]
+  },
+  "changes": [
+    {
+      "id": "object-once",
+      "baseline": "unknown",
+      "candidate": "verified",
+      "truth": "satisfies",
+      "sourceDigest": "11ec36b31f8fb386e7462611e52e13ff6cfcd6fbe48d97575f70308eba27dd5f"
+    },
+    {
+      "id": "destructure-once",
+      "baseline": "unknown",
+      "candidate": "verified",
+      "truth": "satisfies",
+      "sourceDigest": "11ec36b31f8fb386e7462611e52e13ff6cfcd6fbe48d97575f70308eba27dd5f"
+    },
+    {
+      "id": "target-finally-masks-throw",
+      "baseline": "verified",
+      "candidate": "unknown",
+      "truth": "violates",
+      "sourceDigest": "11ec36b31f8fb386e7462611e52e13ff6cfcd6fbe48d97575f70308eba27dd5f"
+    },
+    {
+      "id": "target-loop-returns",
+      "baseline": "verified",
+      "candidate": "unknown",
+      "truth": "violates",
+      "sourceDigest": "11ec36b31f8fb386e7462611e52e13ff6cfcd6fbe48d97575f70308eba27dd5f"
+    }
+  ]
+}

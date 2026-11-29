@@ -185,6 +185,36 @@ wall time and peak RSS per TypeScript project. The development project measured
 Process peak RSS includes loading TypeScript. These samples describe the
 comparison run. Estimating a performance change requires repeated samples.
 
+## Shared value flow for local records
+
+The continuation and async-work analyses now use the same source check for
+fresh local object literals. It records the object's own fields and checks each
+use of the exact local binding. A supported use reads an existing field through
+a static property access or simple destructuring. Mutating a field, using
+accessors or spreads, passing the object itself, and dynamic lexical access
+leave the object outside the fragment. The field is available only after its
+initializer executes on the analyzed path.
+
+Each property analyzes the values it needs. The continuation check tracks the
+identity of the borrowed `next`; the async-work check tracks the borrowed
+scope or its bound methods. The same binding and field facts serve both checks.
+For an async error witness, reaching a raw scheduler is insufficient. The
+scheduled callback must reach an authentic scope operation after closure.
+Argument evaluation can throw before a scope operation is attempted.
+[Shared source check](../../packages/eslint-plugin-cordis/src/analyzer/plain-record.ts)
+
+Against the original `f79a1c0` baseline, the unchanged development corpus
+now certifies 10 of 11 satisfying subjects, up from 8 of 11. The additional
+certifications are the own-field call and the destructured alias. Two incorrect
+certifications become Unknown. All ten development violations still lack a
+source witness in this corpus, so measured defect recall is 0/10. A separate
+closed runtime regression confirms that two direct uses of the same field
+can be reported as Refuted. The held-out results are identical. The native
+source-word checker uses a separate source profile.
+[Follow-up comparison](../../benchmarks/corpora/lifecycle/record-comparison.json) ·
+[Real continuation cases](../../packages/eslint-plugin-cordis/test/affine-continuation.test.mjs) ·
+[Detached-call cases](../../packages/eslint-plugin-cordis/test/async-source-witness.test.mjs)
+
 ## Independently witnessed application failures
 
 Three additional subjects were selected from working applications and replayed

@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { spawnSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
@@ -189,4 +190,117 @@ test('the real Agent Harness Driver exports its direct owned-child word for regi
     bindings: [{ kind: 'with-scope', target: 1, source: 0 }],
     receiver: 1,
   })
+})
+
+test('fresh records retain real invocation methods without admitting mutable, escaped, or accessor records', (context) => {
+  const text =
+    setup +
+    `
+import { createLifecycleRuntime } from 'cordis-safe'
+declare const ambient = 'compile-only value'
+const Controller = defineComponent({ name: 'records', exports: [Routes] }, (ctx) => {
+  ctx.provide(Routes)
+  ctx.use(Routes).run('static property', (_, scope) => {
+    const bag = { scope, number: 1 }
+    return bag.scope.withScope(async () => 'one') // static
+  })
+  ctx.use(Routes).run('projection destructuring', (_, scope) => {
+    const bag = { fork: scope.withScope } as const
+    const { fork: launch } = bag
+    return launch(async () => 'one') // destructure
+  })
+  ctx.use(Routes).run('immediate destructuring', (_, scope) => {
+    const { borrow } = { borrow: scope }
+    return borrow.withScope(async () => 'one') // immediate
+  })
+  ctx.use(Routes).run('mutation', (_, scope) => {
+    const bag = { scope }
+    bag.scope = { withScope: () => Promise.resolve('fake') } as unknown as typeof scope
+    return bag.scope.withScope(async () => 'one') // mutation
+  })
+  ctx.use(Routes).run('alias reflection', (_, scope) => {
+    const bag = { scope }
+    const alias = bag
+    Object.defineProperty(alias, 'scope', { value: null })
+    return bag.scope.withScope(async () => 'one') // alias
+  })
+  ctx.use(Routes).run('accessor', (_, scope) => {
+    const bag = { get scope() { return scope } }
+    return bag.scope.withScope(async () => 'one') // accessor
+  })
+  ctx.use(Routes).run('TDZ through helper', (_, scope) => {
+    const start = () => bag.scope.withScope(async () => 'one') // tdz
+    return start() // tdz
+    const bag = { scope }
+  })
+  ctx.use(Routes).run('deferred scope use', (_, scope) => {
+    const bag = { scope }
+    queueMicrotask(() => bag.scope.withScope(async () => 'detached')) // detached
+    return 'ordinary'
+  })
+  ctx.use(Routes).run('throwing argument', (_, scope) => {
+    const bag = { scope }
+    queueMicrotask(() => bag.scope.withScope((() => { throw new Error('argument exploded first') })())) // throws
+    return 'ordinary'
+  })
+  ctx.use(Routes).run('ambient argument', (_, scope) => {
+    const bag = { scope }
+    queueMicrotask(() => bag.scope.use(ambient as unknown as typeof Routes)) // erased
+    return 'ordinary'
+  })
+  ctx.use(Routes).run('imagined self', (_, scope) => {
+    const bag = { scope }
+    queueMicrotask(() => (bag.scope as typeof scope & { self: typeof scope.use }).self(Routes))
+    return 'ordinary'
+  })
+})
+const runtime = createLifecycleRuntime({ roots: [Controller] })
+const mounted = runtime.install(Controller, undefined)
+try {
+  await runtime.settle()
+  const routes = runtime.bind(Routes)
+  for (const key of ['throwing argument', 'ambient argument', 'imagined self', 'deferred scope use']) {
+    const failure = new Promise<unknown>(resolve => process.once('uncaughtException', resolve))
+    await routes.run(key, 'input')
+    console.log(String(await failure))
+  }
+} finally {
+  await runtime.dispose(mounted)
+}
+`
+  const { program, source } = fixture(context, text)
+  const checks = analyzeEffectsSource(program, source).obligations.filter(
+    ({ check }) => check === 'async-work-ownership',
+  )
+  const expected = {
+    static: 'verified',
+    destructure: 'verified',
+    immediate: 'verified',
+    mutation: 'unknown',
+    alias: 'unknown',
+    accessor: 'unknown',
+    tdz: 'unknown',
+    detached: 'refuted',
+    throws: 'unknown',
+    erased: 'unknown',
+  }
+  const results = Object.fromEntries(
+    checks.map((fact) => [
+      text.split('\n')[(fact.evidence.site?.line ?? fact.line) - 1].split('//').at(-1).trim(),
+      fact.verdict,
+    ]),
+  )
+  assert.deepEqual(results, expected)
+  const execution = spawnSync(process.execPath, [source.fileName], {
+    encoding: 'utf8',
+    timeout: 5000,
+  })
+  assert.ifError(execution.error)
+  assert.equal(execution.status, 0, execution.stderr)
+  assert.deepEqual(execution.stdout.trim().split('\n'), [
+    'Error: argument exploded first',
+    'ReferenceError: ambient is not defined',
+    'TypeError: bag.scope.self is not a function',
+    'TypeError: Invocation scope is closed.',
+  ])
 })
