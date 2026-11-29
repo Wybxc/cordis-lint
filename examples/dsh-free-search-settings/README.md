@@ -127,3 +127,23 @@ The replay covers managed lifecycle transitions, scope work, and publication
 leases. The running fixture supplies the evidence for DSH authentication, the
 profile edit, and the SQLite query. [Replay implementation](fixture/verify-coupled.mjs)
 · [Reference checker](../../verification/README.md)
+
+## Native baseline for scoped tool restrictions
+
+Run this in-process comparison after the same dependency installation.
+
+```sh
+npm --prefix examples/dsh-free-search-settings/fixture run test:scoped-tools
+```
+
+The fixture uses the published DSH Scope and Tools services with two independent
+Cordis scopes. Equal filters in one scope have independent exact disposers.
+Closing a plugin lifts its own filter while the subject scope remains live.
+Closing the scope first removes its filters and private registrations while the
+plugin remains live. The sibling and global tool views remain intact.
+
+This measures native DSH tool visibility and disposal through the Scope API.
+A full Agent and managed interoperation with Cordis Safe have separate lifecycle
+obligations, including sequencing the foreign scope's actual teardown after
+managed withdrawal. [Scope fixture](fixture/scoped-tools.mjs) ·
+[Upstream scoped reaction case](https://github.com/alpha-beta-eta/cordis-rocq/blob/7917602eace732fc7fec99fe100d217ebd829f21/docs/EDSL.md#L560-L623)
