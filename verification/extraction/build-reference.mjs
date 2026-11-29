@@ -144,6 +144,7 @@ export async function withRocqReference(
       'ReportRouteAuthority.v',
       'AffineEffectSummary.v',
       'AffineOpaqueBusiness.v',
+      'JellyCoverageCertificate.v',
       'PrimitiveGuardSummary.v',
       'InvocationLifetime.v',
       'InvocationReplay.v',
