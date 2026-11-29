@@ -149,7 +149,7 @@ export interface LifecycleOptions {
   readonly traceLifecycle?: boolean
   readonly traceReactive?: boolean
   readonly traceChronological?: boolean
-  /** Includes cleanup enqueues and pump boundaries in the chronological trace. */
+  /** Includes cleanup enqueues, pump boundaries and live drain completions. */
   readonly traceRetirementScheduling?: boolean
 }
 
@@ -367,7 +367,7 @@ class DirectRuntime implements LifecycleRuntime {
   readonly #handles = new WeakMap<ComponentHandle, Instance>()
   readonly #rootIds = new Set<number>()
   readonly #exports = new Map<Lane, Set<Binding>>()
-  readonly #waiters = new Set<() => void>()
+  #waiters?: Set<() => void>
   #retirementWaiters?: Set<() => void>
   readonly #cleanupFailures: LifecycleInspection['cleanupFailures'][number][] = []
   #nextInstance = 0
@@ -376,6 +376,7 @@ class DirectRuntime implements LifecycleRuntime {
   #nextToken = 0
   #nextCall = 0
   #pumping = false
+  #pumpRequested = false
   readonly #memberCalls: MemberCalls<Binding, ProviderPath> = {
     select: (binding, key, input, signal, request, path) =>
       this.#dispatch(binding, key, input, signal, request, path),
@@ -551,7 +552,7 @@ class DirectRuntime implements LifecycleRuntime {
     this.#assertLifecycleWait()
     this.#pump()
     if (!this.#unsettled()) return Promise.resolve()
-    return new Promise((resolve) => this.#waiters.add(resolve))
+    return new Promise((resolve) => (this.#waiters ??= new Set()).add(resolve))
   }
 
   drainRetired(): Promise<void> {
@@ -560,7 +561,10 @@ class DirectRuntime implements LifecycleRuntime {
       throw new TypeError('Retirement drain is a host operation outside managed retirement.')
     }
     this.#pump()
-    if (!this.#pumping && !this.#unsettled(true)) return Promise.resolve()
+    if (!this.#pumping && !this.#unsettled(true)) {
+      this.#retirementScheduling?.emit({ kind: 'retirement-drained' })
+      return Promise.resolve()
+    }
     return new Promise((resolve) => (this.#retirementWaiters ??= new Set()).add(resolve))
   }
 
@@ -2496,11 +2500,15 @@ class DirectRuntime implements LifecycleRuntime {
   }
 
   #pump(): void {
-    if (this.#pumping) return
+    if (this.#pumping) {
+      this.#pumpRequested = true
+      return
+    }
     this.#pumping = true
     try {
       let changed = true
-      while (changed) {
+      while (changed || this.#pumpRequested) {
+        this.#pumpRequested = false
         const stale: Episode[] = []
         let before: number
         do {
@@ -2557,14 +2565,17 @@ class DirectRuntime implements LifecycleRuntime {
       this.#pumping = false
     }
     this.#retirementScheduling?.emit({ kind: 'retirement-pump-end' })
-    if (!this.#unsettled()) {
-      for (const resolve of this.#waiters) resolve()
-      this.#waiters.clear()
+    // Promise resolution can synchronously reenter through a native host hook.
+    const waiters = this.#waiters
+    if (waiters?.size && !this.#unsettled()) {
+      this.#waiters = undefined
+      for (const resolve of waiters) resolve()
     }
     const retirementWaiters = this.#retirementWaiters
     if (retirementWaiters?.size && !this.#unsettled(true)) {
+      this.#retirementWaiters = undefined
+      this.#retirementScheduling?.emit({ kind: 'retirement-drained' })
       for (const resolve of retirementWaiters) resolve()
-      retirementWaiters.clear()
     }
   }
 }

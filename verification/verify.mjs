@@ -97,9 +97,16 @@ import {
 import {
   runRetirementSchedulingEvidence,
   runRoutingCleanupQueueEvidence,
+  verifyObservedRetirement,
   verifyRetirementScheduling,
   verifyRoutingCleanupQueue,
 } from './conformance/retirement-scheduling-evidence.mjs'
+import {
+  runLiveRetirementBarrierEvidence,
+  verifyLiveRetirementBarrier,
+} from './conformance/live-retirement-barrier-evidence.mjs'
+import { runReentrantCleanupIntakeEvidence } from './conformance/reentrant-cleanup-intake.mjs'
+import { runReentrantRetirementWaitersEvidence } from './conformance/reentrant-retirement-waiters-evidence.mjs'
 import { verifyGroupedManagedUpdates, verifyManagedUpdates } from './conformance/managed-update.mjs'
 import {
   runLocalScopeEvidence,
@@ -209,7 +216,7 @@ await withRocqReference(
       await runRetirementSchedulingEvidence(api),
     )
     console.log(
-      `Rocq retirement scheduling: ${retirementScheduling.receipts} receipts and ${retirementScheduling.probes} refused scheduling probes.`,
+      `Rocq retirement scheduling: ${retirementScheduling.receipts} receipts, ${retirementScheduling.probes} refused probes, and ${retirementScheduling.protectedReceipts} classified receipts with a pending queue after the checkpoint.`,
     )
     const routingQueue = verifyRoutingCleanupQueue(
       retirementSchedulingReplay,
@@ -218,6 +225,21 @@ await withRocqReference(
     console.log(
       `Rocq routing cleanup queue: ${routingQueue.receipts} receipts and ${routingQueue.probes} refused locked pump boundaries.`,
     )
+    const liveBarrier = verifyLiveRetirementBarrier(
+      retirementSchedulingReplay,
+      await runLiveRetirementBarrierEvidence(api),
+    )
+    console.log(
+      `Rocq live retirement barrier: ${liveBarrier.receipts} receipts, ${liveBarrier.barriers} resolutions and ${liveBarrier.probes} refused probes.`,
+    )
+    const { trace: intakeTrace } = await runReentrantCleanupIntakeEvidence(api)
+    const reentrantIntake = verifyObservedRetirement(retirementSchedulingReplay, intakeTrace)
+    console.log(`Rocq reentrant cleanup intake: ${reentrantIntake} receipts.`)
+    for (const wait of ['settle', 'drainRetired']) {
+      const trace = await runReentrantRetirementWaitersEvidence(api, wait)
+      const receipts = verifyObservedRetirement(retirementSchedulingReplay, trace)
+      console.log(`Rocq reentrant ${wait} waiters: ${receipts} receipts.`)
+    }
     const releasedClean = await runManagedCleanEvidence(api)
     const leakedClean = await runManagedCleanEvidence(api, { throwAfterRelease: true })
     compareManagedCleanOutcomes(releasedClean, leakedClean)

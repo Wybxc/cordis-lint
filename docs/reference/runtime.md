@@ -40,6 +40,9 @@ generation and obsolete drafts of a live owner can still be in flight.
 runtime. The current publication remains available. Its calls become part
 of the drain if that publication retires while the barrier is pending.
 Both waits depend on admitted work and external drivers eventually settling.
+A new wait requested during the resolution of an earlier wait checks the
+newly pending lifecycle work. With retirement tracing enabled, a
+`retirement-drained` receipt records a resolved drain barrier.
 
 Lifecycle waits are refused inside business callbacks and awaited release
 drivers. Managed activation and startup code use their own scopes. Use

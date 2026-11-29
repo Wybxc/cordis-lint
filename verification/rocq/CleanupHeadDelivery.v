@@ -246,4 +246,3 @@ End HeadDelivery.
 Print Assumptions HeadDelivery.pending_offer_frames_its_avoided_window.
 Print Assumptions HeadDelivery.weak_delivery_gives_a_first_start_of_the_current_head.
 Print Assumptions HeadDelivery.any_ready_fifo_entry_eventually_starts_after_exactly_its_predecessors.
-

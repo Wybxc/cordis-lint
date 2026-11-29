@@ -500,13 +500,18 @@ let run_chronological () =
 let run_retirement_scheduling () =
   let state = ref RetirementScheduling.initial in
   for_lines (fun words ->
-    let command = match words with
-      | ["cleanup-queued"; generation] -> RetirementScheduling.EnqueueClean (nat generation)
-      | ["retirement-pump-end"] -> RetirementScheduling.PumpEnd
-      | _ -> RetirementScheduling.Receipt (publication_command words) in
-    let accepted, next = RetirementScheduling.replay_one !state command in
+    let pending = (!state).RetirementScheduling.queued <> [] in
+    let (accepted, next), classified = match words with
+      | ["retirement-drained"] -> RetirementBarrier.replay_one !state, true
+      | _ ->
+          let command = match words with
+            | ["cleanup-queued"; generation] -> RetirementScheduling.EnqueueClean (nat generation)
+            | ["retirement-pump-end"] -> RetirementScheduling.PumpEnd
+            | _ -> RetirementScheduling.Receipt (publication_command words) in
+          RetirementScheduling.replay_one !state command, DrainProfile.event_drainb command in
     state := next;
-    print_accepted accepted)
+    Printf.printf "{\"accepted\":%b,\"queuePending\":%b,\"drainProfile\":%b}\n%!"
+      accepted pending classified)
 
 let () =
   match Array.to_list Sys.argv with

@@ -113,6 +113,7 @@ export type ChronologicalTraceEvent =
   | { readonly kind: 'close-origin'; readonly mode: 'sweep' }
   | { readonly kind: 'cleanup-queued'; readonly generation: number }
   | { readonly kind: 'retirement-pump-end' }
+  | { readonly kind: 'retirement-drained' }
   | {
       readonly kind: 'visibility-cut'
       readonly action: 'publish' | 'close'

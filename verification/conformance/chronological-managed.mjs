@@ -69,6 +69,7 @@ export function wireChronological(receipt) {
     case 'cleanup-queued':
       return 'cleanup-queued ' + receipt.generation
     case 'retirement-pump-end':
+    case 'retirement-drained':
     case 'visibility-end':
       return kind
     default:

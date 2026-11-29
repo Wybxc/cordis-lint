@@ -264,6 +264,18 @@ and [CleanupReadyIntake.v](../../verification/rocq/CleanupReadyIntake.v) use a
 host contract for the enabled head and a protected checked schedule from an
 earlier empty queue. They derive an eventual target start and the exact number
 of preceding starts. Event-loop delivery and settlement are separate premises.
+[CheckedRetirementProfile.v](../../verification/rocq/CheckedRetirementProfile.v)
+derives queue protection from the extracted classification of an accepted
+receipt. [QueuedGuardedDelivery.v](../../verification/rocq/QueuedGuardedDelivery.v)
+identifies the delivered queue head with the actual guarded cleanup job after
+its accepted chronological lead-in. The local host delivery contract remains
+a premise. [RetirementBarrier.v](../../verification/rocq/RetirementBarrier.v)
+checks a service-preserving drain completion observation. Accepted observations
+erase to the exact queue history. The live barrier regression distinguishes
+obsolete draft cleanup from work on the current publication.
+[RetirementBarrierFIFO.v](../../verification/rocq/RetirementBarrierFIFO.v)
+uses a finite accepted barrier as evidence that an earlier queued target
+actually started after exactly its original predecessors.
 [HTTP and SQLite conformance](../../verification/conformance/local-scope-evidence.mjs)
 [ProgressStutter.v](../../verification/rocq/ProgressStutter.v)
 exhibits authorized repeated startup reads and proves that they can be erased from an

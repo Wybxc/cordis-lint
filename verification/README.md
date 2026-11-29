@@ -642,11 +642,51 @@ The result counts cleanup starts. Arbitrarily many polls or host receipts may
 intervene, and actual JavaScript job delivery and driver settlement are separate
 premises. [Ready intake](rocq/CleanupReadyIntake.v)
 
+The extracted scheduling checker also reports whether the queue was nonempty
+before each command and whether that command belongs to the drain profile.
+[Checked retirement profile](rocq/CheckedRetirementProfile.v) proves that an
+accepted classified command preserves all pending offers other than the one it
+starts. From an observed empty checkpoint, classification while the queue is
+nonempty and local weak head delivery yield the exact guarded cleanup job and
+its preceding chronological replay. The SQLite evidence checks such a finite
+classified window. The routing evidence also contains legitimate accepted
+selection while the queue is nonempty, which falls outside the profile.
+[Guarded queued delivery](rocq/QueuedGuardedDelivery.v)
+
+With scheduling tracing enabled, the runtime emits `retirement-drained` each
+time it resolves a host drain barrier, once for a simultaneous batch of waiters.
+The checker treats this observation as a stutter and checks that the cleanup
+queue is empty, the physical state is quiescent, current managed revisions are
+settled, and all obsolete drafts are finished. A held request on the current
+publication may continue. The test resolves both a deferred drain and an
+immediate drain inside an unlocked route projector while a real SQLite current
+lease is still held.
+[Retirement barrier](rocq/RetirementBarrier.v) ·
+[Live barrier regression](conformance/live-retirement-barrier-evidence.mjs)
+
+A finite accepted history ending at that barrier also certifies delivery of
+every target queued at an earlier reachable checkpoint. It identifies the
+target's first actual cleanup start and its exact original FIFO predecessors.
+This result uses the accepted barrier's empty queue and requires no future
+host delivery premise. [FIFO barrier certificate](rocq/RetirementBarrierFIFO.v)
+
 The routing fixture enters a host projector before selection has locked the routing
 batch. Its legitimate reentrant pump queues work. Subsequent cleanup starts remain
 in FIFO order even when a later release finishes first. Inserting a pump boundary
 inside either part of the locked selection is refused.
 [Routing queue regression](conformance/retirement-scheduling-evidence.mjs)
+
+The runtime also repeats its scan when a host callback reenters the pump and
+requests retirement of an instance it has already visited. The observed pump
+boundary now includes that instance's cleanup. Its cleanup can finish while an
+independent earlier queued release is still waiting.
+[Reentrant intake regression](conformance/reentrant-cleanup-intake.mjs)
+
+A native promise resolution hook can also reenter while a host lifecycle wait
+is being resolved. The runtime detaches the resolved batch from later waiters.
+The `settle()` and `drainRetired()` cases check that a new waiter remains pending
+until the newly requested retirement releases its resource.
+[Reentrant waiter regression](conformance/reentrant-retirement-waiters-evidence.mjs)
 
 The [Whale widget comparison](../examples/dsh-whale-widget) holds a real authenticated
 request across route-owner replacement. Its recorded queue reaches strict completion,

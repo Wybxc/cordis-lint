@@ -206,6 +206,12 @@ function checkTape(replay, tape, refused = -1) {
   for (const [index, { accepted }] of rows.entries()) {
     assert.equal(accepted, index !== refused, `Retirement receipt ${index + 1}: ${tape[index]}`)
   }
+  return rows
+}
+
+export function verifyObservedRetirement(replay, trace) {
+  checkTape(replay, [...trace.map(wireChronological), 'joint-complete'])
+  return trace.length
 }
 
 export function verifyRetirementScheduling(replay, chronologicalReplay, evidence) {
@@ -214,8 +220,15 @@ export function verifyRetirementScheduling(replay, chronologicalReplay, evidence
   const tape = [...trace.map(wireChronological), 'joint-complete']
   const ordinary = (words) =>
     words.filter((word) => word !== 'retirement-pump-end' && !word.startsWith('cleanup-queued '))
-  checkTape(replay, tape)
+  const rows = checkTape(replay, tape)
   checkTape(chronologicalReplay, ordinary(tape))
+  assert.equal(rows[startupPending].queuePending, false, 'The observed checkpoint has an empty queue.')
+  const pendingAfter = rows.slice(startupPending).filter(({ queuePending }) => queuePending)
+  assert.ok(pendingAfter.length > 0)
+  assert.ok(
+    pendingAfter.every(({ drainProfile }) => drainProfile === true),
+    'Every observed step with a pending queue after the checkpoint is classified as a drain receipt.',
+  )
 
   const queued = (g) => 'cleanup-queued ' + g
   const clean = (g) => 'clean ' + g
@@ -237,7 +250,7 @@ export function verifyRetirementScheduling(replay, chronologicalReplay, evidence
   for (const [at, word] of probes) {
     checkTape(replay, [...tape.slice(0, at), word, ...tape.slice(at)], at)
   }
-  return { receipts: trace.length, probes: probes.length }
+  return { receipts: trace.length, probes: probes.length, protectedReceipts: pendingAfter.length }
 }
 
 export async function runRoutingCleanupQueueEvidence(api) {
@@ -342,7 +355,9 @@ export async function runRoutingCleanupQueueEvidence(api) {
 
 export function verifyRoutingCleanupQueue(replay, { trace, call, routeEnd }) {
   const tape = [...trace.map(wireChronological), 'joint-complete']
-  checkTape(replay, tape)
+  const rows = checkTape(replay, tape)
+  assert.equal(rows[call - 1].queuePending, true)
+  assert.equal(rows[call - 1].drainProfile, false, 'The accepted Select is outside the drain profile.')
   for (const at of [call, routeEnd]) {
     checkTape(replay, [...tape.slice(0, at), 'retirement-pump-end', ...tape.slice(at)], at)
   }
