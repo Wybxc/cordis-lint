@@ -102,3 +102,21 @@ The checked receipts identify the exact selected invocation and its first
 forwarding ticket. They describe a particular run and are reported separately
 from static accuracy. The failed-activation, caught-error, spoofed-message,
 foreign-owner and rejected-first-use controls test the evidence boundary.
+
+For a joined report, use the same frozen manifest and source files.
+
+```sh
+node benchmarks/lifecycle-accuracy.mjs --split all --deployment
+```
+
+The separate `deployment` section binds the original case and callback span
+to the registration selected by the controlled runner. Each run records the
+owner and provider generations, owned registration and exact invocation and
+work ticket. The async cases require completion of the first forward before
+the duplicate refusal and acknowledgment of that invocation after the
+refusal. The two synchronous cases record the different ordering separately.
+Input-zero short circuits and a registration that was rolled back supply
+controls. Static verdicts and recall retain their original definitions. An
+optional static candidate path describes source flow, while the deployment
+receipt identifies the callback whose continuation reached the guard. This
+experiment covers development cases and requires fresh in-process captures.

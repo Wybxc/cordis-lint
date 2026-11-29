@@ -1,0 +1,487 @@
+{
+  "schema": 1,
+  "baselineRevision": "90e2ee2e3aa64efdc8967c6711fafcd6c93e83a9",
+  "node": "v24.22.3",
+  "manifestDigest": "3fcc6f8e0bf146c8ffbd1bc272d298ef2799a088d0316d61a5f34b1a9a142cd6",
+  "baseline": {
+    "analyzerDigest": "943a236d0104266c642fd30833d046f9fe91d073587835443f39035e3fb8f56d",
+    "overall": {
+      "cases": 31,
+      "matrix": {
+        "satisfies": {
+          "verified": 14,
+          "refuted": 0,
+          "unknown": 1,
+          "unrecognized": 0
+        },
+        "violates": {
+          "verified": 0,
+          "refuted": 1,
+          "unknown": 9,
+          "unrecognized": 0
+        },
+        "contract-dependent": {
+          "verified": 0,
+          "refuted": 0,
+          "unknown": 3,
+          "unrecognized": 1
+        },
+        "out-of-scope": {
+          "verified": 0,
+          "refuted": 0,
+          "unknown": 1,
+          "unrecognized": 1
+        }
+      },
+      "falseCertifications": 0,
+      "falseRefutations": 0,
+      "detectionRecall": 0.1,
+      "certificationCoverage": 0.9333333333333333,
+      "recognitionCoverage": 0.9354838709677419
+    },
+    "holdout": {
+      "cases": 6,
+      "matrix": {
+        "satisfies": {
+          "verified": 4,
+          "refuted": 0,
+          "unknown": 0,
+          "unrecognized": 0
+        },
+        "violates": {
+          "verified": 0,
+          "refuted": 0,
+          "unknown": 0,
+          "unrecognized": 0
+        },
+        "contract-dependent": {
+          "verified": 0,
+          "refuted": 0,
+          "unknown": 1,
+          "unrecognized": 1
+        },
+        "out-of-scope": {
+          "verified": 0,
+          "refuted": 0,
+          "unknown": 0,
+          "unrecognized": 0
+        }
+      },
+      "falseCertifications": 0,
+      "falseRefutations": 0,
+      "detectionRecall": null,
+      "certificationCoverage": 1,
+      "recognitionCoverage": 0.8333333333333334
+    },
+    "projects": [
+      {
+        "project": "benchmarks/corpora/lifecycle/tsconfig.json",
+        "ms": 363.30662500000005,
+        "peakRssKb": 306944,
+        "typescript": "5.9.3"
+      },
+      {
+        "project": "examples/agent-harness/tsconfig.json",
+        "ms": 981.816292,
+        "peakRssKb": 401968,
+        "typescript": "5.9.3"
+      },
+      {
+        "project": "examples/lifecycle-effects/tsconfig.json",
+        "ms": 518.968333,
+        "peakRssKb": 355264,
+        "typescript": "5.9.3"
+      }
+    ]
+  },
+  "candidate": {
+    "analyzerDigest": "a2a1b913b21feef772f1ac4da4a77daae461daaa97c58fec4d91fe353194ddab",
+    "overall": {
+      "cases": 31,
+      "matrix": {
+        "satisfies": {
+          "verified": 14,
+          "refuted": 0,
+          "unknown": 1,
+          "unrecognized": 0
+        },
+        "violates": {
+          "verified": 0,
+          "refuted": 1,
+          "unknown": 9,
+          "unrecognized": 0
+        },
+        "contract-dependent": {
+          "verified": 0,
+          "refuted": 0,
+          "unknown": 4,
+          "unrecognized": 0
+        },
+        "out-of-scope": {
+          "verified": 0,
+          "refuted": 0,
+          "unknown": 1,
+          "unrecognized": 1
+        }
+      },
+      "falseCertifications": 0,
+      "falseRefutations": 0,
+      "detectionRecall": 0.1,
+      "certificationCoverage": 0.9333333333333333,
+      "recognitionCoverage": 0.967741935483871
+    },
+    "holdout": {
+      "cases": 6,
+      "matrix": {
+        "satisfies": {
+          "verified": 4,
+          "refuted": 0,
+          "unknown": 0,
+          "unrecognized": 0
+        },
+        "violates": {
+          "verified": 0,
+          "refuted": 0,
+          "unknown": 0,
+          "unrecognized": 0
+        },
+        "contract-dependent": {
+          "verified": 0,
+          "refuted": 0,
+          "unknown": 2,
+          "unrecognized": 0
+        },
+        "out-of-scope": {
+          "verified": 0,
+          "refuted": 0,
+          "unknown": 0,
+          "unrecognized": 0
+        }
+      },
+      "falseCertifications": 0,
+      "falseRefutations": 0,
+      "detectionRecall": null,
+      "certificationCoverage": 1,
+      "recognitionCoverage": 1
+    },
+    "projects": [
+      {
+        "project": "benchmarks/corpora/lifecycle/tsconfig.json",
+        "ms": 376.457125,
+        "peakRssKb": 305232,
+        "typescript": "5.9.3"
+      },
+      {
+        "project": "examples/agent-harness/tsconfig.json",
+        "ms": 801.459917,
+        "peakRssKb": 403264,
+        "typescript": "5.9.3"
+      },
+      {
+        "project": "examples/lifecycle-effects/tsconfig.json",
+        "ms": 420.122584,
+        "peakRssKb": 354928,
+        "typescript": "5.9.3"
+      }
+    ]
+  },
+  "changes": [
+    {
+      "id": "notebook-host-flush",
+      "baseline": "unrecognized",
+      "candidate": "unknown"
+    }
+  ],
+  "deployment": {
+    "evidence": "observed-controlled-deployment",
+    "split": "development",
+    "summary": {
+      "cases": 11,
+      "repeatAfterCompletedForward": 8,
+      "repeatBeforeForwardCompletion": 2,
+      "shortCircuits": 8,
+      "rolledBackRegistrations": 1,
+      "staticUnknownWithObservedRepeat": 9,
+      "staticCandidateWithObservedRepeat": 9
+    },
+    "sourceDigest": "8d3f656ddef9f23fada892fbbfec7256e9e7c13d023c3d8fd6b3295404fe3d62",
+    "cases": [
+      {
+        "id": "direct-twice",
+        "binding": "DirectTwice",
+        "callback": {
+          "line": 45,
+          "column": 64,
+          "endLine": 49,
+          "endColumn": 4
+        },
+        "staticVerdict": "unknown",
+        "hasStaticCandidatePath": true,
+        "observations": [
+          {
+            "input": 0,
+            "outcome": "short-circuited"
+          },
+          {
+            "input": 1,
+            "outcome": "repeat-after-completed-forward"
+          }
+        ]
+      },
+      {
+        "id": "alias-twice",
+        "binding": "AliasTwice",
+        "callback": {
+          "line": 61,
+          "column": 64,
+          "endLine": 66,
+          "endColumn": 4
+        },
+        "staticVerdict": "unknown",
+        "hasStaticCandidatePath": true,
+        "observations": [
+          {
+            "input": 0,
+            "outcome": "short-circuited"
+          },
+          {
+            "input": 1,
+            "outcome": "repeat-after-completed-forward"
+          }
+        ]
+      },
+      {
+        "id": "object-twice",
+        "binding": "ObjectTwice",
+        "callback": {
+          "line": 78,
+          "column": 64,
+          "endLine": 83,
+          "endColumn": 4
+        },
+        "staticVerdict": "unknown",
+        "hasStaticCandidatePath": true,
+        "observations": [
+          {
+            "input": 0,
+            "outcome": "short-circuited"
+          },
+          {
+            "input": 1,
+            "outcome": "repeat-after-completed-forward"
+          }
+        ]
+      },
+      {
+        "id": "destructure-twice",
+        "binding": "DestructureTwice",
+        "callback": {
+          "line": 95,
+          "column": 64,
+          "endLine": 100,
+          "endColumn": 4
+        },
+        "staticVerdict": "unknown",
+        "hasStaticCandidatePath": true,
+        "observations": [
+          {
+            "input": 0,
+            "outcome": "short-circuited"
+          },
+          {
+            "input": 1,
+            "outcome": "repeat-after-completed-forward"
+          }
+        ]
+      },
+      {
+        "id": "closure-twice",
+        "binding": "ClosureTwice",
+        "callback": {
+          "line": 112,
+          "column": 64,
+          "endLine": 117,
+          "endColumn": 4
+        },
+        "staticVerdict": "unknown",
+        "hasStaticCandidatePath": true,
+        "observations": [
+          {
+            "input": 0,
+            "outcome": "short-circuited"
+          },
+          {
+            "input": 1,
+            "outcome": "repeat-after-completed-forward"
+          }
+        ]
+      },
+      {
+        "id": "generic-twice",
+        "binding": "GenericTwice",
+        "callback": {
+          "line": 128,
+          "column": 64,
+          "endLine": 132,
+          "endColumn": 4
+        },
+        "staticVerdict": "unknown",
+        "hasStaticCandidatePath": true,
+        "observations": [
+          {
+            "input": 0,
+            "outcome": "short-circuited"
+          },
+          {
+            "input": 1,
+            "outcome": "repeat-after-completed-forward"
+          }
+        ]
+      },
+      {
+        "id": "cross-module-twice",
+        "binding": "CrossModuleTwice",
+        "callback": {
+          "line": 143,
+          "column": 64,
+          "endLine": 147,
+          "endColumn": 4
+        },
+        "staticVerdict": "unknown",
+        "hasStaticCandidatePath": true,
+        "observations": [
+          {
+            "input": 0,
+            "outcome": "short-circuited"
+          },
+          {
+            "input": 1,
+            "outcome": "repeat-after-completed-forward"
+          }
+        ]
+      },
+      {
+        "id": "async-wrapper-twice",
+        "binding": "AsyncWrapperTwice",
+        "callback": {
+          "line": 158,
+          "column": 64,
+          "endLine": 162,
+          "endColumn": 4
+        },
+        "staticVerdict": "unknown",
+        "hasStaticCandidatePath": true,
+        "observations": [
+          {
+            "input": 0,
+            "outcome": "short-circuited"
+          },
+          {
+            "input": 1,
+            "outcome": "repeat-after-completed-forward"
+          }
+        ]
+      },
+      {
+        "id": "target-finally-masks-throw",
+        "binding": "FinallyMasksThrow",
+        "callback": {
+          "line": 215,
+          "column": 66,
+          "endLine": 227,
+          "endColumn": 6
+        },
+        "staticVerdict": "unknown",
+        "hasStaticCandidatePath": true,
+        "observations": [
+          {
+            "input": 1,
+            "outcome": "repeat-before-forward-completion"
+          }
+        ]
+      },
+      {
+        "id": "target-loop-returns",
+        "binding": "LoopReturns",
+        "callback": {
+          "line": 232,
+          "column": 64,
+          "endLine": 243,
+          "endColumn": 4
+        },
+        "staticVerdict": "refuted",
+        "hasStaticCandidatePath": false,
+        "observations": [
+          {
+            "input": 1,
+            "outcome": "repeat-before-forward-completion"
+          }
+        ]
+      },
+      {
+        "id": "target-registration-rolls-back",
+        "binding": "RolledBack",
+        "callback": {
+          "line": 249,
+          "column": 66,
+          "endLine": 252,
+          "endColumn": 6
+        },
+        "staticVerdict": "unknown",
+        "hasStaticCandidatePath": true,
+        "observations": [
+          {
+            "input": 1,
+            "outcome": "registration-rolled-back"
+          }
+        ]
+      }
+    ]
+  },
+  "application": [
+    {
+      "id": "notebook-host-flush",
+      "verdict": "unknown",
+      "evidence": {
+        "kind": "host-contract",
+        "site": {
+          "file": "examples/lifecycle-effects/app.ts",
+          "line": 297,
+          "column": 15,
+          "endLine": 301,
+          "endColumn": 11
+        },
+        "configurationPath": ["onFlush"],
+        "completion": "awaited",
+        "contracts": ["host-completion"],
+        "borrowed": []
+      }
+    },
+    {
+      "id": "notebook-audit-borrow",
+      "verdict": "unknown",
+      "evidence": {
+        "kind": "host-contract",
+        "site": {
+          "file": "examples/lifecycle-effects/app.ts",
+          "line": 317,
+          "column": 45,
+          "endLine": 317,
+          "endColumn": 75
+        },
+        "configurationPath": [],
+        "completion": "returned",
+        "contracts": ["borrow-no-retention"],
+        "borrowed": [
+          {
+            "file": "examples/lifecycle-effects/app.ts",
+            "line": 317,
+            "column": 58,
+            "endLine": 317,
+            "endColumn": 74
+          }
+        ]
+      }
+    }
+  ]
+}

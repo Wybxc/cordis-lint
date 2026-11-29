@@ -261,6 +261,34 @@ physical selection. General source certification still needs an argument from
 TypeScript to the source analysis and the named lifecycle property.
 [Deployment runner](../../benchmarks/corpora/lifecycle/deployment-oracle.mjs)
 
+The optional deployment comparison joins the frozen case ID and source digest
+to the callback's exact compiler range. The controlled runner connects the
+installed component to its generation, owned registration and selected call.
+For an awaited case, the first forward completes before the same call's refusal
+and acknowledgment. Two synchronous cases reach the guard before their first
+forward completes. The input-zero cases short-circuit and a failed activation
+withdraws its registration before selection. These cases exercise different
+parts of the lifecycle contract.
+[Reproduction](../../benchmarks/corpora/lifecycle/README.md#observe-a-deployed-violation)
+
+Nine violations remain Unknown in static analysis while carrying two possible
+call paths. A path records helper call sites from the handler to the
+continuation attempt. Two calls through the same helper can therefore have
+different paths. Branch choice, opaque computation and await settlement are
+examples of premises still open. The deployed trace identifies the exact
+callback and call, while the static candidate identifies source expressions.
+The experiment checks their shared callback identity. Relating individual
+TypeScript call expressions to runtime trace events requires a separate
+source-semantics argument.
+
+The same comparison locates a previously unrecognized Notebook host call.
+The timer awaits `config.onFlush` while the host owns the obligation to join
+its own work. The audit handler returns the callback result and lends it a
+database facade. Any retention of that facade beyond the invocation requires
+separate analysis. The selected examples are now regression cases.
+[Notebook source](../../examples/lifecycle-effects/app.ts) ·
+[Comparison](../../benchmarks/corpora/lifecycle/deployment-comparison.json)
+
 ## Independently witnessed application failures
 
 Three additional subjects were selected from working applications and replayed

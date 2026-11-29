@@ -227,12 +227,32 @@ export async function runContinuationControls(api) {
   return results
 }
 
+const corpusCaptures = new WeakSet()
+
+function freezeCapture(value) {
+  if (value && typeof value === 'object') {
+    for (const child of Object.values(value)) freezeCapture(child)
+    Object.freeze(value)
+  }
+  return value
+}
+
+/** The join uses live captures from this runner in the current process. */
+export function assertCorpusContinuationCapture(observation) {
+  assert.ok(corpusCaptures.has(observation), 'Expected the original controlled case capture.')
+}
+
 export async function runCorpusContinuationEvidence(api) {
   const { runContinuation, specimens } = await import('./continuations.ts')
   const observations = await checkContinuationDeployments(async (id, input) => {
     let trace
-    const result = await runContinuation(specimens[id], undefined, input, (events) => (trace = events))
+    const component = Object.getOwnPropertyDescriptor(specimens, id)?.value
+    assert.ok(component, 'exact exported corpus component ' + id)
+    const result = await runContinuation(component, undefined, input, (events) => (trace = events))
     return { ...result, trace }
   })
+  for (const observation of observations) {
+    corpusCaptures.add(freezeCapture(observation))
+  }
   return { observations, controls: await runContinuationControls(api) }
 }

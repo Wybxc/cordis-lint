@@ -137,7 +137,43 @@ function summarizeBy(rows, field) {
   return Object.fromEntries([...groups].map(([key, items]) => [key, summarize(items)]))
 }
 
-function outcome(item, report) {
+function relativeLocation(site) {
+  return { ...site, file: relative(root, site.file) }
+}
+
+function reportedEvidence(evidence) {
+  if (!evidence) return null
+  if (evidence.kind === 'host-contract') {
+    return {
+      ...evidence,
+      site: relativeLocation(evidence.site),
+      borrowed: evidence.borrowed.map(relativeLocation),
+    }
+  }
+  if (evidence.kind === 'async-work-ownership') {
+    return {
+      ...evidence,
+      site: relativeLocation(evidence.site),
+      helpers: evidence.helpers.map(relativeLocation),
+    }
+  }
+  const continuation = evidence.continuationCandidate
+  return {
+    ...evidence,
+    ...(evidence.sites && { sites: evidence.sites.map(relativeLocation) }),
+    ...(continuation && {
+      continuationCandidate: {
+        ...continuation,
+        attempts: continuation.attempts.map(({ site, via }) => ({
+          site: relativeLocation(site),
+          via: via.map(relativeLocation),
+        })),
+      },
+    }),
+  }
+}
+
+function outcome(item, report, scopes) {
   const spec = properties.get(item.property)
   const { line, column } = item.position
   const matches =
@@ -154,6 +190,7 @@ function outcome(item, report) {
         )
   assert.ok(matches.length <= 1, item.id + ' matches multiple obligations. Add an exact anchor column.')
   const [observed] = matches
+  if (observed) scopes?.set(item.id, observed)
   const evidence = observed?.evidence
   return {
     id: item.id,
@@ -170,22 +207,17 @@ function outcome(item, report) {
     ...(column === undefined ? {} : { column }),
     verdict: observed?.verdict ?? 'unrecognized',
     ...(observed?.conditionalOn ? { conditionalOn: observed.conditionalOn } : {}),
-    evidence: evidence?.sites
-      ? {
-          ...evidence,
-          sites: evidence.sites.map((site) => ({ ...site, file: relative(root, site.file) })),
-        }
-      : (evidence ?? null),
+    evidence: reportedEvidence(evidence),
     ...(item.variantOf ? { variantOf: item.variantOf } : {}),
   }
 }
 
-function evaluate(analyzer, cases) {
+function evaluate(analyzer, cases, scopes) {
   const projects = new Map()
   const rows = []
   for (const item of cases) {
     if (!projects.has(item.project)) projects.set(item.project, trial(analyzer, item.project))
-    rows.push(outcome(item, projects.get(item.project).report))
+    rows.push(outcome(item, projects.get(item.project).report, scopes))
   }
   const index = new Map(rows.map((row) => [row.id, row]))
   const directory = dirname(analyzer)
@@ -223,6 +255,7 @@ const { values } = parseArgs({
   options: {
     analyzer: { type: 'string', default: defaults.analyzer },
     baseline: { type: 'string' },
+    deployment: { type: 'boolean' },
     manifest: { type: 'string', default: defaults.manifest },
     split: { type: 'string', default: defaults.split },
     worker: { type: 'string' },
@@ -257,7 +290,9 @@ if (values.worker) {
   assert.ok([...splits, 'all'].includes(values.split), 'Expected development, holdout or all')
   const manifestPath = resolve(values.manifest)
   const cases = readCases(manifestPath, values.split)
-  const candidate = evaluate(analyzer, cases)
+  const manifestDigest = digest(readFileSync(manifestPath))
+  const scopes = values.deployment ? new Map() : undefined
+  const candidate = evaluate(analyzer, cases, scopes)
   const baseline = values.baseline ? evaluate(realpathSync(resolve(values.baseline)), cases) : undefined
   const changes = baseline?.cases.flatMap((row, index) =>
     row.verdict === candidate.cases[index].verdict
@@ -270,15 +305,27 @@ if (values.worker) {
           },
         ],
   )
+  let deployment
+  if (values.deployment) {
+    const { joinContinuationDeployments } = await import('./corpora/lifecycle/deployment-join.mjs')
+    const { runCorpusContinuationEvidence } =
+      await import('./corpora/lifecycle/deployment-evidence.mjs')
+    const observations =
+      values.split === 'holdout'
+        ? []
+        : (await runCorpusContinuationEvidence(await import('cordis-safe'))).observations
+    deployment = joinContinuationDeployments({ manifestDigest, cases, scopes, observations })
+  }
   process.stdout.write(
     JSON.stringify(
       {
         schema: 1,
         split: values.split,
-        manifestDigest: digest(readFileSync(manifestPath)),
+        manifestDigest,
         node: process.version,
         candidate,
         ...(baseline ? { baseline, changes } : {}),
+        ...(deployment ? { deployment } : {}),
       },
       null,
       2,
