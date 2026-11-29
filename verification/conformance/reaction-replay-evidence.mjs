@@ -143,11 +143,11 @@ function replayLines(replay, commands) {
   return rows.map(({ accepted }) => accepted)
 }
 
-export function verifyReactionTrace(replay, trace) {
+export function verifyReactionTrace(replay, trace, refusedAt = -1) {
   const commands = [...trace.map(wireDirectLifecycle), 'joint-complete']
   const accepted = replayLines(replay, commands)
   for (const [index, command] of commands.entries()) {
-    assert.equal(accepted[index], true, `Reaction receipt ${index + 1}: ${command}`)
+    assert.equal(accepted[index], index !== refusedAt, `Reaction receipt ${index + 1}: ${command}`)
   }
   return trace.length
 }

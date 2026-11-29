@@ -549,7 +549,7 @@ let reaction_command = function
 let run_reactions () =
   let state = ref ReactionCheck.initial in
   for_lines (fun words ->
-    let accepted, next = ReactionCheck.replay_one !state (reaction_command words) in
+    let accepted, next = ReactionStartup.replay_one !state (reaction_command words) in
     state := next;
     print_accepted accepted)
 

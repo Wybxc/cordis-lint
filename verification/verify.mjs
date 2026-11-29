@@ -145,6 +145,7 @@ import {
   verifyReactionReplay,
   verifyReactionTrace,
 } from './conformance/reaction-replay-evidence.mjs'
+import { verifyReactionStartupReplay } from './conformance/reaction-startup-evidence.mjs'
 import { kernelProtocol, rocqRevision, withRocqReference } from './extraction/build-reference.mjs'
 
 const packagePath = new URL('../packages/cordis-safe/lib/index.js', import.meta.url)
@@ -249,6 +250,10 @@ await withRocqReference(
     )
     const realmReaction = verifyReactionTrace(reactionReplay, await runRealmReactionEvidence(api))
     console.log(`Rocq Realm reaction: ${realmReaction} receipts with separate own and captured lanes.`)
+    const reactionStartup = await verifyReactionStartupReplay(api, reactionReplay)
+    console.log(
+      `Rocq reaction startup: ${reactionStartup.counts.join('/')} receipts for success, late compensation and retry, ${reactionStartup.refusals} refused changes.`,
+    )
     const liveBarrier = verifyLiveRetirementBarrier(
       retirementSchedulingReplay,
       await runLiveRetirementBarrierEvidence(api),

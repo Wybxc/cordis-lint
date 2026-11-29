@@ -75,11 +75,12 @@ until the instance is removed. The checker applies the ordinary joint guards
 to contribution, invocation and cleanup receipts.
 [ReactionReplay.v](rocq/ReactionReplay.v)
 
-Across any checked transcript, accepting cleanup or finish of either endpoint
-requires a prior accepted physical removal of that attachment. Rejected
-receipts leave the recorded hold intact. The trace proof requires no progress
-assumption about when host requests or cleanup occur.
-[ReactionLifetimeTrace.v](rocq/ReactionLifetimeTrace.v)
+In both the baseline and startup-enabled traces, accepting cleanup or finish
+of either endpoint requires a prior accepted physical removal of that attachment.
+Rejected receipts leave the recorded hold intact. These proofs establish ordering
+without a progress assumption about host requests or cleanup.
+[Baseline hold proof](rocq/ReactionLifetimeTrace.v) ·
+[Startup hold proof](rocq/ReactionStartupLifetimeTrace.v)
 
 The default gate records an attachment and a nested effect with a held async
 release. The Realm case reads the imported captured subject beside an independent
@@ -92,9 +93,17 @@ plugin-first, scope-first, and overlapping closure.
 [Receipt conformance](conformance/reaction-replay-evidence.mjs) ·
 [DSH fixture](../examples/dsh-free-search-settings/README.md#two-ended-withdrawal-of-a-dsh-tool-restriction)
 
-The checked direct profile covers synchronous attachment activation and
-asynchronous cleanup of admitted effects. Attachment startup and the
-chronological sweeper still need a combined transition proof and checker.
+The startup checker reuses the joint reservation and release transitions. It
+checks the attached actor's current view against its exact subject and restores
+the parent's physical episode before committing. The SQLite fixture checks
+atomic publication, compensation of a late acquisition without exposing it
+to the obsolete startup body, and retry of the same attachment instance with
+a new generation. A changed snapshot provider, premature publication, early
+cleanup, and forged retry are among the rejected receipts. Chronological
+sweeps still require a combined transition proof and checker.
+[Startup checker](rocq/ReactionStartupReplay.v) ·
+[SQLite conformance](conformance/reaction-startup-evidence.mjs)
+
 The separate `Intersect` lemma derives an exact captured subject PID from accepted
 `IReact` and `LBegin` steps when the handler requires its visible provider key.
 A general translation from Realm lanes, explicit endpoint choices, and physical

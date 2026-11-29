@@ -525,12 +525,15 @@ subject grant at descendant Begin, and refuses cleanup or finish of either
 endpoint while the attachment row exists. A close that reaches either endpoint
 also marks its unbegun attachments unwanted. The fixture replays exact release
 for overlapping retirement, with additional runs against the published DSH
-Scope and Tools packages. The direct profile covers synchronous attachment
-activation and asynchronous cleanup. The upstream capture lemma covers an
-accepted `IReact` followed by `LBegin` with a nominated visible key.
-Realm-level refinement and chronological asynchronous startup remain separate
-proof obligations.
+Scope and Tools packages. Attached startup checks the exact current subject
+while reusing the joint reservation and release transitions. The SQLite
+fixtures cover successful publication, late compensation, and explicit retry.
+The upstream capture lemma covers an accepted `IReact` followed by `LBegin`
+with a nominated visible key. General Realm refinement and chronological
+startup sweeps remain separate proof obligations.
 [Direct reaction checker](../../verification/rocq/ReactionReplay.v) ·
+[Attached startup checker](../../verification/rocq/ReactionStartupReplay.v) ·
+[Hold across startup traces](../../verification/rocq/ReactionStartupLifetimeTrace.v) ·
 [Upstream subject capture](../../verification/rocq/IntersectSubjectCapture.v) ·
 [Native DSH scope migration](../../examples/dsh-free-search-settings/README.md#two-ended-withdrawal-of-a-dsh-tool-restriction)
 
