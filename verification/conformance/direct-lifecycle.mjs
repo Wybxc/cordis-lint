@@ -1,7 +1,11 @@
 import assert from 'node:assert/strict'
 import { runManagedBlueGreen } from './report-blue-green.mjs'
 import { runStartupIntersection } from './startup-intersection.mjs'
-import { runDispatchEvidence, runNamedCallbackEvidence } from './dispatch-evidence.mjs'
+import {
+  runDispatchEvidence,
+  runDispatchSignalEvidence,
+  runNamedCallbackEvidence,
+} from './dispatch-evidence.mjs'
 import { runInvocationAckGap } from './joint-invocation.mjs'
 
 const absent = { kind: 'absent' }
@@ -1321,6 +1325,10 @@ export async function verifyDirectLifecycle(api, replay, additionalScenarios = [
     nextAbort,
     nextDetached,
     { trace: named, note: 'legacy named callback' },
+    {
+      trace: await runDispatchSignalEvidence(api),
+      note: 'host signal validation before physical admission',
+    },
     { trace: blueGreen, note: 'HTTP and SQLite blue-green handover' },
   ]
   let additionalRefusals = 0

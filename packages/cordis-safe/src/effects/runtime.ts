@@ -129,6 +129,16 @@ type View = ReadonlyMap<EffectService, Binding>
 type InvocationView = Map<Lane, Binding>
 type Phase = 'activating' | 'starting' | 'active' | 'draining'
 
+const signalAborted = Object.getOwnPropertyDescriptor(AbortSignal.prototype, 'aborted')!.get!
+
+function dispatchSignal(signal?: AbortSignal): AbortSignal | undefined {
+  if (signal === undefined) return undefined
+  if (types.isProxy(signal)) throw new TypeError('Expected an AbortSignal, not a proxy.')
+  // Node may accept a signal-shaped object in any(). Brand-check without rejecting a real abort.
+  signalAborted.call(signal)
+  return AbortSignal.any([signal])
+}
+
 export type DispatchResult<Response> = Selection<Response>
 
 export interface LifecycleOptions {
@@ -830,6 +840,7 @@ class DirectRuntime implements LifecycleRuntime {
             position = trace.position(binding.registry, canonical)
           }),
       )
+      if (entry.kind === 'value') signal = dispatchSignal(signal)
     } catch (error) {
       this.#endRoute(request, false)
       throw error
@@ -870,6 +881,7 @@ class DirectRuntime implements LifecycleRuntime {
             position = trace.position(binding.registry, canonical)
           }),
       )
+      if (listeners.length !== 0) signal = dispatchSignal(signal)
     } catch (error) {
       this.#endRoute(request, false)
       throw error

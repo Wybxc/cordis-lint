@@ -267,3 +267,61 @@ export async function runNamedCallbackEvidence(api) {
   assert.deepEqual(await call('name'), absent)
   return runtime.takeLifecycleTrace()
 }
+
+export async function runDispatchSignalEvidence(api) {
+  const Routes = api.defineService('abort-aware routing', {
+    select: api.callback(),
+    announce: api.multicast(),
+  })
+  let callbacks = 0
+  const Provider = api.defineComponent({ name: 'abort-aware provider', exports: [Routes] }, (ctx) => {
+    ctx.provide(Routes)
+    const routes = ctx.use(Routes)
+    const handler = () => ++callbacks
+    routes.select('registered', handler)
+    routes.select('tied', handler)
+    routes.select('tied', handler)
+  })
+  const Listener = api.defineComponent({ name: 'abort-aware listener', requires: [Routes] }, (ctx) => {
+    ctx.use(Routes).announce(() => ++callbacks)
+    ctx.use(Routes).announce(() => ++callbacks)
+  })
+  const runtime = api.createLifecycleRuntime({ roots: [Provider, Listener], traceLifecycle: true })
+  const invalid = runtime.bind(Routes, { signal: 123 })
+  assert.deepEqual(await invalid.select('registered', null), absent)
+  assert.deepEqual(await invalid.announce(null), absent)
+  const provider = runtime.install(Provider, undefined)
+  assert.deepEqual(await invalid.select('missing', null), absent)
+  assert.deepEqual(await invalid.select('tied', null), conflict)
+  assert.deepEqual(await invalid.announce(null), absent)
+  await assert.rejects(invalid.select('registered', null), /AbortSignal/)
+  const listener = runtime.install(Listener, undefined)
+  await assert.rejects(invalid.announce(null), /AbortSignal/)
+  assert.equal(callbacks, 0)
+
+  const failure = new Error('caller cancelled')
+  const aborted = runtime.bind(Routes, { signal: AbortSignal.abort(failure) })
+  await assert.rejects(aborted.select('registered', null), (error) => error === failure)
+  assert.deepEqual(await aborted.announce(null), {
+    kind: 'delivered',
+    fulfilled: 0,
+    rejected: [failure, failure],
+  })
+  assert.equal(callbacks, 0)
+
+  const live = runtime.bind(Routes, { signal: new AbortController().signal })
+  assert.deepEqual(await live.select('registered', null), value(1))
+  assert.deepEqual(await live.announce(null), { kind: 'delivered', fulfilled: 2, rejected: [] })
+  await runtime.dispose(listener)
+  await runtime.dispose(provider)
+  assert.deepEqual(runtime.inspect(), { instances: [], cleanupFailures: [] })
+
+  const trace = runtime.takeLifecycleTrace()
+  const refused = trace.filter(({ kind, successful }) => kind === 'route-end' && !successful)
+  assert.equal(refused.length, 2)
+  const requests = new Set(refused.map(({ request }) => request))
+  assert.ok(
+    !trace.some(({ kind, request }) => (kind === 'call' || kind === 'select') && requests.has(request)),
+  )
+  return trace
+}
