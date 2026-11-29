@@ -73,9 +73,13 @@ their contracts and its work terminates can still be Unknown.
 
 For genuine ordered protocol members, the checker counts one managed activation
 effect when it can inspect a closed tuple key, admissible order descriptor, and
-local handler declaration. Middleware invocation and its continuation have
-separate obligations. The checker reports definite authority escape or host
-facade calls from managed code. Opaque ordering inputs and handler behavior remain Unknown.
+local handler declaration. The `ordered-continuation` obligation checks direct
+uses of an authentic handler's `next` parameter, including immutable local
+aliases. For the supported callback fragment it reports
+`continuationUpperBound: 0` or `1`. Opaque forwarding, repeated or deferred
+references, and reflective evaluation remain Unknown. The checker reports
+definite authority escape or host facade calls from managed code. Middleware
+business behavior and completion have separate obligations.
 
 Recognized literal capability projections retain separate activation, invocation and startup masks.
 Source assembly ranks their single physical dependency and includes the distinct grants in

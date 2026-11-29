@@ -177,6 +177,7 @@ type DirectEffectEvidence =
       readonly kind: 'direct-effect-source'
       readonly runtimeGate?:
         | 'synchronous-activation'
+        | 'one-shot-continuation'
         | 'revoked-capability'
         | 'activation-effect-limit'
         | 'derivation-lease-limit'
@@ -188,9 +189,11 @@ type DirectEffectEvidence =
       readonly fragment:
         | 'return-convention'
         | 'closed-callback'
+        | 'call-local-continuation'
         | 'declared-startup-observation'
         | 'declared-derivation-observation'
       readonly effectUpperBound?: number
+      readonly continuationUpperBound?: 0 | 1
       readonly effectLimit?: number
     }
 
@@ -232,6 +235,7 @@ export interface DirectEffectObligation extends AnalysisLocation {
     | 'bounded-effects'
     | 'startup-read-authority'
     | 'derivation-authority'
+    | 'ordered-continuation'
   readonly verdict: 'verified' | 'refuted' | 'unknown'
   readonly evidence: DirectEffectEvidence
 }

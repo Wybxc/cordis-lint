@@ -1,4 +1,5 @@
 import ts from 'typescript'
+import { orderedContinuationBound } from './effects-continuation.js'
 import {
   proveActivation,
   type ActivationProof,
@@ -1901,6 +1902,24 @@ function inspectComponent(
       }
     }
     check(phase, callback, issues, callback, providerScope || continuationIndex !== undefined)
+    if (continuationIndex !== undefined) {
+      const continuationUpperBound = orderedContinuationBound(callback, provenance, unwrap)
+      obligations.push({
+        kind: 'direct-effects',
+        phase,
+        check: 'ordered-continuation',
+        verdict: continuationUpperBound === undefined ? 'unknown' : 'verified',
+        evidence:
+          continuationUpperBound === undefined
+            ? { kind: 'direct-effect-source', runtimeGate: 'one-shot-continuation' }
+            : {
+                kind: 'static-effect-proof',
+                fragment: 'call-local-continuation',
+                continuationUpperBound,
+              },
+        ...range(callback),
+      })
+    }
   }
 
   if (activation) {

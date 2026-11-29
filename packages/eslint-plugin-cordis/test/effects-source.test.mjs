@@ -1367,7 +1367,9 @@ component({ name: 'middleware', requires: [Pipeline, Host] }, (ctx) => {
   )
   assert.deepEqual(ts.getPreEmitDiagnostics(item.program), [])
   const result = analyzeEffectsSource(item.program, item.source)
-  const handlers = result.obligations.filter(({ phase }) => phase === 'handler')
+  const handlers = result.obligations.filter(
+    ({ phase, check }) => phase === 'handler' && check !== 'ordered-continuation',
+  )
   assert.equal(handlers.length, 9)
   assert.equal(handlers.filter(({ verdict }) => verdict === 'refuted').length, 2)
   assert.equal(handlers.filter(({ verdict }) => verdict === 'unknown').length, 7)
@@ -1437,7 +1439,9 @@ defineComponent({ name: 'invocation only', requires: [Activate, Invoke] }, ctx =
   assert.equal(active("'expired activation capture'", 'managed-effects').verdict, 'verified')
   assert.equal(active("'invocation only'", 'bounded-effects').evidence.effectUpperBound, 1)
 
-  const handlers = result.obligations.filter(({ phase }) => phase === 'handler')
+  const handlers = result.obligations.filter(
+    ({ phase, check }) => phase === 'handler' && check !== 'ordered-continuation',
+  )
   assert.equal(handlers.length, 15)
   assert.equal(handlers.filter(({ verdict }) => verdict === 'unknown').length, 14)
   assert.equal(handlers.filter(({ verdict }) => verdict === 'refuted').length, 1)
@@ -1513,10 +1517,115 @@ defineComponent({ name: 'forged receiver', requires: [Activate] }, (_ctx, fake: 
   }
   assert.deepEqual(refused(result), [])
   const lines = item.contents.split('\n')
-  const handlers = result.obligations.filter(({ phase }) => phase === 'handler')
+  const handlers = result.obligations.filter(
+    ({ phase, check }) => phase === 'handler' && check !== 'ordered-continuation',
+  )
   assert.equal(handlers.length, 10 * 3)
   assert.ok(handlers.every(({ verdict }) => verdict === 'unknown'))
   assert.ok(result.diagnostics.every(({ line }) => !lines[line - 1].includes('escaped = next')))
+})
+
+test('ordered continuation evidence follows local symbols and refuses to guess about deferred use', (context) => {
+  const item = fixture(
+    context,
+    `
+import { defineComponent, defineService, executable, orderedContinuations, select } from 'cordis-safe'
+const Pipeline = defineService('pipeline', {
+  route: executable<[], string, string>(orderedContinuations()),
+})
+const Layers = select(Pipeline, { activate: ['route'] })
+const empty = { kind: 'absent' } as const
+declare function opaque<T>(work: () => T): T
+
+defineComponent({ name: 'layers', requires: [Layers] }, ctx => {
+  const { route } = ctx.use(Layers)
+  route({ key: 'alias' }, async (input, next) => {
+    const invoke = (next as typeof next)
+    const resume = invoke
+    try {
+      await Promise.resolve()
+      return await resume(input)
+    } finally {
+      opaque(() => input)
+    }
+  })
+  route({ key: 'shadowed' }, (_input, next) => {
+    const elsewhere = (next: () => void) => next()
+    elsewhere(() => {})
+    return empty
+  })
+  route({ key: 'twice' }, async (_input, next) => {
+    await next()
+    return next()
+  })
+  route({ key: 'loop' }, async (_input, next) => {
+    for (let i = 0; i < 2; i++) await next()
+    return empty
+  })
+  route({ key: 'deferred' }, (_input, next) => {
+    const alias = next
+    queueMicrotask(() => { void alias() })
+    return empty
+  })
+  route({ key: 'mutable' }, (_input, next) => {
+    let alias = next
+    return alias()
+  })
+  route({ key: 'object' }, (_input, next) => {
+    const forwarded = { next }
+    return forwarded.next()
+  })
+  route({ key: 'argument' }, (_input, next) => {
+    return opaque(next)
+  })
+  route({ key: 'eval' }, (_input, next) => {
+    eval('next()')
+    return empty
+  })
+  route({ key: 'rest' }, (_input, ...rest) => rest[0]())
+  route({ key: 'arguments' }, function (_input, next) {
+    return (arguments[1] as typeof next)()
+  })
+  route({ key: 'await using' }, async (_input, next) => {
+    await using alias = next as typeof next & AsyncDisposable
+    return await alias()
+  })
+})
+`,
+  )
+  assert.deepEqual(ts.getPreEmitDiagnostics(item.program), [])
+  const result = analyzeEffectsSource(item.program, item.source)
+  const lines = item.contents.split('\n')
+  const checks = new Map(
+    result.obligations
+      .filter(({ check }) => check === 'ordered-continuation')
+      .map((obligation) => [/key: '([^']+)'/.exec(lines[obligation.line - 1])[1], obligation]),
+  )
+  for (const [name, bound] of [
+    ['alias', 1],
+    ['shadowed', 0],
+  ]) {
+    assert.equal(checks.get(name).verdict, 'verified')
+    assert.deepEqual(checks.get(name).evidence, {
+      kind: 'static-effect-proof',
+      fragment: 'call-local-continuation',
+      continuationUpperBound: bound,
+    })
+    checks.delete(name)
+  }
+  assert.equal(checks.size, 10)
+  for (const obligation of checks.values()) {
+    assert.equal(obligation.verdict, 'unknown')
+    assert.deepEqual(obligation.evidence, {
+      kind: 'direct-effect-source',
+      runtimeGate: 'one-shot-continuation',
+    })
+  }
+  assert.ok(
+    result.obligations
+      .filter(({ phase, check }) => phase === 'handler' && check === 'managed-effects')
+      .every(({ verdict }) => verdict === 'unknown'),
+  )
 })
 
 test('startup observation evidence follows grants while allowing immutable data to outlive the facade', (context) => {
