@@ -347,3 +347,142 @@ try {
   assert.equal(completed.status, 0, completed.stderr)
   assert.match(completed.stdout, /does not receive a runtime scope/)
 })
+
+test('captured host configuration exposes completion and no-retention as separate obligations', (context) => {
+  const { facts, report } = fixture(
+    context,
+    preamble +
+      `
+interface HostOptions {
+  onFlush?: (input: string, generation?: unknown) => Promise<string>
+  record: (input: string, borrowed: unknown) => Promise<string>
+}
+
+defineComponent({ name: 'notebook', requires: [Routes] }, (ctx, config: HostOptions) => {
+  const captured = config
+  const routes = ctx.use(Routes)
+  routes.run('awaited', async (input, scope) => {
+    const { onFlush: flush } = captured
+    const operations = scope.use(Routes)
+    await flush?.(input, await operations.run('ordinary business result', input))
+    return 'awaited'
+  })
+  routes.run('borrowed', (input, scope) => {
+    const capture = captured.record
+    const invoke = (fn: typeof capture) => fn(input, scope.use(Routes))
+    return invoke(capture)
+  })
+  routes.run('omitted scope', input => {
+    captured.onFlush?.(input)
+    return 'discarded without an invocation parameter'
+  })
+  routes.run('promise alias', (input, _scope) => {
+    const pending = captured.onFlush?.(input)
+    return pending ?? 'possibly joined'
+  })
+  ctx.interval(1000, async scope => {
+    await config.onFlush?.('timer', scope.signal)
+  }, {ref: false})
+  routes.run('discarded', (input, _scope) => {
+    void captured.onFlush?.(input)
+    return 'discarded'
+  })
+})
+
+defineComponent({ name: 'audit', requires: [Routes] },
+  (ctx, record: HostOptions['record']) => {
+    ctx.use(Routes).run('audit', (input, scope) => record(input, scope.use(Routes)))
+  },
+)
+`,
+  )
+  const host = facts.filter(({ evidence }) => evidence.kind === 'host-contract')
+  assert.deepEqual(
+    host.map(({ verdict, evidence }) => [
+      verdict,
+      evidence.configurationPath,
+      evidence.completion,
+      evidence.contracts,
+      evidence.borrowed.length,
+    ]),
+    [
+      ['unknown', ['onFlush'], 'awaited', ['host-completion'], 0],
+      ['unknown', ['record'], 'returned', ['host-completion', 'borrow-no-retention'], 1],
+      ['unknown', ['onFlush'], 'discarded', ['host-completion'], 0],
+      ['unknown', ['onFlush'], 'opaque', ['host-completion'], 0],
+      ['unknown', ['onFlush'], 'awaited', ['host-completion'], 0],
+      ['unknown', ['onFlush'], 'discarded', ['host-completion'], 0],
+      ['unknown', [], 'returned', ['host-completion', 'borrow-no-retention'], 1],
+    ],
+  )
+  const sites = host.map(({ evidence }) => evidence.site)
+  assert.notEqual(host[1].line, sites[1].line)
+  assert.ok(Object.isFrozen(sites[1]))
+  assert.ok(Object.isFrozen(host[1].evidence.configurationPath))
+  assert.ok(Object.isFrozen(host[1].evidence.contracts))
+  assert.ok(Object.isFrozen(host[1].evidence.borrowed[0]))
+  const lifetime = report.obligations.filter(
+    ({ check, evidence }) => check === 'scope-lifetime' && evidence.kind === 'host-contract',
+  )
+  assert.deepEqual(
+    lifetime.map(({ verdict, evidence }) => [verdict, evidence.contracts]),
+    [
+      ['unknown', ['borrow-no-retention']],
+      ['unknown', ['borrow-no-retention']],
+    ],
+  )
+  assert.deepEqual(lifetime[1].evidence.site, sites.at(-1))
+})
+
+test('configuration origin does not follow shadowing or authorize a detached-scheduler witness', (context) => {
+  const { facts, report } = fixture(
+    context,
+    preamble +
+      `
+interface HostOptions {
+  flush?: () => void
+}
+declare function unrelated(value: unknown): void
+
+defineComponent({ name: 'notebook', requires: [Routes] }, (ctx, config: HostOptions) => {
+  const routes = ctx.use(Routes)
+  routes.run('shadow', (_, _scope) => {
+    const config = { flush() {} }
+    config.flush()
+    return 'ordinary local object'
+  })
+  routes.run('raw data', (_, _scope) => {
+    queueMicrotask(() => unrelated(config))
+    return 'no invocation authority'
+  })
+  routes.run('opaque prefix', (_, scope) => {
+    const callback = config.flush
+    queueMicrotask(() => scope.use(Routes))
+    return 'lookup may have thrown before enqueueing'
+  })
+})
+
+defineComponent({ name: 'rebound', requires: [Routes] }, (ctx, config: HostOptions) => {
+  config = { flush() {} }
+  ctx.use(Routes).run('rebound', (_, _scope) => {
+    config.flush?.()
+    return 'ordinary replacement'
+  })
+})
+
+defineComponent({ name: 'default', requires: [Routes] },
+  (ctx, config: HostOptions = { flush() {} }) => {
+    ctx.use(Routes).run('default', (_, _scope) => {
+      config.flush?.()
+      return 'configuration may originate in source'
+    })
+  },
+)
+`,
+  )
+  assert.deepEqual(
+    facts.map(({ verdict, evidence }) => [verdict, evidence.kind]),
+    [['unknown', 'direct-effect-source']],
+  )
+  assert.ok(!report.diagnostics.some(({ stableCode }) => stableCode === 'CL6008'))
+})

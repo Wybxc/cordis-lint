@@ -1,7 +1,7 @@
 import ts from 'typescript'
 import type { Callback } from './effects-fragment.js'
 import { bindingsAreStable, immediateNodes, literalTruth, unwrap } from './effects-reachability.js'
-import type { NativeProvenance } from './native-provenance.js'
+import { precedingConst, type NativeProvenance } from './native-provenance.js'
 import { PlainRecordSyntax, staticMember, valueSymbol, type PlainRecord } from './plain-record.js'
 
 export type AsyncOwnership =
@@ -21,23 +21,38 @@ export type AsyncOwnership =
       readonly verdict: 'unknown'
       readonly node: ts.CallExpression
       readonly helpers: readonly ts.CallExpression[]
+      readonly host?: HostContractSite
     }
+
+interface HostContractSite {
+  readonly configurationPath: readonly string[]
+  readonly completion: Consumption
+  readonly borrowed: readonly ts.Expression[]
+}
+
+interface ActivationConfig {
+  readonly binding: ts.Symbol
+  readonly body: ts.ConciseBody
+}
 
 type Closure = Extract<Callback, ts.ArrowFunction | ts.FunctionExpression>
 type Authority = 'scope' | 'withScope' | 'invocation-method' | 'facade'
 type RecordField = { readonly kind: Exclude<Authority, 'facade'> | 'literal' }
+type HostOrigin = { readonly kind: 'host-config'; readonly path: readonly string[] }
 type Value =
   | { readonly kind: Authority }
+  | HostOrigin
   | PlainRecord<RecordField>
   | { readonly kind: 'closure'; readonly callback: Closure; readonly environment: Environment }
 type Environment = ReadonlyMap<ts.Symbol, Value>
-type Consumption = 'joined' | 'discarded' | 'opaque'
+type Consumption = 'awaited' | 'returned' | 'discarded' | 'opaque'
 
 interface Syntax {
   readonly program: ts.Program
   readonly provenance: NativeProvenance
   readonly typedWithScope: (call: ts.CallExpression) => boolean
   readonly providerScope?: boolean
+  readonly activationConfig?: ActivationConfig
 }
 
 const invocationMethods = new Set([
@@ -100,6 +115,34 @@ function asyncFunction(callback: Callback): boolean {
   return !!ts.getModifiers(callback)?.some((modifier) => modifier.kind === ts.SyntaxKind.AsyncKeyword)
 }
 
+/** The second ordinary parameter of the framework's authenticated activation callback. */
+export function activationHostConfig(
+  callback: Callback | undefined,
+  provenance: NativeProvenance,
+): ActivationConfig | undefined {
+  if (!callback?.body || (!ts.isArrowFunction(callback) && callback.asteriskToken)) return
+  const [scope, config] = callback.parameters
+  if (
+    !scope ||
+    !config ||
+    scope.dotDotDotToken ||
+    config.dotDotDotToken ||
+    config.initializer ||
+    !ts.isIdentifier(scope.name) ||
+    scope.name.text === 'this' ||
+    !ts.isIdentifier(config.name)
+  )
+    return
+  const binding = provenance.symbol(config.name)
+  if (binding && bindingsAreStable(callback, new Set([binding]), provenance)) {
+    return { binding, body: callback.body }
+  }
+}
+
+function hostField(origin: HostOrigin, field: string): HostOrigin | undefined {
+  if (origin.path.length < 8) return { kind: 'host-config', path: [...origin.path, field] }
+}
+
 class AnalysisLimit extends Error {}
 
 class OwnershipSites {
@@ -108,16 +151,43 @@ class OwnershipSites {
   #fuel = 4096
   readonly #records: PlainRecordSyntax
 
-  constructor(readonly syntax: Syntax) {
+  constructor(
+    readonly syntax: Syntax,
+    readonly hasInvocationParameter: boolean,
+  ) {
     this.#records = new PlainRecordSyntax(syntax.provenance)
   }
 
   #identifier(node: ts.Identifier, environment: Environment): Value | undefined {
     const symbol = valueSymbol(node, this.syntax.provenance)
-    return symbol && environment.get(symbol)
+    if (symbol) return environment.get(symbol) ?? this.#capturedHostOrigin(node)
+  }
+
+  #capturedHostOrigin(input: ts.Expression, seen = new Set<ts.Symbol>()): HostOrigin | undefined {
+    const activation = this.syntax.activationConfig
+    if (!activation || !within(input, activation.body) || seen.size >= 12) return
+    if (--this.#fuel < 0) throw new AnalysisLimit()
+    const node = unwrap(input)
+    if (ts.isIdentifier(node)) {
+      const symbol = valueSymbol(node, this.syntax.provenance)
+      if (symbol === activation.binding) return { kind: 'host-config', path: [] }
+      if (!symbol || seen.has(symbol)) return
+      const declaration = symbol.valueDeclaration
+      if (!declaration || !ts.isVariableDeclaration(declaration)) return
+      const prior = precedingConst(declaration, node)
+      if (!prior || !within(prior.scope, activation.body)) return
+      seen.add(symbol)
+      return this.#capturedHostOrigin(prior.initializer, seen)
+    }
+    const access = member(node)
+    if (access) {
+      const origin = this.#capturedHostOrigin(access.base, seen)
+      if (origin) return hostField(origin, access.key)
+    }
   }
 
   #field(value: Value | undefined, field: string): Value | undefined {
+    if (value?.kind === 'host-config') return hostField(value, field)
     if (value?.kind === 'record') {
       const projected = value.fields.get(field)
       if (projected && projected.kind !== 'literal') return { kind: projected.kind }
@@ -167,6 +237,7 @@ class OwnershipSites {
         !authority ||
         authority.kind === 'record' ||
         authority.kind === 'closure' ||
+        authority.kind === 'host-config' ||
         authority.kind === 'facade'
       )
         return
@@ -277,7 +348,7 @@ class OwnershipSites {
         if (value?.kind === 'withScope' || value?.kind === 'invocation-method') return node
         for (const input of node.arguments) {
           const argument = this.#value(input, environment)
-          if (argument && argument.kind !== 'closure') return input
+          if (argument && argument.kind !== 'closure' && argument.kind !== 'host-config') return input
         }
       }
       depth++
@@ -296,7 +367,8 @@ class OwnershipSites {
       return true
     }
     if (!ts.isIdentifier(node)) return false
-    if (this.#identifier(node, environment)) return true
+    const value = this.#identifier(node, environment)
+    if (value) return value.kind !== 'host-config'
     const declaration = valueSymbol(node, this.syntax.provenance)?.valueDeclaration
     if (
       !declaration ||
@@ -361,7 +433,7 @@ class OwnershipSites {
       this.#expr(
         node.expression,
         environment,
-        ts.isAwaitExpression(node) ? 'joined' : 'discarded',
+        ts.isAwaitExpression(node) ? 'awaited' : 'discarded',
         helpers,
         detachedExit,
       )
@@ -376,8 +448,27 @@ class OwnershipSites {
         this.#expr(node.whenFalse, environment, consumption, helpers, detachedExit && known === false)
       return
     }
-    if (ts.isCallExpression(node) && !ts.isOptionalChain(node)) {
+    if (ts.isCallExpression(node)) {
       const target = this.#value(node.expression, environment)
+      if (target?.kind === 'host-config') {
+        const borrowed = node.arguments.filter((input) => {
+          const argument = this.#value(input, environment)
+          return (
+            argument?.kind === 'scope' ||
+            argument?.kind === 'facade' ||
+            argument?.kind === 'withScope' ||
+            argument?.kind === 'invocation-method'
+          )
+        })
+        this.#record({
+          verdict: 'unknown',
+          node,
+          helpers,
+          host: { configurationPath: target.path, completion: consumption, borrowed },
+        })
+        return
+      }
+      if (ts.isOptionalChain(node)) return
       if (
         target?.kind === 'withScope' &&
         node.arguments.length === 1 &&
@@ -385,11 +476,15 @@ class OwnershipSites {
       ) {
         this.#record({ verdict: 'verified', ownership: 'framework-child', node, helpers })
       } else {
-        const native = this.#nativeScheduler(node)
+        const native = this.hasInvocationParameter ? this.#nativeScheduler(node) : undefined
         const work = native && this.#value(node.arguments[0], environment)
         if (work && work.kind === 'closure') {
           const borrow = this.#capture(work, environment)
-          if (borrow && native === 'promise' && consumption === 'joined') {
+          if (
+            borrow &&
+            native === 'promise' &&
+            (consumption === 'awaited' || consumption === 'returned')
+          ) {
             this.#record({ verdict: 'verified', ownership: 'source-joined', node, helpers })
           } else if (
             borrow &&
@@ -422,7 +517,11 @@ class OwnershipSites {
             )
           }
         }
-        if (target?.kind !== 'closure' && this.syntax.typedWithScope(node)) {
+        if (
+          this.hasInvocationParameter &&
+          target?.kind !== 'closure' &&
+          this.syntax.typedWithScope(node)
+        ) {
           this.#record({ verdict: 'unknown', node, helpers })
         }
       }
@@ -445,7 +544,12 @@ class OwnershipSites {
           if (!item.initializer) continue
           this.#expr(item.initializer, environment, 'opaque', helpers, false)
           const value = this.#value(item.initializer, environment)
-          if (!ts.isIdentifier(item.name) || !value || ts.isCallExpression(unwrap(item.initializer))) {
+          if (
+            !ts.isIdentifier(item.name) ||
+            !value ||
+            value.kind === 'host-config' ||
+            ts.isCallExpression(unwrap(item.initializer))
+          ) {
             simplePrefix = false
           }
           const next = new Map(environment)
@@ -485,6 +589,7 @@ class OwnershipSites {
   }
 
   #unknownFrameworkSites(body: ts.ConciseBody, helpers: readonly ts.CallExpression[]): void {
+    if (!this.hasInvocationParameter) return
     immediateNodes(body, (node) => {
       if (ts.isCallExpression(node) && this.syntax.typedWithScope(node)) {
         this.#record({ verdict: 'unknown', node, helpers })
@@ -544,12 +649,15 @@ class OwnershipSites {
     }
   }
 
-  inspect(callback: Callback, parameter: ts.ParameterDeclaration): readonly AsyncOwnership[] {
+  inspect(
+    callback: Callback,
+    parameter: ts.ParameterDeclaration | undefined,
+  ): readonly AsyncOwnership[] {
     const args = callback.parameters.map((item): Value | undefined =>
       item === parameter ? { kind: 'scope' } : undefined,
     )
     try {
-      this.#body(callback, args, new Map(), 'joined', [])
+      this.#body(callback, args, new Map(), 'returned', [])
       return [...this.#facts.values()]
     } catch (error) {
       if (error instanceof AnalysisLimit) return []
@@ -560,8 +668,8 @@ class OwnershipSites {
 
 export function asyncOwnershipSites(
   callback: Callback,
-  parameter: ts.ParameterDeclaration,
+  parameter: ts.ParameterDeclaration | undefined,
   syntax: Syntax,
 ): readonly AsyncOwnership[] {
-  return new OwnershipSites(syntax).inspect(callback, parameter)
+  return new OwnershipSites(syntax, parameter !== undefined).inspect(callback, parameter)
 }

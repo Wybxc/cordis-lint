@@ -108,6 +108,12 @@ calls through one helper have distinct paths. `openPremises` records unresolved
 steps such as branch selection and settlement of an awaited result. The verdict
 stays Unknown until there is sufficient evidence for the applicable property.
 Middleware completion and external I/O have separate obligations.
+Calls through a recognized activation configuration path can report
+`host-contract` evidence. The `completion` field describes whether the
+handler awaits or returns the call's result. The host still needs to account
+for work it creates outside that result. A scoped capability passed to the
+callback produces a separate no-retention obligation with its source range.
+These obligations remain Unknown until their host contracts are established.
 [Measured continuation cases](../research/lifecycle-analysis-design.md#first-measured-comparison)
 
 Recognized literal capability projections retain separate activation, invocation and startup masks.

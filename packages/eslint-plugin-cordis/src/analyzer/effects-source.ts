@@ -1,5 +1,5 @@
 import ts from 'typescript'
-import { asyncOwnershipSites } from './effects-async.js'
+import { activationHostConfig, asyncOwnershipSites } from './effects-async.js'
 import { analyzeOrderedContinuation } from './effects-continuation.js'
 import {
   proveActivation,
@@ -1577,6 +1577,7 @@ function inspectComponent(
   obligations: DirectEffectObligation[],
 ): StructuralWordReceipt {
   const activation = callbackOf(call.arguments[1], provenance)
+  const activationConfig = activationHostConfig(activation, provenance)
   const proof = activationProof(call, provenance)
   const firstObligation = obligations.length
   const lifecycle = new LifecycleCalls(provenance)
@@ -1731,6 +1732,7 @@ function inspectComponent(
     callbackProof?: CallbackProof,
     deferredScope = false,
     lifecycleWitness?: DirectEffectObligation['evidence'],
+    hostBorrows: readonly Extract<DirectEffectObligation['evidence'], { kind: 'host-contract' }>[] = [],
   ): void {
     const tests: readonly Check[] =
       phase === 'activation'
@@ -1770,6 +1772,7 @@ function inspectComponent(
           proof.effectUpperBound !== undefined &&
           proof.effectUpperBound <= proof.effectLimit
       }
+      if (obligation === 'scope-lifetime' && hostBorrows.length) verified = false
       const verdict = issues.has(obligation) ? 'refuted' : verified ? 'verified' : 'unknown'
       const runtimeGate =
         obligation === 'synchronous-activation'
@@ -1793,17 +1796,19 @@ function inspectComponent(
                   : { effectUpperBound: 0 }
                 : {}),
             }
-          : obligation === 'managed-effects' && lifecycleWitness
-            ? lifecycleWitness
-            : {
-                kind: 'direct-effect-source',
-                ...(runtimeGate && { runtimeGate }),
-                ...(obligation === 'bounded-effects' &&
-                  phase === 'activation' && {
-                    effectUpperBound: proof.effectUpperBound,
-                    effectLimit: proof.effectLimit,
-                  }),
-              }
+          : obligation === 'scope-lifetime' && verdict === 'unknown' && hostBorrows.length === 1
+            ? hostBorrows[0]
+            : obligation === 'managed-effects' && lifecycleWitness
+              ? lifecycleWitness
+              : {
+                  kind: 'direct-effect-source',
+                  ...(runtimeGate && { runtimeGate }),
+                  ...(obligation === 'bounded-effects' &&
+                    phase === 'activation' && {
+                      effectUpperBound: proof.effectUpperBound,
+                      effectLimit: proof.effectLimit,
+                    }),
+                }
       obligations.push({
         kind: 'direct-effects',
         phase,
@@ -2176,7 +2181,11 @@ function inspectComponent(
         )
       }
     }
-    if (parameter && (phase === 'handler' || (phase === 'operation' && providerScope))) {
+    const hostBorrows: Extract<DirectEffectObligation['evidence'], { kind: 'host-contract' }>[] = []
+    if (
+      (parameter || activationConfig) &&
+      (phase === 'handler' || (phase === 'operation' && providerScope))
+    ) {
       const typedWithScope = (call: ts.CallExpression) =>
         officialMethod(call, provenance, 'CallScope') === 'withScope' ||
         officialMethod(call, provenance, 'ProviderScope') === 'withScope'
@@ -2185,8 +2194,25 @@ function inspectComponent(
         provenance,
         typedWithScope,
         providerScope,
+        activationConfig,
       })) {
         const location = range(fact.helpers[0] ?? fact.node)
+        const host: Extract<DirectEffectObligation['evidence'], { kind: 'host-contract' }> | undefined =
+          fact.verdict === 'unknown' && fact.host
+            ? {
+                kind: 'host-contract',
+                site: range(fact.node),
+                configurationPath: fact.host.configurationPath,
+                completion: fact.host.completion,
+                contracts: fact.host.borrowed.length
+                  ? ['host-completion', 'borrow-no-retention']
+                  : ['host-completion'],
+                borrowed: fact.host.borrowed.map(range),
+              }
+            : undefined
+        if (host?.borrowed.length) {
+          hostBorrows.push({ ...host, contracts: ['borrow-no-retention'] })
+        }
         obligations.push({
           kind: 'direct-effects',
           phase,
@@ -2211,7 +2237,7 @@ function inspectComponent(
                     sites: [range(fact.node), range(fact.borrow)],
                     assumption: 'standard-scheduler-intrinsics',
                   }
-                : { kind: 'direct-effect-source', runtimeGate: 'invocation-work-ownership' },
+                : (host ?? { kind: 'direct-effect-source', runtimeGate: 'invocation-work-ownership' }),
           ...location,
         })
         if (fact.verdict === 'refuted') {
@@ -2240,6 +2266,7 @@ function inspectComponent(
       callbackProof,
       providerScope || continuationIndex !== undefined,
       lifecycleWitness,
+      hostBorrows,
     )
     if (continuationIndex !== undefined) {
       const result = analyzeOrderedContinuation(callback, provenance, unwrap)

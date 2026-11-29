@@ -255,6 +255,15 @@ type AsyncOwnershipEvidence = {
   readonly assumption?: 'standard-scheduler-intrinsics'
 }
 
+type HostContractEvidence = {
+  readonly kind: 'host-contract'
+  readonly site: AnalysisLocation
+  readonly configurationPath: readonly string[]
+  readonly completion: 'awaited' | 'returned' | 'discarded' | 'opaque'
+  readonly contracts: readonly ('host-completion' | 'borrow-no-retention')[]
+  readonly borrowed: readonly AnalysisLocation[]
+}
+
 type ModuleInitializationEvidence = {
   readonly kind: 'module-initialization-effect'
   readonly operation: string
@@ -266,6 +275,7 @@ export type AnalysisEvidence =
   | ElaborationEvidence
   | DirectEffectEvidence
   | AsyncOwnershipEvidence
+  | HostContractEvidence
   | ModuleInitializationEvidence
 
 interface PlanObligation extends AnalysisLocation {
@@ -313,7 +323,7 @@ export interface DirectEffectObligation extends AnalysisLocation {
     | 'async-work-ownership'
   readonly verdict: 'verified' | 'refuted' | 'unknown'
   readonly conditionalOn?: 'admitted-invocation'
-  readonly evidence: DirectEffectEvidence | AsyncOwnershipEvidence
+  readonly evidence: DirectEffectEvidence | AsyncOwnershipEvidence | HostContractEvidence
 }
 
 export interface ModuleInitializationObligation extends AnalysisLocation {
@@ -457,6 +467,18 @@ export function planObligation(
 function freezeObligation(item: AnalysisObligation): AnalysisObligation {
   if (item.kind === 'direct-effects') {
     const evidence = item.evidence
+    if (evidence.kind === 'host-contract') {
+      return Object.freeze({
+        ...item,
+        evidence: Object.freeze({
+          ...evidence,
+          site: Object.freeze(evidence.site),
+          configurationPath: Object.freeze([...evidence.configurationPath]),
+          contracts: Object.freeze([...evidence.contracts]),
+          borrowed: Object.freeze(evidence.borrowed.map((site) => Object.freeze(site))),
+        }),
+      })
+    }
     if (evidence.kind === 'async-work-ownership') {
       return Object.freeze({
         ...item,
