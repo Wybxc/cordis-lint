@@ -2671,7 +2671,8 @@ class DirectRuntime implements LifecycleRuntime {
             this.#lifecycle?.emit({ kind: 'remove', instance: instance.id })
             instance.resolveRetired()
             changed = true
-          } else if (instance.parent || rootsReady) {
+          } else if ((instance.parent || rootsReady) && (!instance.subject || !this.#pumpRequested)) {
+            // An attachment waits for a fresh sweep after a reentrant host action.
             const view = this.#view(instance)
             if (view && (!instance.failure || !sameView(view, instance.failure.view))) {
               delete instance.failure

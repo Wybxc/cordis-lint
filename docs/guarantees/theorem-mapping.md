@@ -551,8 +551,34 @@ proof obligations.
 [Sealed reactions](../../verification/conformance/sealed-reaction-evidence.mjs) ·
 [Native DSH scope migration](../../examples/dsh-free-search-settings/README.md#two-ended-withdrawal-of-a-dsh-tool-restriction)
 
+The qualified pending ledger projects accepted steps into native Intersect
+and retains an exact owner, subject, provision ID, and child from `IReact` to
+physical `LRemove`. The ledger guards both endpoints before the child's view
+exists and after the child unloads. A checked `LBegin` requires both endpoints
+to accept and commits the nominated subject provision. Under upstream
+well-formedness that capture establishes a native view hold. Two sampled
+TypeScript schedules compare with the extracted native ledger. One retires
+the subject before Begin and removes the unbegun child before endpoint
+cleanup. The other admits Begin after an unrelated root has already begun
+and published, preserving the exact nominated subject beside its live peer.
+The lifetime result is for accepted native ledger traces, and the runtime
+comparison covers these finite schedules.
+[Pending ledger proof](../../verification/rocq/PendingIntersectAttachment.v) ·
+[Native schedule examples](../../verification/rocq/PendingIntersectExamples.v) ·
+[Runtime schedule comparison](../../verification/conformance/qualified-intersect-evidence.mjs)
+
+The pre-Begin SQLite regression exercises reentrant retirement from a Node
+async hook while the scheduler enqueues cleanup. A queued attachment waits
+for a fresh sweep. If an owner ancestor or the subject's optional view is
+stale, the attachment disappears without opening the database. The
+chronological checker rejects a forged Begin at that boundary. With
+unrelated retirement, the attachment still runs once and releases its
+SQLite handle once. Ordinary startup spawns retain their readiness rule.
+[Pre-Begin SQLite evidence](../../verification/conformance/reaction-pending-evidence.mjs) ·
+[Runtime regression](../../packages/cordis-safe/test/reaction-prebegin.test.mjs)
+
 The upstream EDSL runtime also checks payload-indexed scoped reactions against
-a reference replay combining `Intersect` and `ViewFail`. At the `b81529f` pin,
+a reference replay combining `Intersect` and `ViewFail`. At upstream revision `b81529f`,
 a local run of `RT_LIB=intersect sh rt/run.sh 4` reproduced agreement in all
 182,856 generated script and scheduler cases. This finite comparison covers
 the upstream EDSL scheduler and its reference profile. The same upstream

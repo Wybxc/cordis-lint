@@ -116,6 +116,27 @@ Realm imports, and the rest of runtime scheduling requires further proof.
 [Qualified capture proof](rocq/QualifiedIntersectCapture.v) ·
 [Native comparison](conformance/qualified-intersect-evidence.mjs)
 
+Two further runtime schedules check the interval between attachment and first
+Begin. In one, the nominated subject closes while the child is still waiting.
+The child never begins and is physically removed before subject cleanup enters
+the queue. In the other, an unrelated root begins and publishes before the
+attached child begins. Both exact endpoints remain live, and the child captures
+the nominated provider even with an eligible peer on the same lane. Raw and
+chronological replay check the receipts from both schedules. A separate native
+comparison uses the qualified Intersect table for these two finite schedules.
+[Pending attachment fixtures](conformance/reaction-pending-evidence.mjs) ·
+[Native schedule examples](rocq/PendingIntersectExamples.v)
+
+The native pending ledger records the exact owner, subject, provision ID, and
+child at upstream `IReact`. Its hold protects both endpoints before an unbegun
+child has a view. Accepted `LBegin` rechecks both endpoints and records the
+nominated subject provision in the child's view. Under upstream
+well-formedness this also establishes the native view hold. The ledger's hold
+survives child cancellation and unload until an accepted `LRemove` proves
+physical absence. The lifetime theorem covers accepted native ledger traces.
+The two TypeScript schedules supply finite correspondence evidence.
+[Native pending ledger](rocq/PendingIntersectAttachment.v)
+
 The startup checker reuses the joint reservation and release transitions. It
 checks the attached actor's current view against its exact subject and restores
 the parent's physical episode before committing. The SQLite fixture checks
@@ -149,6 +170,19 @@ The scheduler submits reactive microtasks after each visibility cut, since
 submitting a microtask can synchronously invoke an async hook.
 [Sweep and reentry evidence](conformance/reaction-sweep-evidence.mjs) ·
 [Publication evidence](conformance/publication-lease-evidence.mjs)
+
+The pre-Begin SQLite regression uses a synchronous Node async hook during the
+scheduler's cleanup enqueue to attach a child and retire a settings provider.
+The fresh sweep can invalidate either a lexical ancestor of the owner or the
+exact subject's optional view. In both cases the attachment stays unbegun,
+opens no database, and disappears before the affected endpoint cleans up.
+Chronological replay rejects a forged Begin in the interrupted sweep. With an
+unrelated settings retirement, the attachment instead begins once, reads `42`
+from SQLite, and releases its database exactly once. Only subject-bound
+attachments wait for the fresh sweep after reentrant host work. Ordinary
+startup spawns keep their existing readiness rule.
+[SQLite pre-Begin fixture](conformance/reaction-pending-evidence.mjs) ·
+[Runtime regression](../packages/cordis-safe/test/reaction-prebegin.test.mjs)
 
 The separate `Intersect` lemma derives an exact captured subject PID from accepted
 `IReact` and `LBegin` steps when the handler requires its visible provider key.

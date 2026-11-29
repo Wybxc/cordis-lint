@@ -41,3 +41,21 @@ export function verifyQualifiedIntersectEvidence(replay, { trace, attachments, p
   }
   return expected.length
 }
+
+/** Compare the two authenticated pending intervals to native attachment schedules. */
+export function verifyQualifiedPendingAttachments(replay, { closed, started }) {
+  const inputs = [
+    ['cancel', closed],
+    ['delayed', started],
+  ].map(([action, { attachment, peerGeneration }]) => {
+    const { service, subject } = attachment
+    assert.notEqual(peerGeneration, subject)
+    return [action, service, peerGeneration, subject].join(' ')
+  })
+  const accepted = replay(inputs.join('\n') + '\n')
+    .trimEnd()
+    .split('\n')
+    .map(JSON.parse)
+  assert.deepEqual(accepted, [{ accepted: true }, { accepted: true }])
+  return inputs.length
+}

@@ -232,13 +232,27 @@ Definition inherited_globals_fresh s instance x decl :=
       end
   end.
 
+Definition attachment_ready s instance :=
+  match attached_instance s instance with
+  | None => true
+  | Some a =>
+      let d := direct s in
+      let owner := owner_generation a in
+      let subject := subject_generation a in
+      match D.episode_at d owner, D.episode_at d subject with
+      | Some p, Some q => live_lineage d owner && current s p &&
+          live_lineage d subject && current s q
+      | _, _ => false
+      end
+  end.
+
 Definition begin_generation s instance generation reported :=
   let d := direct s in
   let? x := (D.get (D.instances d) instance) in
   let? decl := (D.definition_of d x) in
   let? expected := (compute_view d x (recorded_subject s instance)) in
   D.guarded (negb (D.member generation (D.used_generations d)) && D.new_attempt x expected &&
-      D.eq_view reported expected && inherited_globals_fresh s instance x decl)
+      D.eq_view reported expected && inherited_globals_fresh s instance x decl && attachment_ready s instance)
     (D.add_episode d instance generation (D.instance_update x true (Some generation) None)
       (D.new_episode instance expected (D.max_effects decl))).
 
@@ -460,7 +474,7 @@ Proof.
   destruct (compute_view (direct s) x (Some (attached_service a, subject_generation a))) as [view|] eqn:View;
     cbn [D.then_check]; [|discriminate].
   intros Accepted. apply D.guarded_accept in Accepted as [Checks ->].
-  rewrite !andb_true_iff in Checks. destruct Checks as [[[_ _] Report] _].
+  rewrite !andb_true_iff in Checks. destruct Checks as [[[[_ _] Report] _] _].
   apply D.eq_view_spec in Report. subst reported.
   exists (D.new_episode instance view (D.max_effects row)). split; [apply D.get_put_same|]. split; [reflexivity|].
   unfold compute_view in View. rewrite Row in View. cbn [D.then_check] in View.
@@ -479,6 +493,34 @@ Proof.
   { unfold attached_instance in Attached. now destruct (attachments s). }
   rewrite Occupied. intro Accepted. apply checked_custom_projects_direct in Accepted.
   eapply compiled_begin_uses_exact_subject; eassumption.
+Qed.
+
+Theorem accepted_reaction_begin_requires_current_endpoints s instance generation reported after a :
+  attached_instance s instance = Some a ->
+  next s (Ordinary (Lifecycle (D.Begin instance generation reported))) = Some after ->
+  exists owner subject,
+    D.episode_at (direct s) (owner_generation a) = Some owner /\
+    D.episode_at (direct s) (subject_generation a) = Some subject /\
+    live_lineage (direct s) (owner_generation a) = true /\ current s owner = true /\
+    live_lineage (direct s) (subject_generation a) = true /\ current s subject = true.
+Proof.
+  intros Attached. cbn [next ordinary].
+  assert (D.nonempty (attachments s) = true) as Occupied.
+  { unfold attached_instance in Attached. now destruct (attachments s). }
+  rewrite Occupied. intro Accepted. apply checked_custom_projects_direct in Accepted.
+  unfold begin_generation in Accepted.
+  destruct (D.get (D.instances (direct s)) instance) as [x|]; cbn [D.then_check] in Accepted;
+    [|discriminate].
+  destruct (D.definition_of (direct s) x) as [row|]; cbn [D.then_check] in Accepted;
+    [|discriminate].
+  destruct (compute_view (direct s) x (recorded_subject s instance)) as [view|];
+    cbn [D.then_check] in Accepted; [|discriminate].
+  apply D.guarded_accept in Accepted as [Checks _].
+  apply andb_true_iff in Checks as [_ Ready].
+  unfold attachment_ready in Ready. rewrite Attached in Ready.
+  destruct (D.episode_at (direct s) (owner_generation a)) as [owner|] eqn:Owner; [|discriminate].
+  destruct (D.episode_at (direct s) (subject_generation a)) as [subject|] eqn:Subject; [|discriminate].
+  rewrite !andb_true_iff in Ready. exists owner, subject. tauto.
 Qed.
 
 (** The inherited capability test is independent of optionality whenever
@@ -572,3 +614,4 @@ Print Assumptions ReactionCheck.accepted_reaction_begin_uses_exact_subject.
 Print Assumptions ReactionCheck.captured_inherited_subject_needs_exact_projection.
 Print Assumptions ReactionCheck.recorded_attachment_refuses_endpoint_cleanup_and_finish.
 Print Assumptions ReactionCheck.accepted_close_marks_attachment_unwanted.
+Print Assumptions ReactionCheck.accepted_reaction_begin_requires_current_endpoints.

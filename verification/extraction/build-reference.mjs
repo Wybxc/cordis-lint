@@ -368,6 +368,8 @@ export async function withRocqReference(
           [
             'QualifiedIntersectCapture.v',
             'QualifiedIntersectExamples.v',
+            'PendingIntersectAttachment.v',
+            'PendingIntersectExamples.v',
             'QualifiedIntersectExtract.v',
           ],
           'qualified-intersect-replay.ml',

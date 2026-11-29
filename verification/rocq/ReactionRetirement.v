@@ -161,7 +161,7 @@ Proof.
       in Chronological; try discriminate.
   destruct (X.physical_guard P.R.adapter t
     (A.Ordinary (J.Lifecycle (D.Clean g))) (Some (D.Clean g))); [|discriminate].
-  cbn [P.R.adapter X.physical_step] in Chronological.
+  cbn [P.R.adapter X.physical_step P.R.guarded_step] in Chronological.
   destruct (ReactionStartupReplay.ReactionStartup.next (X.base t)
     (A.Ordinary (J.Lifecycle (D.Clean g)))) as [physical|] eqn:Actual;
     cbn [D.then_check] in Chronological; [|discriminate].

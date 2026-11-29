@@ -41,12 +41,47 @@ Definition provide actor output :=
 Definition can_watch s actor lane authority :=
   ChronologicalReplay.can_watch (ReactionCheck.joined s) actor lane authority.
 
+Definition guarded_step s command :=
+  match command with
+  | ReactionCheck.Ordinary (JointReplay.Lifecycle (D.Begin instance _ _)) =>
+      match ReactionCheck.attached_instance s instance with
+      | Some _ =>
+          match sweep_roots s with
+          | Some [] => ReactionStartup.next s command
+          | _ => None
+          end
+      | None => ReactionStartup.next s command
+      end
+  | _ => ReactionStartup.next s command
+  end.
+
 Definition adapter : @ChronologicalBucket.Adapter ReactionCheck.State ReactionCheck.Command :=
-  ChronologicalBucket.policy_adapter ReactionCheck.initial ReactionCheck.direct ReactionStartup.next
+  ChronologicalBucket.policy_adapter ReactionCheck.initial ReactionCheck.direct guarded_step
     label complete_command own provide can_watch ReactionCheck.current sweep_roots.
 Definition initial : Timeline := ChronologicalBucket.initial adapter.
 Definition next : Timeline -> Command -> option Timeline := ChronologicalBucket.next adapter.
 Definition replay_one := ChronologicalBucket.replay_one adapter.
+
+Theorem chronology_resumes_attachment_only_after_complete_sweep
+    s after instance generation view a :
+  ReactionCheck.attached_instance (ChronologicalBucket.base s) instance = Some a ->
+  next s (ChronologicalBucket.Lifecycle
+    (ReactionCheck.Ordinary (JointReplay.Lifecycle (D.Begin instance generation view)))) = Some after ->
+  ChronologicalBucket.frame s = ChronologicalBucket.Idle /\
+  sweep_roots (ChronologicalBucket.base s) = Some [].
+Proof.
+  intros Attached Accepted. unfold next, ChronologicalBucket.next in Accepted.
+  destruct (ChronologicalBucket.frame s) as [|root rest seen|cut|events retiring] eqn:Frame;
+    cbn [adapter ChronologicalBucket.physical_label
+      label ChronologicalReplay.physical_label] in Accepted; try discriminate.
+  - destruct (ChronologicalBucket.physical_guard _ _ _ _); [|discriminate].
+    cbn [adapter ChronologicalBucket.physical_step guarded_step] in Accepted.
+    rewrite Attached in Accepted.
+    destruct (sweep_roots (ChronologicalBucket.base s)) as [[|head tail]|] eqn:Sweep;
+      cbn [D.then_check] in Accepted; try discriminate.
+    split; reflexivity.
+  - destruct events, retiring as [[id draft]|]; discriminate.
+Qed.
 
 Theorem accepted_augmented_plan_marks_and_stabilizes_exact_reaction_order s after moves :
   schedule s = Some (after, moves) ->
@@ -54,6 +89,31 @@ Theorem accepted_augmented_plan_marks_and_stabilizes_exact_reaction_order s afte
   forall instance, In instance (Sweep.order (ReactionCheck.direct s)) ->
     StatefulSweep.stale ReactionCheck.direct ReactionCheck.current after instance = None.
 Proof. apply StatefulSweep.accepted_schedule_marks_and_stabilizes_original_order. Qed.
+
+Theorem chronology_attachment_begin_excludes_stale_instances s after instance generation view a :
+  ReactionCheck.attached_instance (ChronologicalBucket.base s) instance = Some a ->
+  next s (ChronologicalBucket.Lifecycle
+    (ReactionCheck.Ordinary (JointReplay.Lifecycle (D.Begin instance generation view)))) = Some after ->
+  forall other, In other (Sweep.order (ReactionCheck.direct (ChronologicalBucket.base s))) ->
+    StatefulSweep.stale ReactionCheck.direct ReactionCheck.current (ChronologicalBucket.base s) other = None.
+Proof.
+  intros Attached Accepted.
+  destruct (chronology_resumes_attachment_only_after_complete_sweep _ _ _ _ _ _ Attached Accepted)
+    as [_ Empty].
+  assert (D.nonempty (ReactionCheck.attachments (ChronologicalBucket.base s)) = true) as Occupied.
+  { unfold ReactionCheck.attached_instance in Attached.
+    now destruct (ReactionCheck.attachments (ChronologicalBucket.base s)). }
+  unfold sweep_roots in Empty. rewrite Occupied in Empty.
+  unfold augmented_roots, StatefulSweep.itinerary, StatefulSweep.plan in Empty.
+  fold schedule in Empty.
+  destruct (schedule (ChronologicalBucket.base s)) as [[stable moves]|] eqn:Plan;
+    cbn [option_map] in Empty; [|discriminate].
+  injection Empty as NoMoves. apply map_eq_nil in NoMoves. subst moves.
+  destruct (accepted_augmented_plan_marks_and_stabilizes_exact_reaction_order _ _ _ Plan)
+    as [Marked Stable].
+  assert (stable = ChronologicalBucket.base s) by now inversion Marked.
+  now subst stable.
+Qed.
 
 Theorem accepted_attachment_aware_close_has_exact_augmented_marks s root reported after :
   D.nonempty (ReactionCheck.attachments s) = true ->
@@ -106,3 +166,5 @@ End ReactionChron.
 Print Assumptions ReactionChron.accepted_augmented_plan_marks_and_stabilizes_exact_reaction_order.
 Print Assumptions ReactionChron.accepted_attachment_aware_close_has_exact_augmented_marks.
 Print Assumptions ReactionChron.accepted_reaction_sweep_consumes_its_actual_plan.
+Print Assumptions ReactionChron.chronology_resumes_attachment_only_after_complete_sweep.
+Print Assumptions ReactionChron.chronology_attachment_begin_excludes_stale_instances.

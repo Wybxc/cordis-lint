@@ -397,7 +397,7 @@ Proof.
   destruct (RC.compute_view (RC.direct s) x (Some (RC.attached_service a, RC.subject_generation a)))
     as [capture|] eqn:Computed; cbn [D.then_check] in Accepted; [|discriminate].
   apply D.guarded_accept in Accepted as [Check _].
-  rewrite !andb_true_iff in Check. destruct Check as [[[_ _] Same] _].
+  rewrite !andb_true_iff in Check. destruct Check as [[[[_ _] Same] _] _].
   apply D.eq_view_spec in Same as ->.
   unfold RC.compute_view in Computed. rewrite DefinitionAt in Computed. cbn [D.then_check] in Computed.
   destruct (match D.parent_generation x with Some g => D.active_id (RC.direct s) g | None => true end);

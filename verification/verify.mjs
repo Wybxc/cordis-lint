@@ -138,18 +138,26 @@ import {
 } from './conformance/structured-startup-evidence.mjs'
 import { verifyScopedCompiledEffects, verifyScopedReference } from './conformance/scoped-reference.mjs'
 import { verifyQueuedRuntime } from './conformance/queue.mjs'
-import { verifyQualifiedIntersectEvidence } from './conformance/qualified-intersect-evidence.mjs'
+import {
+  verifyQualifiedIntersectEvidence,
+  verifyQualifiedPendingAttachments,
+} from './conformance/qualified-intersect-evidence.mjs'
 import { runSealedReactionEvidence } from './conformance/sealed-reaction-evidence.mjs'
 import { runSealedSourceCatalogEvidence } from './conformance/sealed-source-evidence.mjs'
 import {
   runReactionReplayEvidence,
   runRealmReactionEvidence,
   verifyReactionReplay,
+  verifyReactionReceiptPair,
   verifyReactionChronology,
   verifyReactionTrace,
 } from './conformance/reaction-replay-evidence.mjs'
 import { verifyReactionStartupReplay } from './conformance/reaction-startup-evidence.mjs'
 import { verifyReactionSweepReplay } from './conformance/reaction-sweep-evidence.mjs'
+import {
+  runPendingReactionEvidence,
+  runReentrantPendingReactionEvidence,
+} from './conformance/reaction-pending-evidence.mjs'
 import { kernelProtocol, rocqRevision, withRocqReference } from './extraction/build-reference.mjs'
 
 const packagePath = new URL('../packages/cordis-safe/lib/index.js', import.meta.url)
@@ -257,31 +265,42 @@ await withRocqReference(
     const realmReaction = verifyReactionTrace(reactionReplay, await runRealmReactionEvidence(api))
     console.log(`Rocq Realm reaction: ${realmReaction} receipts with separate own and captured lanes.`)
     const sealedReactions = await runSealedReactionEvidence()
-    const sealedDirect = verifyReactionTrace(reactionReplay, sealedReactions.trace)
-    const sealedChronology = verifyReactionChronology(
-      reactionRetirementReplay,
-      sealedReactions.chronology,
-    )
-    const lifecyclePositions = sealedReactions.chronology
-      .map(({ kind }, index) => (kind === 'lifecycle' ? index : -1))
-      .filter((index) => index >= 0)
-    for (const { index, event } of sealedReactions.probes) {
-      const direct = sealedReactions.trace.toSpliced(index, 0, event)
-      const position = lifecyclePositions[index]
-      assert.ok(position !== undefined)
-      const chronological = sealedReactions.chronology.toSpliced(position, 0, {
-        kind: 'lifecycle',
-        event,
-      })
-      verifyReactionTrace(reactionReplay, direct, index)
-      verifyReactionChronology(reactionRetirementReplay, chronological, position)
-    }
+    const sealed = verifyReactionReceiptPair(reactionReplay, reactionRetirementReplay, sealedReactions)
     console.log(
-      `Rocq sealed reactions: ${sealedDirect} direct and ${sealedChronology} chronological receipts, ${sealedReactions.attachments.length} host-anchored attachments and ${sealedReactions.probes.length} refused changes in both replays.`,
+      `Rocq sealed reactions: ${sealed.direct} direct and ${sealed.chronological} chronological receipts, ${sealedReactions.attachments.length} host-anchored attachments and ${sealedReactions.probes.length} refused changes in both replays.`,
     )
     const nativeCaptures = verifyQualifiedIntersectEvidence(qualifiedIntersectReplay, sealedReactions)
     console.log(
       `Rocq native Intersect: ${nativeCaptures} captured subject comparisons and ${nativeCaptures} refused substitutions.`,
+    )
+    const pending = await runPendingReactionEvidence(api)
+    const nativePending = verifyQualifiedPendingAttachments(qualifiedIntersectReplay, pending)
+    const pendingCounts = Object.values(pending).map((receipt) =>
+      verifyReactionReceiptPair(reactionReplay, reactionRetirementReplay, receipt),
+    )
+    console.log(
+      `Rocq pending attachments: ${pendingCounts.map(({ direct }) => direct).join('/')} direct and ${pendingCounts.map(({ chronological }) => chronological).join('/')} chronological receipts and ${nativePending} native schedules for cancellation and delayed Begin.`,
+    )
+    for (const variant of ['owner ancestor', 'subject']) {
+      const { trace, chronology, probe } = await runReentrantPendingReactionEvidence(api, variant)
+      verifyReactionTrace(reactionReplay, trace)
+      verifyReactionChronology(reactionRetirementReplay, chronology)
+      assert.ok(probe)
+      verifyReactionChronology(
+        reactionRetirementReplay,
+        chronology.toSpliced(probe.index, 0, { kind: 'lifecycle', event: probe.event }),
+        probe.index,
+      )
+      if (variant === 'subject') {
+        verifyReactionTrace(
+          reactionReplay,
+          trace.toSpliced(probe.rawIndex, 0, probe.event),
+          probe.rawIndex,
+        )
+      }
+    }
+    console.log(
+      'Rocq interrupted reaction sweep: refused early Begin for a stale ancestor and subject.',
     )
     const reactionStartup = await verifyReactionStartupReplay(
       api,

@@ -161,6 +161,25 @@ export function verifyReactionChronology(replay, trace, refusedAt = -1) {
   return verifyTrace(replay, trace, wireChronological, refusedAt)
 }
 
+export function verifyReactionReceiptPair(replay, chronologicalReplay, { trace, chronology, probes }) {
+  const direct = verifyReactionTrace(replay, trace)
+  const chronological = verifyReactionChronology(chronologicalReplay, chronology)
+  const lifecyclePositions = chronology
+    .map(({ kind }, index) => (kind === 'lifecycle' ? index : -1))
+    .filter((index) => index >= 0)
+  for (const { index, event } of probes) {
+    const position = lifecyclePositions[index]
+    assert.ok(position !== undefined)
+    verifyReactionTrace(replay, trace.toSpliced(index, 0, event), index)
+    verifyReactionChronology(
+      chronologicalReplay,
+      chronology.toSpliced(position, 0, { kind: 'lifecycle', event }),
+      position,
+    )
+  }
+  return { direct, chronological }
+}
+
 export function verifyReactionReplay(replay, { trace, ownerRow, subjectRow, alternateRow }) {
   verifyReactionTrace(replay, trace)
   const tape = trace.map(wireDirectLifecycle)
