@@ -276,6 +276,14 @@ without advancing replay state. The runtime emits this physical observation
 when execution has the owning context and tries an already used continuation.
 Wrong work, wrong call and requests before the first use are rejected as
 evidence. The checked corpus runs include an actual reuse after Ack.
+[OrderedWitnessAuthority.v](rocq/OrderedWitnessAuthority.v) connects a
+completed-forward cut and a later accepted acknowledgment to the exact
+registration in the locked batch and its owning journal. It derives the
+invocation's admission, work start and work finish from accepted steps. The
+same physical call row holds through the refusal cut, where the observer
+returns the original work ticket. The final physical acknowledgment removes
+that row. The theorem takes an accepted model trace. Source expression
+identity and JavaScript execution remain separate evidence.
 [Controlled application trace runner](../benchmarks/corpora/lifecycle/deployment-oracle.mjs) ·
 [HTTP and SQLite refusal probes](conformance/ordered-continuation-evidence.mjs)
 

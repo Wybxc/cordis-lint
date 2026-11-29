@@ -293,6 +293,7 @@ export async function withRocqReference(
               'ReactiveCutJoint.v',
               'JointDirectProjection.v',
               'OrderedContinuationHistory.v',
+              'OrderedWitnessAuthority.v',
               'JointGenerationBudget.v',
               'RankedRootViews.v',
               'DirectCatalogRank.v',

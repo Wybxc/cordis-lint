@@ -310,6 +310,12 @@ position after any checked suffix. The extracted refusal observation matches
 that position, call and work ticket while leaving replay state intact. A runtime
 receipt supplies evidence that the JavaScript guard was reached in the owning
 async context. Source analysis and host execution are separate premises.
+[OrderedWitnessAuthority.v](../../verification/rocq/OrderedWitnessAuthority.v)
+relates a repeat after completed first work to the same physical call and
+owned registry token selected by the original locked batch. Its accepted
+trace includes the invocation admission, work start and finish, and a later
+physical acknowledgment. At the repeat cut, the original call remains
+pending and the saved ticket is unchanged.
 [Actual attempts and controls](../../benchmarks/corpora/lifecycle/deployment-oracle.mjs)
 
 [ReportRouteRecoveryBoundary.v](../../verification/rocq/ReportRouteRecoveryBoundary.v)
