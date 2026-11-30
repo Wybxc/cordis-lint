@@ -1815,10 +1815,17 @@ real checker updates, and differential fixtures. The root manifest and the
 are byte-identical to `138023d`.
 [Upstream `e53592e`](https://github.com/alpha-beta-eta/cordis-rocq/commit/e53592e1ab9986cf0d12c3fc01f18f5ca2283bf6)
 
-The current `8a88372` pin includes upstream's frozen contributions, tokenized contribution
+The `8a88372` revision includes upstream's frozen contributions, tokenized contribution
 refinement, conservative Core catalogs, and lexical Scoped rank. The verification build
 compiles these modules through the upstream manifests.
 [Upstream `8a88372`](https://github.com/alpha-beta-eta/cordis-rocq/commit/8a88372292083dd047953a3c746b0ac990178577)
+
+The current `4431e3f` pin adds stepwise comparison of the upstream JavaScript
+EDSL runtime against the hygienic-key calculus. An inheriting child's captured
+provider must still be the winning physical generation when it resolves the
+service. The Rocq libraries and project manifests used by downstream extraction
+match the preceding pin.
+[Upstream `4431e3f`](https://github.com/alpha-beta-eta/cordis-rocq/commit/4431e3fc1fdb72ae79cdb95dadd9b55271f40713)
 
 ### Finite Jelly coverage
 
