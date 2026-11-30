@@ -1133,6 +1133,80 @@ Proof.
   inversion Transition; subst. destruct leaked; congruence.
 Qed.
 
+Lemma revoked_local_step_preserves_closed_ingress view before event after :
+  I.local_step view before event after ->
+  I.revoked before = true ->
+  I.revoked after = true /\ ~ I.starts_work event /\
+  forall ticket,
+    nth_error (I.resources after) ticket = Some I.Awaiting ->
+    nth_error (I.resources before) ticket = Some I.Awaiting.
+Proof.
+  intros Step Revoked.
+  assert (NoStart : ~ I.starts_work event).
+  { intros Starts. exact (I.revoked_scope_cannot_start _ _ _ _ Revoked Starts Step). }
+  split.
+  { destruct Step; cbn [I.with_work I.with_resources I.with_phase I.revoked] in *; auto. }
+  split; [exact NoStart|].
+  intros ticket Awaiting.
+  destruct Step as
+    [s name g Entry Provider|s Entry|s work Busy|s driver Entry Allowed|
+      s slot Pending|s slot Pending|s slot reason Reason Owned|
+      s slot leak Releasing|s|s Running|s Finishing Drained];
+    cbn [I.starts_work I.with_work I.with_resources I.with_phase I.resources] in *;
+    try exact Awaiting; try contradiction.
+  all: destruct (Nat.eq_dec slot ticket) as [->|Other];
+    [erewrite I.replace_at_same in Awaiting by eassumption|
+     now rewrite I.replace_at_other in Awaiting by exact Other].
+  all: try discriminate. now destruct leak.
+Qed.
+
+Lemma revoked_local_run_preserves_closed_ingress view before word after :
+  I.local_run view before word after ->
+  I.revoked before = true ->
+  I.revoked after = true /\
+  Forall (fun event => ~ I.starts_work event) word /\
+  (forall ticket, In (I.AcquisitionSucceeded ticket) word ->
+    nth_error (I.resources before) ticket = Some I.Awaiting).
+Proof.
+  intros Run. induction Run as [state|before middle after action rest Step Run IH];
+    intros Revoked.
+  - split; [exact Revoked|]. split; [constructor|]. intros ticket Absent. inversion Absent.
+  - destruct (revoked_local_step_preserves_closed_ingress _ _ _ _ Step Revoked)
+      as (StillRevoked & NoStart & WasAwaiting).
+    destruct (IH StillRevoked) as (FinalRevoked & NoLaterStart & PriorReservation).
+    split; [exact FinalRevoked|]. split; [now constructor|].
+    intros ticket [Here|Later].
+    + subst action. exact (proj1 (I.success_uses_reserved_ticket _ _ _ _ Step)).
+    + apply WasAwaiting, PriorReservation, Later.
+Qed.
+
+(** Revocation closes work and resource reservation for this exact call.
+    An acquisition reported after the signal must complete a reservation
+    already pending at that boundary. The host must still report its outcome. *)
+Theorem accepted_signal_forbids_new_work_and_requires_prior_reservation
+    before signalled word later call view status :
+  scope_at (J.lifecycle before) call = Some (view, status) ->
+  J.next before (J.Local call I.Signal) = Some signalled ->
+  J.AcceptedTrace signalled word later ->
+  exists current,
+    scope_at (J.lifecycle later) call = Some (view, current) /\
+    I.revoked current = true /\
+    Forall (fun event => ~ I.starts_work event) (selected_actions call word) /\
+    (forall ticket, In (I.AcquisitionSucceeded ticket) (selected_actions call word) ->
+      nth_error (I.resources status) ticket = Some I.Awaiting).
+Proof.
+  intros At Signal Word.
+  destruct (accepted_selected_local_receipt _ _ _ _ _ _ At Signal)
+    as (revoked & Revoked & _ & Step).
+  destruct (I.signal_preserves_local_holdership _ _ _ Step) as (_ & Closed & _ & Pending).
+  destruct (accepted_joined_word_projects_selected_invocation _ _ _ _ _ _ Word Revoked)
+    as (current & Current & Run).
+  destruct (revoked_local_run_preserves_closed_ingress _ _ _ _ Run Closed)
+    as (CurrentRevoked & NoStart & PriorReservation).
+  exists current. split; [exact Current|]. split; [exact CurrentRevoked|].
+  split; [exact NoStart|]. now rewrite <- Pending.
+Qed.
+
 End ScopedResourceTrace.
 
 Print Assumptions ScopedResourceTrace.accepted_joined_step_projects_selected_scope.
@@ -1150,3 +1224,4 @@ Print Assumptions ScopedResourceTrace.revoked_transfer_permits_projection_receip
 Print Assumptions ScopedResourceTrace.accepted_post_transfer_claim_has_exact_outcome.
 Print Assumptions ScopedResourceTrace.accepted_cleanup_without_exact_finish_blocks_both_acks.
 Print Assumptions ScopedResourceTrace.accepted_cleanup_outcome_is_final.
+Print Assumptions ScopedResourceTrace.accepted_signal_forbids_new_work_and_requires_prior_reservation.
