@@ -137,6 +137,7 @@ async function inspect(packageDir, engineDir) {
         calls: candidates.model.calls.length,
         unresolved: candidates.model.unresolved.length,
         coverage: candidates.coverage,
+        nativeCancellation: candidates.nativeCancellation,
       },
       rawJelly: {
         pin: raw.engine,

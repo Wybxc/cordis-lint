@@ -304,6 +304,18 @@ export function makeReport(reports: readonly AnalysisReport[], strict: boolean, 
             },
           }
         }
+        if (obligation.kind === 'native-cancellation') {
+          const { evidence } = obligation
+          return {
+            ...relativeLocation(obligation),
+            evidence: Object.fromEntries(
+              Object.entries(evidence).map(([field, value]) => [
+                field,
+                value && typeof value === 'object' && 'file' in value ? relativeLocation(value) : value,
+              ]),
+            ) as typeof evidence,
+          }
+        }
         if (obligation.kind === 'native-recovery') {
           const evidence = obligation.evidence
           return {

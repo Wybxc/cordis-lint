@@ -41,9 +41,12 @@ first signal and refuses it once the call is revoked. It also refuses an
 unreserved fulfillment and early acknowledgment while the child lease is
 being released.
 
-The static baseline can recover calls between the published updater's
-probe, cancellation, and mirror attempts. The timing and physical close
-observations come from the separate runtime comparison. On the managed
+The static baseline recovers calls between the published updater's
+probe, cancellation, and mirror attempts. CL4005 identifies both selected
+resumption paths in the original source. A same-record guard in the loop
+blocks both paths in the source comparison and in the physical controls.
+The timing and physical close observations come from the separate runtime
+comparison. On the managed
 source, the pinned Jelly coverage audit confirms the driver factory,
 managed acquisition, and private lease transfer. Other obligations in
 the program remain open.

@@ -1,5 +1,6 @@
 import ts from 'typescript'
 import { bindingsAreStable } from './effects-reachability.js'
+import { nativeCancellationSlices, type NativeCancellationSlice } from './native-cancellation.js'
 import { NativeNodeLoader, type NativeNodeCordisResolution } from './native-node-loader.js'
 import {
   constInitializer,
@@ -27,6 +28,7 @@ export type NativeFinding = NativeFindingBase &
     | { readonly code: 'CL4001' | 'CL4002' }
     | { readonly code: 'CL4003'; readonly evidence: NativeRecoveryEvidence }
     | { readonly code: 'CL4004'; readonly evidence: NativeRollbackEvidence }
+    | { readonly code: 'CL4005'; readonly evidence: NativeCancellationSlice }
   )
 
 interface Setup {
@@ -400,6 +402,20 @@ export function analyzeNativeSource(
     ts.forEachChild(node, visit)
   }
   visit(source)
+  for (const evidence of nativeCancellationSlices(program, source)) {
+    if (evidence.status !== 'unfenced') continue
+    const context = evidence.path === 'first-iteration' ? 'the first attempt' : 'the next attempt'
+    emit({
+      code: 'CL4005',
+      subject: 'cancellation-before-attempt',
+      message:
+        'The selected path resumes toward ' +
+        context +
+        ' without rechecking the same cancellation phase. Establish a guard before the attempt.',
+      evidence,
+      ...evidence.suspension,
+    })
+  }
   const result = Object.freeze([...findings.values()].sort((a, b) => a.start - b.start))
   sources.set(source, result)
   return result

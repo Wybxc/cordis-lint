@@ -1,3 +1,4 @@
+import type { NativeCancellationSlice } from './native-cancellation.js'
 import { diagnosticCode, type Diagnostic } from 'cordis-safe'
 import type { ContinuationOpenPremise, ContinuationStopReason } from './effects-continuation.js'
 import type { NativeFinding } from './native.ts'
@@ -272,6 +273,12 @@ const nativeRules = {
     title: 'Cleanup is enrolled after an interruptible native effect',
     description:
       'On the identified setup path, an intervening native effect can throw after insertion and before the exact cleanup is enrolled.',
+  },
+  CL4005: {
+    rule: 'native-post-cancellation-attempt',
+    title: 'Post-suspension attempt needs a cancellation guard',
+    description:
+      'The selected native source path resumes toward another attempt without rechecking the same lifecycle state. Host admission and actual resource acquisition require separate evidence.',
   },
 } as const
 
@@ -559,6 +566,12 @@ interface NativeRollbackObligation extends AnalysisLocation {
   readonly evidence: NativeRollbackEvidence
 }
 
+interface NativeCancellationObligation extends AnalysisLocation {
+  readonly kind: 'native-cancellation'
+  readonly verdict: 'unknown'
+  readonly evidence: NativeCancellationSlice
+}
+
 interface ElaborationObligation extends AnalysisLocation {
   readonly kind: 'effect-elaboration'
   readonly verdict: 'refuted' | 'unknown'
@@ -723,6 +736,7 @@ export type AnalysisObligation =
   | NativeObligation
   | NativeRecoveryObligation
   | NativeRollbackObligation
+  | NativeCancellationObligation
   | ElaborationObligation
   | DirectEffectObligation
   | ModuleInitializationObligation
@@ -800,7 +814,7 @@ export function nativeIssue({
     subject,
     code: nativeRules[code].rule,
     stableCode: code,
-    category: 'finding',
+    category: code === 'CL4005' ? 'unknown' : 'finding',
     path: [],
     message,
   }
@@ -826,6 +840,23 @@ export function nativeRollbackObligation(finding: NativeFinding): NativeRollback
   const { file, line, column, endLine, endColumn, evidence } = finding
   return {
     kind: 'native-rollback',
+    verdict: 'unknown',
+    file,
+    line,
+    column,
+    endLine,
+    endColumn,
+    evidence,
+  }
+}
+
+export function nativeCancellationObligation(
+  finding: NativeFinding,
+): NativeCancellationObligation | undefined {
+  if (finding.code !== 'CL4005') return
+  const { file, line, column, endLine, endColumn, evidence } = finding
+  return {
+    kind: 'native-cancellation',
     verdict: 'unknown',
     file,
     line,
@@ -1020,6 +1051,13 @@ function freezeObligation(item: AnalysisObligation): AnalysisObligation {
   }
   if (item.kind === 'native-recovery' || item.kind === 'native-rollback')
     return Object.freeze({ ...item })
+  if (item.kind === 'native-cancellation') {
+    const { evidence } = item
+    for (const value of Object.values(evidence)) {
+      if (value && typeof value === 'object') Object.freeze(value)
+    }
+    return Object.freeze({ ...item, evidence: Object.freeze({ ...evidence }) })
+  }
   if (item.kind === 'native-lifecycle') {
     return Object.freeze({ ...item, evidence: Object.freeze({ ...item.evidence }) })
   }

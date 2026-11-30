@@ -479,12 +479,15 @@ node evaluation/jelly-lifecycle/dsh-windows-mcp-baseline.mjs \
   --jelly "$CORDIS_JELLY_ROOT"
 ```
 
-The native migration audit emits `CL4000` with one Unknown lifecycle
-obligation over the ten JavaScript files. The direct effects check emits
-`CL6000`. The default Jelly project model discovers zero Cordis route
-bindings, and lifecycle coverage is Unknown. The pinned engine completes
-with nine modules, 284 functions, zero errors, and 28 warnings. The baseline
-analyzes the package without importing it or supplying a DSH host.
+The native migration audit emits `CL4000` plus two `CL4005` Unknown
+obligations. They locate the suspension before the first mirror attempt
+and the awaited attempt from which a retry can resume. The direct effects
+check emits `CL6000`. The default Jelly framework model discovers zero
+Cordis route bindings. The ordinary graph independently matches the
+lexical attempt helper for both source slices. The whole native lifecycle
+verdict stays Unknown. The pinned engine completes with nine modules, 284
+functions, zero errors, and 28 warnings. The baseline analyzes the package
+without importing it or supplying a DSH host.
 
 The script also queries the pinned solver at exact locations in those bytes.
 These queries supply coordinates. The engine provides the candidate functions.
@@ -527,3 +530,31 @@ node packages/eslint-plugin-cordis/bin/cordis-lint.mjs check \
 The static evidence is scoped to the authored lease handoff. The late-probe
 and cancellation schedules, native child close, and teardown ordering use
 the separate runtime and replay evidence.
+
+### Cancellation controls
+
+The source audit checks the phase field of one lexically owned, own-data
+record. It records the active and cancellation writes, a selected
+suspension, and the attempt helper. The two source slices carry premises
+for the live factory instance, normal resumption, and nonreentrant phase
+updates. The result reports a recognized local guard or a missing guard
+along that path. Raw Jelly contributes only the candidate helper. The
+report leaves native invocation identity, host scheduling, and
+acquisition and close of the underlying process open.
+
+| Authenticated source variant              | Local check before first attempt / retry | Actual late child / retry             |
+| ----------------------------------------- | ---------------------------------------- | ------------------------------------- |
+| Published bytes                           | Missing / missing                        | Yes / yes                             |
+| Same phase check at loop head             | Present / present                        | No / no                               |
+| Same phase check after the probe only     | Present / missing                        | No / yes                              |
+| Guard of a different record               | Unresolved / unresolved                  | Yes / yes                             |
+| Opaque callback receives the phase record | Unresolved / unresolved                  | No / no with the cooperative callback |
+
+The opaque control passes the mutable record to a callback. This run uses
+a callback that only observes the phase. The test keeps that observation
+separate from the static verdict.
+
+```sh
+CORDIS_JELLY_ROOT=/absolute/path/to/jelly \
+  node --test evaluation/jelly-lifecycle/dsh-cancellation.test.mjs
+```

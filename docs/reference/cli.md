@@ -209,6 +209,20 @@ and `spawn` projection of normally returning activations. A word is exact when t
 agree on order and immutable reference origins. Disagreeing paths and unresolved operations
 report an unknown word with its source location.
 
+## Audit native cancellation
+
+`check --native` uses CL4005 when it finds a selected post-suspension path
+toward an attempt without a guard on the same captured phase. The report
+distinguishes the first attempt from a retry after an awaited attempt.
+The typed ESLint native lifecycle rule uses the same source audit.
+
+In `candidates --format json`, `nativeCancellation` records those source
+slices and whether the ordinary Jelly graph matches the local helper.
+The native lifecycle obligation remains Unknown even when the helper
+matches or a local guard is recognized. Its source evidence identifies the
+phase record, suspension, attempt, and assumptions about normal completion
+and reentry. [Published updater comparison](../../evaluation/jelly-lifecycle/README.md#published-dsh-windows-mcp-baseline)
+
 ## Inspect Jelly candidates
 
 Use `candidates` to see possible framework calls in a TypeScript project. Supply

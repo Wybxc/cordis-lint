@@ -5,7 +5,13 @@ import ts from 'typescript'
 import { analyzeEffectsSource } from './effects-source.js'
 import { inspectFrameworkModel, type FrameworkSourceSpan } from './framework-model.js'
 import { inspectBuiltInResources, refineBuiltInResources } from './jelly-built-in-resource.js'
-import { auditJellyCoverage, multicastCallerPath, multicastPublisherPath } from './jelly-coverage.js'
+import {
+  auditJellyCoverage,
+  jellySourceSpan,
+  jellySpanKey,
+  multicastCallerPath,
+  multicastPublisherPath,
+} from './jelly-coverage.js'
 import { analyzeJelly, type JellyParsedInput, type JellySourceSpan } from './jelly-engine.js'
 import {
   inspectMiddlewareCoverage,
@@ -31,6 +37,7 @@ import {
   type ReactionRefinement,
 } from './jelly-reaction-coverage.js'
 import { reactionCallerPath } from './jelly-reaction-engine.js'
+import { callable, locate } from './jelly-source-location.js'
 import { jellyResolverCurrent } from './jelly-resolver-inputs.js'
 import {
   inspectResourceHandoffCoverage,
@@ -43,6 +50,7 @@ import {
   type StartupRefinement,
 } from './jelly-startup-coverage.js'
 import { inspectTimerCoverage, refineTimers, type TimerRefinement } from './jelly-timer-coverage.js'
+import { nativeCancellationSlices, type NativeCancellationSlice } from './native-cancellation.js'
 import { analyzePreparedEffectsProject, position } from './project.js'
 import {
   report,
@@ -605,8 +613,21 @@ async function inspectProject(config: string, options: JellyProjectOptions) {
     ...(middleware?.demands ?? []),
     ...(multicast?.demands ?? []),
   ]
+  const cancellationCuts = [...sources.values()].flatMap((source) =>
+    nativeCancellationSlices(program, source).map((cut) => {
+      if (cut.status === 'unresolved') return { cut }
+      const attempt = locate(sources, cut.operation, ts.isCallExpression)
+      const helper = locate(sources, cut.helper, callable)
+      if (!attempt || !helper) return { cut }
+      const site = jellySourceSpan(attempt)
+      const target = jellySourceSpan(helper)
+      if (!queryable(site) || !queryable(target)) return { cut }
+      return { cut, site, target }
+    }),
+  )
   const sites = [
     ...candidates.map(({ site }) => site),
+    ...cancellationCuts.flatMap(({ site }) => (site ? [site] : [])),
     ...selected.map(({ site }) => site),
     ...(reactions?.flows.flatMap(({ caller, owner, subject }) => [
       caller,
@@ -755,6 +776,34 @@ async function inspectProject(config: string, options: JellyProjectOptions) {
     refinements.push(reportForEntry(program, source, target))
   }
   const coverage = auditJellyCoverage(selected, engine)
+  const ordinaryCalls = new Map(engine.raw.map((row) => [jellySpanKey(row.site), row]))
+  const nativeCancellation = cancellationCuts.map(
+    ({
+      cut,
+      site,
+      target,
+    }): {
+      readonly source: NativeCancellationSlice
+      readonly helperCandidate: 'exact' | 'unknown'
+      readonly verdict: 'unknown'
+    } => {
+      const observed = site && ordinaryCalls.get(jellySpanKey(site))
+      const matching =
+        !engine.diagnostics.incomplete &&
+        target &&
+        observed &&
+        observed.status === 'mapped' &&
+        !observed.native &&
+        !observed.external &&
+        observed.targets.length === 1 &&
+        jellySpanKey(observed.targets[0]) === jellySpanKey(target)
+      return {
+        source: cut,
+        helperCandidate: matching ? 'exact' : 'unknown',
+        verdict: 'unknown',
+      } as const
+    },
+  )
   const digest = createHash('sha256')
     .update(
       JSON.stringify([
@@ -785,6 +834,7 @@ async function inspectProject(config: string, options: JellyProjectOptions) {
       engine,
       refinements,
       coverage,
+      ...(nativeCancellation.length && { nativeCancellation }),
       handoffs: refineNativeHandoffs(handoffs, coverage),
       builtInResources: refineBuiltInResources(builtInResources.resources, coverage),
       publications: refinePublications(publications?.publications ?? [], coverage),

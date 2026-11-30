@@ -146,6 +146,11 @@ export const lifecyclePropertyCatalog = Object.freeze({
     'A matched native insertion and its late cleanup enrollment',
     'If the selected setup reaches an intervening synchronous failure with the same fresh entry and no competing cleanup, the identified disposer has not been enrolled.',
   ),
+  'native-cancellation': property(
+    'bug-finding',
+    'A native attempt after asynchronous resumption',
+    'Establish a current cancellation check for the same task before proceeding to the selected attempt.',
+  ),
   'effect-elaboration': property(
     'bug-finding',
     'A component render',
@@ -429,6 +434,7 @@ function reasonOf(obligation: AnalysisObligation): LifecycleUnknownReason | unde
     case 'host-contract':
     case 'unproved-resource-driver':
     case 'late-cleanup-enrollment':
+    case 'native-cancellation-slice':
       return 'missing-contract'
     case 'direct-effect-source':
       return obligation.evidence.unknownReason ?? 'unattributed'

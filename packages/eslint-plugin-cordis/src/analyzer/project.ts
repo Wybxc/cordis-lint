@@ -2,6 +2,7 @@ import { realpathSync } from 'node:fs'
 import { dirname, resolve } from 'node:path'
 import ts from 'typescript'
 import {
+  nativeCancellationObligation,
   nativeIssue,
   nativeRecoveryObligation,
   nativeRollbackObligation,
@@ -124,7 +125,10 @@ function analyzeConfiguredProject(
       if (mode === 'native') {
         for (const finding of analyzeNativeSource(program, source)) {
           diagnostics.push(nativeIssue(finding))
-          const obligation = nativeRecoveryObligation(finding) ?? nativeRollbackObligation(finding)
+          const obligation =
+            nativeRecoveryObligation(finding) ??
+            nativeRollbackObligation(finding) ??
+            nativeCancellationObligation(finding)
           if (obligation) obligations.push(obligation)
         }
       } else {

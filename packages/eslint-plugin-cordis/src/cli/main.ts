@@ -626,6 +626,18 @@ export async function main(
           }
           io.out('Predicted framework calls: ' + report.engine.modeledCalls.length + '.\n')
           io.out('Candidate entries with source refinement: ' + report.refinements.length + '.\n')
+          if (report.nativeCancellation) {
+            const exact = report.nativeCancellation.filter(
+              ({ helperCandidate }) => helperCandidate === 'exact',
+            ).length
+            io.out(
+              'Native cancellation paths with an exact helper candidate: ' +
+                exact +
+                '/' +
+                report.nativeCancellation.length +
+                '. Lifecycle obligations remain open.\n',
+            )
+          }
           io.out(
             'Unresolved sites: ' +
               (report.model.unresolved.length + report.engine.unresolved.length) +

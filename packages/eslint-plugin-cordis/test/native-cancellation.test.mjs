@@ -1,0 +1,67 @@
+import assert from 'node:assert/strict'
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { test } from 'node:test'
+import ts from 'typescript'
+import { nativeCancellationSlices } from '../lib/analyzer/native-cancellation.js'
+
+function scan(file, code) {
+  writeFileSync(file, code)
+  const program = ts.createProgram([file], {
+    module: ts.ModuleKind.NodeNext,
+    target: ts.ScriptTarget.ES2022,
+    noEmit: true,
+    types: [],
+  })
+  return nativeCancellationSlices(program, program.getSourceFile(file))
+}
+
+test('a cancellation fence checks the same private phase and cannot invoke the selected work', (context) => {
+  const directory = mkdtempSync(join(tmpdir(), 'cordis-cancellation-slice-'))
+  context.after(() => rmSync(directory, { recursive: true, force: true }))
+  const file = join(directory, 'queue.mts')
+  const source = `
+export function openQueue(host: { ready(): Promise<string[]> }) {
+  const marker = { status: 'idle' }
+  function stop() {
+    if (marker.status !== 'running') return false
+    marker.status = 'stopped'
+    return true
+  }
+  async function consume() {
+    marker.status = 'running'
+    const entries = await host.ready()
+    for (const entry of entries) {
+      /* FENCE */
+      const result = await deliver(entry)
+      if (result.accepted !== true) continue
+    }
+  }
+  async function deliver(_entry: string): Promise<{ accepted: boolean }> {
+    return { accepted: false }
+  }
+  return { stop, consume }
+}`
+  const states = (fence) => scan(file, source.replace('/* FENCE */', fence))
+  const phases = (slices) => slices.map(({ path, status }) => [path, status])
+  const paths = (status) => [
+    ['first-iteration', status],
+    ['next-iteration', status],
+  ]
+  assert.deepEqual(phases(states('')), paths('unfenced'))
+  const safe = states("if (marker.status !== 'running') return")
+  assert.deepEqual(phases(safe), paths('fenced'))
+  assert.ok(
+    safe.every(({ assumptions }) => assumptions.includes('cancel-write-during-selected-suspension')),
+  )
+  assert.deepEqual(
+    phases(states("if (marker.status !== 'running') return deliver(entry)")),
+    paths('unresolved'),
+  )
+  const escaped = states(
+    "const envelope = { marker }; void envelope; if (marker.status !== 'running') return",
+  )
+  assert.deepEqual(phases(escaped), paths('unresolved'))
+  assert.ok(escaped.every(({ reason }) => reason.includes('escape')))
+})
