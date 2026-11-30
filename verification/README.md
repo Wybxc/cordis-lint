@@ -1949,8 +1949,16 @@ match the preceding pin. All 18 portable generated outputs match the
 checked-in artifacts, and the native Cordis layer and Whale smoke tests
 pass. With published DSH dependencies, Pet produced one extra live
 Timeout on the first run and passed all seven checks on 26 successive
-runs, including runs with a fresh transpilation cache. The upstream
-Linux process and network-isolation checks were outside the macOS run.
+runs, including runs with a fresh transpilation cache.
+
+The Linux process probe subsequently passed with network access disabled.
+In that environment the Pet EDSL smoke test reached the uninstall check
+with one live timer. The initial whisper had started a request backed by
+`dsh-pet@0.4.9`'s `fetchJson`. It was still in its 400 ms retry delay
+after disposal and started fallback requests. The instrumented run saw
+no referenced timer by 1.5 seconds. This records unfinished business
+work at the uninstall boundary of the EDSL host. The native DSH
+network-isolation comparison still requires a separate run.
 [Upstream Pet EDSL rewrite](https://github.com/alpha-beta-eta/cordis-rocq/commit/032379a3b125f183d25b74e6999f0673faa9f05c)
 
 The `a3b26a8` revision composes hygienic keys with three extensions
