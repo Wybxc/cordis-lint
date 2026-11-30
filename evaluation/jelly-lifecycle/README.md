@@ -87,6 +87,48 @@ opam exec -- node verification/conformance/jelly-coverage-audit.mjs \
   --publication-capture /tmp/jelly-cordis-dsh-candidates.json
 ```
 
+## DSH two-ended tool restrictions
+
+The unchanged DSH fixture attaches a scoped tool restriction through
+two opaque handles. The same helper uses the same `runtime.install` site
+for both endpoint roles. Its three callers supply distinct owner and
+subject paths, including a replacement at a previously occupied slot.
+[DSH fixture and teardown schedules](../../examples/dsh-free-search-settings/README.md#two-ended-withdrawal-of-a-dsh-tool-restriction)
+
+| Layer                  | Selected attachment                                                  | Refusal callback |
+| ---------------------- | -------------------------------------------------------------------- | ---------------- |
+| A · source analyzer    | Authored authority candidate with three caller contexts              | Unknown          |
+| B · raw Jelly          | Three helper calls and the runtime method, zero child activations    | Unknown          |
+| C · Cordis candidates  | One child activation target and nine contextual delivery roles       | Unknown          |
+| D · audited refinement | Verified conditional on admission of both exact endpoint generations | Unknown          |
+
+Both Jelly runs enable its built-in object spread model. The comparison
+keeps the raw component candidate sets for both handles and measures the
+independently matched owner, subject and activation roles for each caller. Removing any of the nine deliveries, swapping
+an endpoint or replacing its caller context prevents verification while
+the raw call graph stays the same. The nested refusal assertion stays
+outside the selected static profile.
+
+The independent runtime probe first runs the original fixture with its
+default API. It reruns the same fixture with observers that forward to
+the actual Cordis runtime and checks the same attachment triples and
+cleanup effects. It observes one subject-first, one owner-first and one
+dual-endpoint teardown across 111 direct and 170 chronological receipts.
+In each case the reaction child finishes and is removed before endpoint
+cleanup finishes. Five attempted attachments are refused without changing
+the runtime state. They include attachment through the old subject handle after its slot
+has been reused. [Rocq reaction replay](../../verification/README.md#dual-endpoint-reaction-replay)
+
+Use Node 24 or later with the pinned Jelly engine and DSH packages.
+
+```sh
+pnpm build
+npm --prefix examples/dsh-free-search-settings/fixture ci --ignore-scripts --legacy-peer-deps
+node evaluation/jelly-lifecycle/reaction-compare.mjs \
+  --jelly /absolute/path/to/jelly --output /tmp/jelly-cordis-dsh-reactions.json \
+  --candidate-output /tmp/jelly-cordis-dsh-reaction-candidates.json
+```
+
 ## Audit source call coverage
 
 ```sh

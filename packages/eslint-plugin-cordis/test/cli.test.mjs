@@ -618,6 +618,9 @@ test('Jelly-backed checks require an explicit direct-effects entry', (context) =
   const noEngine = run('check', '--effects', '--publications', ...project)
   assert.equal(noEngine.status, 2)
   assert.match(noEngine.stderr, /--publications requires a Jelly-backed direct-effects check/)
+  const reactionWithoutEngine = run('check', '--effects', '--reactions', ...project)
+  assert.equal(reactionWithoutEngine.status, 2)
+  assert.match(reactionWithoutEngine.stderr, /--reactions requires a Jelly-backed direct-effects check/)
   const missingEntry = run('check', '--effects', '--jelly', 'no-engine', ...project)
   assert.equal(missingEntry.status, 2)
   assert.match(

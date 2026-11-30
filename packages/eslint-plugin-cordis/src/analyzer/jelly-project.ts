@@ -13,8 +13,20 @@ import {
 } from './jelly-native-coverage.js'
 import { providerCoverageEnvelope } from './jelly-provider-coverage.js'
 import { inspectPublicationCoverage, refinePublications } from './jelly-publication-coverage.js'
-import { analyzePreparedEffectsProject, parseProject } from './project.js'
-import { report, sourceIssue, type AnalysisLocation, type DirectEffectObligation } from './report.js'
+import {
+  inspectReactionCoverage,
+  refineReactions,
+  type ReactionRefinement,
+} from './jelly-reaction-coverage.js'
+import { reactionCallerPath } from './jelly-reaction-engine.js'
+import { analyzePreparedEffectsProject, parseProject, position } from './project.js'
+import {
+  report,
+  sourceIssue,
+  type AnalysisLocation,
+  type AnalysisObligation,
+  type DirectEffectObligation,
+} from './report.js'
 
 export interface JellyProjectOptions {
   readonly engineDir: string
@@ -22,6 +34,7 @@ export interface JellyProjectOptions {
   readonly baseDir?: string
   readonly timeoutSeconds?: number
   readonly publications?: boolean
+  readonly reactions?: boolean
   readonly providers?: readonly {
     readonly source: string
     readonly component: string
@@ -88,6 +101,13 @@ export async function analyzeJellyEffectsProject(config: string, options: JellyP
   const publications = new Map(
     inspection.publications.map((decision) => [decision.source.ownership, decision]),
   )
+  const reactions = new Map<string, ReactionRefinement[]>()
+  for (const decision of inspection.reactions) {
+    const path = decision.source.site.file
+    const list = reactions.get(path)
+    if (list) list.push(decision)
+    else reactions.set(path, [decision])
+  }
   return analyzePreparedEffectsProject(config, {
     parsed,
     program,
@@ -95,7 +115,7 @@ export async function analyzeJellyEffectsProject(config: string, options: JellyP
       const local = analyzeEffectsSource(current, source)
       const diagnostics = [...local.diagnostics]
       let changed = false
-      const obligations = local.obligations.map((obligation) => {
+      const obligations: AnalysisObligation[] = local.obligations.map((obligation) => {
         if (obligation.kind !== 'direct-effects' || obligation.verdict !== 'verified') {
           return obligation
         }
@@ -144,6 +164,46 @@ export async function analyzeJellyEffectsProject(config: string, options: JellyP
           jellyCoverage: { verdict: 'unknown', missing },
         } as const
       })
+      if (options.reactions && current === program) {
+        for (const decision of reactions.get(realpathSync(source.fileName)) ?? []) {
+          changed = true
+          const { site } = decision.source
+          const start = position(source, site.start)
+          const end = position(source, site.end)
+          const location = { ...start, endLine: end.line, endColumn: end.column }
+          obligations.push({
+            ...location,
+            kind: 'reaction-attachment',
+            verdict: decision.verdict,
+            evidence: {
+              kind: 'reaction-source-route',
+              requiredSlots: decision.slots.length,
+              coveredSlots: decision.slots.filter(({ status }) => status === 'covered').length,
+              ...(decision.verdict === 'verified'
+                ? { conditionalOn: decision.conditionalOn, premises: decision.premises }
+                : { missing: decision.missing }),
+            },
+          })
+          if (decision.verdict === 'unknown') {
+            diagnostics.push(
+              sourceIssue(
+                {
+                  code: 'EFFECTS_JELLY_REACTION_COVERAGE',
+                  path: [],
+                  message:
+                    'reason' in decision.source
+                      ? decision.source.reason
+                      : 'Candidate coverage of this reaction is incomplete at ' +
+                        decision.missing +
+                        '.',
+                },
+                'unknown',
+                location,
+              ),
+            )
+          }
+        }
+      }
       return changed
         ? report(
             local.components ?? 0,
@@ -235,8 +295,24 @@ async function inspectProject(config: string, options: JellyProjectOptions) {
       return providerCoverageEnvelope(program, authored, selector)
     }) ?? []
   const publications = options.publications ? inspectPublicationCoverage(program) : undefined
-  const selected = [...demands, ...providers, ...(publications?.demands ?? [])]
-  const sites = [...candidates.map(({ site }) => site), ...selected.map(({ site }) => site)]
+  const reactions = options.reactions ? inspectReactionCoverage(program) : undefined
+  const selected = [
+    ...demands,
+    ...providers,
+    ...(publications?.demands ?? []),
+    ...(reactions?.demands ?? []),
+  ]
+  const sites = [
+    ...candidates.map(({ site }) => site),
+    ...selected.map(({ site }) => site),
+    ...(reactions?.flows.flatMap(({ caller, owner, subject }) => [
+      caller,
+      owner.install,
+      subject.install,
+      ...owner.frames.map(({ site }) => site),
+      ...subject.frames.map(({ site }) => site),
+    ]) ?? []),
+  ]
   const queries = [...new Map(sites.filter(queryable).map((site) => [spanKey(site), site])).values()]
   const engine = await analyzeJelly({
     engineDir: options.engineDir,
@@ -248,6 +324,20 @@ async function inspectProject(config: string, options: JellyProjectOptions) {
     resourcePairs: resourcePairs.filter(({ site, acquire, release, lease }) =>
       [site, acquire, release, ...(lease ? [lease] : [])].every(queryable),
     ),
+    ...(reactions && {
+      spread: true,
+      reactionFlows: reactions.flows.filter((flow) =>
+        [
+          flow.site,
+          flow.entry,
+          flow.owner.component,
+          flow.subject.component,
+          ...reactionCallerPath(flow, 'owner'),
+          ...reactionCallerPath(flow, 'subject'),
+          ...reactionCallerPath(flow, 'activation'),
+        ].every(queryable),
+      ),
+    }),
     ...(options.timeoutSeconds !== undefined && { timeoutSeconds: options.timeoutSeconds }),
   })
   const refined = new Set<string>()
@@ -272,6 +362,7 @@ async function inspectProject(config: string, options: JellyProjectOptions) {
       coverage,
       handoffs: refineNativeHandoffs(handoffs, coverage),
       publications: refinePublications(publications?.publications ?? [], coverage),
+      reactions: refineReactions(reactions?.reactions ?? [], coverage),
     },
   }
 }

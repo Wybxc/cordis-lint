@@ -433,6 +433,7 @@ export async function withRocqReference(
       ? extensionReplay(
           [
             'QualifiedIntersectCapture.v',
+            'JellyReactionDecision.v',
             'QualifiedIntersectExamples.v',
             'PendingIntersectAttachment.v',
             'PendingIntersectExamples.v',

@@ -274,6 +274,14 @@ semantics. The report records these premises in `jellyCoverage`. It leaves
 broader body effects and application lifetime obligations to their existing
 checks. [Reproduce the DSH publication comparison](../../evaluation/jelly-lifecycle/README.md)
 
+Add `--reactions` to check host reaction attachments. For each supported
+caller, the audit requires the owner and subject handle routes and the
+declared child activation. It keeps the two endpoint routes distinct when
+their handles came from the same source `install` call. A verified source
+route is conditional on the selected Cordis API, reaching the site, and
+runtime admission of the exact endpoints. CL6014 identifies uncovered
+reaction sites or roles. [Reproduce the DSH reaction comparison](../../evaluation/jelly-lifecycle/README.md)
+
 ## Inspect a direct-effects assembly
 
 `inspect --effects` takes a TypeScript project and an entry relative to its configuration file.

@@ -15,6 +15,7 @@ import {
   projectJellyCoverage,
   refineNativeHandoffs,
 } from '../../packages/eslint-plugin-cordis/lib/analyzer/index.js'
+import { inspectReactionCoverage } from '../../packages/eslint-plugin-cordis/lib/analyzer/jelly-reaction-coverage.js'
 import { agentSubjects } from '../../evaluation/jelly-lifecycle/agent-control.mjs'
 import {
   providerEntry,
@@ -479,15 +480,9 @@ function fixtures(capture) {
   return { coverageCases, handoffCases }
 }
 
-function publicationFixtures(capture) {
-  assert.equal(capture.kind, 'jelly-candidates', 'Use a candidates --publications JSON capture.')
-  assert.equal(
-    capture.engine?.diagnostics?.incomplete,
-    false,
-    'The DSH candidate engine is incomplete.',
-  )
-  const fixture = 'examples/dsh-free-search-settings/fixture/'
-  const authored = fixture + 'managed-tools.ts'
+const dshFixture = 'examples/dsh-free-search-settings/fixture/'
+
+function dshProgram(files) {
   const parsed = ts.parseJsonConfigFileContent(
     {
       extends: './tsconfig.base.json',
@@ -499,7 +494,7 @@ function publicationFixtures(capture) {
         typeRoots: [join(root, 'node_modules/@types')],
         allowImportingTsExtensions: true,
       },
-      files: [fixture + 'coupled.mjs', authored],
+      files,
     },
     ts.sys,
     root,
@@ -507,6 +502,18 @@ function publicationFixtures(capture) {
   assert.deepEqual(parsed.errors, [])
   const program = ts.createProgram(parsed.fileNames, parsed.options)
   assert.deepEqual(ts.getPreEmitDiagnostics(program), [])
+  return program
+}
+
+function publicationFixtures(capture) {
+  assert.equal(capture.kind, 'jelly-candidates', 'Use a candidates --publications JSON capture.')
+  assert.equal(
+    capture.engine?.diagnostics?.incomplete,
+    false,
+    'The DSH candidate engine is incomplete.',
+  )
+  const authored = dshFixture + 'managed-tools.ts'
+  const program = dshProgram([dshFixture + 'coupled.mjs', authored])
   const { demands, publications } = inspectPublicationCoverage(program)
   assert.equal(publications.length, 1, 'Expected one authored Free Search publication lease.')
   assert.deepEqual(
@@ -596,6 +603,130 @@ function publicationFixtures(capture) {
   }))
 }
 
+function reactionFixtures(capture) {
+  assert.equal(capture.kind, 'jelly-candidates', 'Use a candidates --reactions JSON capture.')
+  assert.equal(
+    capture.engine?.diagnostics?.incomplete,
+    false,
+    'The DSH candidate engine is incomplete.',
+  )
+  const authored = dshFixture + 'scoped-reactions.mjs'
+  const { reactions } = inspectReactionCoverage(dshProgram([authored]))
+  const supported = reactions.filter(({ authority }) => authority !== undefined)
+  assert.equal(supported.length, 1, 'Expected one authored DSH attachment helper.')
+  const [{ demands, flows }] = supported
+  assert.equal(flows.length, 3, 'Expected three separately authored attachment contexts.')
+  const roles = ['reaction-owner', 'reaction-subject', 'reaction-activation']
+  assert.deepEqual(
+    demands.map(({ relation }) => relation),
+    [...roles, ...roles, ...roles],
+  )
+  assert.equal(new Set(demands.map(slotKey)).size, 9, 'Each of the nine role slots is distinct.')
+
+  // Rebuild the authored slots locally. The reported coverage and verdict play
+  // no role in the parity check.
+  const localFile = realpathSync(join(root, authored))
+  const source = readFileSync(localFile, 'utf8')
+  const digest = createHash('sha256').update(source).digest('hex')
+  const captured = capture.engine.reactionDeliveries.filter(({ site }) =>
+    site.file.replaceAll('\\', '/').endsWith('/' + authored),
+  )
+  const files = new Set(captured.map(({ site }) => site.file))
+  assert.equal(files.size, 1, 'Expected one captured DSH reaction file.')
+  const [capturedFile] = files
+  const authenticate = (span) => {
+    assert.equal(span.file, capturedFile, 'A reaction span crossed the authored fixture.')
+    assert.equal(span.sha256, digest, 'The captured reaction span has a stale hash.')
+    assert.ok(
+      Number.isSafeInteger(span.start) &&
+        Number.isSafeInteger(span.end) &&
+        0 <= span.start &&
+        span.start < span.end &&
+        span.end <= source.length,
+      'The captured reaction span is outside the authored source.',
+    )
+    return { ...span, file: localFile }
+  }
+  function endpoint({ component, install, frames }) {
+    return {
+      component: authenticate(component),
+      install: authenticate(install),
+      frames: frames.map(({ site, entry }) => ({
+        site: authenticate(site),
+        entry: authenticate(entry),
+      })),
+    }
+  }
+  const deliveries = captured.map((row) => ({
+    ...row,
+    site: authenticate(row.site),
+    entry: authenticate(row.entry),
+    runtime: authenticate(row.runtime),
+    declaration: authenticate(row.declaration),
+    component: authenticate(row.component),
+    caller: authenticate(row.caller),
+    service: authenticate(row.service),
+    ...(row.projection && { projection: authenticate(row.projection) }),
+    owner: endpoint(row.owner),
+    subject: endpoint(row.subject),
+  }))
+  assert.equal(deliveries.length, flows.length)
+  const first = flows[0]
+  const matching = deliveries.filter(
+    ({ site, caller }) =>
+      targetKey(site) === targetKey(first.site) && targetKey(caller) === targetKey(first.caller),
+  )
+  assert.equal(matching.length, 1, 'Expected one typed delivery for the first helper context.')
+  const [exact] = matching
+  assert.ok(exact.subject.frames.length > 0, 'The subject endpoint is forwarded through helpers.')
+  assert.ok(
+    capture.engine.augmented.some(
+      ({ site, targets }) =>
+        site.file === capturedFile &&
+        site.start === exact.site.start &&
+        site.end === exact.site.end &&
+        targets.some(
+          (target) =>
+            target.file === capturedFile && targetKey(authenticate(target)) === targetKey(exact.entry),
+        ),
+    ),
+    'The augmented graph retains a code target at the attachment call.',
+  )
+  const [firstFrame, ...rest] = exact.subject.frames
+  assert.notEqual(targetKey(exact.caller), targetKey(firstFrame.site))
+  const variants = [
+    ['missing the first contextual delivery', undefined, 0],
+    ['missing the owner role', { ...exact, status: { ...exact.status, owner: 'open' } }, 0],
+    ['owner and subject swapped', { ...exact, owner: exact.subject, subject: exact.owner }, 0],
+    [
+      'subject in a different helper context',
+      {
+        ...exact,
+        subject: { ...exact.subject, frames: [{ ...firstFrame, site: exact.caller }, ...rest] },
+      },
+      1,
+    ],
+    ['wrong child activation target', { ...exact, entry: exact.owner.component }, 2],
+    ['wrong subject service', { ...exact, service: exact.owner.component }, 2],
+  ]
+  const cases = [
+    { name: 'DSH captured reaction exact nine slots', observations: deliveries, expected: 'covered' },
+    ...variants.map(([name, replacement, slot]) => ({
+      name: 'DSH captured reaction ' + name,
+      observations: deliveries.flatMap((row) =>
+        row !== exact ? [row] : replacement ? [replacement] : [],
+      ),
+      expected: 'unknown',
+      diagnostic: new RegExp('^MissingFact ' + slot + ' [0-9]+$'),
+    })),
+  ]
+  return cases.map(({ observations, ...testCase }) => ({
+    ...testCase,
+    demands,
+    proposed: projectJellyCoverage(demands, { ...capture.engine, reactionDeliveries: observations }),
+  }))
+}
+
 /**
  * Compare finite ground audits and the source handoff decision using authored spans.
  * Build the packages first with pnpm build. No Rocq submodule is required.
@@ -605,12 +736,16 @@ function publicationFixtures(capture) {
  * and pass --capture capture.json to this command.
  * To audit the DSH publication slots, install its fixture by its lockfile
  * and pass --publication-capture with candidates --publications JSON.
+ * Pass --reaction-capture with candidates --reactions JSON for the DSH attachment roles.
  */
-export function runJellyCoverageAudit({ capture, publicationCapture } = {}) {
+export function runJellyCoverageAudit({ capture, publicationCapture, reactionCapture } = {}) {
   const observed = capture === undefined ? undefined : JSON.parse(readFileSync(capture, 'utf8'))
   const { coverageCases, handoffCases } = fixtures(observed)
   const publications = publicationCapture
     ? publicationFixtures(JSON.parse(readFileSync(publicationCapture, 'utf8')))
+    : []
+  const reactions = reactionCapture
+    ? reactionFixtures(JSON.parse(readFileSync(reactionCapture, 'utf8')))
     : []
   const scratch = mkdtempSync(join(tmpdir(), 'cordis-jelly-coverage-'))
   try {
@@ -619,6 +754,7 @@ export function runJellyCoverageAudit({ capture, publicationCapture } = {}) {
       ...coverageCases.map((testCase) => compareCoverage(executable, testCase)),
       ...handoffCases.map((testCase) => compareHandoff(executable, testCase)),
       ...publications.map((testCase) => compareCoverage(executable, testCase)),
+      ...reactions.map((testCase) => compareCoverage(executable, testCase)),
     ]
   } finally {
     rmSync(scratch, { recursive: true, force: true })
@@ -627,11 +763,16 @@ export function runJellyCoverageAudit({ capture, publicationCapture } = {}) {
 
 if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {
   const { values } = parseArgs({
-    options: { capture: { type: 'string' }, 'publication-capture': { type: 'string' } },
+    options: {
+      capture: { type: 'string' },
+      'publication-capture': { type: 'string' },
+      'reaction-capture': { type: 'string' },
+    },
   })
   for (const { name, status } of runJellyCoverageAudit({
     capture: values.capture,
     publicationCapture: values['publication-capture'],
+    reactionCapture: values['reaction-capture'],
   }))
     console.log(status + ' · ' + name)
 }

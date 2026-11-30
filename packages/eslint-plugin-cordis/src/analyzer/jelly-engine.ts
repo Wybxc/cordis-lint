@@ -3,6 +3,14 @@ import { readFileSync, readdirSync, realpathSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { isAbsolute, join, relative, resolve, sep } from 'node:path'
 import { isMainThread, parentPort, Worker, workerData } from 'node:worker_threads'
+import {
+  prepareJellyReactions,
+  type JellyReactionDelivery,
+  type JellyReactionEndpoint,
+  type JellyReactionFlow,
+} from './jelly-reaction-engine.js'
+
+export type { JellyReactionDelivery, JellyReactionEndpoint, JellyReactionFlow }
 
 export const jellyEnginePin = Object.freeze({
   revision: '62e60eb4fd5b991c5bf4cfc992f018984f560ea4',
@@ -62,7 +70,9 @@ export interface JellyEngineRequest {
   readonly queries?: readonly JellySourceSpan[]
   readonly frameworkCalls?: readonly FrameworkCallCandidate[]
   readonly resourcePairs?: readonly JellyResourcePair[]
+  readonly reactionFlows?: readonly JellyReactionFlow[]
   readonly ignoreDependencies?: boolean
+  readonly spread?: boolean
   readonly timeoutSeconds?: number
 }
 
@@ -75,7 +85,7 @@ export interface JellyCallObservation {
 }
 
 export interface JellyModeledCall extends Partial<PublicationLink> {
-  readonly kind: FrameworkCallCandidate['kind'] | 'with-scope'
+  readonly kind: FrameworkCallCandidate['kind'] | 'with-scope' | 'reaction-activation'
   readonly site: JellySourceSpan
   readonly entry: JellySourceSpan
 }
@@ -94,19 +104,23 @@ export interface JellyEngineResult {
   readonly augmented: readonly JellyCallObservation[]
   readonly modeledCalls: readonly JellyModeledCall[]
   readonly resourceTransfers: readonly JellyResourceTransfer[]
+  readonly reactionDeliveries: readonly JellyReactionDelivery[]
   readonly unresolved: readonly { readonly site: JellySourceSpan; readonly reason: string }[]
 }
 
-type EngineVariable = object
-type EngineToken = object
+export type EngineVariable = object
+export type EngineToken = object
 type EngineFunctionInfo = object
 
-interface EngineNode {
+export interface EngineNode {
   readonly type: string
   readonly start?: number | null
   readonly end?: number | null
   readonly loc?: { readonly module?: { getPath(): string } } | null
   readonly arguments?: EngineNode[]
+  readonly callee?: EngineNode
+  readonly object?: EngineNode
+  readonly property?: EngineNode
   readonly params?: EngineNode[]
   readonly body?: EngineNode | EngineNode[]
   readonly argument?: EngineNode
@@ -119,11 +133,11 @@ interface EngineNode {
   readonly generator?: boolean
 }
 
-interface EnginePath {
+export interface EnginePath {
   readonly node: EngineNode
 }
 
-interface EngineFunctionToken extends EngineToken {
+export interface EngineFunctionToken extends EngineToken {
   readonly fun: EngineNode
 }
 
@@ -132,7 +146,7 @@ interface EngineAllocationToken extends EngineToken {
   readonly allocSite: EngineNode
 }
 
-interface EngineOperations {
+export interface EngineOperations {
   callFunction(path: EnginePath): void
   expVar(node: EngineNode, path: EnginePath): EngineVariable | undefined
   callFunctionTokenBound(
@@ -153,7 +167,7 @@ interface EngineNativeCall {
   readonly op: EngineOperations
 }
 
-interface EngineSolver {
+export interface EngineSolver {
   readonly globalState: {
     readonly functionInfos: Map<EngineNode, EngineFunctionInfo>
     readonly filesWithParseErrors: string[]
@@ -430,7 +444,41 @@ async function observe(request: JellyEngineRequest): Promise<JellyEngineResult> 
     const key = spanKey(site)
     pairCounts.set(key, (pairCounts.get(key) ?? 0) + 1)
   }
-  const requestedCalls = new Set(frameworkCalls.map(({ site }) => spanKey(site)))
+  const validateEndpoint = ({ install, component, frames }: JellyReactionEndpoint) => ({
+    install: validSpan(install),
+    component: validSpan(component),
+    frames: frames.map(({ site, entry }) => ({ site: validSpan(site), entry: validSpan(entry) })),
+  })
+  const reactionFlows = (request.reactionFlows ?? []).map((flow): JellyReactionFlow => ({
+    site: validSpan(flow.site),
+    entry: validSpan(flow.entry),
+    runtime: validSpan(flow.runtime),
+    caller: validSpan(flow.caller),
+    declaration: validSpan(flow.declaration),
+    service: validSpan(flow.service),
+    component: validSpan(flow.component),
+    ...(flow.projection && { projection: validSpan(flow.projection) }),
+    owner: validateEndpoint(flow.owner),
+    subject: validateEndpoint(flow.subject),
+  }))
+  const endpointCalls = (endpoint: JellyReactionEndpoint) => [
+    endpoint.install,
+    endpoint.component,
+    ...endpoint.frames.map(({ site }) => site),
+  ]
+  const requestedCalls = new Set([
+    ...frameworkCalls.map(({ site }) => spanKey(site)),
+    ...reactionFlows.flatMap((flow) =>
+      [
+        flow.site,
+        flow.runtime,
+        flow.caller,
+        flow.component,
+        ...endpointCalls(flow.owner),
+        ...endpointCalls(flow.subject),
+      ].map(spanKey),
+    ),
+  ])
   const paths = new Map<string, { path: EnginePath; operation: EngineOperations } | null>()
   const original = Operations.prototype.callFunction
   if (requestedCalls.size) {
@@ -463,6 +511,7 @@ async function observe(request: JellyEngineRequest): Promise<JellyEngineResult> 
     tty: false,
     ignoreDependencies: request.ignoreDependencies ?? false,
     timeout: request.timeoutSeconds,
+    spread: request.spread ?? false,
     approx: false,
   })
   setLogLevel('error')
@@ -946,7 +995,18 @@ async function observe(request: JellyEngineRequest): Promise<JellyEngineResult> 
     })
     return evidence
   })
-  if (modeledCalls.length || modeledBoundaryConstraints) {
+  const reactions = prepareJellyReactions(
+    {
+      solver,
+      paths,
+      functions,
+      key: spanKey,
+      native: (name) => global.canonicalizeToken(new NativeObjectToken(name)),
+      callable: (node) => global.canonicalizeToken(new FunctionToken(node)),
+    },
+    reactionFlows,
+  )
+  async function propagate(): Promise<void> {
     try {
       await solver.propagate('Analyzing')
     } catch (error) {
@@ -956,6 +1016,12 @@ async function observe(request: JellyEngineRequest): Promise<JellyEngineResult> 
     }
     solver.updateDiagnostics()
   }
+  if (modeledCalls.length || modeledBoundaryConstraints || reactions.hasConstraints) await propagate()
+  const previousCalls = modeledCalls.length
+  const reactionDeliveries = reactions.finish((site, entry) =>
+    addModeled('reaction-activation', site, entry),
+  )
+  if (modeledCalls.length > previousCalls && !interrupted()) await propagate()
   const issues: JellyEngineResult['diagnostics']['issues'][number][] = []
   for (const [node, messages] of f.errors) {
     const site = node && nodeSpan(node)
@@ -989,6 +1055,7 @@ async function observe(request: JellyEngineRequest): Promise<JellyEngineResult> 
         ...(open && { reason: open }),
       }
     }),
+    reactionDeliveries,
     unresolved,
   }
 }

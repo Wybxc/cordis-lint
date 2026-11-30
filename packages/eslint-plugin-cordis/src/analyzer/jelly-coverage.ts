@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto'
 import { realpathSync } from 'node:fs'
 import ts from 'typescript'
 import type { JellyEngineResult, JellySourceSpan } from './jelly-engine.js'
+import { reactionCallerPath } from './jelly-reaction-engine.js'
 
 export type JellyCoverageRelation =
   | 'javascript'
@@ -13,6 +14,9 @@ export type JellyCoverageRelation =
   | 'publication-scope'
   | 'publication-operation'
   | 'derivation-build'
+  | 'reaction-owner'
+  | 'reaction-subject'
+  | 'reaction-activation'
 
 export interface JellyCoverageSlot {
   readonly site: JellySourceSpan
@@ -169,6 +173,45 @@ export function projectJellyCoverage(
       continue
     }
     const site = jellySpanKey(slot.site)
+    const role =
+      slot.relation === 'reaction-owner'
+        ? 'owner'
+        : slot.relation === 'reaction-subject'
+          ? 'subject'
+          : slot.relation === 'reaction-activation'
+            ? 'activation'
+            : undefined
+    if (role) {
+      for (const delivery of engine.reactionDeliveries ?? []) {
+        if (
+          jellySpanKey(delivery.site) !== site ||
+          jellySlotKey({ ...slot, callers: reactionCallerPath(delivery, role) }) !== jellySlotKey(slot)
+        )
+          continue
+        const target = role === 'activation' ? delivery.entry : delivery[role].component
+        const targetKey = jellySpanKey(target)
+        const location = locations.get(site)
+        const retained =
+          role === 'activation'
+            ? location?.status === 'mapped' &&
+              location.targets.some((span) => jellySpanKey(span) === targetKey) &&
+              engine.modeledCalls.some(
+                ({ kind, site: source, entry }) =>
+                  kind === 'reaction-activation' &&
+                  jellySpanKey(source) === site &&
+                  jellySpanKey(entry) === targetKey,
+              )
+            : (role === 'owner' ? delivery.ownerCandidates : delivery.subjectCandidates)?.some(
+                (span) => jellySpanKey(span) === targetKey,
+              )
+        if (delivery.status[role] === 'flowed' && retained) {
+          result.push({ ...slot, evidence: { kind: 'known', target } })
+        } else if (delivery.reason) {
+          result.push({ ...slot, evidence: { kind: 'open', reason: delivery.reason } })
+        }
+      }
+      continue
+    }
     const publication =
       slot.relation === 'publication-scope' ||
       slot.relation === 'publication-operation' ||

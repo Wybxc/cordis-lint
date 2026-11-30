@@ -31,6 +31,7 @@ const sourceCodes = {
   EFFECTS_NATIVE_FILE_HANDOFF: 'CL6011',
   EFFECTS_JELLY_HANDOFF_COVERAGE: 'CL6012',
   EFFECTS_JELLY_PUBLICATION_COVERAGE: 'CL6013',
+  EFFECTS_JELLY_REACTION_COVERAGE: 'CL6014',
 } as const
 
 export const sourceDiagnosticCatalog: Readonly<Record<string, { title: string; description: string }>> =
@@ -160,6 +161,11 @@ export const sourceDiagnosticCatalog: Readonly<Record<string, { title: string; d
       title: 'Incomplete Jelly coverage for a publication lease',
       description:
         'Establish exact source ownership, the derivation builder, the lease body, and the members of its private operation table.',
+    },
+    CL6014: {
+      title: 'Incomplete Jelly coverage for a reaction attachment',
+      description:
+        'Establish both handle routes and the declared child for each authored reaction caller.',
     },
   }
 
@@ -376,7 +382,24 @@ type ModuleInitializationEvidence = {
   readonly operation: string
 }
 
+type ReactionSourceRouteEvidence = {
+  readonly kind: 'reaction-source-route'
+  readonly coveredSlots: number
+  readonly requiredSlots: number
+} & (
+  | {
+      readonly conditionalOn: 'runtime-admits-exact-endpoints'
+      readonly premises: readonly [
+        'exact-cordis-api',
+        'selected-source-site-reached',
+        'runtime-admits-exact-endpoints',
+      ]
+    }
+  | { readonly missing: 'source' | 'reaction-owner' | 'reaction-subject' | 'reaction-activation' }
+)
+
 export type AnalysisEvidence =
+  | ReactionSourceRouteEvidence
   | PlanEvidence
   | NativeEvidence
   | NativeRollbackEvidence
@@ -483,7 +506,14 @@ export interface ModuleInitializationObligation extends AnalysisLocation {
   readonly evidence: ModuleInitializationEvidence
 }
 
+export interface ReactionAttachmentObligation extends AnalysisLocation {
+  readonly kind: 'reaction-attachment'
+  readonly verdict: 'verified' | 'unknown'
+  readonly evidence: ReactionSourceRouteEvidence
+}
+
 export type AnalysisObligation =
+  | ReactionAttachmentObligation
   | PlanObligation
   | NativeObligation
   | NativeRecoveryObligation
@@ -632,6 +662,9 @@ export function planObligation(
 }
 
 function freezeObligation(item: AnalysisObligation): AnalysisObligation {
+  if (item.kind === 'reaction-attachment') {
+    return Object.freeze({ ...item, evidence: Object.freeze({ ...item.evidence }) })
+  }
   if (item.kind === 'direct-effects') {
     const evidence = item.evidence
     if (evidence.kind === 'host-contract') {

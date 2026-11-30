@@ -135,3 +135,14 @@ export {
   type PublicationRefinement,
   type PublicationSource,
 } from './jelly-publication-coverage.js'
+
+export {
+  inspectReactionCoverage,
+  refineReactions,
+  type ReactionRefinement,
+} from './jelly-reaction-coverage.js'
+export type {
+  JellyReactionDelivery,
+  JellyReactionEndpoint,
+  JellyReactionFlow,
+} from './jelly-reaction-engine.js'

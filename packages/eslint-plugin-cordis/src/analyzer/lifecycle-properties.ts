@@ -244,6 +244,12 @@ export const lifecyclePropertyCatalog = Object.freeze({
     'The source site uses a host lifecycle wait in a phase covered by its host guard.',
     'host-orchestration',
   ),
+  'reaction-attachment': property(
+    'theorem-certification',
+    'One source reaction site and its finite authored caller contexts',
+    'Each supported context identifies the exact owner and subject routes and the declared child, conditional on runtime admission.',
+    'reaction',
+  ),
   'host-reaction': property(
     'admission-safety',
     'A recognized host reaction attachment in managed execution',
@@ -289,6 +295,7 @@ export interface ClassifiedLifecycleObligation {
     | 'staged-ownership-at-site'
     | 'joined-native-release-at-site'
     | 'protected-file-handoff'
+    | 'admitted-reaction-source-routes'
     | 'abandoned-file-handoff-witness'
     | 'native-release-witness'
     | 'source-joined-work-at-site'
@@ -328,6 +335,8 @@ function claimOf(obligation: AnalysisObligation): ClassifiedLifecycleObligation[
         default:
           return 'supported-source-paths'
       }
+    case 'reaction-source-route':
+      return 'admitted-reaction-source-routes'
     case 'managed-staged-rollback':
       return 'staged-ownership-at-site'
     case 'native-file-handoff':

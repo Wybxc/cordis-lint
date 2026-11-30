@@ -1857,3 +1857,13 @@ provider as the open scope. A mismatching draft cannot be accepted even
 with the same provider. The source check establishes the requested callable
 identity under these premises. The replay establishes the captured dynamic
 lifetime. [DSH publication experiment](../evaluation/jelly-lifecycle/README.md)
+
+`JellyReactionDecision.v` joins independently checked owner, subject and
+child routes with an accepted attachment and its exact admitted generations.
+For a consecutive accepted attachment and Begin, the child's view contains
+the nominated physical subject. Accepted runtime cleanup of either endpoint
+requires prior accepted removal of the attached child, including startup
+traces. The source-to-runtime interpretation and accepted receipts are
+premises. The finite source check records separate caller contexts even
+when both endpoints use the same source installation.
+[DSH reaction experiment](../evaluation/jelly-lifecycle/README.md)

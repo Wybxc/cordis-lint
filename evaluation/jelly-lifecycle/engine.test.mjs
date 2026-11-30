@@ -5,7 +5,9 @@ import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { test } from 'node:test'
+import { auditJellyCoverage } from '../../packages/eslint-plugin-cordis/lib/analyzer/jelly-coverage.js'
 import { analyzeJelly } from '../../packages/eslint-plugin-cordis/lib/analyzer/jelly-engine.js'
+import { reactionCallerPath } from '../../packages/eslint-plugin-cordis/lib/analyzer/jelly-reaction-engine.js'
 import { providerEntry, providerSource, providerSubjects } from './provider-oracle.mjs'
 
 const engineDir = process.env.CORDIS_JELLY_ROOT
@@ -473,6 +475,140 @@ test(
       }
       const noProducer = await run([boundaries[1], operation])
       assert.deepEqual(locations(noProducer)[2], [])
+    } finally {
+      await rm(baseDir, { recursive: true, force: true })
+    }
+  },
+)
+
+test(
+  'reaction activation takes the configuration after both handle routes flow',
+  { skip: !engineDir && 'Set CORDIS_JELLY_ROOT to run the pinned Jelly bridge' },
+  async () => {
+    const baseDir = await mkdtemp(join(tmpdir(), 'cordis-jelly-reaction-'))
+    const file = join(baseDir, 'program.mjs')
+    const owner = 'define({ reactions: [{ component: Child, subject: Service }] }, () => {})'
+    const subject = 'define({ exports: [Service] }, () => {})'
+    const child = 'define({ requires: [Service] }, (ctx, config) => { config() })'
+    const runtime = 'create({ roots: [Owner, Subject] })'
+    const other = 'create({ roots: [] })'
+    const installation = 'host.install(component, {})'
+    const install = 'function install(component) { return { handle: ' + installation + ' } }'
+    const via = 'function via() { return { ...install(Subject), forwarded: true } }'
+    const react = 'host.react(owner.handle, Child, subject.handle, config)'
+    const attach = 'function attach(owner, subject, config) { return ' + react + ' }'
+    const caller = 'attach(install(Owner), via(), business)'
+    const source = [
+      'const define = () => ({})',
+      'const create = () => ({})',
+      'const Service = {}',
+      'const Child = ' + child,
+      'const Owner = ' + owner,
+      'const Subject = ' + subject,
+      'const host = ' + runtime,
+      'const unrelated = ' + other,
+      'function business() {}',
+      install,
+      via,
+      attach,
+      caller,
+    ].join('\n')
+    await writeFile(file, source)
+    const span = (text) => {
+      const start = source.indexOf(text)
+      assert.ok(start >= 0 && start === source.lastIndexOf(text), text)
+      return { file, start, end: start + text.length }
+    }
+    const flow = {
+      site: span(react),
+      entry: span('(ctx, config) => { config() }'),
+      caller: span(caller),
+      runtime: span(runtime),
+      component: span(child),
+      declaration: span('{ component: Child, subject: Service }'),
+      service: span('const Service = {}'),
+      owner: {
+        component: span(owner),
+        install: span(installation),
+        frames: [{ site: span('install(Owner)'), entry: span(install) }],
+      },
+      subject: {
+        component: span(subject),
+        install: span(installation),
+        frames: [
+          {
+            site: {
+              file,
+              start: span(caller).start + caller.indexOf('via()'),
+              end: span(caller).start + caller.indexOf('via()') + 'via()'.length,
+            },
+            entry: span(via),
+          },
+          { site: span('install(Subject)'), entry: span(install) },
+        ],
+      },
+    }
+    async function run(spread, reactionFlows) {
+      return analyzeJelly({
+        engineDir,
+        baseDir,
+        entries: [file],
+        queries: [flow.site, span('config()')],
+        spread,
+        reactionFlows,
+      })
+    }
+    try {
+      const positive = await run(true, [flow])
+      assert.equal(positive.diagnostics.incomplete, false)
+      const [delivery] = positive.reactionDeliveries
+      assert.deepEqual(delivery.status, { owner: 'flowed', subject: 'flowed', activation: 'flowed' })
+      assert.deepEqual(
+        positive.augmented.map(({ targets }) => targets.map(({ start }) => start)),
+        [[flow.entry.start], [span('function business() {}').start]],
+      )
+      const demands = [
+        {
+          site: delivery.site,
+          callers: reactionCallerPath(delivery, 'owner'),
+          relation: 'reaction-owner',
+          evidence: { kind: 'known', target: delivery.owner.component },
+        },
+        {
+          site: delivery.site,
+          callers: reactionCallerPath(delivery, 'activation'),
+          relation: 'reaction-activation',
+          evidence: { kind: 'known', target: delivery.entry },
+        },
+      ]
+      assert.equal(auditJellyCoverage(demands, positive).status, 'covered')
+      const missingOwner = auditJellyCoverage(demands, {
+        ...positive,
+        reactionDeliveries: [{ ...delivery, ownerCandidates: [] }],
+      })
+      assert.deepEqual(
+        missingOwner.slots.map(({ status }) => status),
+        ['unknown', 'covered'],
+      )
+      const missingTarget = auditJellyCoverage(demands, { ...positive, modeledCalls: [] })
+      assert.deepEqual(
+        missingTarget.slots.map(({ status }) => status),
+        ['covered', 'unknown'],
+      )
+      const noSpread = await run(false, [flow])
+      assert.deepEqual(noSpread.reactionDeliveries[0].status, {
+        owner: 'flowed',
+        subject: 'open',
+        activation: 'open',
+      })
+      assert.deepEqual(noSpread.modeledCalls, [])
+      const wrongRuntime = await run(true, [{ ...flow, runtime: span(other) }])
+      assert.deepEqual(wrongRuntime.reactionDeliveries[0].status, {
+        owner: 'open',
+        subject: 'open',
+        activation: 'open',
+      })
+      assert.deepEqual(wrongRuntime.modeledCalls, [])
     } finally {
       await rm(baseDir, { recursive: true, force: true })
     }

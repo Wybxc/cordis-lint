@@ -9,12 +9,24 @@ import type { SourceOccurrence } from './report.js'
 interface ReactionSourceOptions {
   readonly entry: string
   readonly offset: number
+  readonly end?: number
+}
+
+interface ReactionOccurrence extends SourceOccurrence {
+  readonly end: number
+}
+
+interface ReactionCallFrame {
+  readonly site: ReactionOccurrence
+  readonly entry: ReactionOccurrence
 }
 
 interface ReactionSourcePath {
-  readonly call: SourceOccurrence
-  readonly ownerInstall: SourceOccurrence
-  readonly subjectInstall: SourceOccurrence
+  readonly call: ReactionOccurrence
+  readonly ownerInstall: ReactionOccurrence
+  readonly subjectInstall: ReactionOccurrence
+  readonly ownerFrames: readonly ReactionCallFrame[]
+  readonly subjectFrames: readonly ReactionCallFrame[]
 }
 
 const premises = Object.freeze([
@@ -26,16 +38,17 @@ const premises = Object.freeze([
 export interface ReactionSourceAuthorityEvidence {
   readonly profile: 'cordis-reaction-source-v1'
   readonly sourceSha256: string
-  readonly entry: SourceOccurrence
-  readonly site: SourceOccurrence
-  readonly runtime: SourceOccurrence
-  readonly owner: SourceOccurrence
-  readonly subject: SourceOccurrence
-  readonly component: SourceOccurrence
-  readonly declaration: SourceOccurrence
-  readonly service: SourceOccurrence
-  readonly projection?: SourceOccurrence
-  readonly apiDefault?: SourceOccurrence
+  readonly entry: ReactionOccurrence
+  readonly site: ReactionOccurrence
+  readonly runtime: ReactionOccurrence
+  readonly owner: ReactionOccurrence
+  readonly subject: ReactionOccurrence
+  readonly component: ReactionOccurrence
+  readonly activation?: ReactionOccurrence
+  readonly declaration: ReactionOccurrence
+  readonly service: ReactionOccurrence
+  readonly projection?: ReactionOccurrence
+  readonly apiDefault?: ReactionOccurrence
   readonly paths: readonly ReactionSourcePath[]
   readonly premises: typeof premises
 }
@@ -53,11 +66,17 @@ class Unsupported extends Error {
   }
 }
 
-function at(node: ts.Node): SourceOccurrence {
+function at(node: ts.Node): ReactionOccurrence {
   const file = node.getSourceFile()
   const offset = node.getStart(file)
   const { line, character } = file.getLineAndCharacterOfPosition(offset)
-  return Object.freeze({ file: file.fileName, offset, line: line + 1, column: character + 1 })
+  return Object.freeze({
+    file: file.fileName,
+    offset,
+    end: node.getEnd(),
+    line: line + 1,
+    column: character + 1,
+  })
 }
 
 function enclosingFunction(node: ts.Node): ts.SignatureDeclaration | undefined {
@@ -110,6 +129,15 @@ interface Origin {
 interface Endpoint {
   readonly site: ts.CallExpression
   readonly component: ts.CallExpression
+  readonly frames: readonly ReactionCallFrame[]
+}
+
+function callFrames(frame: Frame | undefined): readonly ReactionCallFrame[] {
+  const frames: ReactionCallFrame[] = []
+  for (let active = frame; active; active = active.parent) {
+    frames.push(Object.freeze({ site: at(active.call), entry: at(active.fn) }))
+  }
+  return Object.freeze(frames.reverse())
 }
 
 const factoryFiles = {
@@ -128,6 +156,28 @@ function inEffectsFile(node: ts.Node | undefined, module: string): boolean {
     (file.endsWith('/effects/' + module + '.ts') || file.endsWith('/effects/' + module + '.d.ts')) &&
     inInstalledPackage(file)
   )
+}
+
+function lifecycleMethod(
+  call: ts.CallExpression,
+  expected: 'install' | 'react',
+  checker: ts.TypeChecker,
+): boolean {
+  const declaration = checker.getResolvedSignature(call)?.declaration
+  return (
+    !!declaration &&
+    ts.isMethodSignature(declaration) &&
+    ts.isIdentifier(declaration.name) &&
+    declaration.name.text === expected &&
+    ts.isInterfaceDeclaration(declaration.parent) &&
+    declaration.parent.name.text === 'LifecycleRuntime' &&
+    inEffectsFile(declaration, 'runtime')
+  )
+}
+
+/** Recognize the authentic method signature before checking the receiver and endpoints. */
+export function hasReactionSignature(call: ts.CallExpression, checker: ts.TypeChecker): boolean {
+  return lifecycleMethod(call, 'react', checker)
 }
 
 class SourceAuthority {
@@ -405,18 +455,9 @@ class SourceAuthority {
     if (block === this.entry.body || block === this.entry.getSourceFile()) return node
   }
 
-  #runtimeMethod(call: ts.CallExpression, expected: string): ts.Expression | undefined {
+  #runtimeMethod(call: ts.CallExpression, expected: 'install' | 'react'): ts.Expression | undefined {
     const member = staticMember(unwrap(call.expression))
-    const declaration = this.checker.getResolvedSignature(call)?.declaration
-    if (
-      member?.key === expected &&
-      declaration &&
-      ts.isMethodSignature(declaration) &&
-      ts.isInterfaceDeclaration(declaration.parent) &&
-      declaration.parent.name.text === 'LifecycleRuntime' &&
-      inEffectsFile(declaration, 'runtime')
-    )
-      return member.base
+    if (member?.key === expected && lifecycleMethod(call, expected, this.checker)) return member.base
   }
 
   #endpoint(input: ts.Expression, runtime: ts.CallExpression, frame?: Frame): Endpoint | undefined {
@@ -432,7 +473,7 @@ class SourceAuthority {
       if (!fields || [...fields.keys()].some((key) => key !== 'instance')) return
     }
     const component = this.#constructorCall(site.arguments[0], 'defineComponent', value.frame)
-    if (component) return { site, component }
+    if (component) return { site, component, frames: callFrames(value.frame) }
   }
 
   #frames(site: ts.CallExpression): readonly (Frame | undefined)[] {
@@ -527,6 +568,8 @@ class SourceAuthority {
         call: at(frame?.call ?? site),
         ownerInstall: at(left.site),
         subjectInstall: at(right.site),
+        ownerFrames: left.frames,
+        subjectFrames: right.frames,
       }),
     )
 
@@ -586,6 +629,13 @@ class SourceAuthority {
       'The subject installation must export the exact physical service.',
       subject,
     )
+    const callback = child.arguments[1] && unwrap(child.arguments[1])
+    const activation =
+      callback &&
+      (ts.isArrowFunction(callback) || ts.isFunctionExpression(callback)) &&
+      !callback.asteriskToken
+        ? at(callback)
+        : undefined
     return Object.freeze({
       profile: 'cordis-reaction-source-v1',
       sourceSha256: createHash('sha256').update(site.getSourceFile().text).digest('hex'),
@@ -595,6 +645,7 @@ class SourceAuthority {
       owner: at(owner),
       subject: at(subject),
       component: at(child),
+      ...(activation && { activation }),
       declaration: at(declaration),
       service: at(service),
       ...(projection && { projection: at(projection) }),
@@ -609,7 +660,7 @@ class SourceAuthority {
 export function inspectReactionSourceAuthority(
   program: ts.Program,
   source: ts.SourceFile,
-  { entry, offset }: ReactionSourceOptions,
+  { entry, offset, end }: ReactionSourceOptions,
 ): ReactionSourceAuthority {
   if (program.getSourceFile(source.fileName) !== source || source.isDeclarationFile) {
     return {
@@ -627,7 +678,12 @@ export function inspectReactionSourceAuthority(
   let site: ts.CallExpression | undefined
   function locate(node: ts.Node): void {
     if (node.getFullStart() > offset || node.end <= offset) return
-    if (ts.isCallExpression(node) && node.getStart(source) === offset) site = node
+    if (
+      ts.isCallExpression(node) &&
+      node.getStart(source) === offset &&
+      (end === undefined || node.getEnd() === end)
+    )
+      site = node
     if (!site) ts.forEachChild(node, locate)
   }
   locate(fn.body)
