@@ -321,6 +321,17 @@ receipts determine whether a notification was admitted, which generation it
 held, and when cleanup completed.
 [Reproduce the Notebook timer comparison](../../evaluation/jelly-lifecycle/README.md)
 
+Add `--middleware` to audit a supported ordered executable. The source
+checker identifies the granted member, its literal selector and ordering
+coordinates, the first delivery, and direct one-shot continuation sites.
+Jelly checks the registration operands and the adjacent successor edges.
+CL6021 reports incomplete coverage. The result is conditional on the
+runtime admitting the dispatch with that exact ordered plan. Short
+circuits and physical release require their own runtime evidence.
+For the Agent Harness, select `examples/agent-harness/app.ts` with
+`--base-dir .` and its own tsconfig.
+[Reproduce the Agent middleware comparison](../../evaluation/jelly-lifecycle/README.md#agent-ordered-middleware)
+
 ## Inspect a direct-effects assembly
 
 `inspect --effects` takes a TypeScript project and an entry relative to its configuration file.

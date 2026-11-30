@@ -23,6 +23,9 @@ export type JellyCoverageRelation =
   | 'startup-provision'
   | 'timer-task'
   | 'timer-operation'
+  | 'middleware-registration'
+  | 'middleware-dispatch'
+  | 'middleware-next'
 
 export interface JellyCoverageSlot {
   readonly site: JellySourceSpan
@@ -37,6 +40,11 @@ export type JellyCoverageEvidence =
       readonly lease?: JellySourceSpan
       readonly member?: string
       readonly timer?: { readonly kind: 'interval' | 'timeout'; readonly ref: boolean }
+      readonly middleware?: {
+        readonly orderKey: string
+        readonly priority: number
+        readonly explicitInput?: boolean
+      }
     }
   | { readonly kind: 'open'; readonly reason: string }
 
@@ -127,6 +135,11 @@ function group(facts: readonly JellyCoverageDemand[]) {
             evidence.lease && jellySpanKey(evidence.lease),
             evidence.member,
             evidence.timer && [evidence.timer.kind, evidence.timer.ref],
+            evidence.middleware && [
+              evidence.middleware.orderKey,
+              evidence.middleware.priority,
+              evidence.middleware.explicitInput,
+            ],
           ])
         : 'open'
     row.facts.set(identity, evidence)
@@ -198,6 +211,80 @@ export function projectJellyCoverage(
             relation === kind && jellySpanKey(source) === site && jellySpanKey(entry) === targetKey,
         )
       )
+    }
+    if (
+      slot.relation === 'middleware-registration' ||
+      slot.relation === 'middleware-dispatch' ||
+      slot.relation === 'middleware-next'
+    ) {
+      for (const delivery of engine.middlewareDeliveries ?? []) {
+        const { registrations, member } = delivery
+        const retain = (
+          { entry, orderKey, priority }: (typeof registrations)[number],
+          covered: boolean,
+          reason: string,
+          explicitInput?: boolean,
+        ) => {
+          result.push({
+            ...slot,
+            evidence: covered
+              ? {
+                  kind: 'known',
+                  target: entry,
+                  member,
+                  middleware: {
+                    orderKey,
+                    priority,
+                    ...(explicitInput !== undefined && { explicitInput }),
+                  },
+                }
+              : { kind: 'open', reason },
+          })
+        }
+        if (slot.relation === 'middleware-dispatch') {
+          const { scopeSite, scopeEntry, use, service, projection, selector } = delivery
+          if (!same(delivery.site, [scopeSite, scopeEntry, use, service, projection, selector]))
+            continue
+          const first = registrations[0]
+          if (first)
+            retain(
+              first,
+              delivery.status === 'flowed' && typedCall('middleware-dispatch', first.entry),
+              delivery.reason ?? 'The exact first middleware delivery is open.',
+            )
+          continue
+        }
+        for (const [index, registration] of registrations.entries()) {
+          if (slot.relation === 'middleware-registration') {
+            const { site, component, activation, use, projection, selector, order } = registration
+            if (same(site, [component, activation, use, projection, selector, order])) {
+              retain(
+                registration,
+                registration.status === 'flowed',
+                registration.reason ?? 'The ordered callback operand is open.',
+              )
+            }
+          } else {
+            const successor = registrations[index + 1]
+            const from = registration.next
+            if (
+              !from ||
+              !successor ||
+              !same(from.site, [delivery.site, registration.site, registration.entry, successor.site])
+            )
+              continue
+            retain(
+              successor,
+              delivery.status === 'flowed' &&
+                registration.nextStatus === 'flowed' &&
+                typedCall('middleware-next', successor.entry),
+              delivery.reason ?? 'The exact middleware continuation is open.',
+              from.explicitInput,
+            )
+          }
+        }
+      }
+      continue
     }
     if (slot.relation === 'timer-task' || slot.relation === 'timer-operation') {
       for (const delivery of engine.timerDeliveries ?? []) {

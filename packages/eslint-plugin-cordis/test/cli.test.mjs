@@ -628,6 +628,16 @@ test('Jelly-backed checks require an explicit direct-effects entry', (context) =
   assert.equal(timerWithoutEngine.status, 2)
   assert.match(timerWithoutEngine.stderr, /--timers requires a Jelly-backed direct-effects check/)
   assert.match(run('explain', 'CL6016').stdout, /Incomplete Jelly coverage for a managed timer/)
+  const middlewareWithoutEngine = run('check', '--effects', '--middleware', ...project)
+  assert.equal(middlewareWithoutEngine.status, 2)
+  assert.match(
+    middlewareWithoutEngine.stderr,
+    /--middleware requires a Jelly-backed direct-effects check/,
+  )
+  assert.match(
+    run('explain', 'CL6021').stdout,
+    /Incomplete Jelly coverage for an ordered middleware route/,
+  )
   const missingEntry = run('check', '--effects', '--jelly', 'no-engine', ...project)
   assert.equal(missingEntry.status, 2)
   assert.match(

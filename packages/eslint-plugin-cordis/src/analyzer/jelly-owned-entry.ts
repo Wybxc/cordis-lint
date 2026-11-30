@@ -47,11 +47,11 @@ export function callableParameters(node: EngineNode): boolean {
   )
 }
 
-/** Confirm the two live solver operands for a callback owned by one authored activation. */
+/** Bind the two live operands of an owned callback. Provide a scope to model its delivery. */
 export function bindOwnedEntry(
   engine: OwnedEntryEngine,
   source: OwnedEntrySource,
-  scope: EngineToken,
+  scope: EngineToken | undefined,
   listeners: readonly [number, number],
   callback: (
     registration: JellyBoundCall,
@@ -94,16 +94,18 @@ export function bindOwnedEntry(
     if (!ownerBound || !bodyBound || result.entered || result.reason) return
     result.entered = true
     const { operation, path } = registration
-    operation.callFunctionTokenBound(
-      target,
-      undefined,
-      global.getEnclosingFunctionOrModule(path),
-      [scope],
-      undefined,
-      false,
-      path,
-      { native: true },
-    )
+    if (scope) {
+      operation.callFunctionTokenBound(
+        target,
+        undefined,
+        global.getEnclosingFunctionOrModule(path),
+        [scope],
+        undefined,
+        false,
+        path,
+        { native: true },
+      )
+    }
     delivered()
   }
   solver.addForAllTokensConstraint(

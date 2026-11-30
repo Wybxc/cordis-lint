@@ -421,6 +421,7 @@ export async function withRocqReference(
               'CyclicOptionalCutWitness.v',
               'RealmReplayWitness.v',
               'OrderedBatchTrace.v',
+              'JellyMiddlewareDecision.v',
               'LocalScopeIntersect.v',
               'IntersectSubjectCapture.v',
               'ReactionLifetimeTrace.v',

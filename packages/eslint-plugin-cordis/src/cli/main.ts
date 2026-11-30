@@ -59,7 +59,7 @@ const version = (
   }
 ).version
 const defaultPlan = 'cordis.plan.json'
-const help = `Usage\n  cordis-lint check [<plan.json> ... | --project <tsconfig>] [--effects | --native | --scoped] [--strict] [--format terminal|json|sarif]\n  cordis-lint check --effects --jelly <engine> --entry <source> [--project <tsconfig>] [--base-dir <dir>] [--publications] [--reactions] [--startups] [--timers] [--strict]\n  cordis-lint compile --project <tsconfig> --entry <source.ts> [--export <name>] [--config <settings.json>] [--output <plan.json>] [--format json|terminal]\n  cordis-lint explain [<CL code>] [--format terminal|json]\n  cordis-lint inspect [<plan.json>] [--scoped] [--format terminal|json]\n  cordis-lint inspect --effects [--lexical] --project <tsconfig> --entry <project-relative source.ts> [--export <name>] [--format terminal|json]\n  cordis-lint candidates --jelly <engine> --project <tsconfig> --entry <source> [--base-dir <dir>] [--publications] [--reactions] [--startups] [--timers] [--strict] [--format terminal|json]\n  cordis-lint init [<new-plan.json>]\n  cordis-lint --version\n\nWithout an explicit input, check uses tsconfig.json first, then cordis.plan.json.\nRefused checks and native findings exit 1. Unknown checks exit 1 under --strict. Incomplete or refused compilation exits 1. Usage and I/O errors exit 2.\n`
+const help = `Usage\n  cordis-lint check [<plan.json> ... | --project <tsconfig>] [--effects | --native | --scoped] [--strict] [--format terminal|json|sarif]\n  cordis-lint check --effects --jelly <engine> --entry <source> [--project <tsconfig>] [--base-dir <dir>] [--publications] [--reactions] [--startups] [--timers] [--middleware] [--strict]\n  cordis-lint compile --project <tsconfig> --entry <source.ts> [--export <name>] [--config <settings.json>] [--output <plan.json>] [--format json|terminal]\n  cordis-lint explain [<CL code>] [--format terminal|json]\n  cordis-lint inspect [<plan.json>] [--scoped] [--format terminal|json]\n  cordis-lint inspect --effects [--lexical] --project <tsconfig> --entry <project-relative source.ts> [--export <name>] [--format terminal|json]\n  cordis-lint candidates --jelly <engine> --project <tsconfig> --entry <source> [--base-dir <dir>] [--publications] [--reactions] [--startups] [--timers] [--middleware] [--strict] [--format terminal|json]\n  cordis-lint init [<new-plan.json>]\n  cordis-lint --version\n\nWithout an explicit input, check uses tsconfig.json first, then cordis.plan.json.\nRefused checks and native findings exit 1. Unknown checks exit 1 under --strict. Incomplete or refused compilation exits 1. Usage and I/O errors exit 2.\n`
 
 class UsageError extends Error {}
 
@@ -78,6 +78,7 @@ const supportedFlags = {
     'reactions',
     'startups',
     'timers',
+    'middleware',
   ],
   compile: ['project', 'entry', 'export', 'config', 'output', 'format'],
   candidates: [
@@ -89,6 +90,7 @@ const supportedFlags = {
     'reactions',
     'startups',
     'timers',
+    'middleware',
     'strict',
     'format',
   ],
@@ -165,6 +167,7 @@ interface CheckOptions {
   readonly reactions?: boolean
   readonly startups?: boolean
   readonly timers?: boolean
+  readonly middleware?: boolean
   readonly strict: boolean
   readonly native: boolean
   readonly effects: boolean
@@ -183,6 +186,7 @@ async function check(
     reactions,
     startups,
     timers,
+    middleware,
     strict,
     native,
     effects,
@@ -212,6 +216,9 @@ async function check(
   if (timers && jelly === undefined) {
     throw new UsageError('--timers requires a Jelly-backed direct-effects check.')
   }
+  if (middleware && jelly === undefined) {
+    throw new UsageError('--middleware requires a Jelly-backed direct-effects check.')
+  }
   if (jelly === undefined && (entry !== undefined || baseDir !== undefined)) {
     throw new UsageError('--entry and --base-dir require --jelly when used with check.')
   }
@@ -236,6 +243,7 @@ async function check(
             reactions,
             startups,
             timers,
+            middleware,
           })
         : analyzeProject(file, { mode: effects ? 'effects' : native ? 'native' : 'plan' }),
     ]
@@ -479,6 +487,7 @@ export async function main(
         reactions: { type: 'boolean' },
         startups: { type: 'boolean' },
         timers: { type: 'boolean' },
+        middleware: { type: 'boolean' },
         config: { type: 'string' },
         entry: { type: 'string' },
         export: { type: 'string' },
@@ -525,6 +534,7 @@ export async function main(
             reactions: values.reactions,
             startups: values.startups,
             timers: values.timers,
+            middleware: values.middleware,
             strict: values.strict ?? false,
             native: values.native ?? false,
             effects: values.effects ?? false,
@@ -549,6 +559,7 @@ export async function main(
           reactions: values.reactions,
           startups: values.startups,
           timers: values.timers,
+          middleware: values.middleware,
         })
         if (format === 'json') printJson(io, report)
         else {

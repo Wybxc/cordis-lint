@@ -38,6 +38,7 @@ const sourceCodes = {
   EFFECTS_JELLY_RESOURCE_HANDOFF: 'CL6018',
   EFFECTS_JELLY_SNAPSHOT: 'CL6019',
   EFFECTS_JELLY_UNPROVEN: 'CL6020',
+  EFFECTS_JELLY_MIDDLEWARE_COVERAGE: 'CL6021',
 } as const
 
 export const sourceDiagnosticCatalog: Readonly<Record<string, { title: string; description: string }>> =
@@ -202,6 +203,11 @@ export const sourceDiagnosticCatalog: Readonly<Record<string, { title: string; d
       title: 'Lifecycle obligation remains unknown',
       description:
         'The available source and candidate evidence cannot establish this selected obligation.',
+    },
+    CL6021: {
+      title: 'Incomplete Jelly coverage for an ordered middleware route',
+      description:
+        'Establish the exact registration operands, the first invocation, and the authored successor routes within the selected plan.',
     },
   }
 
@@ -599,6 +605,26 @@ export interface ReactionAttachmentObligation extends AnalysisLocation {
   readonly evidence: ReactionSourceRouteEvidence
 }
 
+type MiddlewareSourceRouteEvidence = {
+  readonly kind: 'middleware-source-route'
+  readonly coveredSlots: number
+  readonly requiredSlots: number
+} & (
+  | {
+      readonly conditionalOn: 'runtime-selects-exact-middleware-plan'
+      readonly assumptions: readonly ['exact-cordis-api', 'runtime-admits-exact-dispatch']
+    }
+  | {
+      readonly missing: 'source' | 'middleware-registration' | 'middleware-dispatch' | 'middleware-next'
+    }
+)
+
+export interface MiddlewareRoutingObligation extends AnalysisLocation {
+  readonly kind: 'middleware-routing'
+  readonly verdict: 'verified' | 'unknown'
+  readonly evidence: MiddlewareSourceRouteEvidence
+}
+
 type TimerSourceRouteEvidence = {
   readonly kind: 'timer-source-route'
   readonly coveredSlots: number
@@ -628,6 +654,7 @@ export interface StartupOwnershipObligation extends AnalysisLocation {
 }
 
 export type AnalysisObligation =
+  | MiddlewareRoutingObligation
   | TimerOwnershipObligation
   | StartupOwnershipObligation
   | ReactionAttachmentObligation
@@ -782,7 +809,8 @@ function freezeObligation(item: AnalysisObligation): AnalysisObligation {
   if (
     item.kind === 'reaction-attachment' ||
     item.kind === 'startup-ownership' ||
-    item.kind === 'timer-ownership'
+    item.kind === 'timer-ownership' ||
+    item.kind === 'middleware-routing'
   ) {
     Object.freeze(item.evidence)
     return Object.freeze(item)

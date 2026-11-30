@@ -174,3 +174,15 @@ export {
   type TimerSource,
 } from './jelly-timer-coverage.js'
 export type { JellyTimerDelivery, JellyTimerFlow, JellyTimerOperation } from './jelly-timer-engine.js'
+
+export {
+  inspectMiddlewareCoverage,
+  refineMiddleware,
+  type MiddlewareRefinement,
+  type MiddlewareSource,
+} from './jelly-middleware-coverage.js'
+export type {
+  JellyMiddlewareFlow,
+  JellyMiddlewareDelivery,
+  JellyMiddlewareRegistration,
+} from './jelly-middleware-engine.js'

@@ -67,7 +67,7 @@ export default [
 The project and engine paths are relative to the working directory unless
 absolute. The entry is relative to the tsconfig directory by default. Use
 `baseDir` to share a root with the CLI. Optional properties
-`publications`, `reactions`, `startups`, and `timers` select the same
+`publications`, `reactions`, `startups`, `timers`, and `middleware` select the same
 additional checks as the CLI. Strict mode reports refusals and outstanding
 obligations. Set `strict: false` for refusal diagnostics only.
 

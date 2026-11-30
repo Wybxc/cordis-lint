@@ -241,6 +241,47 @@ node verification/conformance/native-resource-handoff-evidence.mjs
 opam exec -- node verification/conformance/native-resource-handoff-parity.mjs
 ```
 
+## Agent ordered middleware
+
+The Agent Harness registers three handlers for one ordered executable.
+The declared priority selects permission, audit, then the tool handler,
+even though installation occurs in reverse order. The audit independently
+authenticates the selector, phase-specific projections, callback operands,
+first dispatch, and the two authored successors.
+
+| Layer                  | Exact source targets | Contribution to the route check                                  |
+| ---------------------- | -------------------: | ---------------------------------------------------------------- |
+| A · source             |                    — | Affine bounds of 1, 1, and 0 on the authored handlers            |
+| B · raw Jelly          |                  3/6 | Finds callback operands at registration                          |
+| C · Cordis model       |                  6/6 | Adds the first invocation and both adjacent successors           |
+| D · audited refinement |           6/6 from C | Verifies the candidate route under exact selection and admission |
+
+The first continuation passes a replacement request. The second uses the
+current request. Registration evidence binds the callable operand.
+Successor evidence requires a typed edge under the selected scoped route.
+The result allows short circuits. All eight graph or source controls
+return Unknown at the affected obligation.
+
+The independent runtime probe uses SQLite and a real workspace file.
+Three requests enter only the permission handler and discard both
+reserved successor frames. Two requests enter all three frames. The
+file-size denial exercises the replacement request across the implicit
+continuation. A policy update denies a new request while a previously
+admitted request still holds its file. The older request subsequently
+closes exactly that file and persists its transcript.
+
+The analysis entry is the unchanged typed `app.ts` module. The runtime
+probe calls its exported harness. A check rooted at the full command-line
+`main.ts` reached Jelly's worker heap limit while exploring its native
+Cordis fallback.
+
+```sh
+pnpm build
+node evaluation/jelly-lifecycle/middleware-compare.mjs \
+  --jelly /absolute/path/to/jelly --output /tmp/jelly-agent-middleware.json \
+  --candidate-output /tmp/jelly-agent-middleware-candidates.json
+```
+
 ## Audit source call coverage
 
 ```sh

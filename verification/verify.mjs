@@ -92,6 +92,7 @@ import {
   runScopedOptionalSupersededFailureEvidence,
 } from './conformance/scoped-optional-failure-evidence.mjs'
 import { verifyDirectEffects } from './conformance/direct-effects.mjs'
+import { runAgentOrderedMiddlewareEvidence } from './conformance/agent-ordered-middleware-evidence.mjs'
 import { verifyNotebookSqliteHandoffParity } from './conformance/native-resource-handoff-parity.mjs'
 import { verifyInvocationRuntime } from './conformance/invocation.mjs'
 import { verifyManagedTimerReplay } from './conformance/managed-timer.mjs'
@@ -432,6 +433,10 @@ await withRocqReference(
     const mixedStartup = await runMixedStructuredStartupEvidence(api)
     const leaseFreeStartup = await runLeaseFreeStructuredStartupEvidence(api)
     const ordered = await runOrderedContinuationEvidence(api)
+    const agentMiddleware = await runAgentOrderedMiddlewareEvidence()
+    console.log(
+      `Agent ordered middleware: ${agentMiddleware.requests.length} requests and ${agentMiddleware.trace.length} receipts with held FileHandle work and short-circuited successors.`,
+    )
     const observedContinuations = await runCorpusContinuationEvidence(api)
     verifyOrderedSourceEvidence(directReplay)
     const guardedSource = await verifyGuardedSourceBindings(lexicalBindingReplay)
@@ -600,6 +605,11 @@ await withRocqReference(
         checkPublishedSnapshots: true,
       },
       { ...ordered, note: 'ordered HTTP middleware, exact next and SQLite retirement' },
+      {
+        trace: agentMiddleware.trace,
+        probes: agentMiddleware.probes,
+        note: 'Agent ordered middleware admission, short circuit and held policy update',
+      },
       { ...structuredStartup, note: 'atomic SQLite and index startup during blue-green replacement' },
       { ...mixedStartup, note: 'mixed legacy and scoped startup order and cleanup' },
       { ...leaseFreeStartup, note: 'resource-free scoped jobs and complete provision' },

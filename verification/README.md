@@ -1899,3 +1899,12 @@ It combines startup settlements with separately observed SQLite connection
 identity and synchronous close. Missing transfer or close evidence produces
 Unknown in the corresponding controls.
 [SQLite and FileHandle experiment](../evaluation/jelly-lifecycle/README.md#native-resource-handoff)
+
+`JellyMiddlewareDecision.v` joins the authored middleware roles to an
+independently interpreted sealed runtime vector. An accepted first delivery
+maps to the first source registration. An accepted continuation maps to the
+adjacent source role, retains its exact successor redemption, and cannot
+reuse that redemption. Discarded slots remain closed across accepted suffixes.
+The source-to-physical registration and forwarding identities are premises.
+Payload values and branch feasibility require their own evidence.
+[Agent middleware comparison](../evaluation/jelly-lifecycle/README.md#agent-ordered-middleware)

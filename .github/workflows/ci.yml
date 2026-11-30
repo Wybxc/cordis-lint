@@ -73,3 +73,6 @@ jobs:
       - run: >-
           node evaluation/jelly-lifecycle/resource-handoff-compare.mjs --jelly .jelly-engine
           --output /tmp/jelly-cordis-notebook-resource-handoff.json
+      - run: >-
+          node evaluation/jelly-lifecycle/middleware-compare.mjs --jelly .jelly-engine
+          --output /tmp/jelly-cordis-agent-middleware.json
