@@ -334,6 +334,18 @@ through wrappers. Host contracts supply the observed outcomes.
 [ECMAScript all](https://tc39.es/ecma262/multipage/control-abstraction-objects.html#sec-performpromiseall) ·
 [ECMAScript allSettled](https://tc39.es/ecma262/multipage/control-abstraction-objects.html#sec-performpromiseallsettled)
 
+`CheckedDriverRelease` in [AnalysisEvidence.v](rocq/AnalysisEvidence.v)
+checks that the scheduled resource, driver and invocation match the release
+receipt and its result. The theorem relates an observed provider
+acknowledgment to prior settlement of that result. The host supplies the
+pairing between scheduling and invocation and the observation that
+acknowledgment consumes the selected result. The checker covers a returned
+result and a checked await or adoption of that result. The controls reject
+substituted identities, a discarded result, an opaque path and a finalizer
+that overrides adoption. Rejecting release still supplies a settlement.
+Physical cleanup and eventual acknowledgment retain separate contracts.
+[Grouped release source and runtime experiment](../evaluation/shared-semantics/README.md#managed-release-completion)
+
 [OrderedContinuationHistory.v](rocq/OrderedContinuationHistory.v) proves that a
 sealed request retains the exact work ticket of a successful continuation use
 through all accepted later steps, including acknowledgment. Every further

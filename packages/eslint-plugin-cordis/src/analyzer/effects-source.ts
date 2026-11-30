@@ -19,6 +19,7 @@ import {
 } from './effects-fragment.js'
 import { bindingsAreStable, immediateNodes, unwrap } from './effects-reachability.js'
 import { inInstalledPackage } from './model-origin.js'
+import { inspectManagedRelease, keepsLeaseMethods } from './managed-resource-release.js'
 import { constInitializer, NativeProvenance } from './native-provenance.js'
 import {
   report,
@@ -31,10 +32,17 @@ import {
   type SourceOccurrence,
   type StructuralWordReceipt,
 } from './report.js'
+import { ownDriver } from './resource-driver-source.js'
 import { sqliteStartupHandoff } from './sqlite-handoff.js'
 
 type Phase = DirectEffectObligation['phase']
 type Check = DirectEffectObligation['check']
+
+const managedReleaseAssumptions = [
+  'standard-js-intrinsics',
+  'standard-promise-intrinsics',
+  'stable-own-lease-method',
+] as const
 
 interface Owner {
   readonly symbols: ReadonlySet<ts.Symbol>
@@ -2537,6 +2545,77 @@ function inspectComponent(
         }
       }
       if (name === 'acquire') {
+        const scopeInterface =
+          phase === 'derivation-scope'
+            ? 'DerivationScope'
+            : phase === 'startup-scope'
+              ? 'StartupScope'
+              : invocation
+                ? 'CallScope'
+                : undefined
+        if (
+          scopeInterface &&
+          officialMethod(node, provenance, scopeInterface) === 'acquire' &&
+          methodFromParameter(node.expression, 'acquire', parameter, provenance) &&
+          !ts.isOptionalChain(node)
+        ) {
+          const argument = scopeInterface === 'CallScope' ? 1 : 0
+          const driver =
+            node.arguments.length === argument + 1 &&
+            ownDriver(
+              node.arguments[argument],
+              activation?.body && ts.isBlock(activation.body) ? activation.body : undefined,
+              callback.body && ts.isBlock(callback.body) ? callback.body : undefined,
+              provenance,
+            )
+          if (driver) {
+            const completion = keepsLeaseMethods(node, callback, provenance)
+              ? inspectManagedRelease(driver, provenance)
+              : { disposition: 'unresolved' as const, boundary: node }
+            const { disposition } = completion
+            const verdict =
+              disposition === 'joined' ? 'verified' : disposition === 'detached' ? 'refuted' : 'unknown'
+            obligations.push({
+              ...range(driver.release),
+              kind: 'direct-effects',
+              phase,
+              check: 'resource-release-completion',
+              verdict,
+              ...(verdict !== 'unknown' && { conditionalOn: 'managed-release-admitted' }),
+              evidence: {
+                kind: 'resource-release-completion',
+                disposition,
+                scopeCall: range(node),
+                acquireEntry: range(driver.acquire),
+                releaseEntry: range(driver.release),
+                boundary: range(completion.boundary),
+                ...(completion.disposition !== 'unresolved' && {
+                  site: range(completion.site),
+                  operation: range(completion.operation),
+                  factory: range(completion.factory),
+                  assumptions:
+                    disposition === 'detached'
+                      ? [...managedReleaseAssumptions, 'release-site-reached']
+                      : managedReleaseAssumptions,
+                }),
+              },
+            })
+            if (completion.disposition === 'detached') {
+              diagnostics.push(
+                sourceIssue(
+                  {
+                    code: 'EFFECTS_RESOURCE_RELEASE_COMPLETION',
+                    path: [],
+                    message:
+                      'When this release site is reached, the driver discards the acquired lease method’s Promise. Await it or return it so retirement waits for settlement.',
+                  },
+                  'refusal',
+                  range(completion.site),
+                ),
+              )
+            }
+          }
+        }
         if (
           phase === 'startup-scope' &&
           activation &&

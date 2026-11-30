@@ -164,6 +164,19 @@ it. The join is conditional on supported finite completion and the
 standard file intrinsics. A fulfilled close supplies the physical boundary.
 [Node FileHandle.close](https://nodejs.org/download/release/v24.22.2/docs/api/fs.html#filehandleclose)
 
+Managed release completion starts at an authenticated acquisition in a call,
+startup or derivation scope. It follows the paired acquire callback to the
+factory’s returned record and identifies the exact own async method invoked
+on the release parameter. The same local Promise analysis used for native
+file work follows saved results through immutable aliases and own records.
+A finalizer can join the result on both normal and throwing exits. The
+analysis reports unresolved ownership, mutable receivers and uncovered
+conditional cleanup as Unknown. The result depends on runtime admission,
+the standard language and Promise intrinsics, and a stable lease method.
+It establishes a settlement boundary. Physical cleanup and termination retain
+their own host contracts.
+[Managed release controls](../../packages/eslint-plugin-cordis/test/resource-release-completion.test.mjs)
+
 The handoff analysis follows an authenticated acquire wrapper to a named
 source factory and joins its returned lease to the release parameter. For
 the covered shape, the native allocation is followed by protected setup.

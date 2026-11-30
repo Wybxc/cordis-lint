@@ -97,6 +97,16 @@ lease. A wrong-target witness with two acquisition sites requires both
 opens to reach the selected path.
 [Native release and failure examples](../../benchmarks/corpora/native-file-release)
 
+CL6027 identifies a managed release callback that discards the Promise from
+an inspectable method on the exact acquired lease. The
+`resource-release-completion` evidence includes the scope call, paired
+callbacks, factory, method and source boundary when resolved. Verified
+establishes that a covered release completion waits for that Promise to
+settle. Refuted identifies the discard if the call is reached. The report
+records runtime admission and method-stability assumptions. Physical
+release requires the method’s external contract.
+[Real grouped cleanup comparison](../../evaluation/shared-semantics/README.md#managed-release-completion)
+
 A `native-file-handoff` obligation links a managed acquisition to an
 inspectable native file factory and its exact lease inverse. Verified
 covers a supported finite setup failure that awaits compensation and a

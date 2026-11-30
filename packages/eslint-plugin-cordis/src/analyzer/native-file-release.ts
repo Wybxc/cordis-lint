@@ -9,10 +9,11 @@ import {
 } from './lifecycle-value-flow.js'
 import type { NativeProvenance } from './native-provenance.js'
 import {
-  localFileWorkCompletion,
-  type JoinsFileWork,
+  localPromiseCompletion,
+  type JoinsLocalWork,
   type IdentifyNativePromise,
-} from './native-file-work.js'
+} from './promise-consumption.js'
+import { nativeFileOpen } from './native-file-work.js'
 import { settlesAfter } from './promise-settlement.js'
 import {
   bindLocalValues,
@@ -40,7 +41,7 @@ export type FileRelease = { readonly promiseIntrinsic?: true } & (
 interface ReleaseSyntax {
   readonly provenance: NativeProvenance
   readonly records: PlainRecordSyntax
-  readonly joinsWork: JoinsFileWork
+  readonly joinsWork: JoinsLocalWork
   readonly identifyPromise: IdentifyNativePromise
   readonly openedFile: (expression: ts.Expression) => ts.CallExpression | undefined
 }
@@ -224,7 +225,7 @@ export function fileReleaseAfter(
           }
           const use = closing.joined
             ? undefined
-            : localFileWorkCompletion(
+            : localPromiseCompletion(
                 declaration,
                 closing.call,
                 settlesAfter(closing.call, true),

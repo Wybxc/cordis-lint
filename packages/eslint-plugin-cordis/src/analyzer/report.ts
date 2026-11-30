@@ -46,6 +46,7 @@ const sourceCodes = {
   EFFECTS_RESOURCE_DRIVER_CONTRACT: 'CL6024',
   EFFECTS_JELLY_RESOURCE_DRIVER_COVERAGE: 'CL6025',
   EFFECTS_JELLY_WORKER_PAYLOAD: 'CL6026',
+  EFFECTS_RESOURCE_RELEASE_COMPLETION: 'CL6027',
 } as const
 
 export const sourceDiagnosticCatalog: Readonly<Record<string, { title: string; description: string }>> =
@@ -241,6 +242,11 @@ export const sourceDiagnosticCatalog: Readonly<Record<string, { title: string; d
       description:
         'The read-only Worker profile requires an exact installed launch and matching source and module observations for the Worker entry.',
     },
+    CL6027: {
+      title: 'Managed driver leaves release work detached',
+      description:
+        'Await or return the Promise from the acquired lease method so its settlement belongs to the runtime’s retirement.',
+    },
   }
 
 export function sourceDiagnosticCode(rawCode: string): string {
@@ -380,6 +386,24 @@ type ResourceDriverContractEvidence = {
   readonly kind: 'unproved-resource-driver'
   readonly contract: BuiltInNodeResourceKind
   readonly driver: AnalysisLocation
+}
+
+type ResourceReleaseCompletionEvidence = {
+  readonly kind: 'resource-release-completion'
+  readonly disposition: 'joined' | 'detached' | 'unresolved'
+  readonly scopeCall: AnalysisLocation
+  readonly acquireEntry: AnalysisLocation
+  readonly releaseEntry: AnalysisLocation
+  readonly boundary: AnalysisLocation
+  readonly site?: AnalysisLocation
+  readonly operation?: AnalysisLocation
+  readonly factory?: AnalysisLocation
+  readonly assumptions?: readonly (
+    | 'standard-js-intrinsics'
+    | 'standard-promise-intrinsics'
+    | 'stable-own-lease-method'
+    | 'release-site-reached'
+  )[]
 }
 
 type AsyncOwnershipEvidence = {
@@ -606,6 +630,7 @@ export interface DirectEffectObligation extends AnalysisLocation {
     | 'ordered-continuation'
     | 'async-work-ownership'
     | 'resource-driver-contract'
+    | 'resource-release-completion'
     | 'native-file-release'
     | 'native-file-handoff'
     | 'native-resource-handoff'
@@ -619,6 +644,7 @@ export interface DirectEffectObligation extends AnalysisLocation {
     | 'native-file-opened'
     | 'native-resource-opened'
     | 'managed-file-admitted'
+    | 'managed-release-admitted'
   readonly jellyCoverage?:
     | {
         readonly verdict: 'covered'
@@ -648,6 +674,7 @@ export interface DirectEffectObligation extends AnalysisLocation {
     | DirectEffectEvidence
     | AsyncOwnershipEvidence
     | ResourceDriverContractEvidence
+    | ResourceReleaseCompletionEvidence
     | NativeFileWorkEvidence
     | NativeFileReleaseEvidence
     | NativeFileHandoffEvidence
@@ -948,6 +975,22 @@ function freezeObligation(item: AnalysisObligation): AnalysisObligation {
       return Object.freeze({
         ...item,
         evidence: Object.freeze({ ...evidence, driver: Object.freeze(evidence.driver) }),
+      })
+    }
+    if (evidence.kind === 'resource-release-completion') {
+      return Object.freeze({
+        ...item,
+        evidence: Object.freeze({
+          ...evidence,
+          scopeCall: Object.freeze(evidence.scopeCall),
+          acquireEntry: Object.freeze(evidence.acquireEntry),
+          releaseEntry: Object.freeze(evidence.releaseEntry),
+          boundary: Object.freeze(evidence.boundary),
+          ...(evidence.site && { site: Object.freeze(evidence.site) }),
+          ...(evidence.operation && { operation: Object.freeze(evidence.operation) }),
+          ...(evidence.factory && { factory: Object.freeze(evidence.factory) }),
+          ...(evidence.assumptions && { assumptions: Object.freeze(evidence.assumptions) }),
+        }),
       })
     }
     if (evidence.kind === 'async-work-ownership') {

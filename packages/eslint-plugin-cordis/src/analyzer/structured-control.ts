@@ -1,5 +1,6 @@
 import ts from 'typescript'
-import { literalTruth } from './effects-reachability.js'
+import type { Callback } from './effects-fragment.js'
+import { immediateNodes, literalTruth } from './effects-reachability.js'
 
 export type CompletionKind = 'continue' | 'return' | 'throw'
 
@@ -131,4 +132,85 @@ function finiteEvaluator(evaluates: (expression: ts.Expression) => boolean) {
   }
 
   return { statement: inspect, protectedBody }
+}
+
+type Exit =
+  | { readonly exit: 'continue' | 'throw'; readonly state: undefined }
+  | { readonly exit: 'return'; readonly state: undefined; readonly value?: ts.Expression }
+
+const normal: Exit = { exit: 'continue', state: undefined }
+const thrown: Exit = { exit: 'throw', state: undefined }
+
+function uniqueExits(paths: readonly Exit[]): Exit[] {
+  const unique = new Map<'continue' | 'throw' | ts.Expression | undefined, Exit>()
+  for (const path of paths) unique.set(path.exit === 'return' ? path.value : path.exit, path)
+  return [...unique.values()]
+}
+
+/** An upper bound on successful exits. An opaque operation in the protected
+ * body may select the catch, even if its normal path reaches a return. */
+export function singleSuccessfulReturn(callback: Callback, tick: () => void, unsupported: () => never) {
+  const { body } = callback
+  if (!body || ('asteriskToken' in callback && callback.asteriskToken)) return
+  if (!ts.isBlock(body)) return body
+
+  function exits(statement: ts.Statement, depth = 0): Exit[] {
+    tick()
+    if (depth > 128) unsupported()
+    if (ts.isBlock(statement)) {
+      let paths: Exit[] = [normal]
+      for (const child of statement.statements) {
+        if (!paths.some(({ exit }) => exit === 'continue')) break
+        paths = uniqueExits(advanceNormal(paths, () => exits(child, depth + 1)))
+      }
+      return paths
+    }
+    if (ts.isReturnStatement(statement)) {
+      return [
+        {
+          exit: 'return',
+          state: undefined,
+          ...(statement.expression && { value: statement.expression }),
+        },
+      ]
+    }
+    if (ts.isThrowStatement(statement)) return [thrown]
+    if (ts.isIfStatement(statement)) {
+      return uniqueExits([
+        ...exits(statement.thenStatement, depth + 1),
+        ...(statement.elseStatement ? exits(statement.elseStatement, depth + 1) : [normal]),
+      ])
+    }
+    if (ts.isTryStatement(statement)) {
+      const { tryBlock, catchClause, finallyBlock } = statement
+      if (catchClause && simpleCatchBinding(catchClause) === null) unsupported()
+      const recovered = catchClause && exits(catchClause.block, depth + 1)
+      const finalized = finallyBlock && exits(finallyBlock, depth + 1)
+      // Use the shared protected-completion rules to compute saved exits.
+      const pending = exits(tryBlock, depth + 1)
+      if (recovered && !pending.some(({ exit }) => exit === 'throw')) pending.push(thrown)
+      return uniqueExits(
+        completeProtected(pending, {
+          ...(recovered && { catch: () => recovered }),
+          ...(finalized && { finally: () => finalized }),
+        }),
+      )
+    }
+    // Setup can do arbitrary work. Refuse hidden function exits in statement
+    // forms this slice does not model.
+    immediateNodes(statement, (node) => {
+      tick()
+      if (ts.isReturnStatement(node) || ts.isWithStatement(node)) unsupported()
+    })
+    return [normal]
+  }
+
+  const possible = exits(body).filter((path) => path.exit !== 'throw')
+  const [first] = possible
+  if (
+    first?.exit === 'return' &&
+    first.value &&
+    possible.every((path) => path.exit === 'return' && path.value === first.value)
+  )
+    return first.value
 }

@@ -12,11 +12,11 @@ import {
 import { PlainRecordSyntax, type PlainRecord } from './plain-record.js'
 import { joinsCallback } from './joined-callback.js'
 import {
-  localFileWorkCompletion,
-  nativeFileOpen,
-  type FileCompletionValue,
+  localPromiseCompletion,
+  type LocalPromiseValue,
   type LocalCompletion,
-} from './native-file-work.js'
+} from './promise-consumption.js'
+import { nativeFileOpen } from './native-file-work.js'
 import { directFileDriver, fileReleaseAfter, type FileRelease } from './native-file-release.js'
 import { protectedFileHandoff, type FileHandoff } from './native-file-handoff.js'
 import { summarizeSourceJoin } from './source-join.js'
@@ -814,9 +814,9 @@ class OwnershipSites {
   #workInitializer(
     input: ts.Expression,
     environment: Environment,
-  ): { readonly task: ts.CallExpression; readonly abstractValue: FileCompletionValue } | undefined {
+  ): { readonly task: ts.CallExpression; readonly abstractValue: LocalPromiseValue } | undefined {
     let task: ts.CallExpression | undefined
-    const visit = (expression: ts.Expression, depth: number): FileCompletionValue | undefined => {
+    const visit = (expression: ts.Expression, depth: number): LocalPromiseValue | undefined => {
       if (depth > 16 || --this.#fuel < 0) return
       const node = unwrap(expression)
       if (literalTruth(node) !== undefined) return 'literal'
@@ -1167,7 +1167,7 @@ class OwnershipSites {
               : undefined
           const use =
             initialized &&
-            localFileWorkCompletion(
+            localPromiseCompletion(
               item,
               initialized.task,
               initialized.abstractValue,

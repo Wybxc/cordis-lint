@@ -40,9 +40,9 @@ export const lifecycleFrameworkContracts = Object.freeze({
       'Establish ownership of work started by the operation and eventual settlement where needed.',
   }),
   'resource-lease': Object.freeze({
-    entry: 'CallScope.acquire',
+    entry: 'CallScope.acquire, StartupScope.acquire and DerivationScope.acquire',
     runtime:
-      'Admitted acquisition and release belong to the invocation. A late success after closure is retained for cleanup.',
+      'Admitted acquisition and release belong to the owning scope. A late success after closure is retained for cleanup. Retirement waits for the release callback to settle.',
     application:
       'Supply a driver whose release handles each successful acquisition and whose failure leaves no unreturned resource behind.',
   }),
@@ -228,6 +228,12 @@ export const lifecyclePropertyCatalog = Object.freeze({
     'The installed driver identifies the paired native inverse and its completion boundary.',
     'resource-lease',
   ),
+  'resource-release-completion': property(
+    'theorem-certification',
+    'One admitted driver and the release result of its exact acquired lease',
+    'A covered driver that finishes has awaited or returned the selected release result. A detached witness is conditional on reaching that call.',
+    'resource-lease',
+  ),
   'native-file-release': property(
     'bug-finding',
     'One successfully opened native file and its callback or managed release driver',
@@ -344,6 +350,8 @@ export interface ClassifiedLifecycleObligation {
     | 'admitted-framework-work-at-site'
     | 'staged-ownership-at-site'
     | 'joined-native-release-at-site'
+    | 'joined-managed-release-at-site'
+    | 'detached-managed-release-witness'
     | 'protected-file-handoff'
     | 'protected-resource-handoff'
     | 'abandoned-resource-handoff-witness'
@@ -418,6 +426,10 @@ function claimOf(obligation: AnalysisObligation): ClassifiedLifecycleObligation[
       return obligation.evidence.disposition === 'joined-close'
         ? 'joined-native-release-at-site'
         : 'native-release-witness'
+    case 'resource-release-completion':
+      return obligation.evidence.disposition === 'joined'
+        ? 'joined-managed-release-at-site'
+        : 'detached-managed-release-witness'
     case 'native-file-work':
       return obligation.evidence.completion === 'joined'
         ? 'source-joined-work-at-site'

@@ -13,11 +13,31 @@ const authored = await readFile(new URL(filename, app), 'utf8')
 const awaitedClose = '} finally {\n              await owned.close()'
 const closeOffset = authored.indexOf(awaitedClose)
 assert.ok(closeOffset >= 0 && closeOffset === authored.lastIndexOf(awaitedClose))
-const closeLine = authored.slice(0, closeOffset).split('\n').length + 1
-const detached = authored.replace(awaitedClose, awaitedClose.replace('await', 'void'))
+
+function sourceLine(marker, start = 0) {
+  const offset = authored.indexOf(marker, start)
+  assert.ok(offset >= 0, marker)
+  return authored.slice(0, offset).split('\n').length
+}
+
+const closeLine = sourceLine('await owned.close()', closeOffset)
+const acquireOffset = authored.lastIndexOf('const index = await attempt.acquire({', closeOffset)
+const factoryOffset = authored.indexOf('async function openIndex(')
+assert.ok(acquireOffset >= 0 && acquireOffset < closeOffset)
+assert.ok(factoryOffset >= 0 && factoryOffset < acquireOffset)
+const indexRelease = {
+  scopeCall: sourceLine('attempt.acquire({', acquireOffset),
+  acquireEntry: sourceLine('async acquire(signal)', acquireOffset),
+  releaseEntry: sourceLine('async release(owned)', acquireOffset),
+  operation: sourceLine('async close()', factoryOffset),
+  factory: sourceLine('async function openIndex('),
+}
+const mutateClose = (replacement) =>
+  authored.replace(awaitedClose, awaitedClose.replace('await owned.close()', replacement))
+
 const scratch = await mkdtemp(join(tmpdir(), 'cordis-grouped-cleanup-'))
 
-async function stage(name, source) {
+async function stage(name, source, verdict, disposition) {
   const directory = join(scratch, name)
   await mkdir(directory)
   await symlink(
@@ -45,14 +65,59 @@ async function stage(name, source) {
     }),
   )
   const path = join(directory, filename)
-  const { obligations } = analyzeProject(project, { mode: 'effects' })
+  const { obligations, diagnostics } = analyzeProject(project, { mode: 'effects' })
   const verdicts = obligations
     .filter(
       (row) => basename(row.file) === filename && row.line <= closeLine && row.endLine >= closeLine,
     )
     .map(({ phase, check, verdict }) => ({ phase, check, verdict }))
   assert.ok(verdicts.length > 0, 'The analyzer reports on the selected source region.')
-  return { path, verdicts }
+  const releaseRows = obligations.filter(
+    (row) =>
+      row.check === 'resource-release-completion' &&
+      basename(row.file) === filename &&
+      row.evidence?.scopeCall?.line === indexRelease.scopeCall,
+  )
+  assert.equal(releaseRows.length, 1, 'One managed release-completion check for ' + name)
+  const [release] = releaseRows
+  assert.equal(release.evidence.kind, 'resource-release-completion')
+  assert.equal(release.line, indexRelease.releaseEntry)
+  assert.ok(release.endLine > closeLine, 'The obligation spans the driver release callback.')
+  assert.equal(release.verdict, verdict)
+  assert.equal(release.evidence.disposition, disposition)
+  const { site, operation, boundary, scopeCall, acquireEntry, releaseEntry, factory, assumptions } =
+    release.evidence
+  assert.equal(acquireEntry.line, indexRelease.acquireEntry)
+  assert.equal(releaseEntry.line, indexRelease.releaseEntry)
+  if (verdict !== 'unknown') {
+    assert.equal(release.conditionalOn, 'managed-release-admitted')
+    assert.equal(site.line, closeLine)
+    assert.equal(basename(operation.file), filename)
+    assert.equal(operation.line, indexRelease.operation)
+    assert.equal(factory.line, indexRelease.factory)
+  }
+  const diagnostic = diagnostics.find(
+    (row) => basename(row.file) === filename && row.line === closeLine && row.category === 'refusal',
+  )
+  assert.equal(Boolean(diagnostic), verdict === 'refuted')
+  return {
+    path,
+    verdicts,
+    release: {
+      verdict,
+      disposition,
+      conditionalOn: release.conditionalOn,
+      site: site?.line,
+      operation: operation?.line,
+      factory: factory?.line,
+      boundary: boundary?.line,
+      scopeCall: scopeCall.line,
+      acquireEntry: acquireEntry.line,
+      releaseEntry: releaseEntry.line,
+      assumptions,
+      diagnostic: diagnostic && { code: diagnostic.code, line: diagnostic.line },
+    },
+  }
 }
 
 async function waitFor(promise, step) {
@@ -193,8 +258,21 @@ async function observe(path, { rejectRead = false, detachClose = false } = {}) {
 }
 
 try {
-  const original = await stage('original', authored)
-  const control = await stage('detached', detached)
+  const original = await stage('original', authored, 'verified', 'joined')
+  const control = await stage('detached', mutateClose('void owned.close()'), 'refuted', 'detached')
+  // Both controls can skip the owned release, so only their source is analyzed.
+  const wrongReceiver = await stage(
+    'wrong-receiver',
+    mutateClose('await manifest!.close()'),
+    'unknown',
+    'unresolved',
+  )
+  const conditional = await stage(
+    'conditional',
+    mutateClose('if (manifest) await owned.close()'),
+    'unknown',
+    'unresolved',
+  )
   console.log(
     JSON.stringify(
       {
@@ -205,7 +283,18 @@ try {
           rejectedRead: await observe(original.path, { rejectRead: true }),
           detachedClose: await observe(control.path, { detachClose: true }),
         },
-        staticVerdicts: { authored: original.verdicts, detachedClose: control.verdicts },
+        staticVerdicts: {
+          authored: original.verdicts,
+          detachedClose: control.verdicts,
+          wrongReceiver: wrongReceiver.verdicts,
+          conditionalClose: conditional.verdicts,
+        },
+        releaseCompletion: {
+          authored: original.release,
+          detachedClose: control.release,
+          wrongReceiver: wrongReceiver.release,
+          conditionalClose: conditional.release,
+        },
       },
       null,
       2,

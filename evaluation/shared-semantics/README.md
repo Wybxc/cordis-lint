@@ -288,16 +288,25 @@ settlement. They use an explicit host contract for adoption.
 [Exact file completion controls](../../packages/eslint-plugin-cordis/test/shared-call-joins.test.mjs) ·
 [Promise outcome lemmas](../../verification/rocq/AnalysisEvidence.v)
 
-The real Agent Harness provides another test for the shared analyzer. Its
-grouped prompt derivation reads a manifest while relinquishing a SQLite
+## Managed release completion
+
+The Agent Harness grouped prompt derivation reads a manifest while relinquishing a SQLite
 index, then waits for the index cleanup in a finalizer. The probe holds
 the exact cleanup operation and checks the live manifest descriptor and
 SQLite file. The original driver waits on both fulfilled and rejected
 manifest reads. A scratch copy with a detached close can retire before
-the index file is removed and closes the manifest first. The analyzer
-currently gives both versions two Verified structural findings and six
-Unknowns. Proving which exact lease and release result the finalizer
-waits for remains a source-analysis obligation.
+the index file is removed and closes the manifest first.
+
+The source analyzer now identifies the derivation’s second acquire callback,
+its returned index record and the authored async close. It verifies that
+the original finalizer joins that result. The detached variant reports
+CL6027 at the same call under a reachability premise. Changing the receiver
+to the optional manifest, or guarding the close by the manifest’s presence,
+keeps the index release obligation Unknown. Runtime observations remain
+independent of these source results. The scoped release theorem links an
+exact admitted driver invocation and the runtime’s completion observation
+to settlement of the selected Promise. Fulfillment and rejection both
+count as settlement.
 [Grouped cleanup probe](grouped-cleanup.mjs)
 
 ## Reproduce

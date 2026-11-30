@@ -805,3 +805,155 @@ Print Assumptions CheckedCallCompletion.checked_native_join_has_exact_dependency
 Print Assumptions CheckedCallCompletion.settlement_edges_compose.
 Print Assumptions CheckedCallCompletion.checked_native_join_implies_exact_prior_settlement.
 Print Assumptions CheckedCallCompletion.all_settlement_dependency_from_exact_rejection_causes.
+
+(** A scheduled release is tied to a particular dynamic driver call and
+    owned resource. The source and host authenticate these identities and
+    the Promise returned by the actual invocation. An allocation site alone
+    does not supply an instance identity. *)
+Module CheckedDriverRelease.
+Import CheckedCallCompletion.
+
+Record Invocation := invocation {
+  driver_id : nat;
+  resource_id : nat;
+  call_id : nat;
+}.
+
+Record Receipt := receipt {
+  release_call : Invocation;
+  release_result : nat;
+}.
+
+Inductive JoinedPath :=
+| DirectResult
+| ViaWrapper (source : Callee).
+
+Definition invocation_eq_dec (left right : Invocation) : {left = right} + {left <> right}.
+Proof. decide equality; apply Nat.eq_dec. Defined.
+
+Definition check_result operand consumer path use :=
+  match path with
+  | DirectResult => (operand =? consumer) && result_is_consumed use
+  | ViaWrapper source => check_join operand consumer source use
+  end.
+
+Definition check_scheduled_release expected observed consumer path use :=
+  match observed with
+  | None => false
+  | Some actual =>
+      if invocation_eq_dec (release_call actual) expected
+      then check_result (release_result actual) consumer path use
+      else false
+  end.
+
+Section Host.
+Context {Payload : Type}.
+Variable settled : nat -> nat -> PromiseOutcome Payload -> Prop.
+Variable body_exited : nat -> nat -> Prop.
+Variable resumed : nat -> nat -> nat -> nat -> Prop.
+Variable consumed : CallerUse -> nat -> nat -> Prop.
+Variable scheduled : Invocation -> nat -> Prop.
+Variable invoked : Invocation -> nat -> nat -> Prop.
+Variable provider_ack : Invocation -> nat -> Prop.
+
+Definition path_contract consumer path :=
+  match path with
+  | DirectResult => True
+  | ViaWrapper source => callee_contract settled body_exited resumed consumer source
+  end.
+
+Local Lemma checked_result_settled operand consumer path use boundary :
+  check_result operand consumer path use = true ->
+  path_contract consumer path ->
+  consumes_wrapper settled consumed use consumer ->
+  consumed use consumer boundary ->
+  settles_before settled operand boundary.
+Proof.
+  destruct path as [|source]; cbn [check_result path_contract].
+  - rewrite andb_true_iff, Nat.eqb_eq. intros [-> _] _ Consumes Observed.
+    now apply Consumes.
+  - intros Checked Contract Consumes Observed.
+    destruct (checked_call_completion_depends_on_exact_promise settled body_exited resumed
+      consumed operand consumer source use Checked Contract Consumes) as [_ Joined].
+    now apply Joined.
+Qed.
+
+(** The acknowledgement observes consumption on this invocation's path.
+    Its result may have rejected. This is a settlement theorem, with no
+    eventual acknowledgement or physical resource outcome asserted. *)
+Theorem checked_provider_ack_follows_exact_release expected actual consumer path use
+    scheduled_at entered_at :
+  check_scheduled_release expected (Some actual) consumer path use = true ->
+  scheduled expected scheduled_at ->
+  invoked (release_call actual) (release_result actual) entered_at ->
+  scheduled_at <= entered_at ->
+  path_contract consumer path ->
+  consumes_wrapper settled consumed use consumer ->
+  (forall boundary, provider_ack expected boundary ->
+    entered_at <= boundary /\ consumed use consumer boundary) ->
+  forall boundary, provider_ack expected boundary ->
+    scheduled expected scheduled_at /\
+    invoked expected (release_result actual) entered_at /\
+    scheduled_at <= entered_at /\ entered_at <= boundary /\
+    settles_before settled (release_result actual) boundary.
+Proof.
+  cbn [check_scheduled_release].
+  destruct (invocation_eq_dec (release_call actual) expected) as [<-|Different];
+    [|discriminate].
+  intros Checked Scheduled Invoked Before Contract Consumes Observes boundary Ack.
+  destruct (Observes boundary Ack) as [Entered Observed].
+  repeat split; try assumption.
+  exact (checked_result_settled _ _ _ _ _ Checked Contract Consumes Observed).
+Qed.
+End Host.
+
+Example release_checks_distinguish_call_resource_and_result :
+  let expected := invocation 1 2 3 in
+  let actual := receipt expected 4 in
+  check_scheduled_release expected (Some actual) 4 DirectResult AwaitResult = true /\
+  check_scheduled_release expected (Some actual) 5 DirectResult AwaitResult = false /\
+  check_scheduled_release expected (Some actual) 7
+    (ViaWrapper (Returning (Returned (Promise 4)) Normal)) ReturnResult = true /\
+  check_scheduled_release expected (Some actual) 7
+    (ViaWrapper (Returning (Returned (Promise 4)) (Returned (Ordinary 0)))) ReturnResult = false /\
+  check_scheduled_release expected (Some (receipt (invocation 5 2 3) 4))
+    4 DirectResult AwaitResult = false /\
+  check_scheduled_release expected (Some (receipt (invocation 1 5 3) 4))
+    4 DirectResult AwaitResult = false /\
+  check_scheduled_release expected (Some (receipt (invocation 1 2 5) 4))
+    4 DirectResult AwaitResult = false /\
+  check_scheduled_release expected (Some actual) 4 DirectResult Detached = false /\
+  check_scheduled_release expected None 4 DirectResult AwaitResult = false.
+Proof. repeat split; reflexivity. Qed.
+
+Example rejecting_release_still_has_an_exact_settlement_at_ack :
+  let settled id time (outcome : PromiseOutcome nat) :=
+    id = 4 /\ time = 2 /\ outcome = PromiseRejected 12 in
+  exists time, time <= 3 /\ settled 4 time (PromiseRejected 12).
+Proof.
+  cbn zeta.
+  set (expected := invocation 1 2 3).
+  set (settled := fun id time (outcome : PromiseOutcome nat) =>
+    id = 4 /\ time = 2 /\ outcome = PromiseRejected 12).
+  set (consumed := fun use id time => use = AwaitResult /\ id = 4 /\ time = 3).
+  pose proof (checked_provider_ack_follows_exact_release settled
+    (fun _ _ => False) (fun _ _ _ _ => False) consumed
+    (fun key time => key = expected /\ time = 0)
+    (fun key result time => key = expected /\ result = 4 /\ time = 1)
+    (fun key time => key = expected /\ time = 3)
+    expected (receipt expected 4) 4 DirectResult AwaitResult 0 1) as Check.
+  assert (Consumes : consumes_wrapper settled consumed AwaitResult 4).
+  { intros boundary (_ & _ & ->). exists 2, (PromiseRejected 12).
+    split; [apply Nat.le_succ_diag_r|repeat split; reflexivity]. }
+  assert (Observes : forall boundary, expected = expected /\ boundary = 3 ->
+    1 <= boundary /\ consumed AwaitResult 4 boundary).
+  { intros boundary [_ ->]. split; [repeat constructor|repeat split; reflexivity]. }
+  destruct (Check eq_refl (conj eq_refl eq_refl) (conj eq_refl (conj eq_refl eq_refl))
+    (Nat.le_0_l 1) I Consumes Observes 3 (conj eq_refl eq_refl))
+    as (_ & _ & _ & _ & time & outcome & Before & Equal & At & ->).
+  exists time. repeat split; assumption || reflexivity.
+Qed.
+
+End CheckedDriverRelease.
+
+Print Assumptions CheckedDriverRelease.checked_provider_ack_follows_exact_release.

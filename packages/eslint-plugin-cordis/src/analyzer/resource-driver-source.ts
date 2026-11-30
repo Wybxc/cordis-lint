@@ -45,8 +45,8 @@ function ownedCallable(
 
 export function ownDriver(
   input: ts.Expression,
-  activation: ts.Block,
-  startup: ts.Block,
+  activation: ts.Block | undefined,
+  startup: ts.Block | undefined,
   provenance: NativeProvenance,
 ): { readonly acquire: Callback; readonly release: Callback } | undefined {
   const object = unwrap(input)
@@ -63,8 +63,8 @@ export function ownDriver(
     const callback = ts.isMethodDeclaration(member)
       ? member
       : expression &&
-        (ownedCallable(expression, startup, provenance) ??
-          ownedCallable(expression, activation, provenance))
+        ((startup && ownedCallable(expression, startup, provenance)) ??
+          (activation && ownedCallable(expression, activation, provenance)))
     if (
       !callback?.body ||
       ('asteriskToken' in callback && callback.asteriskToken) ||
