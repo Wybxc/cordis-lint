@@ -1820,12 +1820,21 @@ refinement, conservative Core catalogs, and lexical Scoped rank. The verificatio
 compiles these modules through the upstream manifests.
 [Upstream `8a88372`](https://github.com/alpha-beta-eta/cordis-rocq/commit/8a88372292083dd047953a3c746b0ac990178577)
 
-The current `4431e3f` pin adds stepwise comparison of the upstream JavaScript
+The `4431e3f` revision adds stepwise comparison of the upstream JavaScript
 EDSL runtime against the hygienic-key calculus. An inheriting child's captured
 provider must still be the winning physical generation when it resolves the
 service. The Rocq libraries and project manifests used by downstream extraction
 match the preceding pin.
 [Upstream `4431e3f`](https://github.com/alpha-beta-eta/cordis-rocq/commit/4431e3fc1fdb72ae79cdb95dadd9b55271f40713)
+
+The current `dcee91f` pin includes the contribution-key EDSL and adapter
+changes in `4359721` and the explicit external-read operation in `dcee91f`.
+The contribution lockstep matched 720,000 queries, and both frontends and
+the native Cordis adapter passed the new external-read checks.
+The Rocq libraries and project manifests used by downstream extraction match
+the preceding pin.
+[Contribution keys](https://github.com/alpha-beta-eta/cordis-rocq/commit/4359721752f2256f7b1a9037a7e3f57b77348115) ·
+[External reads](https://github.com/alpha-beta-eta/cordis-rocq/commit/dcee91f888b10ef03eb9277c840ef9343d7ccfdd)
 
 ### Finite Jelly coverage
 
