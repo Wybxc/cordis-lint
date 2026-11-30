@@ -54,7 +54,11 @@ import {
 import { runReactiveProgressEvidence } from './conformance/reactive-progress-evidence.mjs'
 import { verifyDataMembers } from './conformance/data-members.mjs'
 import { verifyLayeredValue } from './conformance/layered-value.mjs'
-import { verifyDirectLifecycle } from './conformance/direct-lifecycle.mjs'
+import {
+  checkReplay,
+  verifyDirectLifecycle,
+  wireDirectLifecycle,
+} from './conformance/direct-lifecycle.mjs'
 import {
   runOptionalInheritedBegin,
   runScopedBeginEvidence,
@@ -101,6 +105,7 @@ import {
   runManagedInvocationProcessEvidence,
 } from './conformance/managed-process.mjs'
 import { runManagedProcessSourceEvidence } from './conformance/managed-process-source.mjs'
+import { runManagedUpdaterEvidence } from '../examples/dsh-windows-mcp/fixture/managed-evidence.mjs'
 import { runNoteMulticastReplayEvidence } from './conformance/note-multicast.mjs'
 import { verifyInvocationRuntime } from './conformance/invocation.mjs'
 import { verifyManagedTimerReplay } from './conformance/managed-timer.mjs'
@@ -554,12 +559,23 @@ await withRocqReference(
           : 'publication cut before abort reentry',
       })),
     )
+    const updaterScenarios = await runManagedUpdaterEvidence()
+    for (const { trace, probes, note } of updaterScenarios) {
+      const reservation = probes.find(({ event }) => event.action?.kind === 'reserve')
+      if (!reservation) continue
+      const signal = trace.findIndex(
+        ({ kind, action }) => kind === 'invocation' && action.kind === 'signal',
+      )
+      const prefix = trace.slice(0, signal).map((event) => ({ command: wireDirectLifecycle(event) }))
+      checkReplay(directReplay, [...prefix, { command: wireDirectLifecycle(reservation.event) }], note)
+    }
     await verifyDirectLifecycle(api, directReplay, [
       await runNoteMulticastReplayEvidence(),
       await runAgentProjectedMulticastReplayEvidence(),
       await runManagedDaemonEvidence(api),
       await runManagedInvocationProcessEvidence(api),
       ...runManagedProcessSourceEvidence().scenarios,
+      ...updaterScenarios,
       {
         trace: guardedSource.activation.trace,
         note: 'guarded widget activation and exact TDZ rollback',

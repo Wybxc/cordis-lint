@@ -15,3 +15,7 @@ Build the packages with `pnpm build`, then run an example with
 The [async resource example](async-resources) uses `createResourceRuntime` to abort and
 join a timer on unload. It prints the held, released, and leaked tokens. The runtime
 accounts for the outcome reported by the host release function.
+
+The [DSH Windows MCP comparison](dsh-windows-mcp) runs the published updater
+and a managed installation loop against the same local subprocess. It
+compares cancellation of a pending mirror probe and a running attempt.

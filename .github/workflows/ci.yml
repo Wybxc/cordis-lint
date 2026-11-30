@@ -79,3 +79,9 @@ jobs:
       - run: >-
           node evaluation/jelly-lifecycle/process-driver-compare.mjs --jelly .jelly-engine
           --output /tmp/jelly-cordis-managed-process.json
+      - run: npm --prefix examples/dsh-windows-mcp/fixture ci --ignore-scripts
+      - run: npm --prefix examples/dsh-windows-mcp/fixture test
+      - run: >-
+          node evaluation/jelly-lifecycle/dsh-windows-mcp-baseline.mjs
+          --package examples/dsh-windows-mcp/fixture/node_modules/dsh-windows-mcp
+          --jelly .jelly-engine > /tmp/jelly-cordis-windows-mcp-native.json

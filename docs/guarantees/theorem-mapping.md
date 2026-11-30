@@ -40,6 +40,16 @@ and the upstream EDSL process primitive have separate host termination
 contracts. [Invocation resource theorem](../../verification/rocq/InvocationResourceTrace.v) ·
 [Process source conformance](../../verification/conformance/managed-process-source.mjs)
 
+After an accepted cancellation signal, the selected invocation's projected
+suffix contains no work starts or new reservations. A later successful
+acquisition must fulfill the same ticket that was already awaiting a reply
+at the signal. The DSH installer comparison exercises a late mirror probe
+and cancellation during a running process. Its reservation control is
+accepted before the signal and rejected after revocation. Physical process
+closure is checked separately from the accepted receipt history.
+[Cancellation theorem](../../verification/rocq/InvocationResourceTrace.v) ·
+[DSH installer comparison](../../examples/dsh-windows-mcp)
+
 [ContributionBuckets.v](../../verification/rocq/ContributionBuckets.v) relates exact
 key-bucket insertion and withdrawal to upstream `Contrib`. The built store's bucket
 observer is compared with extracted Rocq after repeated equal registrations, key

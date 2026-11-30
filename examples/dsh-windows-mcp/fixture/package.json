@@ -1,0 +1,16 @@
+{
+  "name": "cordis-safe-dsh-windows-mcp-comparison",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=22"
+  },
+  "dependencies": {
+    "dsh-windows-mcp": "0.2.11"
+  },
+  "scripts": {
+    "test": "node compare.mjs",
+    "test:native": "node native-updater.mjs"
+  }
+}

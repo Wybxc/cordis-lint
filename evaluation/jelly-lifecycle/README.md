@@ -463,3 +463,67 @@ node packages/eslint-plugin-cordis/bin/cordis-lint.mjs candidates \
 ```
 
 The unchanged Agent fixture exits 0 with all four selected routes covered.
+
+## Published DSH Windows MCP baseline
+
+The static baseline reads the unchanged JavaScript of `dsh-windows-mcp@0.2.11`.
+It checks the hashes of the package manifest and all ten shipped JavaScript modules
+before copying them into a temporary analysis project. The fixture lockfile
+selects the same published package used by the runtime comparison.
+
+```sh
+pnpm build
+npm --prefix examples/dsh-windows-mcp/fixture ci --ignore-scripts
+node evaluation/jelly-lifecycle/dsh-windows-mcp-baseline.mjs \
+  --package examples/dsh-windows-mcp/fixture/node_modules/dsh-windows-mcp \
+  --jelly "$CORDIS_JELLY_ROOT"
+```
+
+The native migration audit emits `CL4000` with one Unknown lifecycle
+obligation over the ten JavaScript files. The direct effects check emits
+`CL6000`. The default Jelly project model discovers zero Cordis route
+bindings, and lifecycle coverage is Unknown. The pinned engine completes
+with nine modules, 284 functions, zero errors, and 28 warnings. The baseline
+analyzes the package without importing it or supplying a DSH host.
+
+The script also queries the pinned solver at exact locations in those bytes.
+These queries supply coordinates. The engine provides the candidate functions.
+
+| Published call site                                                       | Pinned Jelly observation                          |
+| ------------------------------------------------------------------------- | ------------------------------------------------- |
+| `index.js:1213`, detached prepare installation                            | `updater.js:442`, installation entry              |
+| `index.js:1240`, cancel request                                           | `updater.js:539`, cancellation entry              |
+| `updater.js:468`, install-time probe                                      | `mirrors.js:152`, mirror probe                    |
+| `updater.js:478`, per-mirror attempt                                      | `updater.js:344`, attempt entry                   |
+| `updater.js:369`, start attempt                                           | `dependency.js:241`, process creation wrapper     |
+| `index.js:982` and `index.js:1410`, host injection and route registration | Mapped sites with empty function candidate sets   |
+| `updater.js:545` and `dependency.js:257`, child kill and spawn            | External calls with empty function candidate sets |
+
+The probe and attempt edges identify a useful cancellation analysis slice.
+Establishing post-cancel work requires the ordering of the suspension, the
+cancel request, and the later attempt. Child release additionally requires a
+close observation for the same child. The selected error and close listener
+sites expose callback candidates while these ownership and ordering
+obligations stay Unknown. The baseline counts only the audit's static
+conclusions.
+
+The managed counterpart uses the same analyzer on the authored installer.
+The plain effects check identifies the `attempt.acquire(ProcessResource, …)`
+site as conditionally Verified when the invocation is admitted and the
+acquisition succeeds. The pinned engine covers the installed driver factory,
+the acquisition method, and the private lease transferred to release. Strict
+checking still exits 1 for the complete project. The measured report has 6
+Verified obligations and 10 Unknown obligations, including the scope body
+and the host's `started` callback.
+
+```sh
+node packages/eslint-plugin-cordis/bin/cordis-lint.mjs check \
+  --effects --strict --format json \
+  --project examples/dsh-windows-mcp/fixture/tsconfig.json \
+  --entry examples/dsh-windows-mcp/fixture/managed-updater.ts \
+  --base-dir . --jelly "$CORDIS_JELLY_ROOT"
+```
+
+The static evidence is scoped to the authored lease handoff. The late-probe
+and cancellation schedules, native child close, and teardown ordering use
+the separate runtime and replay evidence.
