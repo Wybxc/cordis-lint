@@ -98,13 +98,23 @@ function encodeCoverage(demands, proposed) {
   return { grounds, proposal, allowed }
 }
 
-function compareCoverage(executable, { name, demands, proposed, expected, diagnostic }) {
+function compareCoverage(
+  executable,
+  { name, demands, proposed, expected, diagnostic, incomplete = false },
+) {
   const { grounds, proposal, allowed } = encodeCoverage(demands, proposed)
   const native = [...allowed].map(([slot, proved]) =>
-    run(executable, [csv(grounds), csv(proposal), String(slot), csv(proved)]),
+    run(executable, [
+      'coverage',
+      String(!incomplete),
+      csv(grounds),
+      csv(proposal),
+      String(slot),
+      csv(proved),
+    ]),
   )
   const reference = native.length && native.every((row) => row === 'Certified') ? 'covered' : 'unknown'
-  const typescript = auditJellyCoverageFacts(demands, proposed).status
+  const typescript = auditJellyCoverageFacts(demands, proposed, incomplete).status
   assert.equal(reference, expected, name + ' Rocq')
   assert.equal(typescript, expected, name + ' TypeScript')
   if (diagnostic)
@@ -334,6 +344,14 @@ function fixtures(capture) {
       demands: providerDemands,
       proposed: providerProposal,
       expected: 'covered',
+    },
+    {
+      name: 'incomplete engine with all exact provider facts',
+      demands: providerDemands,
+      proposed: providerProposal,
+      incomplete: true,
+      expected: 'unknown',
+      diagnostic: /^IncompleteEngine$/,
     },
     {
       name: 'provider same-span fork missing in one caller context',
@@ -1197,7 +1215,9 @@ function multicastFixtures(capture) {
 
 function projectedMulticastFixtures(capture) {
   assert.equal(capture.kind, 'jelly-candidates', 'Use a candidates --multicast JSON capture.')
-  assert.equal(capture.engine?.diagnostics?.incomplete, false, 'The Agent engine is incomplete.')
+  const { incomplete, opaquePackages, stopped } = capture.engine.diagnostics
+  if (incomplete)
+    assert.ok(!stopped && opaquePackages?.length, 'Expected an explicit opaque package boundary.')
   const directory = 'examples/agent-harness/'
   const agent = directory + 'app.ts'
   const domain = directory + 'domain.ts'
@@ -1296,6 +1316,20 @@ function projectedMulticastFixtures(capture) {
   assert.equal(engine.modeledCalls.length, 1)
   assert.equal(targetKey(engine.modeledCalls[0].entry), targetKey(listener.entry))
 
+  if (incomplete) {
+    const proposed = projectJellyCoverage(demands, engine)
+    assert.equal(auditJellyCoverageFacts(demands, proposed).status, 'covered')
+    return [
+      {
+        name: 'Agent captured multicast exact facts with an opaque dependency',
+        demands,
+        proposed,
+        incomplete,
+        expected: 'unknown',
+        diagnostic: /^IncompleteEngine$/,
+      },
+    ]
+  }
   const route = (changes) => ({ multicastDeliveries: [{ ...delivery, ...changes }] })
   return [
     { name: 'exact projected publisher and imported helper', overlay: {}, expected: 'covered' },

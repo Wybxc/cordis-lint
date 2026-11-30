@@ -254,6 +254,27 @@ opam exec -- node verification/conformance/jelly-coverage-audit.mjs \
   --multicast-capture /tmp/notebook-multicast-candidates.json
 ```
 
+## Full Agent Harness under a solver budget
+
+This comparison uses the production `main.ts`, including its dynamic native
+fallback. At the same 640 MiB V8 old-space limit, the full solver exhausts its
+budget on both Node 22 and 24. When only the native `cordis` dependency is
+opaque, Jelly completes 49 modules and 1,041 functions. Both authored harness
+factories are visible at the CLI call. The native context constructor stays
+external, and the augmented graph retains the typed middleware and multicast
+targets. Both strict runs return Unknown.
+
+```sh
+pnpm build
+node evaluation/jelly-lifecycle/full-agent-compare.mjs \
+  --jelly /absolute/path/to/jelly --output /tmp/jelly-full-agent.json
+```
+
+The existing projected multicast auditor can also take a `candidates`
+snapshot from that entry with `--multicast --jelly-opaque-package cordis`.
+It reconstructs the source facts and checks that an incomplete engine cannot
+certify them even when the exploratory candidates match.
+
 ## Native resource handoff
 
 The unchanged Notebook opens SQLite in a startup driver. If preparation fails

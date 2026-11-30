@@ -238,6 +238,38 @@ the selected call routes. The `handoffs` field pairs each local source judgment
 with the coverage of its own four call slots.
 [Build and compare the pinned engine](../../evaluation/jelly-lifecycle/README.md)
 
+### Bound Jelly execution
+
+Each run uses a separate Node process. It defaults to a 60 second deadline
+and a 768 MiB V8 old-space limit. Set `--jelly-timeout` in seconds and
+`--jelly-memory` in MiB to tune the solver. The memory setting applies to V8
+old-space in that process. The TypeScript compiler and native allocations have
+their own memory use.
+
+A terminated solver yields an empty candidate result with
+`engine.diagnostics.stopped`. `check` reports CL6023. A strict check exits 1
+and still reports independently established source errors. An unavailable
+or incompatible engine reports a setup error.
+
+Use repeatable `--jelly-opaque-package <name>` flags to keep specific
+dependencies opaque. This keeps the rest of the graph available for
+candidate discovery. The report lists the selected package names and
+keeps candidate certification Unknown. For example, to explore the
+full Agent Harness entry while leaving its native Cordis dependency opaque,
+run the following from the repository root.
+
+```sh
+cordis-lint candidates --jelly /path/to/jelly --project examples/agent-harness/tsconfig.json \
+  --base-dir . --entry examples/agent-harness/main.ts --middleware --multicast \
+  --jelly-opaque-package cordis
+```
+
+`createJellyEffectsConfig` accepts the corresponding `timeoutSeconds`,
+`memoryLimitMiB`, and `opaquePackages` options. With strict lint enabled,
+CL6023 appears on the checked source even when the project's entry file is
+outside the ESLint file set.
+[Build the pinned Jelly engine](../../evaluation/jelly-lifecycle/ENGINE.md)
+
 ### Check direct effects with Jelly coverage
 
 ```sh

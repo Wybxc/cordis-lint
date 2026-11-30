@@ -57,6 +57,8 @@ export interface JellyProjectOptions {
   readonly entry: string
   readonly baseDir?: string
   readonly timeoutSeconds?: number
+  readonly memoryLimitMiB?: number
+  readonly opaquePackages?: readonly string[]
   readonly publications?: boolean
   readonly reactions?: boolean
   readonly startups?: boolean
@@ -175,7 +177,14 @@ export async function prepareJellyEffectsProject(
   requested: JellyProjectOptions,
 ): Promise<PreparedJellyEffectsProject> {
   const options = structuredClone(requested)
-  const { snapshot, config: path, digest, current, inspection } = await inspectProject(config, options)
+  const {
+    snapshot,
+    config: path,
+    entry,
+    digest,
+    current,
+    inspection,
+  } = await inspectProject(config, options)
   const { program } = snapshot
   const published = new WeakMap<ts.SourceFile, AnalysisReport>()
   let projectReport: AnalysisReport | undefined
@@ -427,7 +436,29 @@ export async function prepareJellyEffectsProject(
     projectReport() {
       if (!current()) return stale(path)
       if (projectReport) return projectReport
-      const result = analyzePreparedEffectsProject(path, { ...snapshot, analyzeSource })
+      const analyzed = analyzePreparedEffectsProject(path, { ...snapshot, analyzeSource })
+      const { diagnostics } = inspection.engine
+      const result = diagnostics.incomplete
+        ? report(
+            analyzed.components ?? 0,
+            [
+              ...analyzed.diagnostics,
+              sourceIssue(
+                {
+                  code: 'EFFECTS_JELLY_ENGINE_INCOMPLETE',
+                  path: [],
+                  message: diagnostics.issues[0]?.message ?? 'Jelly analysis did not complete.',
+                },
+                'unknown',
+                { file: entry, line: 1, column: 1 },
+              ),
+            ],
+            analyzed.obligations,
+            analyzed.coverage.sources,
+            'effects',
+            analyzed.structuralWords,
+          )
+        : analyzed
       return current() ? (projectReport = result) : stale(path)
     },
   }
@@ -652,7 +683,9 @@ async function inspectProject(config: string, options: JellyProjectOptions) {
           ),
       ),
     }),
-    ...(options.timeoutSeconds !== undefined && { timeoutSeconds: options.timeoutSeconds }),
+    timeoutSeconds: options.timeoutSeconds,
+    memoryLimitMiB: options.memoryLimitMiB,
+    opaquePackages: options.opaquePackages,
   })
   const currentInputs = observeParsedInputs(inputs ?? [])
   const currentResolution = jellyResolverCurrent(resolverInputs ?? [])
@@ -689,6 +722,10 @@ async function inspectProject(config: string, options: JellyProjectOptions) {
         baseDir,
         process.versions.node,
         engine.engine,
+        engine.diagnostics,
+        options.timeoutSeconds,
+        options.memoryLimitMiB,
+        options.opaquePackages,
         inputs,
         resolverInputs,
         coverage,
@@ -698,6 +735,7 @@ async function inspectProject(config: string, options: JellyProjectOptions) {
   return {
     snapshot,
     config: realpathSync(file),
+    entry,
     digest,
     current,
     inspection: {

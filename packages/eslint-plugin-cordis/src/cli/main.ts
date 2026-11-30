@@ -59,7 +59,7 @@ const version = (
   }
 ).version
 const defaultPlan = 'cordis.plan.json'
-const help = `Usage\n  cordis-lint check [<plan.json> ... | --project <tsconfig>] [--effects | --native | --scoped] [--strict] [--format terminal|json|sarif]\n  cordis-lint check --effects --jelly <engine> --entry <source> [--project <tsconfig>] [--base-dir <dir>] [--publications] [--reactions] [--startups] [--timers] [--middleware] [--multicast] [--strict]\n  cordis-lint compile --project <tsconfig> --entry <source.ts> [--export <name>] [--config <settings.json>] [--output <plan.json>] [--format json|terminal]\n  cordis-lint explain [<CL code>] [--format terminal|json]\n  cordis-lint inspect [<plan.json>] [--scoped] [--format terminal|json]\n  cordis-lint inspect --effects [--lexical] --project <tsconfig> --entry <project-relative source.ts> [--export <name>] [--format terminal|json]\n  cordis-lint candidates --jelly <engine> --project <tsconfig> --entry <source> [--base-dir <dir>] [--publications] [--reactions] [--startups] [--timers] [--middleware] [--multicast] [--strict] [--format terminal|json]\n  cordis-lint init [<new-plan.json>]\n  cordis-lint --version\n\nWithout an explicit input, check uses tsconfig.json first, then cordis.plan.json.\nRefused checks and native findings exit 1. Unknown checks exit 1 under --strict. Incomplete or refused compilation exits 1. Usage and I/O errors exit 2.\n`
+const help = `Usage\n  cordis-lint check [<plan.json> ... | --project <tsconfig>] [--effects | --native | --scoped] [--strict] [--format terminal|json|sarif]\n  cordis-lint check --effects --jelly <engine> --entry <source> [--project <tsconfig>] [--base-dir <dir>] [--jelly-timeout <seconds>] [--jelly-memory <MiB>] [--jelly-opaque-package <name>] [--publications] [--reactions] [--startups] [--timers] [--middleware] [--multicast] [--strict]\n  cordis-lint compile --project <tsconfig> --entry <source.ts> [--export <name>] [--config <settings.json>] [--output <plan.json>] [--format json|terminal]\n  cordis-lint explain [<CL code>] [--format terminal|json]\n  cordis-lint inspect [<plan.json>] [--scoped] [--format terminal|json]\n  cordis-lint inspect --effects [--lexical] --project <tsconfig> --entry <project-relative source.ts> [--export <name>] [--format terminal|json]\n  cordis-lint candidates --jelly <engine> --project <tsconfig> --entry <source> [--base-dir <dir>] [--jelly-timeout <seconds>] [--jelly-memory <MiB>] [--jelly-opaque-package <name>] [--publications] [--reactions] [--startups] [--timers] [--middleware] [--multicast] [--strict] [--format terminal|json]\n  cordis-lint init [<new-plan.json>]\n  cordis-lint --version\n\nWithout an explicit input, check uses tsconfig.json first, then cordis.plan.json.\nRefused checks and native findings exit 1. Unknown checks exit 1 under --strict. Incomplete or refused compilation exits 1. Usage and I/O errors exit 2.\n`
 
 class UsageError extends Error {}
 
@@ -72,6 +72,9 @@ const supportedFlags = {
     'strict',
     'format',
     'jelly',
+    'jelly-timeout',
+    'jelly-memory',
+    'jelly-opaque-package',
     'entry',
     'base-dir',
     'publications',
@@ -84,6 +87,9 @@ const supportedFlags = {
   compile: ['project', 'entry', 'export', 'config', 'output', 'format'],
   candidates: [
     'jelly',
+    'jelly-timeout',
+    'jelly-memory',
+    'jelly-opaque-package',
     'project',
     'entry',
     'base-dir',
@@ -112,6 +118,18 @@ function formatOf(input: string | undefined, command: Command): Format {
   if (input === 'json' || (input === 'sarif' && command === 'check')) return input
   const choices = command === 'check' ? 'terminal, json or sarif' : 'terminal or json'
   throw new UsageError(`Supported formats for ${command} are ${choices}.`)
+}
+
+function jellyLimit(input: string | undefined, option: 'jelly-timeout' | 'jelly-memory') {
+  if (input === undefined) return
+  const value = Number(input)
+  if (!Number.isFinite(value) || value <= 0) {
+    throw new UsageError('--' + option + ' requires a positive number.')
+  }
+  if (option === 'jelly-memory' && (!Number.isSafeInteger(value) || value < 32)) {
+    throw new UsageError('--jelly-memory requires an integer of at least 32 MiB.')
+  }
+  return value
 }
 
 function parsePlan(file: string, scoped: boolean): { input: unknown; report: AnalysisReport } {
@@ -165,6 +183,9 @@ interface CheckOptions {
   readonly jelly?: string
   readonly entry?: string
   readonly baseDir?: string
+  readonly timeoutSeconds?: number
+  readonly memoryLimitMiB?: number
+  readonly opaquePackages?: readonly string[]
   readonly publications?: boolean
   readonly reactions?: boolean
   readonly startups?: boolean
@@ -185,6 +206,9 @@ async function check(
     jelly,
     entry,
     baseDir,
+    timeoutSeconds,
+    memoryLimitMiB,
+    opaquePackages,
     publications,
     reactions,
     startups,
@@ -229,6 +253,12 @@ async function check(
   if (jelly === undefined && (entry !== undefined || baseDir !== undefined)) {
     throw new UsageError('--entry and --base-dir require --jelly when used with check.')
   }
+  if (
+    jelly === undefined &&
+    (timeoutSeconds !== undefined || memoryLimitMiB !== undefined || opaquePackages !== undefined)
+  ) {
+    throw new UsageError('Jelly limits and opaque package options require --jelly.')
+  }
   if (jelly !== undefined && (!jelly || !effects || !entry || baseDir === '' || !config)) {
     throw new UsageError('Jelly-backed checks require --effects, a TypeScript project and --entry.')
   }
@@ -246,6 +276,9 @@ async function check(
             engineDir: resolve(cwd, jelly),
             baseDir: resolve(cwd, baseDir ?? dirname(file)),
             entry,
+            timeoutSeconds,
+            memoryLimitMiB,
+            opaquePackages,
             publications,
             reactions,
             startups,
@@ -490,6 +523,9 @@ export async function main(
       options: {
         project: { type: 'string' },
         jelly: { type: 'string' },
+        'jelly-timeout': { type: 'string' },
+        'jelly-memory': { type: 'string' },
+        'jelly-opaque-package': { type: 'string', multiple: true },
         'base-dir': { type: 'string' },
         publications: { type: 'boolean' },
         reactions: { type: 'boolean' },
@@ -530,6 +566,8 @@ export async function main(
       throw new UsageError(`${command} accepts one argument.`)
     if (command === 'compile' && inputs.length) throw new UsageError('Compile accepts named options.')
     const format = formatOf(values.format ?? (command === 'compile' ? 'json' : undefined), command)
+    const timeoutSeconds = jellyLimit(values['jelly-timeout'], 'jelly-timeout')
+    const memoryLimitMiB = jellyLimit(values['jelly-memory'], 'jelly-memory')
     switch (command) {
       case 'check':
         return await check(
@@ -539,6 +577,9 @@ export async function main(
             jelly: values.jelly,
             entry: values.entry,
             baseDir: values['base-dir'],
+            timeoutSeconds,
+            memoryLimitMiB,
+            opaquePackages: values['jelly-opaque-package'],
             publications: values.publications,
             reactions: values.reactions,
             startups: values.startups,
@@ -565,6 +606,9 @@ export async function main(
           engineDir: resolve(cwd, values.jelly),
           baseDir,
           entry: values.entry,
+          timeoutSeconds,
+          memoryLimitMiB,
+          opaquePackages: values['jelly-opaque-package'],
           publications: values.publications,
           reactions: values.reactions,
           startups: values.startups,
@@ -575,6 +619,11 @@ export async function main(
         if (format === 'json') printJson(io, report)
         else {
           io.out('Framework candidates from Jelly ' + report.engine.engine.version + '.\n')
+          if (report.engine.diagnostics.incomplete) {
+            const issue =
+              report.engine.diagnostics.issues[0]?.message ?? 'Jelly analysis did not complete.'
+            io.out('CL6023 ' + issue + '\n')
+          }
           io.out('Predicted framework calls: ' + report.engine.modeledCalls.length + '.\n')
           io.out('Candidate entries with source refinement: ' + report.refinements.length + '.\n')
           io.out(

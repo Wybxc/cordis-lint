@@ -20,7 +20,7 @@ const entry = join(notebook, 'main.ts')
 const unrelated = 'evaluation/jelly-lifecycle/provider-entry.mjs'
 const guardedRule = 'cordis-jelly/effects'
 
-function runCli(entrypoint, flags = []) {
+function runCli(entrypoint, flags = [], projectPath = project) {
   const result = spawnSync(
     process.execPath,
     [
@@ -33,7 +33,7 @@ function runCli(entrypoint, flags = []) {
       '--jelly',
       engineDir,
       '--project',
-      project,
+      projectPath,
       '--base-dir',
       root,
       '--entry',
@@ -258,5 +258,58 @@ test(
         },
       ],
     )
+  },
+)
+
+test(
+  'an exhausted Jelly budget keeps saved source refusals visible in CLI and ESLint',
+  pinned,
+  async (context) => {
+    const clock = ['--jelly-timeout', '0.001']
+    const incomplete = runCli(entry, clock)
+    const [handoff] = incomplete.obligations.filter(({ check }) => check === 'native-resource-handoff')
+    assert.ok(handoff, JSON.stringify(incomplete.diagnostics))
+    assert.equal(handoff.verdict, 'unknown')
+    assert.equal(handoff.jellyCoverage.verdict, 'unknown')
+    assert.ok(incomplete.diagnostics.some(({ code }) => code === 'CL6023'))
+
+    const { directory, scratch, project, app, files } = await scratchNotebook(context)
+    const appFile = join(directory, 'app.ts')
+    const original = await readFile(appFile, 'utf8')
+    const anchor = 'const lease = { connection, generation }'
+    const changed = original.replace(anchor, 'throw "forced rollback failure"\n          ' + anchor)
+    assert.notEqual(changed, original)
+    await writeFile(appFile, changed)
+
+    const selected = join(scratch, 'main.ts')
+    const check = runCli(selected, clock, project)
+    const [refusal] = check.diagnostics.filter(({ code }) => code === 'CL6017')
+    assert.equal(refusal.file, app)
+    assert.equal(refusal.category, 'refusal')
+    assert.ok(check.diagnostics.some(({ code }) => code === 'CL6023'))
+    assert.ok(
+      check.obligations.some(
+        ({ check, verdict }) => check === 'native-resource-handoff' && verdict === 'refuted',
+      ),
+    )
+
+    const cache = { cache: true, cacheLocation: join(directory, '.budget-cache') }
+    const lint = await guarded({ project, entry: selected, files, timeoutSeconds: 0.001 }, cache)
+    const [inspectedApp, inspectedEntry] = await lint.lintFiles([app, selected])
+    const [preserved] = messages(inspectedApp, 'CL6017')
+    assert.equal(preserved?.line, refusal.line)
+    assert.equal(preserved.column, refusal.column)
+    assert.equal(preserved.severity, 2)
+    const [budgetIssue] = messages(inspectedEntry, 'CL6023')
+    assert.match(budgetIssue?.message, /0\.001/)
+    assert.equal(messages(inspectedApp, 'CL6023').length, 1)
+    assert.deepEqual(messages(inspectedApp, 'CL6019'), [])
+    assert.deepEqual(messages(inspectedEntry, 'CL6019'), [])
+    assert.match(await readFile(cache.cacheLocation, 'utf8'), /0\.001/)
+
+    const refreshed = await guarded({ project, entry: selected, files, timeoutSeconds: 0.002 }, cache)
+    const [after] = await refreshed.lintFiles([selected])
+    const [nextIssue] = messages(after, 'CL6023')
+    assert.match(nextIssue?.message, /0\.002/)
   },
 )

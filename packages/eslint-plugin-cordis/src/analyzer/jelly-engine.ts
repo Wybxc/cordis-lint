@@ -1,8 +1,9 @@
-import { createHash } from 'node:crypto'
-import { readFileSync, readdirSync, realpathSync } from 'node:fs'
+import { fork } from 'node:child_process'
+import { createHash, type Hash } from 'node:crypto'
+import { closeSync, openSync, readFileSync, readSync, readdirSync, realpathSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
-import { isMainThread, parentPort, Worker, workerData } from 'node:worker_threads'
+import { fileURLToPath } from 'node:url'
 import {
   prepareJellyMiddleware,
   type JellyMiddlewareDelivery,
@@ -104,8 +105,13 @@ export interface JellyEngineRequest {
   readonly middlewareFlows?: readonly JellyMiddlewareFlow[]
   readonly multicastFlows?: readonly JellyMulticastFlow[]
   readonly ignoreDependencies?: boolean
+  /** Explicit opaque package boundaries for exploratory candidate analysis. */
+  readonly opaquePackages?: readonly string[]
   readonly spread?: boolean
+  /** Wall-clock deadline for the isolated analyzer process. */
   readonly timeoutSeconds?: number
+  /** V8 old-space budget for the isolated analyzer process. */
+  readonly memoryLimitMiB?: number
   readonly observeInputs?: boolean
 }
 
@@ -139,6 +145,8 @@ export interface JellyParsedInput {
   readonly sha256: string
 }
 
+export type JellyWorkerStop = 'timeout' | 'memory-limit' | 'worker-exit'
+
 export interface JellyEngineResult {
   readonly engine: typeof jellyEnginePin
   readonly inputs?: readonly JellyParsedInput[]
@@ -149,6 +157,8 @@ export interface JellyEngineResult {
     readonly errors: number
     readonly warnings: number
     readonly incomplete: boolean
+    readonly stopped?: JellyWorkerStop
+    readonly opaquePackages?: readonly string[]
     readonly issues: readonly { readonly message: string; readonly site?: JellySourceSpan }[]
   }
   readonly raw: readonly JellyCallObservation[]
@@ -271,10 +281,29 @@ export interface EngineSolver {
 const sha256 = (bytes: Buffer) => createHash('sha256').update(bytes).digest('hex')
 const spanKey = ({ file, start, end }: JellySourceSpan) => JSON.stringify([file, start, end])
 
-function verifiedEngine(engineDir: string) {
+function hashFile(hash: Hash, file: string, buffer: Buffer): void {
+  const fd = openSync(file, 'r')
+  try {
+    for (let size = readSync(fd, buffer); size; size = readSync(fd, buffer)) {
+      hash.update(buffer.subarray(0, size))
+    }
+  } finally {
+    closeSync(fd)
+  }
+}
+
+function verifiedEngineDir(engineDir: string): string {
   const root = realpathSync(engineDir)
-  const packageFile = join(root, 'package.json')
-  const metadata = JSON.parse(readFileSync(packageFile, 'utf8'))
+  const metadata = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8'))
+  const rejectPin = () =>
+    new Error('Expected the offline build of pinned Jelly revision ' + jellyEnginePin.revision)
+  if (metadata.name !== '@cs-au-dk/jelly' || metadata.version !== jellyEnginePin.version) {
+    throw rejectPin()
+  }
+  const buffer = Buffer.allocUnsafe(64 * 1024)
+  const lock = createHash('sha256')
+  hashFile(lock, join(root, 'package-lock.json'), buffer)
+  if (lock.digest('hex') !== jellyEnginePin.packageLockSha256) throw rejectPin()
   const library = join(root, 'lib')
   const hash = createHash('sha256')
   const names = readdirSync(library, { recursive: true, encoding: 'utf8' })
@@ -282,18 +311,11 @@ function verifiedEngine(engineDir: string) {
     .sort()
   for (const name of names) {
     hash.update(name.split(sep).join('/') + '\0')
-    hash.update(readFileSync(join(library, name)))
+    hashFile(hash, join(library, name), buffer)
     hash.update('\0')
   }
-  if (
-    metadata.name !== '@cs-au-dk/jelly' ||
-    metadata.version !== jellyEnginePin.version ||
-    sha256(readFileSync(join(root, 'package-lock.json'))) !== jellyEnginePin.packageLockSha256 ||
-    hash.digest('hex') !== jellyEnginePin.compiledJavaScriptSha256
-  ) {
-    throw new Error('Expected the offline build of pinned Jelly revision ' + jellyEnginePin.revision)
-  }
-  return createRequire(packageFile)
+  if (hash.digest('hex') !== jellyEnginePin.compiledJavaScriptSha256) throw rejectPin()
+  return root
 }
 
 function ownDataProperties(node: EngineNode | undefined): Map<string, EngineNode> | undefined {
@@ -357,13 +379,17 @@ function directOwnRecordReturns(functionNode: EngineNode): EngineNode[] {
   return values.filter((value) => ownDataProperties(value)?.has('then') === false)
 }
 
+function insideBaseDirectory(baseDir: string, file: string): boolean {
+  const local = relative(baseDir, file)
+  return local !== '..' && !local.startsWith('..' + sep) && !isAbsolute(local)
+}
+
 function sourceFiles(baseDir: string) {
   const files = new Map<string, { file: string; text: string; sha256: string } | undefined>()
   return (path: string) => {
     if (files.has(path)) return files.get(path)
     const file = realpathSync(resolve(baseDir, path))
-    const local = relative(baseDir, file)
-    if (local === '..' || local.startsWith('..' + sep) || isAbsolute(local)) {
+    if (!insideBaseDirectory(baseDir, file)) {
       files.set(path, undefined)
       return
     }
@@ -406,8 +432,8 @@ function useProjectConfig(
   }
 }
 
-async function observe(request: JellyEngineRequest): Promise<JellyEngineResult> {
-  const load = verifiedEngine(request.engineDir)
+export async function observeJelly(request: JellyEngineRequest): Promise<JellyEngineResult> {
+  const load = createRequire(join(verifiedEngineDir(request.engineDir), 'package.json'))
   const baseDir = realpathSync(request.baseDir)
   const compiler = load('typescript') as typeof import('typescript')
   const resolver = request.observeInputs ? observeJellyResolver(compiler.sys) : undefined
@@ -781,6 +807,7 @@ async function observe(request: JellyEngineRequest): Promise<JellyEngineResult> 
     printProgress: false,
     tty: false,
     ignoreDependencies: request.ignoreDependencies ?? false,
+    excludePackages: request.opaquePackages,
     timeout: request.timeoutSeconds,
     spread: request.spread ?? false,
     approx: false,
@@ -792,6 +819,9 @@ async function observe(request: JellyEngineRequest): Promise<JellyEngineResult> 
     Operations.prototype.callFunction = original
   }
 
+  if (solver.diagnostics.timeout) {
+    return stopped('timeout', budgetFor(request))
+  }
   const f = solver.fragmentState
   const global = solver.globalState
   const functionSpans = new Map<EngineFunctionInfo, JellySourceSpan>()
@@ -1379,6 +1409,7 @@ async function observe(request: JellyEngineRequest): Promise<JellyEngineResult> 
     addModeled('reaction-activation', site, entry),
   )
   if (modeledCalls.length > previousCalls && !interrupted()) await propagate()
+  if (d.timeout) return stopped('timeout', budgetFor(request))
   const issues: JellyEngineResult['diagnostics']['issues'][number][] = []
   for (const [node, messages] of f.errors) {
     const site = node && nodeSpan(node)
@@ -1390,6 +1421,12 @@ async function observe(request: JellyEngineRequest): Promise<JellyEngineResult> 
     issues.push({ message: 'Jelly could not parse ' + file })
   }
   if (!consistentInputs) issues.push({ message: 'A module changed between Jelly parses.' })
+  const opaquePackages = request.opaquePackages ?? []
+  if (opaquePackages.length) {
+    issues.push({
+      message: 'Jelly treated ' + opaquePackages.join(', ') + ' as opaque packages.',
+    })
+  }
   return {
     engine: jellyEnginePin,
     ...(resolver && { inputs: [...parsedInputs.values()], resolverInputs: resolver.rows() }),
@@ -1398,7 +1435,8 @@ async function observe(request: JellyEngineRequest): Promise<JellyEngineResult> 
       functions: d.functions,
       errors: d.errors,
       warnings: d.warnings,
-      incomplete: d.errors > 0 || interrupted() || !consistentInputs,
+      incomplete: d.errors > 0 || interrupted() || !consistentInputs || opaquePackages.length > 0,
+      ...(opaquePackages.length && { opaquePackages }),
       issues,
     },
     raw,
@@ -1423,40 +1461,153 @@ async function observe(request: JellyEngineRequest): Promise<JellyEngineResult> 
   }
 }
 
-type EngineReply =
+export type JellyEngineReply =
   | { readonly ok: true; readonly result: JellyEngineResult }
   | { readonly ok: false; readonly error: Error }
 
-/** Query a separate engine worker so process-local options and hooks cannot cross requests. */
-export function analyzeJelly(request: JellyEngineRequest): Promise<JellyEngineResult> {
-  return new Promise((resolve, reject) => {
-    const worker = new Worker(new URL(import.meta.url), {
-      workerData: { cordisJelly: request },
-      execArgv: [],
-      stdout: true,
-      stderr: true,
-    })
-    worker.stdout.resume()
-    worker.stderr.resume()
-    worker.once('message', (reply: EngineReply) => {
-      if (reply.ok) resolve(reply.result)
-      else reject(reply.error)
-    })
-    worker.once('error', reject)
-    worker.once('exit', (code) => {
-      reject(new Error('The Jelly worker exited before reporting observations (exit ' + code + ').'))
-    })
-  })
+const defaultTimeoutSeconds = 60
+const defaultMemoryLimitMiB = 768
+const maximumTimerMilliseconds = 2_147_483_647
+
+interface ExecutionBudget {
+  readonly timeoutSeconds: number
+  readonly memoryLimitMiB: number
 }
 
-if (!isMainThread && parentPort && workerData?.cordisJelly) {
-  const port = parentPort
-  const send = (reply: EngineReply) => {
-    port.postMessage(reply)
-    port.close()
+function budgetFor(request: JellyEngineRequest): ExecutionBudget {
+  const timeoutSeconds = request.timeoutSeconds ?? defaultTimeoutSeconds
+  const memoryLimitMiB = request.memoryLimitMiB ?? defaultMemoryLimitMiB
+  if (
+    !Number.isFinite(timeoutSeconds) ||
+    timeoutSeconds <= 0 ||
+    timeoutSeconds * 1_000 > maximumTimerMilliseconds
+  ) {
+    throw new RangeError('Expected a positive Jelly timeout within the Node timer range.')
   }
-  void observe(workerData.cordisJelly as JellyEngineRequest).then(
-    (result) => send({ ok: true, result }),
-    (cause) => send({ ok: false, error: cause instanceof Error ? cause : new Error(String(cause)) }),
-  )
+  if (!Number.isSafeInteger(memoryLimitMiB) || memoryLimitMiB < 32) {
+    throw new RangeError('Expected a Jelly memory limit of at least 32 MiB.')
+  }
+  return { timeoutSeconds, memoryLimitMiB }
+}
+
+function normalizeOpaquePackages(packages: readonly string[] = []): string[] {
+  const packageName = /^(?:@[a-z0-9][a-z0-9._~-]*\/)?[a-z0-9][a-z0-9._~-]*$/i
+  if (
+    !Array.isArray(packages) ||
+    ![...packages].every((name) => typeof name === 'string' && packageName.test(name))
+  ) {
+    throw new RangeError('Expected exact package names for Jelly opaque package boundaries.')
+  }
+  return [...new Set(packages)].sort()
+}
+
+function stopped(
+  reason: JellyWorkerStop,
+  budget: ExecutionBudget,
+  detail?: number | NodeJS.Signals | null,
+): JellyEngineResult {
+  const message =
+    reason === 'timeout'
+      ? 'Jelly reached its ' + budget.timeoutSeconds + ' second execution deadline.'
+      : reason === 'memory-limit'
+        ? 'Jelly exhausted its ' + budget.memoryLimitMiB + ' MiB V8 old-space budget.'
+        : 'The Jelly worker exited before reporting observations' +
+          (detail == null ? '.' : ' (' + detail + ').')
+  return {
+    engine: jellyEnginePin,
+    diagnostics: {
+      modules: 0,
+      functions: 0,
+      errors: 0,
+      warnings: 0,
+      incomplete: true,
+      stopped: reason,
+      issues: [{ message }],
+    },
+    raw: [],
+    augmented: [],
+    modeledCalls: [],
+    resourceTransfers: [],
+    reactionDeliveries: [],
+    startupDeliveries: [],
+    timerDeliveries: [],
+    middlewareDeliveries: [],
+    multicastDeliveries: [],
+    unresolved: [],
+  }
+}
+
+/** Isolate engine globals and heap failure from CLI and ESLint processes. */
+export async function analyzeJelly(request: JellyEngineRequest): Promise<JellyEngineResult> {
+  const budget = budgetFor(request)
+  const opaquePackages = normalizeOpaquePackages(request.opaquePackages)
+  // A bad engine or missing root is a setup error, even with a very short analysis budget.
+  const engineDir = verifiedEngineDir(request.engineDir)
+  const baseDir = realpathSync(request.baseDir)
+  const projectConfig = request.projectConfig && realpathSync(resolve(baseDir, request.projectConfig))
+  if (!request.entries.length) throw new Error('Jelly requires at least one source entry.')
+  const entries = request.entries.map((entry) => {
+    const file = realpathSync(resolve(baseDir, entry))
+    if (!insideBaseDirectory(baseDir, file)) {
+      throw new Error('Jelly entry is outside the analysis base directory: ' + entry)
+    }
+    return file
+  })
+  const runner = realpathSync(fileURLToPath(new URL('./jelly-worker-process.js', import.meta.url)))
+  const env = { ...process.env }
+  // Analyzer options and preloads belong to this isolated process, even when the host sets NODE_OPTIONS.
+  delete env.NODE_OPTIONS
+  return new Promise((resolve, reject) => {
+    const worker = fork(runner, [], {
+      env,
+      execArgv: ['--max-old-space-size=' + budget.memoryLimitMiB],
+      stdio: ['ignore', 'ignore', 'pipe', 'ipc'],
+      serialization: 'advanced',
+    })
+    let reply: JellyEngineReply | undefined
+    let workerError: Error | undefined
+    let invalidRequest: { readonly cause: unknown } | undefined
+    let expired = false
+    let stderr = ''
+    worker.stderr?.setEncoding('utf8')
+    worker.stderr?.on('data', (text: string) => {
+      stderr = (stderr + text).slice(-16_384)
+    })
+    const timer = setTimeout(() => {
+      expired = true
+      worker.kill('SIGKILL')
+    }, budget.timeoutSeconds * 1_000)
+    worker.once('exit', () => clearTimeout(timer))
+    worker.once('message', (message: JellyEngineReply) => {
+      reply = message
+    })
+    worker.on('error', (error) => {
+      workerError ??= error
+    })
+    worker.once('close', (code, signal) => {
+      clearTimeout(timer)
+      if (invalidRequest) reject(invalidRequest.cause)
+      else if (workerError && worker.pid === undefined) reject(workerError)
+      else if (expired) resolve(stopped('timeout', budget))
+      else if (reply && !reply.ok) reject(reply.error)
+      else if (reply?.ok && code === 0) resolve(reply.result)
+      else if (/^FATAL ERROR: .*heap out of memory/im.test(stderr))
+        resolve(stopped('memory-limit', budget))
+      else resolve(stopped('worker-exit', budget, signal ?? code))
+    })
+    try {
+      worker.send(
+        { ...request, ...budget, engineDir, baseDir, projectConfig, entries, opaquePackages },
+        (error) => {
+          if (error) {
+            workerError ??= error
+            worker.kill('SIGKILL')
+          }
+        },
+      )
+    } catch (error) {
+      invalidRequest = { cause: error }
+      worker.kill('SIGKILL')
+    }
+  })
 }

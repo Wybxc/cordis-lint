@@ -40,6 +40,7 @@ const sourceCodes = {
   EFFECTS_JELLY_UNPROVEN: 'CL6020',
   EFFECTS_JELLY_MIDDLEWARE_COVERAGE: 'CL6021',
   EFFECTS_JELLY_MULTICAST_COVERAGE: 'CL6022',
+  EFFECTS_JELLY_ENGINE_INCOMPLETE: 'CL6023',
 } as const
 
 export const sourceDiagnosticCatalog: Readonly<Record<string, { title: string; description: string }>> =
@@ -214,6 +215,11 @@ export const sourceDiagnosticCatalog: Readonly<Record<string, { title: string; d
       title: 'Incomplete Jelly coverage for a multicast route',
       description:
         'Establish the exact listener registration and dispatch separately. Registration alone does not admit a listener.',
+    },
+    CL6023: {
+      title: 'Jelly analysis did not complete',
+      description:
+        'Strict checks require complete candidate analysis. Check the reported limit or engine issue before relying on candidate coverage.',
     },
   }
 

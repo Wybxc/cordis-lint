@@ -15,19 +15,21 @@ let fact input =
       { Coverage.slot = natural slot; target }
   | _ -> invalid_arg "Expected SLOT:TARGET or SLOT:o"
 
-let audit grounds proposed sought proved =
+let audit complete grounds proposed sought proved =
   let grounds = List.map fact (items grounds) in
   let proposed = List.map fact (items proposed) in
   let sought = natural sought in
   let proved = List.map natural (items proved) in
-  match Coverage.audit_adapter { Coverage.grounds; forwarding = [] } proposed sought proved with
-  | Certified -> print_endline "Certified"
-  | MissingFact { slot; target } ->
+  match Coverage.audit_completed_adapter (bool_of_string complete)
+      { Coverage.grounds; forwarding = [] } proposed sought proved with
+  | None -> print_endline "IncompleteEngine"
+  | Some Certified -> print_endline "Certified"
+  | Some (MissingFact { slot; target }) ->
       let name = match target with Coverage.Open -> "Open" | Known id -> string_of_int id in
       Printf.printf "MissingFact %d %s\n" slot name
-  | OpenSite -> print_endline "OpenSite"
-  | EmptySite -> print_endline "EmptySite"
-  | UnprovedTarget id -> Printf.printf "UnprovedTarget %d\n" id
+  | Some OpenSite -> print_endline "OpenSite"
+  | Some EmptySite -> print_endline "EmptySite"
+  | Some (UnprovedTarget id) -> Printf.printf "UnprovedTarget %d\n" id
 
 let handoff source engine_complete acquire factory release close proposed =
   let source =
@@ -74,7 +76,8 @@ let handoff source engine_complete acquire factory release close proposed =
 
 let () =
   match Array.to_list Sys.argv with
-  | [_; grounds; proposed; sought; proved] -> audit grounds proposed sought proved
+  | [_; "coverage"; complete; grounds; proposed; sought; proved] ->
+      audit complete grounds proposed sought proved
   | [_; "handoff"; source; complete; acquire; factory; release; close; proposed] ->
       handoff source complete acquire factory release close proposed
   | _ -> invalid_arg "Expected a coverage audit or handoff query"

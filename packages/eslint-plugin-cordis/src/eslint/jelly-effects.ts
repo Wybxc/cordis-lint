@@ -139,7 +139,9 @@ export async function createJellyEffectsConfig({
     if (previous) previous.push(issue)
     else diagnostics.set(path, [issue])
   }
+  const engineIncomplete = lintReport?.diagnostics.find(({ stableCode }) => stableCode === 'CL6023')
   for (const issue of lintReport?.diagnostics ?? []) {
+    if (issue === engineIncomplete) continue
     if (issue.category === 'refusal' || strict) add({ ...issue, detail: renderDiagnostic(issue) })
   }
   if (strict && lintReport) {
@@ -223,6 +225,14 @@ export async function createJellyEffectsConfig({
             currentText(context.sourceCode.text, source)
           if (prepared && services?.program === prepared.program && sameBuffer && prepared.current()) {
             for (const issue of diagnostics.get(file) ?? []) putDiagnostic(context, node, issue, file)
+            if (strict && engineIncomplete) {
+              putDiagnostic(
+                context,
+                node,
+                { file, line: 1, column: 1, detail: renderDiagnostic(engineIncomplete) },
+                file,
+              )
+            }
             return
           }
           if (strict) {

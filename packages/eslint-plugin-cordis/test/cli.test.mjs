@@ -663,3 +663,51 @@ test('Jelly-backed checks require an explicit direct-effects entry', (context) =
   assert.equal(unavailable.stdout, '')
   assert.match(unavailable.stderr, /no-engine/)
 })
+
+test('Jelly budget arguments reject invalid values and preserve unavailable engine errors', (context) => {
+  const { cwd, file, run } = fixture(context)
+  file('app.ts', 'export const example = 1')
+  file('project.json', { files: ['app.ts'] })
+  const cli = ['candidates', '--jelly', './no-engine', '--project', 'project.json', '--entry', 'app.ts']
+  for (const [flag, value] of [
+    ['--jelly-timeout', '0'],
+    ['--jelly-memory', '31'],
+    ['--jelly-memory', '32.5'],
+  ]) {
+    const invalid = run(...cli, flag, value)
+    assert.equal(invalid.status, 2)
+    assert.equal(invalid.stdout, '')
+    assert.match(invalid.stderr, new RegExp(flag))
+  }
+  for (const [flag, value] of [
+    ['--jelly-timeout', '1'],
+    ['--jelly-memory', '32'],
+    ['--jelly-opaque-package', 'cordis'],
+  ]) {
+    const withoutEngine = run('check', '--effects', '--project', 'project.json', flag, value)
+    assert.equal(withoutEngine.status, 2)
+    assert.equal(withoutEngine.stdout, '')
+    assert.match(withoutEngine.stderr, /requires?\b.*Jelly|requires?\b.*--jelly/i)
+  }
+  const unavailable = run(...cli, '--jelly-timeout', '0.001')
+  assert.equal(unavailable.status, 2)
+  assert.equal(unavailable.stdout, '')
+  assert.match(unavailable.stderr, /no-engine/)
+
+  mkdirSync(join(cwd, 'wrong-engine', 'lib'), { recursive: true })
+  file('wrong-engine/package.json', { name: '@cs-au-dk/jelly', version: '0.0.0' })
+  const unpinned = run(
+    'candidates',
+    '--jelly',
+    'wrong-engine',
+    '--project',
+    'project.json',
+    '--entry',
+    'app.ts',
+    '--jelly-timeout',
+    '0.001',
+  )
+  assert.equal(unpinned.status, 2)
+  assert.equal(unpinned.stdout, '')
+  assert.match(unpinned.stderr, /pinned Jelly revision/)
+})

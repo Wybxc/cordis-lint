@@ -331,6 +331,23 @@ Proof.
     now apply Nat.eqb_eq in Equal as ->.
 Qed.
 
+(** Candidate observations are usable only when the engine reported completion.
+    The host establishes the flag; the finite certificate cannot infer it. *)
+Definition audit_completed_adapter (complete : bool) g proposed sought proofs :=
+  if complete then Some (audit_adapter g proposed sought proofs) else None.
+
+Theorem completed_adapter_certificate_requires_completion complete g proposed sought proofs :
+  audit_completed_adapter complete g proposed sought proofs = Some Certified ->
+  complete = true /\
+  (~ adapter_reaches g (fact sought Open) /\
+   forall id, adapter_reaches g (fact sought (Known id)) -> In id proofs).
+Proof.
+  destruct complete; [cbn|discriminate].
+  intros Accepted. split; [reflexivity|].
+  apply (audited_adapter_targets_are_proved g proposed sought proofs).
+  now injection Accepted.
+Qed.
+
 Theorem omitted_adapter_path_reports_missing_fact g proposed sought proofs missing :
   adapter_reaches g missing ->
   ~ In missing proposed ->
@@ -470,3 +487,5 @@ Print Assumptions CoverageCertificate.audited_adapter_targets_are_proved.
 Print Assumptions CoverageCertificate.omitted_adapter_path_reports_missing_fact.
 Print Assumptions CoverageCertificate.missing_selected_context_is_reported.
 Print Assumptions CoverageCertificate.audit_open_site_exact.
+
+Print Assumptions CoverageCertificate.completed_adapter_certificate_requires_completion.
