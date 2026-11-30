@@ -1869,10 +1869,17 @@ the native adapter match the preceding pin.
 [External-read lockstep suite](https://github.com/alpha-beta-eta/cordis-rocq/commit/482fd8f15c1032b5e98220c826896b722de2044d) ·
 [Upstream longer run](https://github.com/alpha-beta-eta/cordis-rocq/commit/a66947812e93fb6ca9a5e55c2a1453975c5a8779)
 
-The current `c5a76ee` pin documents the direct semantics and its position
+The `c5a76ee` revision documents the direct semantics and its position
 among the upstream layers. The Rocq theories, manifests, native adapter,
 extracted differential checker and fixtures match the preceding revision.
 [Upstream direct semantics](https://github.com/alpha-beta-eta/cordis-rocq/blob/c5a76eecd085b5fb4a6c02bd3265c2b10f638430/docs/DIRECT-SEMANTICS.md)
+
+The current `64d018b` pin adds the upstream layer-over-contributions
+theory. Its core build and nine selected assumption checks pass with
+Rocq 9.3. The layer results are stated for the upstream semantic
+model and its coverage and endpoint premises. The native EDSL adapter
+and differential fixtures match the preceding pin.
+[Upstream Layer.v](https://github.com/alpha-beta-eta/cordis-rocq/blob/64d018b46160fb24c49dbd81483a36f6b6d86a22/theories/Services/Layer.v)
 
 ### Finite Jelly coverage
 
