@@ -1,0 +1,181 @@
+import assert from 'node:assert/strict'
+import { checkReplay, wireDirectLifecycle } from './direct-lifecycle.mjs'
+
+function one(trace, predicate, label) {
+  const matches = trace.flatMap((event, index) => (predicate(event) ? [{ event, index }] : []))
+  assert.equal(matches.length, 1, label)
+  return matches[0]
+}
+
+function assertBefore(earlier, later, label) {
+  assert.ok(earlier < later, label)
+}
+
+function validateNativeToolIngress({ trace, checkpoints, native }) {
+  const { entered, claimed, freshSettled, physicalClose, oldSettled, drained } = checkpoints
+  for (const [label, index] of Object.entries(checkpoints))
+    assert.ok(Number.isSafeInteger(index) && 0 <= index && index <= trace.length, label)
+  assertBefore(entered, claimed, 'Cancellation and cleanup follow old entry.')
+  assertBefore(claimed, freshSettled, 'The fresh native call settles during the held cleanup.')
+  assert.ok(freshSettled <= physicalClose, 'The old process stays alive during the fresh call.')
+  assertBefore(physicalClose, oldSettled, 'The old native outcome follows process closure.')
+  assert.ok(physicalClose <= drained, 'Ingress drain follows process closure.')
+
+  const { old, fresh } = native
+  assert.equal(typeof old.token, 'symbol')
+  assert.equal(typeof fresh.token, 'symbol')
+  assert.notEqual(old.token, fresh.token, 'Reusing a native call ID mints a fresh execution token.')
+  assert.equal(typeof old.callId, 'string')
+  assert.equal(old.callId, fresh.callId)
+  assert.ok(old.scope && typeof old.scope === 'object', 'The native dispatch has a scoped owner.')
+  assert.equal(old.scope, fresh.scope, 'The overlapping native calls use the same DSH scope.')
+
+  const roots = trace.flatMap((event, index) => (event.kind === 'call' ? [{ event, index }] : []))
+  assert.equal(roots.length, 2, 'Exactly the old and fresh native calls arrive in Cordis.')
+  const [oldRoot, freshRoot] = roots
+  assertBefore(oldRoot.index, entered, 'Old managed admission precedes its entry checkpoint.')
+  assert.ok(claimed <= freshRoot.index, 'Fresh admission starts while old cleanup is held.')
+  assertBefore(freshRoot.index, freshSettled, 'Fresh admission precedes native settlement.')
+  assert.notEqual(oldRoot.event.call, freshRoot.event.call)
+  assert.notEqual(
+    oldRoot.event.owner,
+    freshRoot.event.owner,
+    'Replacement has a fresh owner generation.',
+  )
+
+  for (const { event: call, index } of roots) {
+    const route = one(
+      trace,
+      (event) => event.kind === 'route' && event.request === call.request,
+      'route',
+    )
+    const selection = one(
+      trace,
+      (event) => event.kind === 'select' && event.request === call.request,
+      'selection',
+    )
+    const registration = one(
+      trace,
+      (event) =>
+        event.kind === 'own' &&
+        event.generation === call.owner &&
+        event.token === call.registration &&
+        event.resource === 'registry',
+      'owned callback registration',
+    )
+    assert.equal(route.event.caller ?? null, null, 'Each native entry is a host dispatch.')
+    assert.equal(route.event.work ?? null, null)
+    assert.equal(route.event.result, 'value')
+    assert.equal(route.event.generation, call.registry)
+    assert.deepEqual(selection.event.registrations, [call.registration])
+    assert.deepEqual(registration.event.binding, [route.event.service, call.registry])
+    assert.ok(
+      registration.index < route.index && route.index < selection.index && selection.index < index,
+    )
+    assert.ok(call.pins.includes(call.owner) && call.pins.includes(call.registry))
+  }
+
+  const oldCall = oldRoot.event.call
+  const fork = one(
+    trace,
+    (event) => event.kind === 'local-scope' && event.parent === oldCall,
+    'owned child',
+  )
+  const child = fork.event.call
+  const local = (call, role) =>
+    one(
+      trace,
+      (event) => event.kind === 'invocation' && event.call === call && event.action.kind === role,
+      role,
+    )
+  const ack = (call) =>
+    one(trace, (event) => event.kind === 'ack' && event.call === call, 'outer acknowledgment')
+  const reserve = local(child, 'reserve')
+  const { action } = reserve.event
+  const acquire = local(child, 'acquired')
+  const signal = local(child, 'signal')
+  const rootSignal = local(oldCall, 'signal')
+  const claim = local(child, 'claim')
+  const release = local(child, 'released')
+  const childClosed = local(child, 'scope-closed')
+  const childAck = ack(child)
+  const parentFinished = local(oldCall, 'operation-finish')
+  const rootClosed = local(oldCall, 'scope-closed')
+  const rootAck = ack(oldCall)
+  const freshAck = ack(freshRoot.event.call)
+  for (const { event } of [acquire, claim, release]) assert.equal(event.action.ticket, action.ticket)
+  assert.equal(parentFinished.event.action.ticket, fork.event.work)
+  assert.ok(oldRoot.index < fork.index && fork.index < reserve.index && reserve.index < acquire.index)
+  assert.ok(acquire.index < entered && entered <= rootSignal.index && rootSignal.index < signal.index)
+  assert.ok(signal.index < claim.index && claim.index < claimed)
+  assertBefore(freshAck.index, freshSettled, 'The fresh receipt precedes its distinct native outcome.')
+  assert.ok(freshAck.index < physicalClose && physicalClose <= release.index)
+  assert.ok(release.index < childClosed.index && childClosed.index < childAck.index)
+  assert.ok(childAck.index < parentFinished.index && parentFinished.index < rootClosed.index)
+  assert.ok(rootClosed.index < rootAck.index && rootAck.index < oldSettled && rootAck.index < drained)
+  return { oldRoot, freshRoot, child, reserve, release, rootAck }
+}
+
+export function verifyNativeToolIngress(replay, evidence) {
+  const { trace, checkpoints, native } = evidence
+  const { oldRoot, freshRoot, child, reserve, release, rootAck } = validateNativeToolIngress(evidence)
+  const { claimed } = checkpoints
+  const replace = (role, fields) => ({ ...native, [role]: { ...native[role], ...fields } })
+  const foreignControls = [
+    { ...evidence, native: replace('old', { token: native.fresh.token }) },
+    { ...evidence, native: replace('fresh', { scope: {} }) },
+    { ...evidence, checkpoints: { ...checkpoints, physicalClose: release.index + 1 } },
+    { ...evidence, checkpoints: { ...checkpoints, oldSettled: rootAck.index } },
+    { ...evidence, checkpoints: { ...checkpoints, drained: rootAck.index } },
+  ]
+  for (const control of foreignControls)
+    assert.throws(() => validateNativeToolIngress(control), { name: 'AssertionError' })
+
+  const { ticket } = reserve.event.action
+  const receipt = (call, action) => ({ kind: 'invocation', call, action })
+  const probes = [
+    [
+      oldRoot.index,
+      { ...oldRoot.event, owner: freshRoot.event.owner, registration: freshRoot.event.registration },
+      'a different registration for the old dispatch',
+    ],
+    [
+      claimed,
+      receipt(child, { kind: 'released', ticket: ticket + 1 }),
+      'release an unreserved child ticket',
+    ],
+    [
+      claimed,
+      receipt(oldRoot.event.call, { kind: 'released', ticket }),
+      'release a child ticket on the parent',
+    ],
+    [
+      claimed,
+      receipt(child, { kind: 'scope-closed' }),
+      'close the child while physical release is held',
+    ],
+    [claimed, { kind: 'ack', call: child }, 'acknowledge the child while physical release is held'],
+    [
+      claimed,
+      { kind: 'ack', call: oldRoot.event.call },
+      'acknowledge the parent while child cleanup is held',
+    ],
+  ]
+  const commands = [
+    ...trace.map((event) => ({ command: wireDirectLifecycle(event) })),
+    { command: 'joint-complete' },
+  ]
+  const expected = checkReplay(replay, commands, 'foreign tool ingress')
+  const mutated = commands.flatMap((command, index) => [
+    ...probes
+      .filter(([at]) => at === index)
+      .map(([, event, probe]) => ({ command: wireDirectLifecycle(event), probe })),
+    command,
+  ])
+  const tested = checkReplay(replay, mutated, 'foreign tool ingress controls')
+  assert.deepEqual(
+    tested.filter((_, index) => mutated[index].probe === undefined),
+    expected,
+  )
+  return { receipts: trace.length, replayRefusals: probes.length, hostRefusals: foreignControls.length }
+}

@@ -85,3 +85,5 @@ jobs:
           node evaluation/jelly-lifecycle/dsh-windows-mcp-baseline.mjs
           --package examples/dsh-windows-mcp/fixture/node_modules/dsh-windows-mcp
           --jelly .jelly-engine > /tmp/jelly-cordis-windows-mcp-native.json
+      - run: npm --prefix examples/dsh-free-search-settings/fixture ci --ignore-scripts --legacy-peer-deps
+      - run: npm --prefix examples/dsh-free-search-settings/fixture run test:tool-ingress

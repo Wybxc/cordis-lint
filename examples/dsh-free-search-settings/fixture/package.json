@@ -35,6 +35,7 @@
     "test:coupled": "node run.mjs coupled",
     "test:scoped-reactions": "node scoped-reactions.mjs",
     "test:scoped-tools": "node scoped-tools.mjs",
+    "test:tool-ingress": "node --test native-tool-host.test.mjs managed-tool-ingress.test.mjs",
     "verify:coupled": "node verify-coupled.mjs"
   }
 }

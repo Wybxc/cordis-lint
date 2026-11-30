@@ -172,3 +172,36 @@ receives a different generation and starts with its own tool visibility.
 The fixture uses real DSH Scope and Tools packages and synthetic in-process tools.
 It exercises registry visibility and teardown without opening an Agent, profile,
 or model connection. [Managed fixture](fixture/scoped-reactions.mjs)
+
+## Native tool ingress
+
+A cached DSH tool definition can stay reachable after its managed
+registration retires. The test installs the published DSH Scope, Tools,
+and Native Executor in a single in-process host. The
+adapter forwards the execution signal and returns the captured managed
+invocation's result to the native executor.
+
+The old tool starts an owned local process. Its execution wrapper supplies
+another signal, while the host cancels the original caller's signal. The
+managed child loses its ability to start new work. The test holds process
+release while a replacement with the same native tool name completes. The
+old and fresh requests reuse one wire call ID and have distinct native
+execution tokens. An old resolved tool set cannot call the replacement,
+and an open cached managed ingress cannot select a different registration.
+
+The old native batch and managed ingress close remain pending until the
+old child has been reaped and the exact managed invocation has
+acknowledged. The captured ingress owns admission and drainage. The host
+owns withdrawal of its native registry entry.
+
+```sh
+pnpm build
+npm --prefix examples/dsh-free-search-settings/fixture ci --ignore-scripts --legacy-peer-deps
+npm --prefix examples/dsh-free-search-settings/fixture run test:tool-ingress
+```
+
+The source check follows the authored adapter's selected binding, signal
+and returned promise. The runtime fixture supplies the native executor and
+physical process evidence. Set `CORDIS_VERIFY_DSH=1` for the additional
+replay. [Runtime API](../../docs/reference/runtime.md#capture-a-callback-for-a-host-registration) ·
+[Conformance checker](../../verification/conformance/native-tool-ingress.mjs)

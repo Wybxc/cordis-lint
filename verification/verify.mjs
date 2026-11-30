@@ -527,6 +527,13 @@ await withRocqReference(
       const { verifyCoupledChronology } =
         await import('../examples/dsh-free-search-settings/fixture/verify-coupled.mjs')
       verifyCoupledChronology(chronologicalReplay)
+      const { verifyNativeToolIngress } = await import('./conformance/native-tool-ingress.mjs')
+      const { runNativeToolIngressEvidence } =
+        await import('../examples/dsh-free-search-settings/fixture/managed-tool-ingress-evidence.mjs')
+      const ingress = verifyNativeToolIngress(directReplay, await runNativeToolIngressEvidence())
+      console.log(
+        `Rocq DSH native tool ingress: ${ingress.receipts} receipts, ${ingress.replayRefusals} refused replay probes and ${ingress.hostRefusals} refused host evidence probes.`,
+      )
       const { runScopedReactionEvidence } =
         await import('../examples/dsh-free-search-settings/fixture/scoped-reactions.mjs')
       const { trace, chronology, attachments } = await runScopedReactionEvidence(api)

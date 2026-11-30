@@ -50,6 +50,18 @@ closure is checked separately from the accepted receipt history.
 [Cancellation theorem](../../verification/rocq/InvocationResourceTrace.v) ·
 [DSH installer comparison](../../examples/dsh-windows-mcp)
 
+For captured native ingress, the runtime checks exact registration and
+provider identity before entering the ordinary invocation protocol. In the
+pinned DSH execution, the same native scope and wire call ID can reach a
+fresh registration under a new execution token while the old call
+drains. The witness relates native settlement to the actual managed
+call and local-scope ACK, and checks physical process exit separately.
+The existing invocation resource theorem justifies the accepted managed
+receipt history. The host adapter and its cancellation behavior retain
+their own source and runtime premises.
+[DSH tool ingress](../../examples/dsh-free-search-settings#native-tool-ingress) ·
+[Host evidence and replay](../../verification/conformance/native-tool-ingress.mjs)
+
 [ContributionBuckets.v](../../verification/rocq/ContributionBuckets.v) relates exact
 key-bucket insertion and withdrawal to upstream `Contrib`. The built store's bucket
 observer is compared with extracted Rocq after repeated equal registrations, key
