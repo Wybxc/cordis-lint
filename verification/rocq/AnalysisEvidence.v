@@ -954,6 +954,181 @@ Proof.
   exists time. repeat split; assumption || reflexivity.
 Qed.
 
+(** Positions and identities come from one authenticated observation session.
+    An inner operation and its driver callback may settle differently. *)
+Record Timed (Event : Type) := event_at { position : nat; event : Event }.
+Arguments event_at {Event} _ _.
+Arguments position {Event} _.
+Arguments event {Event} _.
+
+Record SettledResult := result_settled {
+  settled_result : nat;
+  disposition : Settlement;
+}.
+
+Record ConsumedResult := result_consumed {
+  completing_call : Invocation;
+  consumed_result : nat;
+  driver_disposition : Settlement;
+}.
+
+Record ObservedRelease := release_observed {
+  schedule_event : Timed Invocation;
+  entry_event : Timed Receipt;
+  return_event : Timed Receipt;
+  settlement_event : Timed SettledResult;
+  consumer_event : option (Timed ConsumedResult);
+  ack_event : Timed Invocation;
+}.
+
+Definition matches_invocation actual expected :=
+  if invocation_eq_dec actual expected then true else false.
+
+Local Lemma matches_invocation_spec actual expected :
+  matches_invocation actual expected = true <-> actual = expected.
+Proof. unfold matches_invocation. destruct invocation_eq_dec; intuition discriminate. Qed.
+
+Definition check_direct_outcome path inner driver :=
+  match path with
+  | ViaWrapper _ => true
+  | DirectResult =>
+      match inner, driver with
+      | Fulfilled, Fulfilled | Rejected, Rejected => true
+      | _, _ => false
+      end
+  end.
+
+Local Lemma checked_direct_outcome_agrees path inner driver :
+  check_direct_outcome path inner driver = true -> path = DirectResult -> inner = driver.
+Proof. intros Checked ->. destruct inner, driver; cbn in Checked; congruence. Qed.
+
+Definition check_observed_release expected path use observation :=
+  match consumer_event observation with
+  | None => false
+  | Some consumer =>
+      let schedule := schedule_event observation in
+      let entry := entry_event observation in
+      let returned := return_event observation in
+      let settlement := settlement_event observation in
+      let ack := ack_event observation in
+      matches_invocation (event schedule) expected &&
+      check_scheduled_release expected (Some (event entry))
+        (consumed_result (event consumer)) path use &&
+      matches_invocation (release_call (event returned)) expected &&
+      (release_result (event returned) =? consumed_result (event consumer)) &&
+      (settled_result (event settlement) =? release_result (event entry)) &&
+      matches_invocation (completing_call (event consumer)) expected &&
+      matches_invocation (event ack) expected &&
+      check_direct_outcome path (disposition (event settlement)) (driver_disposition (event consumer)) &&
+      (position schedule <? position entry) &&
+      (position schedule <? position returned) &&
+      (position entry <=? position settlement) &&
+      (position settlement <=? position consumer) &&
+      (position returned <=? position consumer) &&
+      (position consumer <=? position ack)
+  end.
+
+Theorem checked_observed_release_has_exact_order expected path use observation :
+  check_observed_release expected path use observation = true ->
+  let schedule := schedule_event observation in
+  let entry := entry_event observation in
+  let returned := return_event observation in
+  let settlement := settlement_event observation in
+  let ack := ack_event observation in
+  exists consumer,
+    consumer_event observation = Some consumer /\
+    event schedule = expected /\
+    release_call (event entry) = expected /\
+    check_result (release_result (event entry)) (consumed_result (event consumer)) path use = true /\
+    release_call (event returned) = expected /\
+    release_result (event returned) = consumed_result (event consumer) /\
+    settled_result (event settlement) = release_result (event entry) /\
+    completing_call (event consumer) = expected /\
+    event ack = expected /\
+    (path = DirectResult -> disposition (event settlement) = driver_disposition (event consumer)) /\
+    position schedule < position entry /\
+    position schedule < position returned /\
+    position entry <= position settlement /\
+    position settlement <= position consumer /\
+    position returned <= position consumer /\
+    position consumer <= position ack.
+Proof.
+  unfold check_observed_release.
+  destruct (consumer_event observation) as [consumer|] eqn:Observe; [|discriminate].
+  cbn [check_scheduled_release].
+  rewrite !andb_true_iff, !matches_invocation_spec, !Nat.eqb_eq, !Nat.ltb_lt, !Nat.leb_le.
+  destruct invocation_eq_dec as [Same|Different].
+  - intros Checked. exists consumer. intuition eauto using checked_direct_outcome_agrees.
+  - intuition discriminate.
+Qed.
+
+(** The observer supplies membership in actual host events. The finite
+    check transports those observations to the requested invocation and
+    preserves the separate settlement outcomes. *)
+Theorem checked_observed_release_attests_host_receipt
+    (scheduled : Invocation -> nat -> Prop) (entered returned : Invocation -> nat -> nat -> Prop)
+    (settled : nat -> nat -> Settlement -> Prop) (acknowledged : Invocation -> nat -> Prop)
+    expected path use observation :
+  let schedule := schedule_event observation in
+  let entry := entry_event observation in
+  let driver_return := return_event observation in
+  let settlement := settlement_event observation in
+  let ack := ack_event observation in
+  scheduled (event schedule) (position schedule) ->
+  entered (release_call (event entry)) (release_result (event entry)) (position entry) ->
+  returned (release_call (event driver_return)) (release_result (event driver_return)) (position driver_return) ->
+  settled (settled_result (event settlement)) (position settlement) (disposition (event settlement)) ->
+  (forall driver, consumer_event observation = Some driver ->
+    settled (consumed_result (event driver)) (position driver) (driver_disposition (event driver))) ->
+  acknowledged (event ack) (position ack) ->
+  check_observed_release expected path use observation = true ->
+  scheduled expected (position schedule) /\
+  entered expected (release_result (event entry)) (position entry) /\
+  settled (release_result (event entry)) (position settlement) (disposition (event settlement)) /\
+  acknowledged expected (position ack) /\
+  exists driver,
+    consumer_event observation = Some driver /\
+    returned expected (consumed_result (event driver)) (position driver_return) /\
+    settled (consumed_result (event driver)) (position driver) (driver_disposition (event driver)) /\
+    position schedule < position entry /\ position schedule < position driver_return /\
+    position entry <= position settlement /\ position settlement <= position driver /\
+    position driver_return <= position driver /\ position driver <= position ack.
+Proof.
+  cbn zeta. intros Scheduled Entered Returned Settled Driver Ack Checked.
+  apply checked_observed_release_has_exact_order in Checked
+    as (consumer & Present & SameSchedule & SameEntry & _ & SameReturn & SameDriverResult
+      & SameResult & _ & SameAck & _ & Order & ReturnOrder & Entry & Consumes & DriverEnd & Acknowledges).
+  rewrite SameSchedule in Scheduled. rewrite SameEntry in Entered.
+  rewrite SameReturn, SameDriverResult in Returned.
+  rewrite SameResult in Settled. rewrite SameAck in Ack.
+  repeat split; try assumption.
+  exists consumer. repeat split; try assumption.
+  now apply Driver.
+Qed.
+
+Example rejects_swapped_release_rows_and_preserves_both_outcomes :
+  let expected := invocation 1 2 3 in
+  let other := invocation 1 2 8 in
+  let path := ViaWrapper (AwaitBeforeExit 9 4) in
+  let consumer := Some (event_at 5 (result_consumed expected 7 Rejected)) in
+  let observe scheduled driver result driver_event acknowledged ack_at :=
+    release_observed (event_at 0 scheduled) (event_at 2 (receipt expected 4))
+      (event_at 1 (receipt driver 7)) (event_at 4 (result_settled result Fulfilled))
+      driver_event (event_at ack_at acknowledged) in
+  check_observed_release expected path AwaitResult (observe expected expected 4 consumer expected 6) = true /\
+  check_observed_release expected path AwaitResult (observe other expected 4 consumer expected 6) = false /\
+  check_observed_release expected path AwaitResult (observe expected other 4 consumer expected 6) = false /\
+  check_observed_release expected path AwaitResult (observe expected expected 5 consumer expected 6) = false /\
+  check_observed_release expected path AwaitResult (observe expected expected 4 consumer other 6) = false /\
+  check_observed_release expected path AwaitResult (observe expected expected 4 consumer expected 3) = false /\
+  check_observed_release expected path AwaitResult (observe expected expected 4 None expected 6) = false /\
+  check_observed_release expected path AwaitResult
+    (observe expected expected 4 (Some (event_at 5 (result_consumed expected 6 Rejected))) expected 6) = false /\
+  check_observed_release expected path Detached (observe expected expected 4 consumer expected 6) = false.
+Proof. repeat split; reflexivity. Qed.
+
 End CheckedDriverRelease.
 
 Print Assumptions CheckedDriverRelease.checked_provider_ack_follows_exact_release.
+Print Assumptions CheckedDriverRelease.checked_observed_release_has_exact_order.
+Print Assumptions CheckedDriverRelease.checked_observed_release_attests_host_receipt.

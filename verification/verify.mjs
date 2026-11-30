@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import { verifyGuardedSourceBindings } from './conformance/lexical-binding-evidence.mjs'
+import { verifyManagedReleaseObservation } from './conformance/managed-release-observation.mjs'
 import { verifyOwnPathSource } from './conformance/own-path-evidence.mjs'
 import { verifyOrderedSourceEvidence } from './conformance/ordered-source-evidence.mjs'
 import { runAgentHarnessEvidence } from '../examples/agent-harness/acceptance.ts'
@@ -223,6 +224,7 @@ await withRocqReference(
     run,
     {
       checkOwnPaths,
+      checkManagedRelease,
       queueReplay,
       lexicalBindingReplay,
       scopedReplay,
@@ -531,6 +533,13 @@ await withRocqReference(
     verifyChronologicalGroupedObservations(chronologicalReplay, grouped)
     verifyGroupedManagedUpdates(managedUpdateReplay, grouped.dynamic, grouped.staticAssembly)
     verifyGroupedSettlementCompletion(chronologicalReplay, await runGroupedSettlementEvidence())
+    const managedReleases = await verifyManagedReleaseObservation(
+      checkManagedRelease,
+      chronologicalReplay,
+    )
+    console.log(
+      `Rocq managed release observations: ${managedReleases.joined} joined driver results, ${managedReleases.refused} refused receipt checks, ${managedReleases.sourceRefusals} refused source checks and ${managedReleases.receipts} accepted chronology receipts.`,
+    )
     verifyPublicationLeaseEvidence(chronologicalReplay, await runPublicationLeaseEvidence(api))
     verifyPublicationLeaseEvidence(
       reactionRetirementReplay,

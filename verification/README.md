@@ -346,6 +346,22 @@ that overrides adoption. Rejecting release still supplies a settlement.
 Physical cleanup and eventual acknowledgment retain separate contracts.
 [Grouped release source and runtime experiment](../evaluation/shared-semantics/README.md#managed-release-completion)
 
+The managed release verification checks the selected await site in
+the Agent Harness independently of the analyzer. It checks the report's
+source digest, driver, lease parameter, release method and byte span.
+The scratch run records the scheduled lease ticket, the exact
+close Promise, the actual Promise returned by the driver and the owner
+drain. `check_observed_release` checks the identities and the order of
+these receipts. It allows the close Promise to fulfill while the
+driver Promise rejects after a failed manifest read. It rejects a
+detached close even when the chronological replay has reached a drained
+state. That replay checks ledger transitions. The source linkage and
+receipt authenticity rely on the independent source check and the
+instrumented host run. File lifetime evidence comes from the physical
+probe, and the results apply to the measured paths.
+[Observed release verification](conformance/managed-release-observation.mjs) ·
+[Checked release lemmas](rocq/AnalysisEvidence.v)
+
 [OrderedContinuationHistory.v](rocq/OrderedContinuationHistory.v) proves that a
 sealed request retains the exact work ticket of a successful continuation use
 through all accepted later steps, including acknowledgment. Every further

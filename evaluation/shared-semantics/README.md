@@ -309,6 +309,21 @@ to settlement of the selected Promise. Fulfillment and rejection both
 count as settlement.
 [Grouped cleanup probe](grouped-cleanup.mjs)
 
+`pnpm verify` also checks an evidence chain for the same source site. An
+independent TypeScript check ties the analyzer report to the file digest,
+the resource parameter and the exact close expression. The probe then
+instruments a scratch copy and observes the Promise from that expression
+and the separate Promise returned by the driver. With a failed manifest
+read, the first fulfills and the latter rejects with the original error.
+Both settle before retirement acknowledges the release. The detached
+control retires while the SQLite file still exists. Rocq rejects its
+claimed join and rejects substituted identities and premature receipts.
+The uninstrumented probe separately checks the manifest descriptor and
+SQLite file at the controlled barriers. The instrumented run records the
+observed schedule and relies on the host to supply authentic receipts.
+[Source checks](../../verification/conformance/managed-release-source.mjs) ·
+[Receipt checks](../../verification/conformance/managed-release-observation.mjs)
+
 ## Reproduce
 
 Run from the repository root with the workspace packages built.
