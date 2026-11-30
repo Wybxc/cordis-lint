@@ -35,6 +35,9 @@ import {
   type JellyTimerFlow,
 } from './jelly-timer-engine.js'
 
+import { prepareJellyHostIngress, type JellyHostIngressFlow } from './jelly-host-ingress-engine.js'
+
+export type { JellyHostIngressFlow }
 export type { JellyMiddlewareDelivery, JellyMiddlewareFlow }
 export type { JellyMulticastDelivery, JellyMulticastFlow }
 export type { JellyReactionDelivery, JellyReactionEndpoint, JellyReactionFlow }
@@ -112,6 +115,7 @@ export interface JellyEngineRequest {
   readonly timerFlows?: readonly JellyTimerFlow[]
   readonly middlewareFlows?: readonly JellyMiddlewareFlow[]
   readonly multicastFlows?: readonly JellyMulticastFlow[]
+  readonly hostIngressFlows?: readonly JellyHostIngressFlow[]
   readonly ignoreDependencies?: boolean
   /** Explicit opaque package boundaries for exploratory candidate analysis. */
   readonly opaquePackages?: readonly string[]
@@ -143,8 +147,11 @@ export interface JellyModeledCall extends Partial<PublicationLink> {
     | 'middleware-dispatch'
     | 'middleware-next'
     | 'multicast-dispatch'
+    | 'host-ingress-callback'
   readonly site: JellySourceSpan
   readonly entry: JellySourceSpan
+  /** The authored registration operand that supplies a host delivery candidate. */
+  readonly registration?: JellySourceSpan
 }
 
 export interface JellyParsedInput {
@@ -718,6 +725,18 @@ export async function observeJelly(request: JellyEngineRequest): Promise<JellyEn
       },
     }
   })
+  const hostIngressFlows = (request.hostIngressFlows ?? []).map((flow): JellyHostIngressFlow => ({
+    site: validSpan(flow.site),
+    capture: { site: validSpan(flow.capture.site), entry: validSpan(flow.capture.entry) },
+    adapter: { site: validSpan(flow.adapter.site), entry: validSpan(flow.adapter.entry) },
+    registration: {
+      ...flow.registration,
+      site: validSpan(flow.registration.site),
+      component: validSpan(flow.registration.component),
+      activation: validSpan(flow.registration.activation),
+      entry: validSpan(flow.registration.entry),
+    },
+  }))
   const endpointCalls = (endpoint: JellyReactionEndpoint) => [
     endpoint.install,
     endpoint.component,
@@ -725,6 +744,9 @@ export async function observeJelly(request: JellyEngineRequest): Promise<JellyEn
   ]
   const requestedCalls = new Set([
     ...frameworkCalls.map(({ site }) => spanKey(site)),
+    ...hostIngressFlows.flatMap(({ site, registration }) =>
+      [site, registration.site, registration.component].map(spanKey),
+    ),
     ...resourcePairs.flatMap(({ site, factory }) =>
       factory ? [site, factory.site, factory.freeze, factory.leaseFreeze].map(spanKey) : [],
     ),
@@ -855,6 +877,14 @@ export async function observeJelly(request: JellyEngineRequest): Promise<JellyEn
     functions.set(key, functions.has(key) ? null : node)
   }
   const queried = new Set(queries.map(spanKey))
+  for (const flow of hostIngressFlows) {
+    for (const site of [flow.site, flow.capture.site, flow.adapter.site]) {
+      const key = spanKey(site)
+      if (queried.has(key)) continue
+      queried.add(key)
+      queries.push(site)
+    }
+  }
   const observations = (): JellyCallObservation[] => {
     const calls = new Map<string, EngineNode | null>()
     for (const node of f.callLocations) {
@@ -893,6 +923,7 @@ export async function observeJelly(request: JellyEngineRequest): Promise<JellyEn
     site: JellySourceSpan,
     entry: JellySourceSpan,
     publication?: PublicationLink,
+    registration?: JellySourceSpan,
   ) => {
     const key = JSON.stringify([
       kind,
@@ -904,10 +935,11 @@ export async function observeJelly(request: JellyEngineRequest): Promise<JellyEn
         spanKey(publication.operationRecord),
         publication.member,
       ],
+      registration && spanKey(registration),
     ])
     if (!modeledKeys.has(key)) {
       modeledKeys.add(key)
-      modeledCalls.push({ kind, site, entry, ...publication })
+      modeledCalls.push({ kind, site, entry, ...publication, ...(registration && { registration }) })
     }
   }
   const scopes = new Map<string, EngineToken>()
@@ -1539,6 +1571,22 @@ export async function observeJelly(request: JellyEngineRequest): Promise<JellyEn
     },
     multicastFlows,
   )
+  const hostIngress = prepareJellyHostIngress(
+    {
+      solver,
+      paths,
+      functions,
+      key: spanKey,
+      rawCalls: new Map(raw.map((row) => [spanKey(row.site), row])),
+      scope: scopeAt,
+      callable: (node) => global.canonicalizeToken(new FunctionToken(node)),
+      escapeMarker: (token) =>
+        token instanceof AccessPathToken && token.ap === UnknownAccessPath.instance,
+      modeled: (site, entry, registration) =>
+        addModeled('host-ingress-callback', site, entry, undefined, registration),
+    },
+    hostIngressFlows,
+  )
   async function propagate(): Promise<void> {
     try {
       await solver.propagate('Analyzing')
@@ -1557,7 +1605,8 @@ export async function observeJelly(request: JellyEngineRequest): Promise<JellyEn
     startups.hasConstraints ||
     timers.hasConstraints ||
     middleware.hasConstraints ||
-    multicast.hasConstraints
+    multicast.hasConstraints ||
+    hostIngress.hasConstraints
   )
     await propagate()
   const previousCalls = modeledCalls.length
@@ -1566,6 +1615,7 @@ export async function observeJelly(request: JellyEngineRequest): Promise<JellyEn
   )
   if (modeledCalls.length > previousCalls && !interrupted()) await propagate()
   if (d.timeout) return stopped('timeout', budgetFor(request))
+  unresolved.push(...hostIngress.unresolved())
   const issues: JellyEngineResult['diagnostics']['issues'][number][] = []
   for (const [node, messages] of f.errors) {
     const site = node && nodeSpan(node)

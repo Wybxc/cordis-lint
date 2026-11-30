@@ -423,6 +423,7 @@ export async function withRocqReference(
               'ReactionPublication.v',
               'ReactionRetirement.v',
               'HostIngress.v',
+              'HostIngressRegistration.v',
               'JointLifecycleExtract.v',
               'GuardedLocalDischarge.v',
               'RankedGuardedChronology.v',

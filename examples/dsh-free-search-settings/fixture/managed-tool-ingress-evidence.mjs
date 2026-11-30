@@ -4,7 +4,13 @@ import { fileURLToPath } from 'node:url'
 import { createLifecycleRuntime } from 'cordis-safe'
 import { processDriver } from 'cordis-safe/process'
 import { openNativeToolHost } from './native-tool-host.mjs'
-import { captureTool, forwardManagedTool, ToolProvider, ToolWorker } from './managed-tool-ingress.ts'
+import {
+  captureTool,
+  forwardManagedTool,
+  observeManagedTool,
+  ToolProvider,
+  ToolWorker,
+} from './managed-tool-ingress.ts'
 
 const workerPath = fileURLToPath(new URL('../../dsh-windows-mcp/fixture/worker.mjs', import.meta.url))
 function alive(pid) {
@@ -29,12 +35,26 @@ function bounded(promise, stage) {
 export async function runNativeToolIngressEvidence() {
   const runtime = createLifecycleRuntime({ roots: [ToolProvider, ToolWorker], traceIngress: true })
   const trace = []
+  const ingressTrace = []
   const checkpoints = {}
   function checkpoint(name) {
     trace.push(...runtime.takeLifecycleTrace())
     checkpoints[name] = trace.length
   }
+  function oneIngress(kind) {
+    const receipts = runtime.takeIngressTrace()
+    ingressTrace.push(...receipts)
+    const matching = receipts.filter((receipt) => receipt.kind === kind)
+    assert.equal(matching.length, 1, kind + ' receipt at the observed boundary')
+    return matching[0]
+  }
   const native = {}
+  const registrations = {}
+  const managedEntries = {}
+  function entered(label, input) {
+    assert.equal(managedEntries[label], undefined, label + ' handler enters once')
+    managedEntries[label] = { label, input }
+  }
   const caller = new AbortController()
   const wrapper = new AbortController()
   const cancelled = new Error('The native caller cancelled the tool.')
@@ -45,6 +65,7 @@ export async function runNativeToolIngressEvidence() {
   const provider = runtime.install(ToolProvider, undefined)
   const old = runtime.install(ToolWorker, {
     label: 'old',
+    entered,
     driver: {
       acquire: driver.acquire,
       async release(lease) {
@@ -60,23 +81,55 @@ export async function runNativeToolIngressEvidence() {
     started: (pid, signal) => ready.resolve({ pid, signal }),
   })
   const ingress = captureTool(runtime)
+  const oldCapture = oneIngress('capture')
   const cached = captureTool(runtime)
+  oneIngress('capture')
   const forward = forwardManagedTool(ingress)
-  const wrap = (side, execute) => (args, execution) => {
-    assert.equal(native[side], undefined, side + ' executes once')
-    const { token, callId, agent: scope, signal } = execution
-    native[side] = { token, callId, scope, signal }
-    return execute(args, execution)
-  }
-
+  const toolName = 'fixture_tool'
   let host
+  function wrap(side, adapter) {
+    return observeManagedTool(adapter, (definition, forwarded, args, execution) => {
+      assert.equal(native[side], undefined, side + ' executes once')
+      const { token, callId, agent: scope, signal, toolSet, name } = execution
+      assert.equal(name, toolName)
+      assert.equal(scope, host.key)
+      assert.equal(args, execution.arguments)
+      assert.equal(host.root.tools.executable(name, scope, toolSet), definition)
+      const registration = host.root.tools.view(scope).registrations.get(name)
+      assert.equal(registration.definition, definition)
+      native[side] = {
+        token,
+        callId,
+        scope,
+        signal,
+        toolSet,
+        definition,
+        registration,
+        execute: definition.execute,
+        adapter: forwarded,
+        args,
+        dispatch: oneIngress('dispatch'),
+      }
+    })
+  }
+  function identifyRegistration(side, execute, adapter, toolSet, capture) {
+    const definition = toolSet.view(host.key).get(toolName)
+    const registration = host.root.tools.view(host.key).registrations.get(toolName)
+    assert.equal(registration.definition, definition)
+    assert.equal(definition.execute, execute)
+    registrations[side] = { definition, registration, execute, adapter, toolSet, capture }
+  }
+  const executeOld = wrap('old', forward)
+
+  let oldSet
+  let freshSet
   let fresh
   let freshIngress
   let oldPending
   let closing
   let retiring
   try {
-    host = await openNativeToolHost({ execute: wrap('old', forward) })
+    host = await openNativeToolHost({ name: toolName, execute: executeOld })
     host.scope.ctx.on('tools/execute', async (execution, next) => {
       const callerSignal = execution.signal
       execution.signal = wrapper.signal
@@ -86,7 +139,8 @@ export async function runNativeToolIngressEvidence() {
         execution.signal = callerSignal
       }
     })
-    const oldSet = await host.resolve()
+    oldSet = await host.resolve()
+    identifyRegistration('old', executeOld, forward, oldSet, oldCapture)
     const requestId = 'shared-wire-call'
     const preAborted = await host.invoke(
       { hold: true },
@@ -119,22 +173,26 @@ export async function runNativeToolIngressEvidence() {
     host.withdraw()
     fresh = runtime.install(ToolWorker, {
       label: 'fresh',
+      entered,
       driver,
       started() {
         throw new Error('Fresh request did not ask for a process.')
       },
     })
     const replacement = captureTool(runtime)
+    const freshCapture = oneIngress('capture')
     freshIngress = replacement
     const forwardFresh = forwardManagedTool(replacement)
-    host.register(wrap('fresh', forwardFresh))
+    const executeFresh = wrap('fresh', forwardFresh)
+    host.register(executeFresh)
     const stale = await host.invoke({}, new AbortController().signal, requestId, oldSet)
     assert.equal(stale.error?.info.code, 'UNKNOWN_TOOL')
     assert.equal(native.fresh, undefined)
     for (const staleIngress of [ingress, cached])
       assert.deepEqual(await staleIngress.invoke({}), { kind: 'absent' })
 
-    const freshSet = await host.resolve()
+    freshSet = await host.resolve()
+    identifyRegistration('fresh', executeFresh, forwardFresh, freshSet, freshCapture)
     const answer = await bounded(
       host.invoke({}, new AbortController().signal, requestId, freshSet),
       'fresh same-name request',
@@ -163,9 +221,12 @@ export async function runNativeToolIngressEvidence() {
     if (fresh) await runtime.dispose(fresh)
     await runtime.dispose(old)
     await runtime.dispose(provider)
+    oldSet?.dispose()
+    freshSet?.dispose()
     await host?.close()
     trace.push(...runtime.takeLifecycleTrace())
+    ingressTrace.push(...runtime.takeIngressTrace())
   }
   assert.deepEqual(runtime.inspect().cleanupFailures, [])
-  return { trace, ingressTrace: runtime.takeIngressTrace(), checkpoints, native }
+  return { trace, ingressTrace, checkpoints, native, registrations, managedEntries }
 }

@@ -85,12 +85,25 @@ export interface FrameworkResourcePair {
   readonly release: FrameworkSourceSpan
 }
 
+export interface FrameworkCallbackRegistration {
+  readonly site: FrameworkSourceSpan
+  readonly component: FrameworkSourceSpan
+  readonly activation: FrameworkSourceSpan
+  readonly entry: FrameworkSourceSpan
+  readonly service: FrameworkSourceSpan
+  readonly member: string
+  readonly key: string
+  readonly handlerIndex: number
+  readonly scopeIndex?: 1
+}
+
 export interface FrameworkModel {
   readonly kind: 'framework-candidates'
   readonly sources: Readonly<Record<string, string>>
   readonly boundaries: readonly FrameworkBoundary[]
   readonly calls: readonly FrameworkCallCandidate[]
   readonly resourcePairs: readonly FrameworkResourcePair[]
+  readonly callbackRegistrations: readonly FrameworkCallbackRegistration[]
   readonly unresolved: readonly {
     readonly site: FrameworkSourceSpan
     readonly reason: 'open-member' | 'open-binding' | 'open-entry' | 'open-namespace'
@@ -122,12 +135,79 @@ function sourceKey({ file, start, end }: FrameworkSourceSpan): string {
   return JSON.stringify([file, start, end])
 }
 
+type LiteralKey = string | number | boolean | null | readonly LiteralKey[]
+
+function literalKey(input: ts.Expression, depth: number): LiteralKey | undefined {
+  if (depth > 16) return
+  const node = unwrap(input)
+  if (ts.isStringLiteralLike(node)) return node.text
+  if (node.kind === ts.SyntaxKind.TrueKeyword) return true
+  if (node.kind === ts.SyntaxKind.FalseKeyword) return false
+  if (node.kind === ts.SyntaxKind.NullKeyword) return null
+  const number = ts.isNumericLiteral(node)
+    ? Number(node.text)
+    : ts.isPrefixUnaryExpression(node) &&
+        node.operator === ts.SyntaxKind.MinusToken &&
+        ts.isNumericLiteral(node.operand)
+      ? -Number(node.operand.text)
+      : undefined
+  if (number !== undefined && Number.isFinite(number)) return number
+  if (ts.isArrayLiteralExpression(node)) return literalTuple(node.elements, depth + 1)
+}
+
+function literalTuple(
+  expressions: readonly ts.Expression[],
+  depth = 0,
+): readonly LiteralKey[] | undefined {
+  const values: LiteralKey[] = []
+  for (const expression of expressions) {
+    const value = literalKey(expression, depth)
+    if (value === undefined) return
+    values.push(value)
+  }
+  return values
+}
+
+/** Narrow capture side to independently identifiable default callback coordinates. */
+export function capturedCallbackRegistrations(
+  syntax: Syntax,
+  capture: ts.CallExpression,
+  registrations: readonly FrameworkCallbackRegistration[],
+): readonly FrameworkCallbackRegistration[] {
+  if (capture.arguments.length !== 3) return []
+  const [reference, operation, argumentsList] = capture.arguments.map(unwrap)
+  if (!ts.isStringLiteralLike(operation) || !ts.isArrayLiteralExpression(argumentsList)) return []
+  const allocation = syntax.singleton(reference)
+  const shape = allocation && syntax.kind(allocation)
+  if (
+    !allocation ||
+    typeof shape !== 'object' ||
+    shape.projection ||
+    shape.registrations.get(operation.text) !== 'callback'
+  )
+    return []
+  const tuple = literalTuple(argumentsList.elements)
+  if (!tuple) return []
+  const key = JSON.stringify(tuple)
+  const source = allocation.getSourceFile()
+  const service = sourceKey({
+    file: realpathSync(source.fileName),
+    start: allocation.getStart(source),
+    end: allocation.getEnd(),
+  })
+  return registrations.filter(
+    (entry) =>
+      entry.member === operation.text && entry.key === key && sourceKey(entry.service) === service,
+  )
+}
+
 class FrameworkDiscovery {
   readonly #sources = new Map<ts.SourceFile, string>()
   readonly #hashes: Record<string, string> = Object.create(null)
   readonly #boundaries: FrameworkBoundary[] = []
   readonly #direct: FrameworkCallCandidate[] = []
   readonly #resourcePairs: FrameworkResourcePair[] = []
+  readonly #callbackRegistrations: FrameworkCallbackRegistration[] = []
   readonly #producers = new Map<string, Map<string, PublicationProducer>>()
   readonly #publicationInvocations: {
     site: FrameworkSourceSpan
@@ -316,6 +396,40 @@ class FrameworkDiscovery {
           argumentOffset: kind === 'multicast-listener' ? 0 : call.arguments.length - 1,
         }),
       })
+      if (
+        signature === 'callback' &&
+        callee &&
+        factory &&
+        protocol &&
+        !protocol.invocation &&
+        protocol.shape.registrations.get(callee.name) === 'callback' &&
+        this.#syntax.fromScope(factory, scope, 'ActivationScope') === 'use'
+      ) {
+        const tuple = literalTuple(call.arguments.slice(0, -1))
+        const parameters = registration.callback.parameters
+        if (
+          tuple &&
+          parameters.length <= 2 &&
+          parameters.every(
+            (parameter) =>
+              !parameter.dotDotDotToken &&
+              !parameter.initializer &&
+              (!ts.isIdentifier(parameter.name) || parameter.name.text !== 'this'),
+          )
+        ) {
+          this.#callbackRegistrations.push({
+            site: this.#span(call),
+            component,
+            activation: this.#span(scope.parent),
+            entry: this.#span(registration.callback),
+            service: protocol.service,
+            member: callee.name,
+            key: JSON.stringify(tuple),
+            handlerIndex: call.arguments.length - 1,
+            ...(parameters.length === 2 && { scopeIndex: 1 as const }),
+          })
+        }
+      }
       this.#scan(registration.callback, registration.scopeIndex, 'CallScope', component)
       return
     }
@@ -619,6 +733,7 @@ class FrameworkDiscovery {
       boundaries: this.#boundaries,
       calls: [...calls, ...this.#direct, ...publicationCalls],
       resourcePairs: this.#resourcePairs,
+      callbackRegistrations: this.#callbackRegistrations,
       unresolved: this.#unresolved,
     }
   }

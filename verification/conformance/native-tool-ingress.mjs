@@ -16,7 +16,14 @@ function assertBefore(earlier, later, label) {
   assert.ok(earlier < later, label)
 }
 
-function validateNativeToolIngress({ trace, checkpoints, native }) {
+function validateNativeToolIngress({
+  trace,
+  ingressTrace,
+  checkpoints,
+  native,
+  registrations,
+  managedEntries,
+}) {
   const { entered, claimed, freshSettled, physicalClose, oldSettled, drained } = checkpoints
   for (const [label, index] of Object.entries(checkpoints))
     assert.ok(Number.isSafeInteger(index) && 0 <= index && index <= trace.length, label)
@@ -48,7 +55,36 @@ function validateNativeToolIngress({ trace, checkpoints, native }) {
     'Replacement has a fresh owner generation.',
   )
 
-  for (const { event: call, index } of roots) {
+  assert.notEqual(registrations.old.registration, registrations.fresh.registration)
+  for (const [side, { event: call, index }] of [
+    ['old', oldRoot],
+    ['fresh', freshRoot],
+  ]) {
+    const expected = registrations[side]
+    const observed = native[side]
+    for (const field of ['definition', 'registration', 'execute', 'adapter', 'toolSet']) {
+      const value = expected[field]
+      assert.ok(value && ['object', 'function'].includes(typeof value), 'Missing native ' + field)
+      assert.equal(observed[field], expected[field], 'Exact native ' + field)
+    }
+    assert.equal(observed.registration.definition, observed.definition)
+    assert.equal(observed.definition.execute, observed.execute)
+    assert.equal(managedEntries[side].label, side)
+    assert.equal(
+      managedEntries[side].input,
+      observed.args,
+      'The authored callback receives native input.',
+    )
+
+    const { capture } = expected
+    const { dispatch } = observed
+    assert.ok(ingressTrace.includes(capture) && capture.kind === 'capture')
+    assert.ok(ingressTrace.includes(dispatch) && dispatch.kind === 'dispatch')
+    assert.equal(dispatch.ingress, capture.ingress)
+    assert.equal(dispatch.request, call.request)
+    assert.equal(capture.provider, call.registry)
+    assert.equal(capture.owner, call.owner)
+    assert.equal(capture.registration, call.registration)
     const route = one(
       trace,
       (event) => event.kind === 'route' && event.request === call.request,
@@ -73,9 +109,23 @@ function validateNativeToolIngress({ trace, checkpoints, native }) {
     assert.equal(route.event.result, 'value')
     assert.equal(route.event.generation, call.registry)
     assert.deepEqual(selection.event.registrations, [call.registration])
-    assert.deepEqual(registration.event.binding, [route.event.service, call.registry])
+    assert.deepEqual(registration.event.binding, [capture.service, capture.provider])
+    assert.equal(route.event.service, capture.service)
+    assert.equal(registration.event.position, capture.position)
+    assert.equal(selection.event.position, capture.position)
+    assert.ok(registration.index < capture.before && capture.before <= route.index)
+    assert.ok(route.index < selection.index && selection.index < index)
+    assert.equal(dispatch.before, route.index + 1)
     assert.ok(
-      registration.index < route.index && route.index < selection.index && selection.index < index,
+      !trace
+        .slice(registration.index + 1, index)
+        .some(
+          (event) =>
+            event.kind === 'claim' &&
+            event.generation === call.owner &&
+            event.token === call.registration,
+        ),
+      'The exact registration stays unclaimed until call admission.',
     )
     assert.ok(call.pins.includes(call.owner) && call.pins.includes(call.registry))
   }
@@ -122,13 +172,31 @@ function validateNativeToolIngress({ trace, checkpoints, native }) {
 }
 
 export function verifyNativeToolIngress(replay, evidence) {
-  const { trace, ingressTrace, checkpoints, native } = evidence
+  const { trace, ingressTrace, checkpoints, native, registrations, managedEntries } = evidence
   const { oldRoot, freshRoot, child, reserve, release, rootAck } = validateNativeToolIngress(evidence)
   const { claimed } = checkpoints
   const replace = (role, fields) => ({ ...native, [role]: { ...native[role], ...fields } })
   const foreignControls = [
     { ...evidence, native: replace('old', { token: native.fresh.token }) },
     { ...evidence, native: replace('fresh', { scope: {} }) },
+    { ...evidence, native: replace('fresh', { registration: registrations.old.registration }) },
+    { ...evidence, native: replace('fresh', { adapter: registrations.old.adapter }) },
+    { ...evidence, native: replace('fresh', { toolSet: registrations.old.toolSet }) },
+    { ...evidence, native: replace('fresh', { dispatch: native.old.dispatch }) },
+    {
+      ...evidence,
+      registrations: {
+        ...registrations,
+        fresh: { ...registrations.fresh, capture: registrations.old.capture },
+      },
+    },
+    {
+      ...evidence,
+      managedEntries: {
+        ...managedEntries,
+        fresh: { ...managedEntries.fresh, input: managedEntries.old.input },
+      },
+    },
     { ...evidence, checkpoints: { ...checkpoints, physicalClose: release.index + 1 } },
     { ...evidence, checkpoints: { ...checkpoints, oldSettled: rootAck.index } },
     { ...evidence, checkpoints: { ...checkpoints, drained: rootAck.index } },

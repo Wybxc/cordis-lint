@@ -55,10 +55,16 @@ registration owner and registration token at capture and dispatch. With
 host-supplied ingress and signal liveness, accepted dispatches erase to
 the ordinary route, selection, call and route-end steps. The runtime
 receipt checker joins the ingress to its ordinary dispatch request and
-requires the exact call acknowledgements before drainage. The pinned DSH
-witness independently checks native settlement and physical process exit.
-Signal delivery and native tool withdrawal depend on the host contract.
+requires the exact call acknowledgements before drainage. Given an accepted
+`Own` on the same history and no intervening claim of that entry, the
+registration theorem identifies the exact journal row at selection and
+the matching pending call after route completion. The pinned DSH witness
+matches its native registration and adapter with the managed capture.
+It also checks the authored handler's input identity, native settlement
+and physical process exit. Signal delivery and withdrawal depend on the
+host contract.
 [Ingress theorem](../../verification/rocq/HostIngress.v) ·
+[Registration theorem](../../verification/rocq/HostIngressRegistration.v) ·
 [Runtime receipt checker](../../verification/conformance/callback-ingress.mjs) ·
 [DSH tool ingress](../../examples/dsh-free-search-settings#native-tool-ingress)
 

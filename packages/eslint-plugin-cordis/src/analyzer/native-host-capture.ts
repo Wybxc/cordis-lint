@@ -182,6 +182,7 @@ export function inspectCapturedHostForwardings(program: ts.Program, source: ts.S
         adapter: at(adapter),
       },
       forwarding: inspectNativeHostForwarding(program, handler, binding.name),
+      captureOperation: origin.capture,
       captureCall,
       captureFactory,
       adapterCall,

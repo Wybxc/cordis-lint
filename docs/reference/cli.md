@@ -227,11 +227,13 @@ and reentry. [Published updater comparison](../../evaluation/jelly-lifecycle/REA
 
 With a Jelly-backed `candidates --format json` run, `hostForwardings`
 identifies supported adapters built from a successful `captureCallback`
-result. Each entry points to the authored capture and adapter and records
-whether the adapter passes the execution signal and
-returns the managed invocation. The Jelly factory edges are candidate
-evidence. Native admission, the origin of the caller's signal, and native
-settlement remain `Unknown`.
+result. Each entry records the adapter's execution-signal argument and
+whether it returns or awaits the managed invocation. For supported
+literal keys, `deliveries` names the matching managed registration and
+handler for the same protocol member. A `modeled` delivery means Jelly
+found the factory calls and propagated the handler's registration operand.
+Native admission, physical selection, signal lineage, native settlement
+and teardown remain `Unknown`.
 [DSH example](../../examples/dsh-free-search-settings#native-tool-ingress)
 
 ## Inspect Jelly candidates

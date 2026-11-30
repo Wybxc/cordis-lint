@@ -192,7 +192,10 @@ and an open cached managed ingress cannot select a different registration.
 A second test keeps the native registration and resolved tool set unchanged.
 It pauses native execution, restarts the managed provider, then releases the
 request. The cached ingress refuses admission. With live dispatch as the
-control, the same request enters the replacement provider.
+control, the same request enters the replacement provider. Another test
+withdraws and reinstalls the identical DSH tool definition and function.
+The old ToolSet rejects the reused registration, while the new ToolSet
+admits it.
 
 The old native batch and managed ingress close remain pending until the
 old child has been reaped and the exact managed invocation has
@@ -215,10 +218,13 @@ node packages/eslint-plugin-cordis/bin/cordis-lint.mjs candidates \
   --entry examples/dsh-free-search-settings/fixture/managed-tool-ingress-evidence.mjs
 ```
 
-Each `hostForwardings` row describes an authored capture, signal argument,
-and returned invocation. Strict mode reports `Unknown` for the native
-boundary. The runtime fixture supplies the native executor and physical
-process evidence. Set `CORDIS_VERIFY_DSH=1` to replay both the
+Each `hostForwardings` row identifies an authored capture, its adapter,
+and the candidate delivery to the managed handler. The raw Jelly graph
+has zero targets at that invocation in this fixture. The augmented graph
+contains one managed handler candidate. Strict mode reports `Unknown`
+for the native boundary. The running fixture observes
+the exact DSH registration and verifies that the handler receives the
+same argument object from the native executor. Set `CORDIS_VERIFY_DSH=1` to replay both the
 ordinary lifecycle and the ingress receipts. The extracted Rocq checker
 rechecks selection at capture and dispatch. The receipt checks join drain
 completion with acknowledgement of the captured calls. [Runtime API](../../docs/reference/runtime.md#capture-a-callback-for-a-host-registration) ·

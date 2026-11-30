@@ -76,6 +76,54 @@ test('an admitted native tool set cannot retarget a same-name registration', asy
   }
 })
 
+test('a stale native view rejects re-registration of the exact same tool definition', async () => {
+  const signal = new AbortController().signal
+  const name = 'fixture_tool'
+  const id = 'same-wire-id'
+  const entries = []
+  const execute = function (_, execution) {
+    entries.push({ definition: this, token: execution.token, toolSet: execution.toolSet })
+    return 'same definition'
+  }
+  const host = await openNativeToolHost({ name, execute })
+  let original
+  let replacement
+  let withdrawReplacement
+  try {
+    const registration = () => host.root.tools.view(host.key).registrations.get(name)
+    const definition = host.root.tools.get(name, host.key)
+    const first = registration()
+    assert.equal(first.definition, definition)
+    assert.equal(definition.execute, execute)
+    original = await host.resolve(signal)
+    assert.equal((await host.invoke({}, signal, id, original)).value, 'same definition')
+
+    host.withdraw()
+    withdrawReplacement = host.scope.ctx.tools.register(definition)
+    assert.equal(host.root.tools.get(name, host.key), definition)
+    assert.notEqual(registration(), first)
+    assert.equal(registration().definition, definition)
+    const stale = await host.invoke({}, signal, id, original)
+    assert.equal(stale.isError, true)
+    assert.equal(stale.error.info.code, 'UNKNOWN_TOOL')
+    assert.equal(entries.length, 1)
+
+    replacement = await host.resolve(signal)
+    assert.equal((await host.invoke({}, signal, id, replacement)).value, 'same definition')
+    assert.equal(entries.length, 2)
+    assert.equal(entries[0].definition, definition)
+    assert.equal(entries[1].definition, definition)
+    assert.equal(entries[0].toolSet, original)
+    assert.equal(entries[1].toolSet, replacement)
+    assert.notEqual(entries[0].token, entries[1].token)
+  } finally {
+    original?.dispose()
+    replacement?.dispose()
+    withdrawReplacement?.()
+    await host.close()
+  }
+})
+
 test('published Native executor rejects a call cancelled before dispatch', async () => {
   let entries = 0
   const host = await openNativeToolHost({

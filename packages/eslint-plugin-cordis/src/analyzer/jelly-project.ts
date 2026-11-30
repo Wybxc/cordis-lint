@@ -2,8 +2,12 @@ import { createHash } from 'node:crypto'
 import { readFileSync, realpathSync, statSync } from 'node:fs'
 import { dirname, isAbsolute, relative, resolve, sep } from 'node:path'
 import ts from 'typescript'
-import { analyzeEffectsSource } from './effects-source.js'
-import { inspectFrameworkModel, type FrameworkSourceSpan } from './framework-model.js'
+import { analyzeEffectsSource, effectDeclarations } from './effects-source.js'
+import {
+  capturedCallbackRegistrations,
+  inspectFrameworkModel,
+  type FrameworkSourceSpan,
+} from './framework-model.js'
 import { inspectBuiltInResources, refineBuiltInResources } from './jelly-built-in-resource.js'
 import {
   auditJellyCoverage,
@@ -12,7 +16,12 @@ import {
   multicastCallerPath,
   multicastPublisherPath,
 } from './jelly-coverage.js'
-import { analyzeJelly, type JellyParsedInput, type JellySourceSpan } from './jelly-engine.js'
+import {
+  analyzeJelly,
+  type JellyHostIngressFlow,
+  type JellyParsedInput,
+  type JellySourceSpan,
+} from './jelly-engine.js'
 import {
   inspectMiddlewareCoverage,
   refineMiddleware,
@@ -626,23 +635,64 @@ async function inspectProject(config: string, options: JellyProjectOptions) {
       return { cut, site, target }
     }),
   )
+  const syntax = effectDeclarations(program)
   const hostPaths = [...sources.values()].flatMap((source) =>
-    inspectCapturedHostForwardings(program, source).map((path) => ({
-      source: path.source,
-      forwarding: path.forwarding,
-      capture: {
+    inspectCapturedHostForwardings(program, source).map((path) => {
+      const capture = {
         site: jellySourceSpan(path.captureCall),
-        target: jellySourceSpan(path.captureFactory),
-      },
-      adapter: { site: jellySourceSpan(path.adapterCall), target: jellySourceSpan(path.adapter) },
-    })),
+        entry: jellySourceSpan(path.captureFactory),
+      }
+      const adapter = {
+        site: jellySourceSpan(path.adapterCall),
+        entry: jellySourceSpan(path.adapter),
+      }
+      const invocation =
+        path.forwarding.status === 'forwarded' &&
+        locate(sources, path.forwarding.invocation, ts.isCallExpression)
+      const site = invocation ? jellySourceSpan(invocation) : undefined
+      const registrations = site
+        ? capturedCallbackRegistrations(syntax, path.captureOperation, model.callbackRegistrations)
+        : []
+      const flows: JellyHostIngressFlow[] = site
+        ? registrations.map((registration) => ({
+            site,
+            capture,
+            adapter,
+            registration: {
+              site: authenticate(registration.site),
+              component: authenticate(registration.component),
+              activation: authenticate(registration.activation),
+              entry: authenticate(registration.entry),
+              handlerIndex: registration.handlerIndex,
+              ...(registration.scopeIndex !== undefined && { scopeIndex: registration.scopeIndex }),
+            },
+          }))
+        : []
+      return { source: path.source, forwarding: path.forwarding, capture, adapter, flows }
+    }),
+  )
+  const hostIngressFlows = hostPaths.flatMap(({ flows }) =>
+    flows.filter(({ site, capture, adapter, registration }) =>
+      [
+        site,
+        capture.site,
+        capture.entry,
+        adapter.site,
+        adapter.entry,
+        registration.site,
+        registration.component,
+        registration.activation,
+        registration.entry,
+      ].every(queryable),
+    ),
   )
   const sites = [
     ...candidates.map(({ site }) => site),
     ...cancellationCuts.flatMap(({ site }) => (site ? [site] : [])),
     ...hostPaths.flatMap(({ capture, adapter }) =>
-      [capture, adapter].flatMap(({ site, target }) => (queryable(target) ? [site] : [])),
+      [capture, adapter].flatMap(({ site, entry }) => (queryable(entry) ? [site] : [])),
     ),
+    ...hostIngressFlows.map(({ site }) => site),
     ...selected.map(({ site }) => site),
     ...(reactions?.flows.flatMap(({ caller, owner, subject }) => [
       caller,
@@ -661,6 +711,7 @@ async function inspectProject(config: string, options: JellyProjectOptions) {
     entries: [entry],
     queries,
     frameworkCalls: candidates,
+    hostIngressFlows,
     resourcePairs: [...resourcePairs, ...builtInResources.pairs].filter(
       ({ site, acquire, release, lease, factory }) =>
         [
@@ -782,7 +833,8 @@ async function inspectProject(config: string, options: JellyProjectOptions) {
       }
   const refined = new Set<string>()
   const refinements: JellyRefinement[] = []
-  for (const { entry: endpoint } of engine.modeledCalls) {
+  for (const { kind, entry: endpoint } of engine.modeledCalls) {
+    if (kind === 'host-ingress-callback') continue
     const key = spanKey(endpoint)
     const target = targets.get(key)
     const source = target && sources.get(target.file)
@@ -823,25 +875,51 @@ async function inspectProject(config: string, options: JellyProjectOptions) {
     }),
   )
   const compilerCurrent = snapshot.current()
-  const hostForwardings = hostPaths.map(({ source, forwarding, capture, adapter }) => ({
-    source,
-    forwarding: compilerCurrent
-      ? forwarding
-      : {
-          status: 'unknown' as const,
-          reason: 'The saved compiler inputs changed during Jelly analysis.',
-        },
-    candidates: {
-      capture: exactOrdinaryCall(capture.site, capture.target),
-      adapter: exactOrdinaryCall(adapter.site, adapter.target),
-    },
-    boundary: {
-      nativeAdmission: 'unknown',
-      callerSignalLineage: 'unknown',
-      nativeSettlement: 'unknown',
-    } as const,
-    verdict: 'unknown' as const,
-  }))
+  const deliveryKey = (site: JellySourceSpan, entry: JellySourceSpan, registration: JellySourceSpan) =>
+    JSON.stringify([jellySpanKey(site), jellySpanKey(entry), jellySpanKey(registration)])
+  const delivered = new Set(
+    engine.modeledCalls.flatMap(({ kind, site, entry, registration }) =>
+      kind === 'host-ingress-callback' && registration ? [deliveryKey(site, entry, registration)] : [],
+    ),
+  )
+  const hostForwardings = hostPaths.map(({ source, forwarding, capture, adapter, flows }) => {
+    const candidates = {
+      capture: exactOrdinaryCall(capture.site, capture.entry),
+      adapter: exactOrdinaryCall(adapter.site, adapter.entry),
+    }
+    return {
+      source,
+      forwarding: compilerCurrent
+        ? forwarding
+        : {
+            status: 'unknown' as const,
+            reason: 'The saved compiler inputs changed during Jelly analysis.',
+          },
+      candidates,
+      deliveries: flows.map(
+        ({ site, registration }) =>
+          ({
+            registration: registration.site,
+            handler: registration.entry,
+            candidate:
+              candidates.capture === 'exact' &&
+              candidates.adapter === 'exact' &&
+              delivered.has(deliveryKey(site, registration.entry, registration.site))
+                ? 'modeled'
+                : 'unknown',
+            verdict: 'unknown',
+          }) as const,
+      ),
+      boundary: {
+        nativeAdmission: 'unknown',
+        physicalSelection: 'unknown',
+        callerSignalLineage: 'unknown',
+        nativeSettlement: 'unknown',
+        teardown: 'unknown',
+      } as const,
+      verdict: 'unknown' as const,
+    }
+  })
   const digest = createHash('sha256')
     .update(
       JSON.stringify([
