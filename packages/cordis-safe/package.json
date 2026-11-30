@@ -7,6 +7,10 @@
     ".": {
       "types": "./lib/index.d.ts",
       "default": "./lib/index.js"
+    },
+    "./process": {
+      "types": "./lib/effects/process-resource.d.ts",
+      "default": "./lib/effects/process-resource.js"
     }
   },
   "files": [

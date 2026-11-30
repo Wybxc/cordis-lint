@@ -217,14 +217,30 @@ export function makeReport(reports: readonly AnalysisReport[], strict: boolean, 
         }
         if (
           obligation.kind === 'direct-effects' &&
+          obligation.evidence.kind === 'unproved-resource-driver'
+        ) {
+          return {
+            ...relativeLocation(obligation),
+            evidence: {
+              ...obligation.evidence,
+              driver: relativeLocation(obligation.evidence.driver),
+            },
+          }
+        }
+        if (
+          obligation.kind === 'direct-effects' &&
           obligation.evidence.kind === 'async-work-ownership'
         ) {
+          const { builtInDriver } = obligation.evidence
           return {
             ...relativeLocation(obligation),
             evidence: {
               ...obligation.evidence,
               site: relativeLocation(obligation.evidence.site),
               helpers: obligation.evidence.helpers.map(relativeLocation),
+              ...(builtInDriver && {
+                builtInDriver: { ...builtInDriver, factory: relativeLocation(builtInDriver.factory) },
+              }),
             },
           }
         }

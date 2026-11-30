@@ -30,6 +30,14 @@ independent withdrawal of owned registration tokens and permutation equivalence 
 audience after successful additions. The audience observation excludes the order and business results
 of arbitrary listener code.
 
+A process lease uses this same invocation ledger. While its exact release
+ticket is pending, the Rocq checker excludes local closure and outer
+acknowledgment even across unrelated steps. A direct-child integration
+test separately verifies that the PID is gone when the driver acknowledges
+release. The upstream EDSL process primitive uses its own host termination
+contract. [Invocation resource theorem](../../verification/rocq/InvocationResourceTrace.v) ·
+[Process conformance](../../verification/conformance/managed-process.mjs)
+
 [ContributionBuckets.v](../../verification/rocq/ContributionBuckets.v) relates exact
 key-bucket insertion and withdrawal to upstream `Contrib`. The built store's bucket
 observer is compared with extracted Rocq after repeated equal registrations, key

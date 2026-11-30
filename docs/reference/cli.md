@@ -62,6 +62,14 @@ A CL6008 refusal identifies the raw scheduling site and the expression that capt
 invocation authority beyond synchronous exit. Host callback completion and physical resource release have
 their own obligations.
 
+For a startup or invocation that selects the installed `processDriver`, ownership
+evidence includes the source factory and the driver's direct-child-close contract.
+The claim is conditional on successful admission and standard Node process
+intrinsics. Actual child exit and stream closure remain runtime observations.
+CL6024 leaves the driver contract Unknown when a managed acquisition of
+`ProcessResource` selects an opaque or structurally compatible custom driver.
+General resource ownership is checked independently.
+
 CL6009 identifies a supported callback path that submits a genuine
 `node:fs/promises.open` task and drops the corresponding completion. A
 `native-file-work` obligation includes the exact open site, helper path,

@@ -52,6 +52,55 @@ node --test tests/integration/lifecycle-effects.test.mjs
 
 [Scope reference](../reference/scopes.md)
 
+## Run a child process within a scope
+
+Declare `ProcessResource` in a component's `resources` list when an
+invocation needs its own child. The command and each argument are passed
+directly to Node's spawn API. The returned capability offers stdin writes,
+stdout and stderr reads, and exit status.
+
+```ts
+import { ProcessResource, processDriver } from 'cordis-safe/process'
+
+// Inside a handler of the component that declares ProcessResource.
+const child = await scope.acquire(
+  ProcessResource,
+  processDriver(process.execPath, ['-e', 'console.log("ready")']),
+)
+const chunk = await child.read('stdout', scope.signal)
+const exit = await child.wait(scope.signal)
+```
+
+For a shared daemon, acquire the same driver inside a startup scope and expose
+the business operations through a service. Admitted consumers keep that
+generation alive while they drain. Pass each consumer's signal to its I/O
+calls so cancellation stops its own wait. A write already submitted to stdin
+can still reach the child. Output uses normal pipe backpressure. Drain large
+outputs as the child runs before waiting for its exit.
+
+On release, the driver terminates the direct child if it is still running
+and waits for Node to confirm exit and pipe closure. The same cleanup runs
+when startup fails before a successful handoff. The contract relies on Node
+and the OS delivering the corresponding lifecycle events. Commands that
+create subprocess trees require their own tree ownership and termination
+contract. The integration test covers a retiring daemon, an interrupted
+invocation, and a refused spawn.
+
+Try the full example with a child that converts text to uppercase. The
+second command checks the same TypeScript that the first command runs.
+
+```sh
+pnpm build
+node --experimental-strip-types examples/managed-process/app.ts 'héllo, cordis!'
+node packages/eslint-plugin-cordis/bin/cordis-lint.mjs check --effects --strict \
+  --project examples/managed-process/tsconfig.json --format json
+```
+
+The strict report includes conditional ownership evidence for the installed
+driver. Other application obligations can remain Unknown.
+[Example](../../examples/managed-process/app.ts) ·
+[Managed process integration test](../../tests/integration/managed-process.test.mjs)
+
 ## Share an overwrite-style setting
 
 When several plugins need to override one host setting, give them layers on a

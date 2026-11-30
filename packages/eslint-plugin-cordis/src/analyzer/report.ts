@@ -41,6 +41,7 @@ const sourceCodes = {
   EFFECTS_JELLY_MIDDLEWARE_COVERAGE: 'CL6021',
   EFFECTS_JELLY_MULTICAST_COVERAGE: 'CL6022',
   EFFECTS_JELLY_ENGINE_INCOMPLETE: 'CL6023',
+  EFFECTS_RESOURCE_DRIVER_CONTRACT: 'CL6024',
 } as const
 
 export const sourceDiagnosticCatalog: Readonly<Record<string, { title: string; description: string }>> =
@@ -221,6 +222,11 @@ export const sourceDiagnosticCatalog: Readonly<Record<string, { title: string; d
       description:
         'Strict checks require complete candidate analysis. Check the reported limit or engine issue before relying on candidate coverage.',
     },
+    CL6024: {
+      title: 'The managed resource driver contract is unproved',
+      description:
+        'Use the installed processDriver with ProcessResource or establish the custom driver contract separately.',
+    },
   }
 
 export function sourceDiagnosticCode(rawCode: string): string {
@@ -345,6 +351,19 @@ type DirectEffectEvidence =
       readonly assumption?: 'standard-scheduler-intrinsics' | 'standard-promise-intrinsics'
     }
 
+type BuiltInResourceDriverEvidence = {
+  readonly kind: 'node-child-process'
+  readonly factory: AnalysisLocation
+  readonly completion: 'successful-release-observes-direct-child-close'
+  readonly assumption: 'standard-node-child-process-intrinsics'
+}
+
+type ResourceDriverContractEvidence = {
+  readonly kind: 'unproved-resource-driver'
+  readonly contract: 'node-child-process'
+  readonly driver: AnalysisLocation
+}
+
 type AsyncOwnershipEvidence = {
   readonly kind: 'async-work-ownership'
   readonly ownership:
@@ -352,6 +371,7 @@ type AsyncOwnershipEvidence = {
   readonly admission: 'conditional-on-success'
   readonly site: AnalysisLocation
   readonly helpers: readonly AnalysisLocation[]
+  readonly builtInDriver?: BuiltInResourceDriverEvidence
   readonly assumption?: 'standard-scheduler-intrinsics'
 }
 
@@ -504,6 +524,7 @@ export type AnalysisEvidence =
   | ElaborationEvidence
   | DirectEffectEvidence
   | AsyncOwnershipEvidence
+  | ResourceDriverContractEvidence
   | ManagedStagedRollbackEvidence
   | HostContractEvidence
   | ModuleInitializationEvidence
@@ -557,6 +578,7 @@ export interface DirectEffectObligation extends AnalysisLocation {
     | 'derivation-authority'
     | 'ordered-continuation'
     | 'async-work-ownership'
+    | 'resource-driver-contract'
     | 'native-file-release'
     | 'native-file-handoff'
     | 'native-resource-handoff'
@@ -564,6 +586,7 @@ export interface DirectEffectObligation extends AnalysisLocation {
   readonly verdict: 'verified' | 'refuted' | 'unknown'
   readonly conditionalOn?:
     | 'admitted-invocation'
+    | 'admitted-startup-resource'
     | 'activation-driver-failure'
     | 'native-file-start'
     | 'native-file-opened'
@@ -597,6 +620,7 @@ export interface DirectEffectObligation extends AnalysisLocation {
   readonly evidence:
     | DirectEffectEvidence
     | AsyncOwnershipEvidence
+    | ResourceDriverContractEvidence
     | NativeFileWorkEvidence
     | NativeFileReleaseEvidence
     | NativeFileHandoffEvidence
@@ -861,6 +885,12 @@ function freezeObligation(item: AnalysisObligation): AnalysisObligation {
         }),
       })
     }
+    if (evidence.kind === 'unproved-resource-driver') {
+      return Object.freeze({
+        ...item,
+        evidence: Object.freeze({ ...evidence, driver: Object.freeze(evidence.driver) }),
+      })
+    }
     if (evidence.kind === 'async-work-ownership') {
       return Object.freeze({
         ...item,
@@ -869,6 +899,12 @@ function freezeObligation(item: AnalysisObligation): AnalysisObligation {
           ...evidence,
           site: Object.freeze(evidence.site),
           helpers: Object.freeze(evidence.helpers.map((site) => Object.freeze(site))),
+          ...(evidence.builtInDriver && {
+            builtInDriver: Object.freeze({
+              ...evidence.builtInDriver,
+              factory: Object.freeze(evidence.builtInDriver.factory),
+            }),
+          }),
         }),
       })
     }

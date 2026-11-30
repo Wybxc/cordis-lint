@@ -1043,6 +1043,50 @@ function knownCall(input: ts.Expression, provenance: NativeProvenance): ts.CallE
   if (value && ts.isCallExpression(value) && !ts.isOptionalChain(value)) return value
 }
 
+function processResourceOrigin(node: ts.Node): boolean {
+  const file = node.getSourceFile().fileName
+  return /(?:^|[/\\])effects[/\\]process-resource\.(?:d\.)?ts$/.test(file) && inInstalledPackage(file)
+}
+
+function isInstalledProcessResource(
+  expression: ts.Expression | undefined,
+  provenance: NativeProvenance,
+): boolean {
+  const symbol = expression && valueSymbol(expression, provenance)
+  return (
+    symbol?.name === 'ProcessResource' &&
+    !!symbol.valueDeclaration &&
+    ts.isVariableDeclaration(symbol.valueDeclaration) &&
+    processResourceOrigin(symbol.valueDeclaration)
+  )
+}
+
+/** Runtime driver identity is independent of TypeScript's structural assignability. */
+function builtInResourceDriver(
+  expression: ts.Expression | undefined,
+  provenance: NativeProvenance,
+):
+  | NonNullable<
+      Extract<DirectEffectObligation['evidence'], { kind: 'async-work-ownership' }>['builtInDriver']
+    >
+  | undefined {
+  const factory = expression && knownCall(expression, provenance)
+  if (
+    !factory ||
+    factory.arguments.length < 1 ||
+    factory.arguments.length > 3 ||
+    factory.arguments.some(ts.isSpreadElement) ||
+    directFactory(factory.expression, provenance, processResourceOrigin) !== 'processDriver'
+  )
+    return
+  return {
+    kind: 'node-child-process',
+    factory: range(factory),
+    completion: 'successful-release-observes-direct-child-close',
+    assumption: 'standard-node-child-process-intrinsics',
+  }
+}
+
 type WaitBinding = 'runtime' | 'scope' | 'signal'
 
 function authenticRuntime(
@@ -2477,6 +2521,27 @@ function inspectComponent(
           officialMethod(node, provenance, 'StartupScope') === 'acquire' &&
           methodFromParameter(node.expression, 'acquire', parameter, provenance)
         ) {
+          const driver =
+            node.arguments.length === 1 && builtInResourceDriver(node.arguments[0], provenance)
+          if (driver) {
+            const site = range(node)
+            obligations.push({
+              ...site,
+              kind: 'direct-effects',
+              phase,
+              check: 'async-work-ownership',
+              verdict: 'verified',
+              conditionalOn: 'admitted-startup-resource',
+              evidence: {
+                kind: 'async-work-ownership',
+                ownership: 'framework-resource',
+                admission: 'conditional-on-success',
+                site,
+                helpers: [],
+                builtInDriver: driver,
+              },
+            })
+          }
           const handoff = sqliteStartupHandoff(node, activation, callback, provenance)
           if (handoff) {
             const { disposition } = handoff
@@ -2731,6 +2796,39 @@ function inspectComponent(
         if (host?.borrowed.length) {
           hostBorrows.push({ ...host, contracts: ['borrow-no-retention'] })
         }
+        const requestedDriver =
+          fact.verdict === 'verified' &&
+          fact.ownership === 'framework-resource' &&
+          isInstalledProcessResource(fact.node.arguments[0], provenance)
+            ? fact.node.arguments[1]
+            : undefined
+        const driver = builtInResourceDriver(requestedDriver, provenance)
+        if (requestedDriver && !driver) {
+          const location = range(requestedDriver)
+          obligations.push({
+            ...location,
+            kind: 'direct-effects',
+            phase,
+            check: 'resource-driver-contract',
+            verdict: 'unknown',
+            evidence: {
+              kind: 'unproved-resource-driver',
+              contract: 'node-child-process',
+              driver: location,
+            },
+          })
+          diagnostics.push(
+            sourceIssue(
+              {
+                code: 'EFFECTS_RESOURCE_DRIVER_CONTRACT',
+                path: [],
+                message: 'The driver for ProcessResource lacks the installed processDriver contract.',
+              },
+              'unknown',
+              location,
+            ),
+          )
+        }
         obligations.push({
           kind: 'direct-effects',
           phase,
@@ -2748,6 +2846,7 @@ function inspectComponent(
                   admission: 'conditional-on-success',
                   site: range(fact.node),
                   helpers: fact.helpers.map(range),
+                  ...(driver && { builtInDriver: driver }),
                   ...(fact.ownership === 'source-joined' && {
                     assumption: 'standard-scheduler-intrinsics',
                   }),

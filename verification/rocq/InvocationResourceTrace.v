@@ -900,6 +900,102 @@ Proof.
   unfold I.terminal_resource. intuition discriminate.
 Qed.
 
+Lemma selected_finish_occurs_in_exact_call call ticket leaked word :
+  In (I.FinishCleanup ticket leaked) (selected_actions call word) ->
+  In (J.Local call (I.FinishCleanup ticket leaked)) word.
+Proof.
+  unfold selected_actions. rewrite in_flat_map.
+  intros (command & Listed & Found).
+  assert (Selected : select_action call command = Some (I.FinishCleanup ticket leaked)).
+  { destruct (select_action call command) as [action|]; [|contradiction].
+    cbn in Found. destruct Found as [Equal|[]]. now subst action. }
+  destruct command; cbn [select_action] in Selected; try discriminate.
+  - destruct command; cbn [selected_lifecycle] in Selected; try discriminate.
+    unfold on_call in Selected. destruct (Nat.eqb _ _); discriminate.
+  - unfold on_call in Selected.
+    destruct (call =? call0) eqn:Owner; [|discriminate].
+    apply Nat.eqb_eq in Owner. injection Selected as <-. now subst call0.
+  - unfold on_call in Selected. destruct (Nat.eqb _ _); discriminate.
+  - unfold on_call in Selected. destruct (Nat.eqb _ _); discriminate.
+Qed.
+
+Lemma local_run_keeps_pending_cleanup_without_finish view before word after ticket :
+  I.local_run view before word after ->
+  nth_error (I.resources before) ticket = Some I.Releasing ->
+  (forall leaked, ~ In (I.FinishCleanup ticket leaked) word) ->
+  nth_error (I.resources after) ticket = Some I.Releasing.
+Proof.
+  intros Run Pending NoFinish.
+  assert (Prefix : ticket_history ticket
+      [I.AcquisitionSucceeded ticket; I.ClaimCleanup ticket I.BodyEnded] I.Releasing)
+    by now exists I.BodyEnded.
+  destruct (local_run_extends_exact_ticket_history _ _ _ _ _ _ _ Run Pending Prefix)
+    as (phase & At & History).
+  destruct phase; cbn [ticket_history transferred_cleanup app] in History;
+    try discriminate; try exact At.
+  all: destruct History as (reason & Receipts).
+  all: apply (f_equal (skipn 2)) in Receipts; cbn [skipn] in Receipts.
+  - exfalso. apply (NoFinish false).
+    assert (Member : In (I.FinishCleanup ticket false)
+        (filter (uses_resource_ticket ticket) word)) by (rewrite Receipts; now left).
+    now apply filter_In in Member as [Present _].
+  - exfalso. apply (NoFinish true).
+    assert (Member : In (I.FinishCleanup ticket true)
+        (filter (uses_resource_ticket ticket) word)) by (rewrite Receipts; now left).
+    now apply filter_In in Member as [Present _].
+Qed.
+
+(** An asynchronous driver may be joining a host obligation after the claim.
+    Until this exact physical call and ticket reports an outcome, other
+    transitions cannot remove its invocation-overlay holds or make either
+    acknowledgment admissible. The checker
+    does not observe the host obligation itself. *)
+Theorem accepted_cleanup_without_exact_finish_blocks_both_acks
+    before claimed word later call ticket reason view status :
+  scope_at (J.lifecycle before) call = Some (view, status) ->
+  J.next before (J.Local call (I.ClaimCleanup ticket reason)) = Some claimed ->
+  J.AcceptedTrace claimed word later ->
+  (forall leaked, ~ In (J.Local call (I.FinishCleanup ticket leaked)) word) ->
+  exists current,
+    scope_at (J.lifecycle later) call = Some (view, current) /\
+    nth_error (I.resources current) ticket = Some I.Releasing /\
+    (forall g, In g (I.pins view) ->
+      I.held (C.model (J.invocation (J.lifecycle later))) g) /\
+    J.next later (J.Local call I.Acknowledge) = None /\
+    J.next later (J.Lifecycle (D.Ack call)) = None.
+Proof.
+  intros At Claim Word NoFinish.
+  destruct (accepted_selected_local_receipt _ _ _ _ _ _ At Claim)
+    as (releasing & Claimed & LiveBefore & ClaimStep).
+  assert (Live : I.live releasing) by (inversion ClaimStep; subst; exact LiveBefore).
+  assert (Pending : nth_error (I.resources releasing) ticket = Some I.Releasing).
+  { inversion ClaimStep; subst; eapply I.replace_at_same; eassumption. }
+  destruct (accepted_joined_word_projects_selected_invocation _ _ _ _ _ _ Word Claimed)
+    as (current & Current & Run).
+  assert (StillPending : nth_error (I.resources current) ticket = Some I.Releasing).
+  { eapply local_run_keeps_pending_cleanup_without_finish; [exact Run|exact Pending|].
+    intros leaked Found. apply (NoFinish leaked).
+    now apply selected_finish_occurs_in_exact_call. }
+  assert (StillLive : I.live current).
+  { intros Acknowledged.
+    pose proof (local_word_extends_acknowledged_drain _ _ _ _ Run
+      (fun impossible => False_rect _ (Live impossible)) Acknowledged) as [_ Terminal].
+    rewrite Forall_forall in Terminal. apply nth_error_In in StillPending.
+    specialize (Terminal _ StillPending). unfold I.terminal_resource in Terminal.
+    intuition discriminate. }
+  exists current. split; [exact Current|]. split; [exact StillPending|]. split.
+  - intros g Pinned. exists call, view, current. auto.
+  - split.
+    + eapply in_flight_cleanup_blocks_scope_close; eassumption.
+    + destruct (J.next later (J.Lifecycle (D.Ack call))) as [acknowledged|] eqn:Ack; [|reflexivity].
+      apply J.accepted_ordered_projection in Ack as [OuterAck _].
+      cbn [J.lifecycle_projection J.plain_command] in OuterAck.
+      apply J.outer_ack_requires_local_scope_closed in OuterAck
+        as (captured & closed & Closed & Acknowledged & _).
+      change (scope_at (J.lifecycle later) call = Some (captured, closed)) in Closed.
+      assert (closed = current) by congruence. subst closed. contradiction.
+Qed.
+
 Theorem accepted_transfer_allows_compensation_for_failed_delivery before acquired call ticket :
   J.next before (J.Local call (I.AcquisitionSucceeded ticket)) = Some acquired ->
   exists view status claimed releasing,
@@ -1001,3 +1097,4 @@ Print Assumptions ScopedResourceTrace.accepted_transfer_never_accepts_refusal.
 Print Assumptions ScopedResourceTrace.accepted_transfer_allows_compensation_for_failed_delivery.
 Print Assumptions ScopedResourceTrace.revoked_transfer_permits_projection_receipt.
 Print Assumptions ScopedResourceTrace.accepted_post_transfer_claim_has_exact_outcome.
+Print Assumptions ScopedResourceTrace.accepted_cleanup_without_exact_finish_blocks_both_acks.

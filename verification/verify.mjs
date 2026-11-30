@@ -96,6 +96,10 @@ import { verifyDirectEffects } from './conformance/direct-effects.mjs'
 import { runAgentOrderedMiddlewareEvidence } from './conformance/agent-ordered-middleware-evidence.mjs'
 import { verifyNotebookSqliteHandoffParity } from './conformance/native-resource-handoff-parity.mjs'
 import { runAgentProjectedMulticastReplayEvidence } from './conformance/agent-projected-multicast.mjs'
+import {
+  runManagedDaemonEvidence,
+  runManagedInvocationProcessEvidence,
+} from './conformance/managed-process.mjs'
 import { runNoteMulticastReplayEvidence } from './conformance/note-multicast.mjs'
 import { verifyInvocationRuntime } from './conformance/invocation.mjs'
 import { verifyManagedTimerReplay } from './conformance/managed-timer.mjs'
@@ -552,6 +556,8 @@ await withRocqReference(
     await verifyDirectLifecycle(api, directReplay, [
       await runNoteMulticastReplayEvidence(),
       await runAgentProjectedMulticastReplayEvidence(),
+      await runManagedDaemonEvidence(api),
+      await runManagedInvocationProcessEvidence(api),
       {
         trace: guardedSource.activation.trace,
         note: 'guarded widget activation and exact TDZ rollback',

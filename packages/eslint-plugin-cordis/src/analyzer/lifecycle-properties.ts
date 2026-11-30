@@ -215,6 +215,13 @@ export const lifecyclePropertyCatalog = Object.freeze({
     'publication',
     'resource-lease',
     'provider-operation',
+    'startup',
+  ),
+  'resource-driver-contract': property(
+    'theorem-certification',
+    'One managed acquisition of a resource with a declared built-in driver contract',
+    'The installed driver identifies the paired native inverse and its completion boundary.',
+    'resource-lease',
   ),
   'native-file-release': property(
     'bug-finding',
@@ -420,6 +427,7 @@ function reasonOf(obligation: AnalysisObligation): LifecycleUnknownReason | unde
   if (obligation.verdict !== 'unknown') return
   switch (obligation.evidence.kind) {
     case 'host-contract':
+    case 'unproved-resource-driver':
     case 'late-cleanup-enrollment':
       return 'missing-contract'
     case 'direct-effect-source':
