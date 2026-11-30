@@ -78,7 +78,37 @@ Proof.
     DirectRun Projection First DirectHistory DirectBegin Located Parent Declared).
 Qed.
 
+(** Charge retries in the joint chronology to the local optional slots
+    captured at the first ordinary Begin of the physical child. *)
+Theorem first_joint_child_capture_bounds_starts_by_local_optionals
+    word last history s started id child declaration generation parent captured tail :
+  X.run Joined.adapter Joined.initial word = Some last ->
+  word = history ++ X.Lifecycle (J.Lifecycle (D.Begin id generation captured)) :: tail ->
+  DirectChildBeginBudget.ChildBeginBudget.captures_of id (P.only_direct history) = [] ->
+  X.run Joined.adapter Joined.initial history = Some s ->
+  X.next Joined.adapter s (X.Lifecycle (J.Lifecycle (D.Begin id generation captured))) = Some started ->
+  D.get (D.instances (J.direct (X.base s))) id = Some child ->
+  D.parent_generation child = Some parent ->
+  D.definition_of (J.direct (X.base s)) child = Some declaration ->
+  exists local_capture,
+    D.resolve_requirements (J.direct (X.base s)) (Some parent)
+      (filter FixedChildViews.ChildView.local_optional (D.requirements declaration)) = Some local_capture /\
+    length (DirectChildBeginBudget.ChildBeginBudget.captures_of id (P.only_direct word)) <= S (length local_capture) /\
+    length local_capture <= length (filter FixedChildViews.ChildView.local_optional (D.requirements declaration)).
+Proof.
+  intros Run Word First History Begin Located Parent Declared.
+  assert (Projection : P.only_direct word =
+    P.only_direct history ++ D.Begin id generation captured :: P.only_direct tail).
+  { rewrite Word. unfold P.only_direct at 1. rewrite flat_map_app. reflexivity. }
+  exact (FixedChildBudget.FixedChildStartBudget.first_fixed_child_capture_bounds_starts_by_local_optionals
+    _ _ _ _ _ _ _ _ _ _ _ _
+    (P.accepted_chronology_projects_exact_direct_run _ _ _ Run) Projection First
+    (P.accepted_chronology_projects_exact_direct_run _ _ _ History)
+    (P.chronological_step_keeps_exact_direct_state _ _ _ Begin) Located Parent Declared).
+Qed.
+
 End JointChildViews.
 Print Assumptions JointChildViews.accepted_child_starts_under_one_parent_cannot_gain_bindings.
 Print Assumptions JointChildViews.accepted_successive_child_starts_under_one_parent_strictly_shrink.
 Print Assumptions JointChildViews.first_joint_child_capture_bounds_all_its_accepted_starts.
+Print Assumptions JointChildViews.first_joint_child_capture_bounds_starts_by_local_optionals.

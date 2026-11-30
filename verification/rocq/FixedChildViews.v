@@ -558,6 +558,163 @@ Proof.
     History Run Parent ParentLater (eq_sym Component) Declared View View').
 Qed.
 
+(** The guard freezes capture by declaration slot, including when an
+    optional public requirement was absent in the parent. *)
+Lemma guarded_public_requirement_uses_exact_parent_capture
+    s child declaration parent episode dep :
+  D.inherited_globals_fresh s child declaration = true ->
+  D.parent_generation child = Some parent ->
+  D.episode_at s parent = Some episode ->
+  In dep (D.requirements declaration) ->
+  D.local dep = false ->
+  D.find_requirement s (Some parent) dep = D.get (D.view episode) (D.service dep).
+Proof.
+  intros Guard Parent At Member Public.
+  destruct (D.inherited_globals_fresh_export _ _ _ _ _ Guard Parent Member Public)
+    as (actual & Actual & Eligible).
+  rewrite At in Actual. injection Actual as <-.
+  unfold D.find_requirement. rewrite Public, At. cbn [D.then_check].
+  destruct (D.get (D.view episode) (D.service dep)) as [provider|];
+    cbn [D.active_option]; [now rewrite (proj1 Eligible)|reflexivity].
+Qed.
+
+Theorem guarded_public_requirements_do_not_retarget
+    s word after child later declaration parent old current :
+  O.invariant s -> D.run_checked s word = Some after ->
+  D.parent_generation child = Some parent ->
+  D.parent_generation later = Some parent ->
+  D.episode_at s parent = Some old -> D.episode_at after parent = Some current ->
+  D.inherited_globals_fresh s child declaration = true ->
+  D.inherited_globals_fresh after later declaration = true ->
+  forall dep, In dep (D.requirements declaration) -> D.local dep = false ->
+    D.find_requirement after (Some parent) dep = D.find_requirement s (Some parent) dep.
+Proof.
+  intros Inv Run Parent Later Old Current Guard GuardLater dep Member Public.
+  rewrite (guarded_public_requirement_uses_exact_parent_capture _ _ _ _ _ _
+    GuardLater Later Current Member Public).
+  rewrite (guarded_public_requirement_uses_exact_parent_capture _ _ _ _ _ _
+    Guard Parent Old Member Public).
+  now rewrite (installed_parent_keeps_exact_view _ _ _ _ _ _ Inv Run Old Current).
+Qed.
+
+Definition local_optional dep := D.local dep && D.optional dep.
+
+Lemma resolved_required_slot_is_present s parent deps view dep :
+  D.resolve_requirements s parent deps = Some view -> In dep deps ->
+  D.optional dep = false -> exists provider, D.find_requirement s parent dep = Some provider.
+Proof.
+  revert view. induction deps as [|head tail IH]; intros view Resolved Member Required;
+    [contradiction|].
+  cbn [D.resolve_requirements] in Resolved.
+  destruct (D.find_requirement s parent head) as [provider|] eqn:Selection.
+  - destruct Member as [<-|Member]; [now exists provider|].
+    destruct (D.resolve_requirements s parent tail) as [rest|] eqn:Tail; [|discriminate].
+    exact (IH _ eq_refl Member Required).
+  - destruct Member as [<-|Member]; [now rewrite Required in Resolved|].
+    destruct (D.optional head); [exact (IH _ Resolved Member Required)|discriminate].
+Qed.
+
+Lemma resolve_requirements_agrees_on_slots s after parent deps :
+  (forall dep, In dep deps -> D.find_requirement s parent dep = D.find_requirement after parent dep) ->
+  D.resolve_requirements s parent deps = D.resolve_requirements after parent deps.
+Proof.
+  induction deps as [|head tail IH]; intro Same; [reflexivity|].
+  cbn [D.resolve_requirements]. rewrite (Same head (or_introl eq_refl)).
+  rewrite IH; [reflexivity|intros dep Member; now apply Same; right].
+Qed.
+
+Lemma resolved_requirement_partition s parent (test : D.Dependency -> bool) deps view :
+  D.resolve_requirements s parent deps = Some view ->
+  exists chosen other,
+    D.resolve_requirements s parent (filter test deps) = Some chosen /\
+    D.resolve_requirements s parent (filter (fun dep => negb (test dep)) deps) = Some other /\
+    length view = length chosen + length other.
+Proof.
+  revert view. induction deps as [|dep tail IH]; intros view Resolved.
+  - injection Resolved as <-. now exists [], [].
+  - cbn [D.resolve_requirements] in Resolved.
+    destruct (D.find_requirement s parent dep) as [provider|] eqn:Selected.
+    + destruct (D.resolve_requirements s parent tail) as [rest|] eqn:Rest; [|discriminate].
+      cbn [option_map] in Resolved. injection Resolved as <-.
+      destruct (IH _ eq_refl) as (chosen & other & Chosen & Other & Size).
+      cbn [filter]. destruct (test dep); cbn [negb D.resolve_requirements]; rewrite Selected.
+      * exists ((D.service dep, provider) :: chosen), other. rewrite Chosen, Other.
+        cbn [option_map length]. repeat split; lia.
+      * exists chosen, ((D.service dep, provider) :: other). rewrite Chosen, Other.
+        cbn [option_map length]. repeat split; lia.
+    + destruct (D.optional dep) eqn:Optional; [|discriminate].
+      destruct (IH _ Resolved) as (chosen & other & Chosen & Other & Size).
+      cbn [filter]. destruct (test dep); cbn [negb D.resolve_requirements];
+        rewrite Selected, Optional; now exists chosen, other.
+Qed.
+
+(** Both captures are projected through the same immutable declaration.
+    Public equality is slot-indexed, so no key-uniqueness assumption is needed. *)
+Theorem accepted_fixed_parent_begins_preserve_fixed_capture
+    history s first_state gap after next_state id child parent g next first final declaration :
+  D.run_checked D.initial history = Some s ->
+  D.get (D.instances s) id = Some child -> D.parent_generation child = Some parent ->
+  D.definition_of s child = Some declaration ->
+  D.next s (D.Begin id g first) = Some first_state ->
+  D.run_checked first_state gap = Some after ->
+  D.next after (D.Begin id next final) = Some next_state ->
+  (forall dep, In dep (D.requirements declaration) -> D.local dep = false ->
+    D.find_requirement after (Some parent) dep = D.find_requirement s (Some parent) dep) /\
+  exists fixed initial_optional final_optional,
+    D.resolve_requirements s (Some parent)
+      (filter (fun dep => negb (local_optional dep)) (D.requirements declaration)) = Some fixed /\
+    D.resolve_requirements s (Some parent)
+      (filter local_optional (D.requirements declaration)) = Some initial_optional /\
+    D.resolve_requirements after (Some parent)
+      (filter local_optional (D.requirements declaration)) = Some final_optional /\
+    length first = length initial_optional + length fixed /\
+    length final = length final_optional + length fixed.
+Proof.
+  intros History At Parent Decl Before Gap Later.
+  assert (Run : D.run_checked s (D.Begin id g first :: gap) = Some after).
+  { cbn [D.run_checked]. now rewrite Before. }
+  pose proof (O.accepted_run_has_exact_ownership _ _ History) as Inv.
+  apply D.accepted_begin in Before as (x & row & AtX & DeclX & First & _ & Guard & _).
+  apply D.accepted_begin in Later as (y & row' & AtY & DeclY & Final & _ & GuardLater & _).
+  rewrite At in AtX. injection AtX as <-. rewrite Decl in DeclX. injection DeclX as <-.
+  destruct (DirectAttemptFrames.DemandFrame.extant_instance_keeps_component_and_placement
+    _ _ _ _ _ _ Inv Run At AtY) as [Component Placement].
+  assert (ParentLater : D.parent_generation y = Some parent)
+    by (unfold D.parent_generation in *; now rewrite Placement).
+  assert (SameDecl : D.definition_of after y = Some declaration).
+  { unfold D.definition_of in *. rewrite Component.
+    exact (accepted_run_preserves_catalog_row _ _ _ _ _ Run Decl). }
+  rewrite SameDecl in DeclY. injection DeclY as <-.
+  unfold D.compute_view in First, Final. rewrite Decl, Parent in First.
+  rewrite SameDecl, ParentLater in Final. cbn [D.then_check] in First, Final.
+  destruct (D.active_id s parent) eqn:FirstActive; [|discriminate].
+  destruct (D.active_id after parent) eqn:FinalActive; [|discriminate].
+  pose proof FirstActive as BeforeParent. pose proof FinalActive as LaterParent.
+  unfold D.active_id in BeforeParent, LaterParent.
+  destruct (D.episode_at s parent) as [old|] eqn:Old; [|discriminate].
+  destruct (D.episode_at after parent) as [current|] eqn:Current; [|discriminate].
+  pose proof (guarded_public_requirements_do_not_retarget
+    _ _ _ _ _ _ _ _ _ Inv Run Parent ParentLater Old Current Guard GuardLater) as Public.
+  split; [exact Public|].
+  assert (SameFixed : D.resolve_requirements s (Some parent)
+    (filter (fun dep => negb (local_optional dep)) (D.requirements declaration)) =
+    D.resolve_requirements after (Some parent)
+      (filter (fun dep => negb (local_optional dep)) (D.requirements declaration))).
+  { apply resolve_requirements_agrees_on_slots. intros dep Filtered.
+    apply filter_In in Filtered as [Member Fixed].
+    destruct (D.local dep) eqn:Local; [|symmetry; now apply Public].
+    unfold local_optional in Fixed. rewrite Local in Fixed. cbn [andb] in Fixed.
+    apply negb_true_iff in Fixed.
+    destruct (resolved_required_slot_is_present _ _ _ _ _ Final Member Fixed) as [provider Resolved].
+    rewrite Resolved. exact (fixed_parent_local_resolution_can_only_lose_bindings
+      _ _ _ _ _ _ _ _ _ History Run Old Current FirstActive Local Resolved). }
+  apply resolved_requirement_partition with (test := local_optional) in First, Final.
+  destruct First as (initial_optional & fixed & InitialOptional & Fixed & BeforeSize).
+  destruct Final as (final_optional & fixed' & FinalOptional & Fixed' & AfterSize).
+  rewrite Fixed, Fixed' in SameFixed. injection SameFixed as <-.
+  now exists fixed, initial_optional, final_optional.
+Qed.
+
 End ChildView.
 Print Assumptions ChildView.retained_committed_generation_keeps_staged.
 Print Assumptions ChildView.every_reachable_begun_child_has_an_already_committed_parent.
@@ -568,3 +725,4 @@ Print Assumptions ChildView.reachable_captures_reference_only_already_published.
 Print Assumptions ChildView.inherited_global_resolution_can_only_lose_bindings.
 Print Assumptions ChildView.global_only_child_view_decreases_across_accepted_replay.
 Print Assumptions ChildView.two_accepted_global_only_child_begins_cannot_gain_a_binding.
+Print Assumptions ChildView.accepted_fixed_parent_begins_preserve_fixed_capture.
