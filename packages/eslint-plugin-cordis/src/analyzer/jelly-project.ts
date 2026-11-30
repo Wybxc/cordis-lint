@@ -1,16 +1,17 @@
 import { createHash } from 'node:crypto'
-import { readFileSync, realpathSync } from 'node:fs'
+import { readFileSync, realpathSync, statSync } from 'node:fs'
 import { dirname, isAbsolute, relative, resolve, sep } from 'node:path'
 import ts from 'typescript'
 import { analyzeEffectsSource } from './effects-source.js'
 import { inspectFrameworkModel, type FrameworkSourceSpan } from './framework-model.js'
 import { auditJellyCoverage } from './jelly-coverage.js'
-import { analyzeJelly, type JellySourceSpan } from './jelly-engine.js'
+import { analyzeJelly, type JellyParsedInput, type JellySourceSpan } from './jelly-engine.js'
 import {
   inspectNativeHandoffCoverage,
   isNativeHandoff,
   refineNativeHandoffs,
 } from './jelly-native-coverage.js'
+import { createJellyProjectSnapshot, type JellyProjectSnapshot } from './jelly-project-snapshot.js'
 import { providerCoverageEnvelope } from './jelly-provider-coverage.js'
 import { inspectPublicationCoverage, refinePublications } from './jelly-publication-coverage.js'
 import {
@@ -19,6 +20,7 @@ import {
   type ReactionRefinement,
 } from './jelly-reaction-coverage.js'
 import { reactionCallerPath } from './jelly-reaction-engine.js'
+import { jellyResolverCurrent } from './jelly-resolver-inputs.js'
 import {
   inspectResourceHandoffCoverage,
   isNativeResourceHandoff,
@@ -30,12 +32,13 @@ import {
   type StartupRefinement,
 } from './jelly-startup-coverage.js'
 import { inspectTimerCoverage, refineTimers, type TimerRefinement } from './jelly-timer-coverage.js'
-import { analyzePreparedEffectsProject, parseProject, position } from './project.js'
+import { analyzePreparedEffectsProject, position } from './project.js'
 import {
   report,
   sourceIssue,
   type AnalysisLocation,
   type AnalysisObligation,
+  type AnalysisReport,
   type DirectEffectObligation,
 } from './report.js'
 
@@ -56,10 +59,51 @@ export interface JellyProjectOptions {
   }[]
 }
 
+export interface PreparedJellyEffectsProject extends JellyProjectSnapshot {
+  readonly config: string
+  analyzeSource(program: ts.Program, source: ts.SourceFile): AnalysisReport
+  projectReport(): AnalysisReport
+}
+
 export interface JellyRefinement {
   readonly target: FrameworkSourceSpan
   /** Related source sites retain their own phases, conditions, and evidence. */
   readonly relatedSourceObligations: readonly DirectEffectObligation[]
+}
+
+function fileStamp(path: string): string {
+  const stat = statSync(path, { bigint: true })
+  return [stat.dev, stat.ino, stat.mode, stat.size, stat.mtimeNs, stat.ctimeNs].join(':')
+}
+
+function observeParsedInputs(inputs: readonly JellyParsedInput[]) {
+  const checked: { readonly file: string; readonly canonical: string; readonly stamp: string }[] = []
+  let unchanged = true
+  try {
+    for (const input of inputs) {
+      const { file, canonical, sha256 } = input
+      const stamp = fileStamp(file)
+      const fingerprint = createHash('sha256').update(readFileSync(file, 'utf8')).digest('hex')
+      if (realpathSync(file) !== canonical || fingerprint !== sha256 || fileStamp(file) !== stamp) {
+        unchanged = false
+        break
+      }
+      checked.push({ file, canonical, stamp })
+    }
+  } catch {
+    unchanged = false
+  }
+  return () => {
+    if (!unchanged) return false
+    try {
+      unchanged = checked.every(
+        ({ file, canonical, stamp }) => realpathSync(file) === canonical && fileStamp(file) === stamp,
+      )
+    } catch {
+      unchanged = false
+    }
+    return unchanged
+  }
 }
 
 const lifecycleChecks = new Set<DirectEffectObligation['check']>([
@@ -108,9 +152,21 @@ export async function inspectJellyProject(config: string, options: JellyProjectO
   return (await inspectProject(config, options)).inspection
 }
 
-/** Check direct effects and require independent candidate coverage for protected file handoffs. */
+/** Check direct effects using the same bound project analysis exposed to ESLint. */
 export async function analyzeJellyEffectsProject(config: string, options: JellyProjectOptions) {
-  const { parsed, program, inspection } = await inspectProject(config, options)
+  return (await prepareJellyEffectsProject(config, options)).projectReport()
+}
+
+/** Prepare one in-process compiler snapshot, one candidate run, and their shared reports. */
+export async function prepareJellyEffectsProject(
+  config: string,
+  requested: JellyProjectOptions,
+): Promise<PreparedJellyEffectsProject> {
+  const options = structuredClone(requested)
+  const { snapshot, config: path, digest, current, inspection } = await inspectProject(config, options)
+  const { program } = snapshot
+  const published = new WeakMap<ts.SourceFile, AnalysisReport>()
+  let projectReport: AnalysisReport | undefined
   const handoffs = new Map(inspection.handoffs.map((decision) => [decision.source, decision]))
   const resourceHandoffs = new Map(
     inspection.resourceHandoffs.map((decision) => [decision.source, decision]),
@@ -134,174 +190,210 @@ export async function analyzeJellyEffectsProject(config: string, options: JellyP
     if (list) list.push(route)
     else sourceRoutes.set(path, [route])
   }
-  return analyzePreparedEffectsProject(config, {
-    parsed,
-    program,
-    analyzeSource(current, source) {
-      const local = analyzeEffectsSource(current, source)
-      const diagnostics = [...local.diagnostics]
-      let changed = false
-      const obligations: AnalysisObligation[] = local.obligations.map((obligation) => {
-        if (obligation.kind !== 'direct-effects' || obligation.verdict !== 'verified') {
-          return obligation
-        }
-        const handoff = isNativeHandoff(obligation)
-        const resource = isNativeResourceHandoff(obligation)
-        const publication =
-          options.publications &&
-          obligation.evidence.kind === 'async-work-ownership' &&
-          obligation.evidence.ownership === 'framework-publication'
-        if (!handoff && !publication && !resource) return obligation
-        changed = true
-        const decision = resource
-          ? resourceHandoffs.get(obligation)
-          : handoff
-            ? handoffs.get(obligation)
-            : publications.get(obligation)
-        if (decision?.verdict === 'verified') {
-          const jellyCoverage = {
-            verdict: 'covered',
-            ...('assumptions' in decision && {
-              conditionalOn: decision.conditionalOn,
-              assumptions: decision.assumptions,
-            }),
-          } as const
-          return { ...obligation, jellyCoverage }
-        }
-        const missing = decision?.verdict === 'unknown' ? decision.missing : 'source'
-        const { conditionalOn: _condition, ...unverified } = obligation
-        const location =
-          obligation.evidence.kind === 'native-file-handoff' ||
-          obligation.evidence.kind === 'native-resource-handoff'
-            ? obligation.evidence.scopeCall
-            : obligation
-        const subject = handoff || resource ? 'resource handoff' : 'publication lease'
-        diagnostics.push(
-          sourceIssue(
-            {
-              code: resource
-                ? 'EFFECTS_JELLY_RESOURCE_HANDOFF'
-                : handoff
-                  ? 'EFFECTS_JELLY_HANDOFF_COVERAGE'
-                  : 'EFFECTS_JELLY_PUBLICATION_COVERAGE',
-              path: [],
-              message:
-                missing === 'source'
-                  ? 'The ' + subject + ' has no bound candidate coverage in this compiler program.'
-                  : 'Candidate coverage of this ' + subject + ' is incomplete at ' + missing + '.',
-            },
-            'unknown',
-            location,
-          ),
-        )
-        return {
-          ...unverified,
-          verdict: 'unknown',
-          jellyCoverage: { verdict: 'unknown', missing },
+  function analyzeSource(compiler: ts.Program, source: ts.SourceFile): AnalysisReport {
+    if (compiler === program) {
+      const existing = published.get(source)
+      if (existing) return existing
+    }
+    const local = analyzeEffectsSource(compiler, source)
+    const diagnostics = [...local.diagnostics]
+    let changed = false
+    const obligations: AnalysisObligation[] = local.obligations.map((obligation) => {
+      if (obligation.kind !== 'direct-effects' || obligation.verdict !== 'verified') {
+        return obligation
+      }
+      const handoff = isNativeHandoff(obligation)
+      const resource = isNativeResourceHandoff(obligation)
+      const publication =
+        options.publications &&
+        obligation.evidence.kind === 'async-work-ownership' &&
+        obligation.evidence.ownership === 'framework-publication'
+      if (!handoff && !publication && !resource) return obligation
+      changed = true
+      const decision = resource
+        ? resourceHandoffs.get(obligation)
+        : handoff
+          ? handoffs.get(obligation)
+          : publications.get(obligation)
+      if (decision?.verdict === 'verified') {
+        const jellyCoverage = {
+          verdict: 'covered',
+          ...('assumptions' in decision && {
+            conditionalOn: decision.conditionalOn,
+            assumptions: decision.assumptions,
+          }),
         } as const
-      })
-      if (routes.length && current === program) {
-        for (const { kind, decision } of sourceRoutes.get(realpathSync(source.fileName)) ?? []) {
-          changed = true
-          const { site } = decision.source
-          const start = position(source, site.start)
-          const end = position(source, site.end)
-          const location = { ...start, endLine: end.line, endColumn: end.column }
-          const summary = {
-            coveredSlots: decision.slots.filter(({ status }) => status === 'covered').length,
-            requiredSlots: decision.slots.length,
-          }
-          if (kind === 'reaction') {
-            obligations.push({
-              ...location,
-              kind: 'reaction-attachment',
-              verdict: decision.verdict,
-              evidence: {
-                ...summary,
-                kind: 'reaction-source-route',
-                ...(decision.verdict === 'verified'
-                  ? { conditionalOn: decision.conditionalOn, premises: decision.premises }
-                  : { missing: decision.missing }),
+        return { ...obligation, jellyCoverage }
+      }
+      const missing = decision?.verdict === 'unknown' ? decision.missing : 'source'
+      const { conditionalOn: _condition, ...unverified } = obligation
+      const location =
+        obligation.evidence.kind === 'native-file-handoff' ||
+        obligation.evidence.kind === 'native-resource-handoff'
+          ? obligation.evidence.scopeCall
+          : obligation
+      const subject = handoff || resource ? 'resource handoff' : 'publication lease'
+      diagnostics.push(
+        sourceIssue(
+          {
+            code: resource
+              ? 'EFFECTS_JELLY_RESOURCE_HANDOFF'
+              : handoff
+                ? 'EFFECTS_JELLY_HANDOFF_COVERAGE'
+                : 'EFFECTS_JELLY_PUBLICATION_COVERAGE',
+            path: [],
+            message:
+              missing === 'source'
+                ? 'The ' + subject + ' has no bound candidate coverage in this compiler program.'
+                : 'Candidate coverage of this ' + subject + ' is incomplete at ' + missing + '.',
+          },
+          'unknown',
+          location,
+        ),
+      )
+      return {
+        ...unverified,
+        verdict: 'unknown',
+        jellyCoverage: { verdict: 'unknown', missing },
+      } as const
+    })
+    if (routes.length && compiler === program) {
+      for (const { kind, decision } of sourceRoutes.get(realpathSync(source.fileName)) ?? []) {
+        changed = true
+        const { site } = decision.source
+        const start = position(source, site.start)
+        const end = position(source, site.end)
+        const location = { ...start, endLine: end.line, endColumn: end.column }
+        const summary = {
+          coveredSlots: decision.slots.filter(({ status }) => status === 'covered').length,
+          requiredSlots: decision.slots.length,
+        }
+        if (kind === 'reaction') {
+          obligations.push({
+            ...location,
+            kind: 'reaction-attachment',
+            verdict: decision.verdict,
+            evidence: {
+              ...summary,
+              kind: 'reaction-source-route',
+              ...(decision.verdict === 'verified'
+                ? { conditionalOn: decision.conditionalOn, premises: decision.premises }
+                : { missing: decision.missing }),
+            },
+          })
+        } else if (kind === 'startup') {
+          obligations.push({
+            ...location,
+            kind: 'startup-ownership',
+            verdict: decision.verdict,
+            evidence: {
+              ...summary,
+              kind: 'startup-source-route',
+              ...(decision.verdict === 'verified'
+                ? { conditionalOn: decision.conditionalOn, assumptions: decision.assumptions }
+                : { missing: decision.missing }),
+            },
+          })
+        } else {
+          obligations.push({
+            ...location,
+            kind: 'timer-ownership',
+            verdict: decision.verdict,
+            evidence: {
+              ...summary,
+              kind: 'timer-source-route',
+              ...(decision.verdict === 'verified'
+                ? { conditionalOn: decision.conditionalOn, assumptions: decision.assumptions }
+                : { missing: decision.missing }),
+            },
+          })
+        }
+        if (decision.verdict === 'unknown') {
+          diagnostics.push(
+            sourceIssue(
+              {
+                code:
+                  kind === 'reaction'
+                    ? 'EFFECTS_JELLY_REACTION_COVERAGE'
+                    : kind === 'startup'
+                      ? 'EFFECTS_JELLY_STARTUP_COVERAGE'
+                      : 'EFFECTS_JELLY_TIMER_COVERAGE',
+                path: [],
+                message:
+                  'reason' in decision.source
+                    ? decision.source.reason
+                    : 'Candidate coverage of this ' +
+                      kind +
+                      ' is incomplete at ' +
+                      decision.missing +
+                      '.',
               },
-            })
-          } else if (kind === 'startup') {
-            obligations.push({
-              ...location,
-              kind: 'startup-ownership',
-              verdict: decision.verdict,
-              evidence: {
-                ...summary,
-                kind: 'startup-source-route',
-                ...(decision.verdict === 'verified'
-                  ? { conditionalOn: decision.conditionalOn, assumptions: decision.assumptions }
-                  : { missing: decision.missing }),
-              },
-            })
-          } else {
-            obligations.push({
-              ...location,
-              kind: 'timer-ownership',
-              verdict: decision.verdict,
-              evidence: {
-                ...summary,
-                kind: 'timer-source-route',
-                ...(decision.verdict === 'verified'
-                  ? { conditionalOn: decision.conditionalOn, assumptions: decision.assumptions }
-                  : { missing: decision.missing }),
-              },
-            })
-          }
-          if (decision.verdict === 'unknown') {
-            diagnostics.push(
-              sourceIssue(
-                {
-                  code:
-                    kind === 'reaction'
-                      ? 'EFFECTS_JELLY_REACTION_COVERAGE'
-                      : kind === 'startup'
-                        ? 'EFFECTS_JELLY_STARTUP_COVERAGE'
-                        : 'EFFECTS_JELLY_TIMER_COVERAGE',
-                  path: [],
-                  message:
-                    'reason' in decision.source
-                      ? decision.source.reason
-                      : 'Candidate coverage of this ' +
-                        kind +
-                        ' is incomplete at ' +
-                        decision.missing +
-                        '.',
-                },
-                'unknown',
-                location,
-              ),
-            )
-          }
+              'unknown',
+              location,
+            ),
+          )
         }
       }
-      return changed
-        ? report(
-            local.components ?? 0,
-            diagnostics,
-            obligations,
-            local.coverage.sources,
-            'effects',
-            local.structuralWords,
-          )
-        : local
+    }
+    const result = changed
+      ? report(
+          local.components ?? 0,
+          diagnostics,
+          obligations,
+          local.coverage.sources,
+          'effects',
+          local.structuralWords,
+        )
+      : local
+    if (compiler === program) published.set(source, result)
+    return result
+  }
+
+  function stale(file: string) {
+    return report(
+      0,
+      [
+        sourceIssue(
+          {
+            code: 'EFFECTS_JELLY_SNAPSHOT',
+            path: [],
+            message: 'The saved compiler inputs changed before Jelly evidence could be applied.',
+          },
+          'unknown',
+          { file },
+        ),
+      ],
+      [],
+      0,
+      'effects',
+    )
+  }
+  const prepared: PreparedJellyEffectsProject = {
+    ...snapshot,
+    config: path,
+    digest,
+    current,
+    analyzeSource(compiler, source) {
+      if (compiler !== program || program.getSourceFile(source.fileName) !== source || !current())
+        return stale(source.fileName)
+      return analyzeSource(compiler, source)
     },
-  })
+    projectReport() {
+      if (!current()) return stale(path)
+      if (projectReport) return projectReport
+      const result = analyzePreparedEffectsProject(path, { ...snapshot, analyzeSource })
+      return current() ? (projectReport = result) : stale(path)
+    },
+  }
+  return Object.freeze(prepared)
 }
 
 async function inspectProject(config: string, options: JellyProjectOptions) {
   const file = resolve(config)
   const baseDir = realpathSync(options.baseDir ?? dirname(file))
   const entry = realpathSync(resolve(baseDir, options.entry))
-  const parsed = parseProject(file)
-  const program = ts.createProgram({
-    rootNames: parsed.fileNames,
-    options: parsed.options,
-    projectReferences: parsed.projectReferences,
-  })
+  const snapshot = createJellyProjectSnapshot(file)
+  const { program } = snapshot
   const model = inspectFrameworkModel(program)
   const sources = new Map(
     program
@@ -414,7 +506,8 @@ async function inspectProject(config: string, options: JellyProjectOptions) {
     ]) ?? []),
   ]
   const queries = [...new Map(sites.filter(queryable).map((site) => [spanKey(site), site])).values()]
-  const engine = await analyzeJelly({
+  const { inputs, resolverInputs, ...observed } = await analyzeJelly({
+    observeInputs: true,
     engineDir: options.engineDir,
     baseDir,
     projectConfig: file,
@@ -475,6 +568,22 @@ async function inspectProject(config: string, options: JellyProjectOptions) {
     }),
     ...(options.timeoutSeconds !== undefined && { timeoutSeconds: options.timeoutSeconds }),
   })
+  const currentInputs = observeParsedInputs(inputs ?? [])
+  const currentResolution = jellyResolverCurrent(resolverInputs ?? [])
+  const current = () => snapshot.current() && currentInputs() && currentResolution()
+  const engine = current()
+    ? observed
+    : {
+        ...observed,
+        diagnostics: {
+          ...observed.diagnostics,
+          incomplete: true,
+          issues: [
+            ...observed.diagnostics.issues,
+            { message: 'The saved compiler inputs changed during Jelly analysis.' },
+          ],
+        },
+      }
   const refined = new Set<string>()
   const refinements: JellyRefinement[] = []
   for (const { entry: endpoint } of engine.modeledCalls) {
@@ -486,9 +595,25 @@ async function inspectProject(config: string, options: JellyProjectOptions) {
     refinements.push(reportForEntry(program, source, target))
   }
   const coverage = auditJellyCoverage(selected, engine)
+  const digest = createHash('sha256')
+    .update(
+      JSON.stringify([
+        snapshot.digest,
+        entry,
+        baseDir,
+        process.versions.node,
+        engine.engine,
+        inputs,
+        resolverInputs,
+        coverage,
+      ]),
+    )
+    .digest('hex')
   return {
-    parsed,
-    program,
+    snapshot,
+    config: realpathSync(file),
+    digest,
+    current,
     inspection: {
       kind: 'jelly-candidates' as const,
       model,

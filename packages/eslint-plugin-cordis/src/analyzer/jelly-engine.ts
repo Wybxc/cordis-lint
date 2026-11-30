@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto'
 import { readFileSync, readdirSync, realpathSync } from 'node:fs'
 import { createRequire } from 'node:module'
-import { isAbsolute, join, relative, resolve, sep } from 'node:path'
+import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
 import { isMainThread, parentPort, Worker, workerData } from 'node:worker_threads'
 import {
   prepareJellyReactions,
@@ -9,6 +9,8 @@ import {
   type JellyReactionEndpoint,
   type JellyReactionFlow,
 } from './jelly-reaction-engine.js'
+
+import { observeJellyResolver, type JellyResolverInput } from './jelly-resolver-inputs.js'
 
 import {
   prepareJellyStartups,
@@ -90,6 +92,7 @@ export interface JellyEngineRequest {
   readonly ignoreDependencies?: boolean
   readonly spread?: boolean
   readonly timeoutSeconds?: number
+  readonly observeInputs?: boolean
 }
 
 export interface JellyCallObservation {
@@ -113,8 +116,16 @@ export interface JellyModeledCall extends Partial<PublicationLink> {
   readonly entry: JellySourceSpan
 }
 
+export interface JellyParsedInput {
+  readonly file: string
+  readonly canonical: string
+  readonly sha256: string
+}
+
 export interface JellyEngineResult {
   readonly engine: typeof jellyEnginePin
+  readonly inputs?: readonly JellyParsedInput[]
+  readonly resolverInputs?: readonly JellyResolverInput[]
   readonly diagnostics: {
     readonly modules: number
     readonly functions: number
@@ -377,6 +388,47 @@ function useProjectConfig(
 
 async function observe(request: JellyEngineRequest): Promise<JellyEngineResult> {
   const load = verifiedEngine(request.engineDir)
+  const baseDir = realpathSync(request.baseDir)
+  const compiler = load('typescript') as typeof import('typescript')
+  const resolver = request.observeInputs ? observeJellyResolver(compiler.sys) : undefined
+  const parsedInputs = new Map<string, JellyParsedInput>()
+  let consistentInputs = true
+  if (request.observeInputs) {
+    const parser = load('./lib/parsing/parser.js') as {
+      parseAndDesugar(text: string, file: string, fragment: unknown): unknown
+    }
+    const parse = parser.parseAndDesugar
+    // This hook is local to the pinned worker. Record the text Jelly actually parses.
+    parser.parseAndDesugar = (text, file, fragment) => {
+      const input = {
+        file,
+        canonical: realpathSync(file),
+        sha256: createHash('sha256').update(text).digest('hex'),
+      }
+      const previous = parsedInputs.get(file)
+      if (previous)
+        consistentInputs &&= input.canonical === previous.canonical && input.sha256 === previous.sha256
+      else parsedInputs.set(file, input)
+      return parse(text, file, fragment)
+    }
+    const packages = load('./lib/misc/packagejson.js') as {
+      getPackageJsonInfo(file: string): unknown
+    }
+    const getPackage = packages.getPackageJsonInfo
+    const seen = new Set<string>()
+    packages.getPackageJsonInfo = (file) => {
+      let directory = dirname(file)
+      while (!seen.has(directory)) {
+        const within = relative(baseDir, directory)
+        if (within === '..' || within.startsWith('..' + sep) || isAbsolute(within)) break
+        seen.add(directory)
+        compiler.sys.readFile(join(directory, 'package.json'))
+        if (directory === baseDir) break
+        directory = dirname(directory)
+      }
+      return getPackage(file)
+    }
+  }
   const { analyzeFiles } = load('./lib/analysis/analyzer.js') as {
     analyzeFiles(files: string[], solver: EngineSolver): Promise<void>
   }
@@ -414,7 +466,6 @@ async function observe(request: JellyEngineRequest): Promise<JellyEngineResult> 
   }
   const { setLogLevel } = load('./lib/misc/logger.js') as { setLogLevel(level: string): void }
 
-  const baseDir = realpathSync(request.baseDir)
   const sourceFile = sourceFiles(baseDir)
   const validSpan = (span: JellySourceSpan): JellySourceSpan => {
     const source = sourceFile(span.file)
@@ -575,12 +626,7 @@ async function observe(request: JellyEngineRequest): Promise<JellyEngineResult> 
   const solver = new Solver()
   if (request.projectConfig) {
     const config = realpathSync(resolve(baseDir, request.projectConfig))
-    useProjectConfig(
-      solver.globalState.tsModuleResolver,
-      load('typescript') as typeof import('typescript'),
-      config,
-      baseDir,
-    )
+    useProjectConfig(solver.globalState.tsModuleResolver, compiler, config, baseDir)
   }
   setOptions({
     basedir: baseDir,
@@ -1155,14 +1201,16 @@ async function observe(request: JellyEngineRequest): Promise<JellyEngineResult> 
   for (const file of global.filesWithParseErrors) {
     issues.push({ message: 'Jelly could not parse ' + file })
   }
+  if (!consistentInputs) issues.push({ message: 'A module changed between Jelly parses.' })
   return {
     engine: jellyEnginePin,
+    ...(resolver && { inputs: [...parsedInputs.values()], resolverInputs: resolver.rows() }),
     diagnostics: {
       modules: d.modules,
       functions: d.functions,
       errors: d.errors,
       warnings: d.warnings,
-      incomplete: d.errors > 0 || interrupted(),
+      incomplete: d.errors > 0 || interrupted() || !consistentInputs,
       issues,
     },
     raw,

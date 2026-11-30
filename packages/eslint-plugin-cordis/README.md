@@ -42,6 +42,45 @@ The audit reads TypeScript symbols and source ranges. Coverage of arbitrary
 callbacks and host effects is unknown, so a direct audit with no refusals exits
 successfully by default and fails closed under `--strict`.
 
+### Jelly project checks
+
+Use the async flat-config factory to run the same project analysis as
+`cordis-lint check --effects --jelly`. It prepares the TypeScript Program and
+runs the pinned Jelly engine once while loading the config. Each selected
+file receives the diagnostics at its own locations.
+
+```js
+import parser from '@typescript-eslint/parser'
+import { createJellyEffectsConfig } from 'eslint-plugin-cordis'
+
+export default [
+  await createJellyEffectsConfig({
+    project: './tsconfig.json',
+    entry: 'src/main.ts',
+    engineDir: '/absolute/path/to/jelly',
+    parser,
+    files: ['src/**/*.ts'],
+  }),
+]
+```
+
+The project and engine paths are relative to the working directory unless
+absolute. The entry is relative to the tsconfig directory by default. Use
+`baseDir` to share a root with the CLI. Optional properties
+`publications`, `reactions`, `startups`, and `timers` select the same
+additional checks as the CLI. Strict mode reports refusals and outstanding
+obligations. Set `strict: false` for refusal diagnostics only.
+
+Candidate coverage applies to the saved project snapshot. Edits to a source,
+declaration, or observed resolution input invalidate the snapshot, including
+when the file being linted is unchanged. Unsaved buffers are parsed as supplied
+and get CL6019 until the saved snapshot is refreshed. A fresh factory result
+changes ESLint's cache key when dependency inputs change. For a long-lived
+ESLint session, reload the config after a saved project change and keep the
+file-result cache off while using that session. Coverage diagnostics apply to
+the files ESLint visits. Use the project CLI to check all sources.
+[Build pinned Jelly](../../evaluation/jelly-lifecycle/README.md)
+
 ### `closed-plan`
 
 Use `cordis.configs.strict` for files that declare plans. Declare each plan as a top-level `const` initialized by `definePlan` or `defineScopedPlan` from

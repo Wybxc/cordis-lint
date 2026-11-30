@@ -36,6 +36,8 @@ const sourceCodes = {
   EFFECTS_JELLY_TIMER_COVERAGE: 'CL6016',
   EFFECTS_NATIVE_RESOURCE_HANDOFF: 'CL6017',
   EFFECTS_JELLY_RESOURCE_HANDOFF: 'CL6018',
+  EFFECTS_JELLY_SNAPSHOT: 'CL6019',
+  EFFECTS_JELLY_UNPROVEN: 'CL6020',
 } as const
 
 export const sourceDiagnosticCatalog: Readonly<Record<string, { title: string; description: string }>> =
@@ -184,12 +186,22 @@ export const sourceDiagnosticCatalog: Readonly<Record<string, { title: string; d
     CL6017: {
       title: 'Driver abandons a native resource before transfer',
       description:
-        'Ensure a failure after successful allocation either joins release of that resource or transfers a complete lease.',
+        'Release the acquired resource if the driver fails before handing its lease to the runtime.',
     },
     CL6018: {
       title: 'Incomplete Jelly coverage for a native resource handoff',
       description:
         'Establish the exact owning startup, the paired driver and lease, and the exceptional compensation call.',
+    },
+    CL6019: {
+      title: 'Jelly evidence belongs to a different compiler snapshot',
+      description:
+        'Save the affected project inputs and refresh the prepared Jelly ESLint configuration.',
+    },
+    CL6020: {
+      title: 'Lifecycle obligation remains unknown',
+      description:
+        'The available source and candidate evidence cannot establish this selected obligation.',
     },
   }
 

@@ -104,7 +104,9 @@ export {
 export {
   analyzeJellyEffectsProject,
   inspectJellyProject,
+  prepareJellyEffectsProject,
   type JellyProjectOptions,
+  type PreparedJellyEffectsProject,
   type JellyRefinement,
 } from './jelly-project.js'
 

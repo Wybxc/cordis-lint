@@ -245,6 +245,10 @@ cordis-lint check --effects --project tsconfig.json --jelly /path/to/jelly \
   --entry src/main.ts --strict --format json
 ```
 
+The ESLint `createJellyEffectsConfig` factory uses this project analysis
+for selected lint files and reports stale snapshots as CL6019.
+[Configure Jelly in ESLint](../../packages/eslint-plugin-cordis/README.md#jelly-project-checks)
+
 The check runs the regular direct-effects analysis on the project and requires
 extra call coverage for each verified FileHandle handoff. It checks the managed
 acquire entry, factory call, private release with its lease allocation, and

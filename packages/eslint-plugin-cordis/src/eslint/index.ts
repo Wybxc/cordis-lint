@@ -10,6 +10,8 @@ import {
 import type { Linter, Rule } from 'eslint'
 import ts from 'typescript'
 
+export { createJellyEffectsConfig, type JellyEffectsConfigOptions } from './jelly-effects.js'
+
 interface ParserServices {
   readonly program?: ts.Program
   readonly esTreeNodeToTSNodeMap?: { get(node: object): ts.Node | undefined }
