@@ -1,5 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
+import { fileURLToPath } from 'node:url'
+import ts from 'typescript'
 import { callback, createLifecycleRuntime, defineComponent, defineService } from '../lib/index.js'
 
 const Service = defineService('host callback', { run: callback() })
@@ -114,4 +116,21 @@ test('signal normalization cannot admit a captured call after reentrant close', 
   await ingress.close()
   await runtime.dispose(worker)
   await runtime.dispose(provider)
+})
+
+test('a captured protocol callback retains its key, request and response types', () => {
+  const source = fileURLToPath(new URL('./host-ingress.types.ts', import.meta.url))
+  const program = ts.createProgram([source], {
+    module: ts.ModuleKind.NodeNext,
+    target: ts.ScriptTarget.ES2022,
+    noEmit: true,
+    strict: true,
+    skipLibCheck: true,
+  })
+  assert.deepEqual(
+    ts
+      .getPreEmitDiagnostics(program)
+      .map(({ messageText }) => ts.flattenDiagnosticMessageText(messageText, '\n')),
+    [],
+  )
 })
