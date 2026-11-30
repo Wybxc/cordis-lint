@@ -389,16 +389,15 @@ The fixture checks that every opened SQLite handle closes exactly once.
 [Child capture regression](../tests/integration/child-capture-causality.test.mjs)
 
 A parent generation remains present until its child instance is removed. The full
-ancestry chain stays consistent when lookup has sufficient depth. A binding to the nearest
-private provider disappears when that provider becomes inactive. For accepted ordinary starts
-of the same physical child under one parent generation, every public declaration slot keeps
-the same binding or captured absence. Required private slots remain present. Consecutive
-starts strictly shrink the captured view, which bounds their number by one plus the private
-optional slots present at the first start. That bound is one when every private optional slot
-was absent. The argument applies at any lexical depth in accepted direct and projected joint
-runs.
-[Child capture proof](../verification/rocq/FixedChildViews.v) ·
-[Joint start bound](../verification/rocq/JointChildCapture.v)
+ancestry chain stays consistent when lookup has sufficient depth. An accepted close that
+marks a generation also marks every still-open current lexical child. This preserves the
+invariant that an active generation has active lexical ancestors at every depth. As a
+result, any two accepted ordinary starts of the same physical child under one parent
+generation would have the exact same public and private capture. The unchanged capture
+rule permits at most one such start. The Direct proof extends to the ordinary Joint
+chronology through its exact projection. Reattachment to an explicit reaction subject
+has separate lifetime rules.
+[Close coverage and single-start theorem](../verification/rocq/DirectRetirementTopology.v)
 
 From admitted root installations and restarts, joint replay derives a bound on total starts
 using a fixed catalog's rank, effect budgets, and dependency limit. The bound applies to

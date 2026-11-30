@@ -337,6 +337,16 @@ The FileHandle probe independently measures five execution orders.
 [Protected completion theorems](rocq/AnalysisEvidence.v) ·
 [FileHandle probes](../evaluation/shared-semantics/grouped-promises.mjs)
 
+`observed_finalizer_rejection_selects_awaiting_catch` shows that after a
+protected return resumes with a fulfilled value, a throwing finalizer
+determines the observed wrapper rejection. The caller that awaits the
+wrapper receives the reason in its catch. A direct return of the wrapper
+leaves that caller's catch unselected. Actual Node FileHandle tests
+measure the corresponding control paths and check whether the original
+handle was recovered and closed.
+[Rocq theorem](rocq/AnalysisEvidence.v) ·
+[FileHandle rejection fixtures](../packages/eslint-plugin-cordis/test/native-file-promise-carrier.test.mjs)
+
 The native join results in [AnalysisEvidence.v](rocq/AnalysisEvidence.v)
 require an observed completion of the exact derived or aggregate Promise.
 A `.then()` edge preserves prior settlement of its receiver. With the
@@ -856,12 +866,13 @@ nearer Archive substitution. The fixture checks the closure of each SQLite handl
 [DirectChildAncestry.v](rocq/DirectChildAncestry.v) keeps a live child's exact parent
 present until the child is removed. [OrderedLexicalAncestry.v](rocq/OrderedLexicalAncestry.v)
 keeps the same ordered chain of physical ancestors at sufficient lookup fuel. The nearest
-private declaration determines the provider before its liveness is checked. If that provider
-retires, the binding disappears. [JointChildCapture.v](rocq/JointChildCapture.v) proves that
-successive captures of the same child under one physical parent strictly shrink, including
-bindings resolved at arbitrary lexical depth. Equal endpoint captures would fix every
-[intermediate view](rocq/FixedChildIntermediate.v) and thus rule out the retry. The child
-starts at most once plus the number of bindings in its first capture.
+private declaration determines the provider before its liveness is checked.
+[DirectRetirementTopology.v](rocq/DirectRetirementTopology.v) proves that closing a marked
+parent covers its still-open current lexical children and that every active generation
+has active lexical ancestors. With a fixed active parent, an ordinary child's private
+requirements therefore keep the same bindings or captured absences, at any lexical depth.
+Together with the fixed public capture and the unchanged-capture retry rule, this bounds
+one physical child's ordinary starts by one in accepted Direct and projected Joint traces.
 
 [JointRankedGenerationBound.v](rocq/JointRankedGenerationBound.v) bounds the physical starts
 and the attempts of each grouped watch in every accepted joint prefix with one fixed,

@@ -231,11 +231,13 @@ in that rank. [DirectOwnership.v](../../verification/rocq/DirectOwnership.v) req
 previous generation's close and finish between successive starts.
 [JointRootAttempt.v](../../verification/rocq/JointRootAttempt.v) locates an actual accepted
 restart or a lower-ranked provider's publish or close receipt between consecutive starts
-of the same root in a completed joint chronology. The ordinary fixed-parent bound limits
-later accepted starts of the same physical child to the number of private optional slots
-present in its first capture. Public slots stay fixed and required private slots stay present at any
-lexical depth. [JointChildCapture.v](../../verification/rocq/JointChildCapture.v)
-projects the bound into accepted joint runs. [JointRankedGenerationBound.v](../../verification/rocq/JointRankedGenerationBound.v)
+of the same root in a completed joint chronology.
+[DirectRetirementTopology.v](../../verification/rocq/DirectRetirementTopology.v) proves that
+the accepted close covers open lexical children and that every active generation has
+active lexical ancestors. At any depth, a fixed parent determines the same ordinary public
+and private capture for the same physical child. The unchanged-capture rule gives at most
+one accepted start of that child in Direct and projected Joint runs.
+[JointRankedGenerationBound.v](../../verification/rocq/JointRankedGenerationBound.v)
 combines these facts into uniform physical-generation and per-watch attempt bounds across
 accepted prefixes. The bounds use one checked ranked catalog and a finite budget for actual
 root installations and restart receipts, including requests from callbacks. General host
