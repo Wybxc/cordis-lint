@@ -359,6 +359,25 @@ identifies the missing route at the acquire call. Strict CLI and ESLint
 checks report this lack of evidence. Worker exit, process exit and pipe closure
 are host observations. [Run the process comparison](../../evaluation/jelly-lifecycle/README.md#built-in-process-driver)
 
+### Inspect Worker payloads
+
+Add `--workers` to `candidates` or a Jelly-backed `check --effects`.
+For a supported managed launch, the analyzer resolves the script from a
+file URL tied to the author's module or from an absolute path. A relative
+string uses the runtime working directory and keeps the entry open.
+Jelly analyzes the bound script separately with its own parse and resolution
+observations. It records candidate module loads and their source sites.
+
+The `workerPayloads` report separates launch coverage, the Worker module
+graph and the read-only source judgment. A covered read-only entry requires
+the exact installed driver and private lease, matching Worker bytes, and
+the closed source profile under the stated Node assumptions. A direct
+write in a supported prefix is evidence against the read-only profile.
+Applications that intentionally write durable data can establish their
+own effect contract. CL6026 keeps strict Worker certification open when
+the read-only profile or its module coverage is open.
+[Published Prime Memory comparison](../../evaluation/jelly-lifecycle/README.md#published-prime-memory-worker-payload)
+
 Add `--publications` to `candidates` or a Jelly-backed `check --effects` to
 select publication leases. The audit checks the derivation builder, lease
 callback, and authored member calls against the same freshly returned operation

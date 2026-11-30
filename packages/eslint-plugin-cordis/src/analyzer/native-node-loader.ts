@@ -247,6 +247,55 @@ function inspectPackage(anchor: URL): InstalledContext | undefined {
   }
 }
 
+export function sourceModuleFileURL(
+  program: ts.Program,
+  provenance: NativeProvenance,
+  input: ts.Expression,
+): URL | undefined {
+  const expression = unwrapNativeExpression(input)
+  if (!ts.isNewExpression(expression) || expression.arguments?.length !== 2) return
+  const constructor = unwrapNativeExpression(expression.expression)
+  if (!ts.isIdentifier(constructor) || constructor.text !== 'URL') return
+  const url = provenance.symbol(constructor)
+  if (
+    !url?.declarations?.length ||
+    !url.declarations.every(
+      (declaration) =>
+        program.isSourceFileDefaultLibrary(declaration.getSourceFile()) ||
+        provenance.fromPackage(declaration, '@types/node'),
+    )
+  )
+    return
+  const [base, meta] = expression.arguments
+  const relative = literalString(unwrapNativeExpression(base))
+  const moduleUrl = property(meta, 'url')
+  if (
+    !relative ||
+    (!relative.startsWith('./') && !relative.startsWith('../')) ||
+    !moduleUrl ||
+    !ts.isMetaProperty(moduleUrl.expression) ||
+    moduleUrl.expression.keywordToken !== ts.SyntaxKind.ImportKeyword ||
+    moduleUrl.expression.name.text !== 'meta'
+  )
+    return
+  const source = expression.getSourceFile()
+  const expected = moduleUrl.expression
+  if (
+    !boundedSourceCheck(
+      source,
+      (node) =>
+        !writesUrlBinding(node, url, provenance) &&
+        (!ts.isMetaProperty(node) ||
+          node.keywordToken !== ts.SyntaxKind.ImportKeyword ||
+          node === expected),
+    )
+  )
+    return
+  const sourceFile = pathToFileURL(realpathSync(source.fileName))
+  const anchor = new URL(relative, sourceFile)
+  if (anchor.protocol === 'file:' && !anchor.search && !anchor.hash) return anchor
+}
+
 export class NativeNodeLoader {
   readonly #bindings = new WeakMap<ts.BindingElement, InstalledContext | null>()
   readonly #packages = new Map<string, InstalledContext | null>()
@@ -255,51 +304,6 @@ export class NativeNodeLoader {
     readonly program: ts.Program,
     readonly provenance: NativeProvenance,
   ) {}
-
-  #anchor(input: ts.Expression): URL | undefined {
-    const expression = unwrapNativeExpression(input)
-    if (!ts.isNewExpression(expression) || expression.arguments?.length !== 2) return
-    const constructor = unwrapNativeExpression(expression.expression)
-    if (!ts.isIdentifier(constructor) || constructor.text !== 'URL') return
-    const url = this.provenance.symbol(constructor)
-    if (
-      !url?.declarations?.length ||
-      !url.declarations.every(
-        (declaration) =>
-          this.program.isSourceFileDefaultLibrary(declaration.getSourceFile()) ||
-          this.provenance.fromPackage(declaration, '@types/node'),
-      )
-    )
-      return
-    const [base, meta] = expression.arguments
-    const relative = literalString(unwrapNativeExpression(base))
-    const moduleUrl = property(meta, 'url')
-    if (
-      !relative ||
-      (!relative.startsWith('./') && !relative.startsWith('../')) ||
-      !moduleUrl ||
-      !ts.isMetaProperty(moduleUrl.expression) ||
-      moduleUrl.expression.keywordToken !== ts.SyntaxKind.ImportKeyword ||
-      moduleUrl.expression.name.text !== 'meta'
-    )
-      return
-    const source = expression.getSourceFile()
-    const expected = moduleUrl.expression
-    if (
-      !boundedSourceCheck(
-        source,
-        (node) =>
-          !writesUrlBinding(node, url, this.provenance) &&
-          (!ts.isMetaProperty(node) ||
-            node.keywordToken !== ts.SyntaxKind.ImportKeyword ||
-            node === expected),
-      )
-    )
-      return
-    const sourceFile = pathToFileURL(realpathSync(source.fileName))
-    const anchor = new URL(relative, sourceFile)
-    if (anchor.protocol === 'file:' && !anchor.search && !anchor.hash) return anchor
-  }
 
   #selectedPackage(input: ts.Expression): URL | undefined {
     const href = property(input, 'href')
@@ -321,7 +325,7 @@ export class NativeNodeLoader {
       !localUses(earlier.scope, declaration.name, this.provenance, (use) => use === receiver)
     )
       return
-    return this.#anchor(create.arguments[0])
+    return sourceModuleFileURL(this.program, this.provenance, create.arguments[0])
   }
 
   #contextBinding(binding: ts.BindingElement, initializer: ts.Expression, scope: ts.SourceFile) {

@@ -282,6 +282,12 @@ export const lifecyclePropertyCatalog = Object.freeze({
     'Supported routes identify the exact callback and provider members conditional on timer admission and the selected provider.',
     'timer',
   ),
+  'worker-read-only': property(
+    'admission-safety',
+    'A scoped launch of a bound Worker script and its module observations',
+    'The exact authored entry belongs to the closed read-only profile under the stated Worker and Node assumptions.',
+    'resource-lease',
+  ),
   'startup-ownership': property(
     'theorem-certification',
     'One authored startup task and its owned resource and staging sites',
@@ -346,6 +352,7 @@ export interface ClassifiedLifecycleObligation {
     | 'admitted-timer-source-routes'
     | 'admitted-middleware-source-routes'
     | 'admitted-multicast-source-routes'
+    | 'read-only-worker-source'
     | 'abandoned-file-handoff-witness'
     | 'native-release-witness'
     | 'source-joined-work-at-site'
@@ -395,6 +402,8 @@ function claimOf(obligation: AnalysisObligation): ClassifiedLifecycleObligation[
       return 'admitted-timer-source-routes'
     case 'startup-source-route':
       return 'admitted-startup-source-routes'
+    case 'worker-payload-source':
+      return 'read-only-worker-source'
     case 'managed-staged-rollback':
       return 'staged-ownership-at-site'
     case 'native-resource-handoff':
@@ -433,6 +442,7 @@ function reasonOf(obligation: AnalysisObligation): LifecycleUnknownReason | unde
   switch (obligation.evidence.kind) {
     case 'host-contract':
     case 'unproved-resource-driver':
+    case 'worker-payload-source':
     case 'late-cleanup-enrollment':
     case 'native-cancellation-slice':
       return 'missing-contract'

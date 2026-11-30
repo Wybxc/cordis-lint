@@ -63,6 +63,7 @@ jobs:
       - run: npm --prefix .jelly-engine run build
       - run: npm --prefix examples/dsh-windows-mcp/fixture ci --ignore-scripts
       - run: npm --prefix examples/dsh-free-search-settings/fixture ci --ignore-scripts --legacy-peer-deps
+      - run: npm --prefix examples/dsh-prime-memory-worker/fixture ci --ignore-scripts --legacy-peer-deps
       - run: node --test evaluation/jelly-lifecycle/*.test.mjs
         env:
           CORDIS_JELLY_ROOT: .jelly-engine

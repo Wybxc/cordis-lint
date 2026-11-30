@@ -1,7 +1,7 @@
 import { fork } from 'node:child_process'
 import { createHash, type Hash } from 'node:crypto'
 import { closeSync, openSync, readFileSync, readSync, readdirSync, realpathSync } from 'node:fs'
-import { createRequire } from 'node:module'
+import { createRequire, isBuiltin } from 'node:module'
 import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import {
@@ -125,6 +125,7 @@ export interface JellyEngineRequest {
   /** V8 old-space budget for the isolated analyzer process. */
   readonly memoryLimitMiB?: number
   readonly observeInputs?: boolean
+  readonly observeModuleLoads?: boolean
 }
 
 export interface JellyCallObservation {
@@ -154,6 +155,15 @@ export interface JellyModeledCall extends Partial<PublicationLink> {
   readonly registration?: JellySourceSpan
 }
 
+export type JellyModuleLoad = {
+  readonly site: JellySourceSpan
+  readonly specifier: string
+  readonly mode: 'commonjs' | 'module'
+} & (
+  | { readonly kind: 'builtin' | 'opaque' | 'unresolved' }
+  | { readonly kind: 'resolved'; readonly file: string }
+)
+
 export interface JellyParsedInput {
   readonly file: string
   readonly canonical: string
@@ -166,6 +176,7 @@ export interface JellyEngineResult {
   readonly engine: typeof jellyEnginePin
   readonly inputs?: readonly JellyParsedInput[]
   readonly resolverInputs?: readonly JellyResolverInput[]
+  readonly moduleLoads?: readonly JellyModuleLoad[]
   readonly diagnostics: {
     readonly modules: number
     readonly functions: number
@@ -229,6 +240,12 @@ export interface EngineAllocationToken extends EngineToken {
 
 export interface EngineOperations {
   callFunction(path: EnginePath): void
+  loadModule(
+    mode: JellyModuleLoad['mode'],
+    specifier: string,
+    result: EngineVariable | undefined,
+    path: EnginePath,
+  ): { readonly isIncluded?: boolean; getPath?(): string } | undefined
   newPromiseToken(node: EngineNode): EngineAllocationToken
   expVar(node: EngineNode, path: EnginePath): EngineVariable | undefined
   callFunctionTokenBound(
@@ -826,6 +843,25 @@ export async function observeJelly(request: JellyEngineRequest): Promise<JellyEn
   ])
   const paths = new Map<string, { path: EnginePath; operation: EngineOperations } | null>()
   const original = Operations.prototype.callFunction
+  const loadModule = Operations.prototype.loadModule
+  const moduleLoads = new Map<string, JellyModuleLoad>()
+  if (request.observeModuleLoads) {
+    Operations.prototype.loadModule = function (mode, specifier, result, path) {
+      const loaded = loadModule.call(this, mode, specifier, result, path)
+      const site = nodeSpan(path.node)
+      if (site) {
+        const from = { site, specifier, mode }
+        const file = loaded?.isIncluded && loaded.getPath?.()
+        const load: JellyModuleLoad = isBuiltin(specifier)
+          ? { ...from, kind: 'builtin' }
+          : file
+            ? { ...from, kind: 'resolved', file }
+            : { ...from, kind: loaded ? 'opaque' : 'unresolved' }
+        moduleLoads.set(JSON.stringify([spanKey(site), specifier, mode, file]), load)
+      }
+      return loaded
+    }
+  }
   if (requestedCalls.size) {
     Operations.prototype.callFunction = function (path) {
       const site = nodeSpan(path.node)
@@ -860,6 +896,7 @@ export async function observeJelly(request: JellyEngineRequest): Promise<JellyEn
     await analyzeFiles(entries, solver)
   } finally {
     Operations.prototype.callFunction = original
+    Operations.prototype.loadModule = loadModule
   }
 
   if (solver.diagnostics.timeout) {
@@ -1636,6 +1673,7 @@ export async function observeJelly(request: JellyEngineRequest): Promise<JellyEn
   return {
     engine: jellyEnginePin,
     ...(resolver && { inputs: [...parsedInputs.values()], resolverInputs: resolver.rows() }),
+    ...(request.observeModuleLoads && { moduleLoads: [...moduleLoads.values()] }),
     diagnostics: {
       modules: d.modules,
       functions: d.functions,

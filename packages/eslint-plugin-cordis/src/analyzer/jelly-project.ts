@@ -60,6 +60,11 @@ import {
   type StartupRefinement,
 } from './jelly-startup-coverage.js'
 import { inspectTimerCoverage, refineTimers, type TimerRefinement } from './jelly-timer-coverage.js'
+import {
+  inspectWorkerModuleGraphs,
+  refineWorkerPayloads,
+  type JellyWorkerPayload,
+} from './jelly-worker-payload.js'
 import { nativeCancellationSlices, type NativeCancellationSlice } from './native-cancellation.js'
 import { inspectCapturedHostForwardings } from './native-host-capture.js'
 import { analyzePreparedEffectsProject, position } from './project.js'
@@ -71,6 +76,7 @@ import {
   type AnalysisReport,
   type DirectEffectObligation,
 } from './report.js'
+import { inspectWorkerSource } from './worker-source.js'
 
 export interface JellyProjectOptions {
   readonly engineDir: string
@@ -85,6 +91,7 @@ export interface JellyProjectOptions {
   readonly timers?: boolean
   readonly middleware?: boolean
   readonly multicast?: boolean
+  readonly workers?: boolean
   readonly providers?: readonly {
     readonly source: string
     readonly component: string
@@ -237,6 +244,15 @@ export async function prepareJellyEffectsProject(
     const list = sourceRoutes.get(path)
     if (list) list.push(route)
     else sourceRoutes.set(path, [route])
+  }
+  const workersByFile = new Map<string, JellyWorkerPayload[]>()
+  for (const payload of inspection.workerPayloads ?? []) {
+    const file = payload.source.file
+    if (!file) continue
+    const path = realpathSync(file)
+    const group = workersByFile.get(path)
+    if (group) group.push(payload)
+    else workersByFile.set(path, [payload])
   }
   function analyzeSource(compiler: ts.Program, source: ts.SourceFile): AnalysisReport {
     if (compiler === program) {
@@ -434,6 +450,39 @@ export async function prepareJellyEffectsProject(
                       ' is incomplete at ' +
                       decision.missing +
                       '.',
+              },
+              'unknown',
+              location,
+            ),
+          )
+        }
+      }
+    }
+    if (compiler === program && workersByFile.size) {
+      for (const worker of workersByFile.get(realpathSync(source.fileName)) ?? []) {
+        changed = true
+        const location = worker.factory
+        obligations.push({
+          ...location,
+          kind: 'worker-read-only',
+          verdict: worker.verdict,
+          evidence: {
+            kind: 'worker-payload-source',
+            ...(worker.entry.status === 'bound' && {
+              entry: worker.entry.file,
+              sha256: worker.entry.sha256,
+            }),
+            launch: worker.launch,
+            sourceVerdict: worker.readOnly.verdict,
+          },
+        })
+        if (worker.verdict === 'unknown') {
+          diagnostics.push(
+            sourceIssue(
+              {
+                code: 'EFFECTS_JELLY_WORKER_PAYLOAD',
+                path: [],
+                message: worker.reason ?? 'The Worker payload needs independent effect evidence.',
               },
               'unknown',
               location,
@@ -822,8 +871,27 @@ async function inspectProject(config: string, options: JellyProjectOptions) {
     memoryLimitMiB: options.memoryLimitMiB,
     opaquePackages: options.opaquePackages,
   })
-  const currentInputs = observeParsedInputs(inputs ?? [])
-  const currentResolution = jellyResolverCurrent(resolverInputs ?? [])
+  const workerGraphs = options.workers
+    ? await inspectWorkerModuleGraphs(
+        builtInResources.resources.flatMap(({ source }) => {
+          const file = source.file && sources.get(realpathSync(source.file))
+          const inspected = file && inspectWorkerSource(program, file, source, baseDir)
+          return inspected ? [inspected] : []
+        }),
+        {
+          engineDir: options.engineDir,
+          baseDir,
+          timeoutSeconds: options.timeoutSeconds,
+          memoryLimitMiB: options.memoryLimitMiB,
+          opaquePackages: options.opaquePackages,
+        },
+      )
+    : undefined
+  const currentInputs = observeParsedInputs([...(inputs ?? []), ...(workerGraphs?.inputs ?? [])])
+  const currentResolution = jellyResolverCurrent([
+    ...(resolverInputs ?? []),
+    ...(workerGraphs?.resolverInputs ?? []),
+  ])
   const current = () => snapshot.current() && currentInputs() && currentResolution()
   const engine = current()
     ? observed
@@ -850,6 +918,19 @@ async function inspectProject(config: string, options: JellyProjectOptions) {
     refinements.push(reportForEntry(program, source, target))
   }
   const coverage = auditJellyCoverage(selected, engine)
+  const builtInCoverage = refineBuiltInResources(builtInResources.resources, coverage)
+  const workerPayloads =
+    workerGraphs &&
+    refineWorkerPayloads(
+      workerGraphs.pending,
+      new Set(
+        builtInCoverage.flatMap(({ source, jellyCoverage }) =>
+          jellyCoverage.verdict === 'covered' ? [source] : [],
+        ),
+      ),
+      current(),
+    )
+
   const ordinaryCalls = new Map(engine.raw.map((row) => [jellySpanKey(row.site), row]))
   const exactOrdinaryCall = (
     site: JellySourceSpan | undefined,
@@ -942,6 +1023,8 @@ async function inspectProject(config: string, options: JellyProjectOptions) {
         inputs,
         resolverInputs,
         coverage,
+        workerPayloads,
+        workerGraphs?.resolverInputs,
       ]),
     )
     .digest('hex')
@@ -960,7 +1043,8 @@ async function inspectProject(config: string, options: JellyProjectOptions) {
       ...(nativeCancellation.length && { nativeCancellation }),
       ...(hostForwardings.length && { hostForwardings }),
       handoffs: refineNativeHandoffs(handoffs, coverage),
-      builtInResources: refineBuiltInResources(builtInResources.resources, coverage),
+      builtInResources: builtInCoverage,
+      ...(workerPayloads && { workerPayloads }),
       publications: refinePublications(publications?.publications ?? [], coverage),
       reactions: refineReactions(reactions?.reactions ?? [], coverage),
       startups: refineStartups(options.startups ? (startups?.startups ?? []) : [], coverage),

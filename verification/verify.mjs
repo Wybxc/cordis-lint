@@ -115,6 +115,7 @@ import {
   runManagedNotebookTimerEvidence,
   runManagedTimerFenceEvidence,
 } from './conformance/managed-timer-evidence.mjs'
+import { runRetainedWorkerEvidence, verifyRetainedWorker } from './conformance/retained-worker.mjs'
 import { verifyUpstreamTimerRuntime } from './conformance/upstream-timer-evidence.mjs'
 import { createNotesApplication } from '../examples/lifecycle-effects/app.ts'
 import {
@@ -533,6 +534,10 @@ await withRocqReference(
     const workerInvocation = verifyWorkerExit(directReplay, worker.trace, worker.result, 'invocation')
     console.log(
       `Rocq invocation Worker exit: ${workerInvocation.receipts} runtime receipts, ${workerInvocation.refused} refused ownership or exit probes.`,
+    )
+    const retainedWorker = verifyRetainedWorker(directReplay, await runRetainedWorkerEvidence(api))
+    console.log(
+      `Rocq retained Worker: ${retainedWorker.receipts} runtime receipts, ${retainedWorker.refused} refused early settlement or identity probes.`,
     )
     if (process.env.CORDIS_VERIFY_PRIME_WORKER === '1') {
       const { runPrimeMemoryWorkerEvidence } =

@@ -59,7 +59,7 @@ const version = (
   }
 ).version
 const defaultPlan = 'cordis.plan.json'
-const help = `Usage\n  cordis-lint check [<plan.json> ... | --project <tsconfig>] [--effects | --native | --scoped] [--strict] [--format terminal|json|sarif]\n  cordis-lint check --effects --jelly <engine> --entry <source> [--project <tsconfig>] [--base-dir <dir>] [--jelly-timeout <seconds>] [--jelly-memory <MiB>] [--jelly-opaque-package <name>] [--publications] [--reactions] [--startups] [--timers] [--middleware] [--multicast] [--strict]\n  cordis-lint compile --project <tsconfig> --entry <source.ts> [--export <name>] [--config <settings.json>] [--output <plan.json>] [--format json|terminal]\n  cordis-lint explain [<CL code>] [--format terminal|json]\n  cordis-lint inspect [<plan.json>] [--scoped] [--format terminal|json]\n  cordis-lint inspect --effects [--lexical] --project <tsconfig> --entry <project-relative source.ts> [--export <name>] [--format terminal|json]\n  cordis-lint candidates --jelly <engine> --project <tsconfig> --entry <source> [--base-dir <dir>] [--jelly-timeout <seconds>] [--jelly-memory <MiB>] [--jelly-opaque-package <name>] [--publications] [--reactions] [--startups] [--timers] [--middleware] [--multicast] [--strict] [--format terminal|json]\n  cordis-lint init [<new-plan.json>]\n  cordis-lint --version\n\nWithout an explicit input, check uses tsconfig.json first, then cordis.plan.json.\nRefused checks and native findings exit 1. Unknown checks exit 1 under --strict. Incomplete or refused compilation exits 1. Usage and I/O errors exit 2.\n`
+const help = `Usage\n  cordis-lint check [<plan.json> ... | --project <tsconfig>] [--effects | --native | --scoped] [--strict] [--format terminal|json|sarif]\n  cordis-lint check --effects --jelly <engine> --entry <source> [--project <tsconfig>] [--base-dir <dir>] [--jelly-timeout <seconds>] [--jelly-memory <MiB>] [--jelly-opaque-package <name>] [--publications] [--reactions] [--startups] [--timers] [--middleware] [--multicast] [--workers] [--strict]\n  cordis-lint compile --project <tsconfig> --entry <source.ts> [--export <name>] [--config <settings.json>] [--output <plan.json>] [--format json|terminal]\n  cordis-lint explain [<CL code>] [--format terminal|json]\n  cordis-lint inspect [<plan.json>] [--scoped] [--format terminal|json]\n  cordis-lint inspect --effects [--lexical] --project <tsconfig> --entry <project-relative source.ts> [--export <name>] [--format terminal|json]\n  cordis-lint candidates --jelly <engine> --project <tsconfig> --entry <source> [--base-dir <dir>] [--jelly-timeout <seconds>] [--jelly-memory <MiB>] [--jelly-opaque-package <name>] [--publications] [--reactions] [--startups] [--timers] [--middleware] [--multicast] [--workers] [--strict] [--format terminal|json]\n  cordis-lint init [<new-plan.json>]\n  cordis-lint --version\n\nWithout an explicit input, check uses tsconfig.json first, then cordis.plan.json.\nRefused checks and native findings exit 1. Unknown checks exit 1 under --strict. Incomplete or refused compilation exits 1. Usage and I/O errors exit 2.\n`
 
 class UsageError extends Error {}
 
@@ -83,6 +83,7 @@ const supportedFlags = {
     'timers',
     'middleware',
     'multicast',
+    'workers',
   ],
   compile: ['project', 'entry', 'export', 'config', 'output', 'format'],
   candidates: [
@@ -99,6 +100,7 @@ const supportedFlags = {
     'timers',
     'middleware',
     'multicast',
+    'workers',
     'strict',
     'format',
   ],
@@ -192,6 +194,7 @@ interface CheckOptions {
   readonly timers?: boolean
   readonly middleware?: boolean
   readonly multicast?: boolean
+  readonly workers?: boolean
   readonly strict: boolean
   readonly native: boolean
   readonly effects: boolean
@@ -215,6 +218,7 @@ async function check(
     timers,
     middleware,
     multicast,
+    workers,
     strict,
     native,
     effects,
@@ -246,6 +250,9 @@ async function check(
   }
   if (multicast && jelly === undefined) {
     throw new UsageError('--multicast requires a Jelly-backed direct-effects check.')
+  }
+  if (workers && jelly === undefined) {
+    throw new UsageError('--workers requires a Jelly-backed direct-effects check.')
   }
   if (middleware && jelly === undefined) {
     throw new UsageError('--middleware requires a Jelly-backed direct-effects check.')
@@ -285,6 +292,7 @@ async function check(
             timers,
             middleware,
             multicast,
+            workers,
           })
         : analyzeProject(file, { mode: effects ? 'effects' : native ? 'native' : 'plan' }),
     ]
@@ -533,6 +541,7 @@ export async function main(
         timers: { type: 'boolean' },
         middleware: { type: 'boolean' },
         multicast: { type: 'boolean' },
+        workers: { type: 'boolean' },
         config: { type: 'string' },
         entry: { type: 'string' },
         export: { type: 'string' },
@@ -586,6 +595,7 @@ export async function main(
             timers: values.timers,
             middleware: values.middleware,
             multicast: values.multicast,
+            workers: values.workers,
             strict: values.strict ?? false,
             native: values.native ?? false,
             effects: values.effects ?? false,
@@ -615,6 +625,7 @@ export async function main(
           timers: values.timers,
           middleware: values.middleware,
           multicast: values.multicast,
+          workers: values.workers,
         })
         if (format === 'json') printJson(io, report)
         else {
@@ -625,6 +636,19 @@ export async function main(
             io.out('CL6023 ' + issue + '\n')
           }
           io.out('Predicted framework calls: ' + report.engine.modeledCalls.length + '.\n')
+          if (report.workerPayloads?.length) {
+            const verified = report.workerPayloads.filter(
+              ({ verdict }) => verdict === 'verified',
+            ).length
+            io.out(
+              'Read-only Worker entry evidence: ' +
+                verified +
+                '/' +
+                report.workerPayloads.length +
+                '.\n',
+            )
+          }
+
           io.out('Candidate entries with source refinement: ' + report.refinements.length + '.\n')
           if (report.nativeCancellation) {
             const exact = report.nativeCancellation.filter(
@@ -654,7 +678,11 @@ export async function main(
               ').\n',
           )
         }
-        return values.strict && report.coverage.status === 'unknown' ? 1 : 0
+        return values.strict &&
+          (report.coverage.status === 'unknown' ||
+            report.workerPayloads?.some(({ verdict }) => verdict === 'unknown'))
+          ? 1
+          : 0
       }
       case 'explain':
         return explain(inputs[0], format, io)

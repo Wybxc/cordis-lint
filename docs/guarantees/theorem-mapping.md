@@ -51,6 +51,17 @@ own resource contract.
 [Worker exit theorem](../../verification/rocq/HostResourceExit.v) ·
 [Prime Memory comparison](../../examples/dsh-prime-memory-worker)
 
+The retained-resource theorem covers an exact invocation's resources held
+at revocation and transfers from its prior awaiting tickets. Under the
+no-leak premise, each such ticket has one exact claim and successful
+finish before acknowledgment. A separately authenticated physical
+settlement must belong to that ticket and precede its finish.
+The late-transfer fixture cancels before receiving the lease, releases
+the same Worker after it arrives, and checks that acknowledgment follows
+its observed exit.
+[Retained-resource theorem](../../verification/rocq/RetainedResourceFrontier.v) ·
+[Late Worker conformance](../../verification/conformance/retained-worker.mjs)
+
 After an accepted cancellation signal, the selected invocation's projected
 suffix contains no work starts or new reservations. A later successful
 acquisition must fulfill the same ticket that was already awaiting a reply

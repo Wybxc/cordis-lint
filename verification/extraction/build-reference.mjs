@@ -425,6 +425,7 @@ export async function withRocqReference(
               'HostIngress.v',
               'HostIngressRegistration.v',
               'HostResourceExit.v',
+              'RetainedResourceFrontier.v',
               'JointLifecycleExtract.v',
               'GuardedLocalDischarge.v',
               'RankedGuardedChronology.v',

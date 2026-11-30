@@ -558,3 +558,33 @@ separate from the static verdict.
 CORDIS_JELLY_ROOT=/absolute/path/to/jelly \
   node --test evaluation/jelly-lifecycle/dsh-cancellation.test.mjs
 ```
+
+## Published Prime Memory Worker payload
+
+This comparison stages the exact package-local Worker sources from
+`dsh-prime-memory@0.26.72`. It checks the published hashes and uses one
+authored host component to describe the launch. The same authored host,
+Worker bytes and Node environment feed the source and Jelly runs.
+
+Plain Jelly sees the host application and leaves all eight Worker call
+probes unmapped. The framework run binds the installed driver and opens a
+separate Jelly analysis for the Worker entry. In the pinned run it parses
+30 archived modules and records 62 candidate loads. Those include
+`node:worker_threads` and the published `./sqlite.js` implementation.
+
+The independent source inventory also records the authored
+`createRequire` sites for SQLite and optional native extensions. Those
+loads are outside the observed Jelly journal. The published payload's
+read-only judgment stays Unknown. Small controls exercise a supported
+read, a direct durable write and an opaque import. The comparison only
+analyzes these sources and checks that the on-disk artifacts match.
+
+```sh
+pnpm build
+npm --prefix examples/dsh-prime-memory-worker/fixture ci --ignore-scripts --legacy-peer-deps
+node evaluation/jelly-lifecycle/prime-memory-worker-compare.mjs \
+  --jelly /absolute/path/to/jelly --controls
+```
+
+[Worker CLI options](../../docs/reference/cli.md#inspect-worker-payloads) ·
+[Runtime migration and startup failure comparison](../../examples/dsh-prime-memory-worker)

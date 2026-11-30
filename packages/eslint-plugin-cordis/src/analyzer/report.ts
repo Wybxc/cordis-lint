@@ -45,6 +45,7 @@ const sourceCodes = {
   EFFECTS_JELLY_ENGINE_INCOMPLETE: 'CL6023',
   EFFECTS_RESOURCE_DRIVER_CONTRACT: 'CL6024',
   EFFECTS_JELLY_RESOURCE_DRIVER_COVERAGE: 'CL6025',
+  EFFECTS_JELLY_WORKER_PAYLOAD: 'CL6026',
 } as const
 
 export const sourceDiagnosticCatalog: Readonly<Record<string, { title: string; description: string }>> =
@@ -234,6 +235,11 @@ export const sourceDiagnosticCatalog: Readonly<Record<string, { title: string; d
       title: 'Incomplete Jelly coverage for an installed resource driver',
       description:
         'Check the selected program entry and dependency resolution for the installed factory, acquire callback, and private lease transfer.',
+    },
+    CL6026: {
+      title: 'Worker payload needs separate effect evidence',
+      description:
+        'The read-only Worker profile requires an exact installed launch and matching source and module observations for the Worker entry.',
     },
   }
 
@@ -724,7 +730,20 @@ export interface StartupOwnershipObligation extends AnalysisLocation {
   readonly evidence: StartupSourceRouteEvidence
 }
 
+export interface WorkerReadOnlyObligation extends AnalysisLocation {
+  readonly kind: 'worker-read-only'
+  readonly verdict: 'verified' | 'unknown'
+  readonly evidence: {
+    readonly kind: 'worker-payload-source'
+    readonly entry?: string
+    readonly sha256?: string
+    readonly launch: 'covered' | 'unknown'
+    readonly sourceVerdict: 'verified' | 'refuted' | 'unknown'
+  }
+}
+
 export type AnalysisObligation =
+  | WorkerReadOnlyObligation
   | MiddlewareRoutingObligation
   | MulticastRoutingObligation
   | TimerOwnershipObligation
@@ -901,7 +920,8 @@ function freezeObligation(item: AnalysisObligation): AnalysisObligation {
     item.kind === 'startup-ownership' ||
     item.kind === 'timer-ownership' ||
     item.kind === 'middleware-routing' ||
-    item.kind === 'multicast-routing'
+    item.kind === 'multicast-routing' ||
+    item.kind === 'worker-read-only'
   ) {
     Object.freeze(item.evidence)
     return Object.freeze(item)
