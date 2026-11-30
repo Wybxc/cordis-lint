@@ -354,3 +354,127 @@ test(
     assert.equal(unreachable.coverage.unknown, baseline.coverage.unknown + 1)
   },
 )
+
+test(
+  'a publication supplies only its held own methods and preserves the implementation receiver',
+  { skip: !engineDir && 'Set CORDIS_JELLY_ROOT to run the pinned Jelly bridge' },
+  async () => {
+    const baseDir = await mkdtemp(join(tmpdir(), 'cordis-jelly-held-publication-'))
+    const file = join(baseDir, 'program.mjs')
+    const published = 'const api = {}'
+    const other = 'const other = {}'
+    const method = 'read(input) { this.format(input); return opaqueResult }'
+    const format = 'format(input) { input() }'
+    const table = '{ ' + method + ', ' + format + ' }'
+    const builder = 'async () => { return ' + table + ' }'
+    const build = 'host.derive({}, api, ' + builder + ')'
+    const selected = 'read(useful)'
+    const misplaced = 'selected.format(ignored)'
+    const body =
+      'async (selected) => {\n' +
+      '  const read = selected.read\n' +
+      '  const output = await ' +
+      selected +
+      '\n' +
+      '  output()\n' +
+      '  ' +
+      misplaced +
+      '\n' +
+      '}'
+    const capture = 'host.withPublication(api, ' + body + ')'
+    const source = [
+      'const host = {}',
+      published,
+      other,
+      'function useful() {}',
+      'function ignored() {}',
+      'function opaqueResult() {}',
+      build,
+      capture,
+    ].join('\n')
+    await writeFile(file, source)
+    const span = (text) => {
+      const start = source.indexOf(text)
+      assert.ok(start >= 0 && start === source.lastIndexOf(text), text)
+      return { file, start, end: start + text.length }
+    }
+    const service = span(published)
+    const producerSite = span(build)
+    const publicationSite = span(capture)
+    const operation = {
+      kind: 'publication-operation',
+      service,
+      site: span(selected),
+      entry: span(method),
+      publicationSite,
+      producerSite,
+      operationRecord: span(table),
+      member: 'read',
+      argumentOffset: 0,
+    }
+    const boundaries = [
+      {
+        kind: 'derivation-build',
+        service,
+        site: producerSite,
+        entry: span(builder),
+        argumentOffset: 3,
+      },
+      {
+        kind: 'publication-scope',
+        service,
+        site: publicationSite,
+        entry: span(body),
+        argumentOffset: 2,
+      },
+    ]
+    const queries = [
+      producerSite,
+      publicationSite,
+      operation.site,
+      span('this.format(input)'),
+      span('input()'),
+      span(misplaced),
+      span('output()'),
+    ]
+    async function run(frameworkCalls) {
+      return analyzeJelly({ engineDir, baseDir, entries: [file], queries, frameworkCalls })
+    }
+    const locations = (report) =>
+      report.augmented.map(({ targets }) => targets.map(({ start }) => start))
+    try {
+      const exact = await run([...boundaries, operation])
+      assert.equal(exact.diagnostics.incomplete, false)
+      assert.deepEqual(exact.unresolved, [])
+      assert.deepEqual(locations(exact), [
+        [span(builder).start],
+        [span(body).start],
+        [span(method).start],
+        [span(format).start],
+        [span('function useful() {}').start],
+        [],
+        [],
+      ])
+      assert.deepEqual(
+        exact.modeledCalls.map(({ kind }) => kind),
+        ['derivation-build', 'publication-scope', 'publication-operation'],
+      )
+      assert.equal(exact.modeledCalls.at(-1).member, 'read')
+      assert.equal(exact.modeledCalls.at(-1).operationRecord.start, span(table).start)
+      for (const candidate of [
+        { ...operation, service: span(other) },
+        { ...operation, entry: span(format) },
+        { ...operation, operationRecord: operation.entry },
+      ]) {
+        const rejected = await run([...boundaries, candidate])
+        assert.deepEqual(locations(rejected)[2], [])
+        assert.equal(rejected.unresolved.length, 1)
+        assert.equal(rejected.unresolved[0].site.start, operation.site.start)
+      }
+      const noProducer = await run([boundaries[1], operation])
+      assert.deepEqual(locations(noProducer)[2], [])
+    } finally {
+      await rm(baseDir, { recursive: true, force: true })
+    }
+  },
+)

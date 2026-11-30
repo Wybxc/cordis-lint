@@ -30,6 +30,7 @@ const sourceCodes = {
   EFFECTS_NATIVE_FILE_RELEASE: 'CL6010',
   EFFECTS_NATIVE_FILE_HANDOFF: 'CL6011',
   EFFECTS_JELLY_HANDOFF_COVERAGE: 'CL6012',
+  EFFECTS_JELLY_PUBLICATION_COVERAGE: 'CL6013',
 } as const
 
 export const sourceDiagnosticCatalog: Readonly<Record<string, { title: string; description: string }>> =
@@ -154,6 +155,11 @@ export const sourceDiagnosticCatalog: Readonly<Record<string, { title: string; d
       title: 'Incomplete Jelly coverage for a native file handoff',
       description:
         'The selected handoff needs coverage of its authenticated resource call and its applicable fulfillment path before it can be certified with Jelly.',
+    },
+    CL6013: {
+      title: 'Incomplete Jelly coverage for a publication lease',
+      description:
+        'Establish exact source ownership, the derivation builder, the lease body, and the members of its private operation table.',
     },
   }
 
@@ -441,10 +447,25 @@ export interface DirectEffectObligation extends AnalysisLocation {
     | 'native-file-opened'
     | 'managed-file-admitted'
   readonly jellyCoverage?:
-    | { readonly verdict: 'covered' }
+    | {
+        readonly verdict: 'covered'
+        readonly conditionalOn?: 'admitted-exact-publication'
+        readonly assumptions?: readonly [
+          'non-thenable-fresh-operation-record',
+          'standard-promise-and-descriptor-semantics',
+        ]
+      }
     | {
         readonly verdict: 'unknown'
-        readonly missing: 'source' | 'acquire' | 'factory' | 'private-release' | 'close'
+        readonly missing:
+          | 'source'
+          | 'acquire'
+          | 'factory'
+          | 'private-release'
+          | 'close'
+          | 'derivation-build'
+          | 'publication-scope'
+          | 'publication-operation'
       }
   readonly evidence:
     | DirectEffectEvidence
@@ -628,6 +649,7 @@ function freezeObligation(item: AnalysisObligation): AnalysisObligation {
     if (evidence.kind === 'async-work-ownership') {
       return Object.freeze({
         ...item,
+        ...(item.jellyCoverage && { jellyCoverage: Object.freeze(item.jellyCoverage) }),
         evidence: Object.freeze({
           ...evidence,
           site: Object.freeze(evidence.site),

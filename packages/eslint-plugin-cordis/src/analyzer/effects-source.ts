@@ -724,20 +724,21 @@ function stableScopeBinding(
   return stable
 }
 
-function methodFromParameter(
+function parameterMember(
   expression: ts.Expression,
-  name: string,
   parameter: ts.ParameterDeclaration | undefined,
   provenance: NativeProvenance,
-): boolean {
-  if (!parameter) return false
+): string | undefined {
+  if (!parameter) return
   const access = registrationMethod(expression, provenance)
   if (access) {
-    return (
-      access.name === name &&
+    if (
       valueSymbol(access.base, provenance)?.valueDeclaration === parameter &&
       stableScopeBinding(parameter.name, parameter, provenance)
-    )
+    ) {
+      return access.name
+    }
+    return
   }
   const declaration = valueSymbol(expression, provenance)?.valueDeclaration
   if (
@@ -746,14 +747,25 @@ function methodFromParameter(
     declaration.parent !== parameter.name ||
     declaration.initializer ||
     declaration.dotDotDotToken
-  )
-    return false
+  ) {
+    return
+  }
   const key = declaration.propertyName ?? declaration.name
-  return (
+  if (
     (ts.isIdentifier(key) || ts.isStringLiteral(key)) &&
-    key.text === name &&
     stableScopeBinding(declaration.name, parameter, provenance)
-  )
+  ) {
+    return key.text
+  }
+}
+
+function methodFromParameter(
+  expression: ts.Expression,
+  name: string,
+  parameter: ts.ParameterDeclaration | undefined,
+  provenance: NativeProvenance,
+): boolean {
+  return parameterMember(expression, parameter, provenance) === name
 }
 
 function implementationCall(
@@ -1746,6 +1758,8 @@ export function effectDeclarations(program: ts.Program) {
         (phase === 'ProviderScope' ? officialMethod(call, provenance, 'CallScope') : undefined)
       if (name && methodFromParameter(call.expression, name, scope, provenance)) return name
     },
+    parameterMember: (expression: ts.Expression, parameter: ts.ParameterDeclaration) =>
+      parameterMember(expression, parameter, provenance),
     callback: (expression: ts.Expression | undefined) =>
       callbackOf(expression, provenance, undefined, false),
     methods: (expression: ts.Expression | undefined) => methodsOf(expression, provenance, false),

@@ -12,6 +12,7 @@ import {
   refineNativeHandoffs,
 } from './jelly-native-coverage.js'
 import { providerCoverageEnvelope } from './jelly-provider-coverage.js'
+import { inspectPublicationCoverage, refinePublications } from './jelly-publication-coverage.js'
 import { analyzePreparedEffectsProject, parseProject } from './project.js'
 import { report, sourceIssue, type AnalysisLocation, type DirectEffectObligation } from './report.js'
 
@@ -20,6 +21,7 @@ export interface JellyProjectOptions {
   readonly entry: string
   readonly baseDir?: string
   readonly timeoutSeconds?: number
+  readonly publications?: boolean
   readonly providers?: readonly {
     readonly source: string
     readonly component: string
@@ -82,7 +84,10 @@ export async function inspectJellyProject(config: string, options: JellyProjectO
 /** Check direct effects and require independent candidate coverage for protected file handoffs. */
 export async function analyzeJellyEffectsProject(config: string, options: JellyProjectOptions) {
   const { parsed, program, inspection } = await inspectProject(config, options)
-  const decisions = new Map(inspection.handoffs.map((decision) => [decision.source, decision]))
+  const handoffs = new Map(inspection.handoffs.map((decision) => [decision.source, decision]))
+  const publications = new Map(
+    inspection.publications.map((decision) => [decision.source.ownership, decision]),
+  )
   return analyzePreparedEffectsProject(config, {
     parsed,
     program,
@@ -91,24 +96,43 @@ export async function analyzeJellyEffectsProject(config: string, options: JellyP
       const diagnostics = [...local.diagnostics]
       let changed = false
       const obligations = local.obligations.map((obligation) => {
-        if (!isNativeHandoff(obligation) || obligation.verdict !== 'verified') return obligation
+        if (obligation.kind !== 'direct-effects' || obligation.verdict !== 'verified') {
+          return obligation
+        }
+        const handoff = isNativeHandoff(obligation)
+        const publication =
+          options.publications &&
+          obligation.evidence.kind === 'async-work-ownership' &&
+          obligation.evidence.ownership === 'framework-publication'
+        if (!handoff && !publication) return obligation
         changed = true
-        const decision = decisions.get(obligation)
+        const decision = handoff ? handoffs.get(obligation) : publications.get(obligation)
         if (decision?.verdict === 'verified') {
-          return { ...obligation, jellyCoverage: { verdict: 'covered' } } as const
+          const jellyCoverage = {
+            verdict: 'covered',
+            ...('assumptions' in decision && {
+              conditionalOn: decision.conditionalOn,
+              assumptions: decision.assumptions,
+            }),
+          } as const
+          return { ...obligation, jellyCoverage }
         }
         const missing = decision?.verdict === 'unknown' ? decision.missing : 'source'
         const { conditionalOn: _condition, ...unverified } = obligation
-        const location = obligation.evidence.scopeCall
+        const location =
+          obligation.evidence.kind === 'native-file-handoff'
+            ? obligation.evidence.scopeCall
+            : obligation
+        const subject = handoff ? 'resource handoff' : 'publication lease'
         diagnostics.push(
           sourceIssue(
             {
-              code: 'EFFECTS_JELLY_HANDOFF_COVERAGE',
+              code: handoff ? 'EFFECTS_JELLY_HANDOFF_COVERAGE' : 'EFFECTS_JELLY_PUBLICATION_COVERAGE',
               path: [],
               message:
                 missing === 'source'
-                  ? 'The resource handoff has no bound candidate coverage in this compiler program.'
-                  : 'Candidate coverage of this resource handoff is incomplete at ' + missing + '.',
+                  ? 'The ' + subject + ' has no bound candidate coverage in this compiler program.'
+                  : 'Candidate coverage of this ' + subject + ' is incomplete at ' + missing + '.',
             },
             'unknown',
             location,
@@ -175,9 +199,32 @@ async function inspectProject(config: string, options: JellyProjectOptions) {
   const candidates = model.calls.flatMap((call) => {
     const site = authenticate(call.site)
     const entry = authenticate(call.entry)
-    if (!queryable(site) || !queryable(entry)) return []
+    const publication =
+      call.kind === 'publication-scope' ||
+      call.kind === 'publication-operation' ||
+      call.kind === 'derivation-build'
+    const service = publication ? authenticate(call.service) : undefined
+    const publicationSite = call.publicationSite && authenticate(call.publicationSite)
+    const producerSite = call.producerSite && authenticate(call.producerSite)
+    const operationRecord = call.operationRecord && authenticate(call.operationRecord)
+    if (
+      [site, entry, service, publicationSite, producerSite, operationRecord].some(
+        (span) => span && !queryable(span),
+      )
+    )
+      return []
     targets.set(spanKey(entry), call.entry)
-    return [{ ...call, site, entry }]
+    return [
+      {
+        ...call,
+        site,
+        entry,
+        ...(service && { service }),
+        ...(publicationSite && { publicationSite }),
+        ...(producerSite && { producerSite }),
+        ...(operationRecord && { operationRecord }),
+      },
+    ]
   })
   const { demands, resourcePairs, handoffs } = inspectNativeHandoffCoverage(program, model)
   const providers =
@@ -187,7 +234,8 @@ async function inspectProject(config: string, options: JellyProjectOptions) {
       if (!authored) throw new Error('Provider source is outside the TypeScript program: ' + source)
       return providerCoverageEnvelope(program, authored, selector)
     }) ?? []
-  const selected = [...demands, ...providers]
+  const publications = options.publications ? inspectPublicationCoverage(program) : undefined
+  const selected = [...demands, ...providers, ...(publications?.demands ?? [])]
   const sites = [...candidates.map(({ site }) => site), ...selected.map(({ site }) => site)]
   const queries = [...new Map(sites.filter(queryable).map((site) => [spanKey(site), site])).values()]
   const engine = await analyzeJelly({
@@ -223,6 +271,7 @@ async function inspectProject(config: string, options: JellyProjectOptions) {
       refinements,
       coverage,
       handoffs: refineNativeHandoffs(handoffs, coverage),
+      publications: refinePublications(publications?.publications ?? [], coverage),
     },
   }
 }

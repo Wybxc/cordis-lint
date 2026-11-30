@@ -302,6 +302,7 @@ export async function withRocqReference(
               'InvocationResourceTrace.v',
               'JellyPrivateRelease.v',
               'JellyHandoffDecision.v',
+              'JellyPublicationDecision.v',
               'ReactionReplay.v',
               'SourceScopeAuthority.v',
               'PublicationProjection.v',

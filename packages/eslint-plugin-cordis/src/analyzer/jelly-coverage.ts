@@ -10,6 +10,9 @@ export type JellyCoverageRelation =
   | 'resource-acquire'
   | 'private-release'
   | 'with-scope'
+  | 'publication-scope'
+  | 'publication-operation'
+  | 'derivation-build'
 
 export interface JellyCoverageSlot {
   readonly site: JellySourceSpan
@@ -18,7 +21,12 @@ export interface JellyCoverageSlot {
 }
 
 export type JellyCoverageEvidence =
-  | { readonly kind: 'known'; readonly target: JellySourceSpan; readonly lease?: JellySourceSpan }
+  | {
+      readonly kind: 'known'
+      readonly target: JellySourceSpan
+      readonly lease?: JellySourceSpan
+      readonly member?: string
+    }
   | { readonly kind: 'open'; readonly reason: string }
 
 export interface JellyCoverageDemand extends JellyCoverageSlot {
@@ -106,6 +114,7 @@ function group(facts: readonly JellyCoverageDemand[]) {
         ? JSON.stringify([
             jellySpanKey(evidence.target),
             evidence.lease && jellySpanKey(evidence.lease),
+            evidence.member,
           ])
         : 'open'
     row.facts.set(identity, evidence)
@@ -119,6 +128,9 @@ export function projectJellyCoverage(
   engine: JellyEngineResult,
 ): readonly JellyCoverageDemand[] {
   const locations = new Map(engine.augmented.map((entry) => [jellySpanKey(entry.site), entry]))
+  const unresolvedSites = new Map(
+    engine.unresolved?.map(({ site, reason }) => [jellySpanKey(site), reason]),
+  )
   const result: JellyCoverageDemand[] = []
   for (const { slot, facts } of group(demands).values()) {
     const open = facts.get('open')
@@ -156,14 +168,51 @@ export function projectJellyCoverage(
       }
       continue
     }
-    const location = locations.get(jellySpanKey(slot.site))
+    const site = jellySpanKey(slot.site)
+    const publication =
+      slot.relation === 'publication-scope' ||
+      slot.relation === 'publication-operation' ||
+      slot.relation === 'derivation-build'
+    if (publication) {
+      const reason = unresolvedSites.get(site)
+      if (reason !== undefined) result.push({ ...slot, evidence: { kind: 'open', reason } })
+    }
+    const location = locations.get(site)
     if (!location || location.status !== 'mapped') continue
+    if (slot.relation === 'publication-operation') {
+      const [lease, producer] = slot.callers
+      if (slot.callers.length !== 2 || !lease || !producer) continue
+      for (const call of engine.modeledCalls) {
+        if (
+          call.kind === 'publication-operation' &&
+          jellySpanKey(call.site) === site &&
+          call.publicationSite &&
+          jellySpanKey(call.publicationSite) === jellySpanKey(lease) &&
+          call.producerSite &&
+          jellySpanKey(call.producerSite) === jellySpanKey(producer) &&
+          call.operationRecord &&
+          call.member &&
+          location.targets.some((target) => jellySpanKey(target) === jellySpanKey(call.entry))
+        ) {
+          result.push({
+            ...slot,
+            evidence: {
+              kind: 'known',
+              target: call.entry,
+              lease: call.operationRecord,
+              member: call.member,
+            },
+          })
+        }
+      }
+      continue
+    }
     const targets =
       slot.relation === 'javascript'
         ? location.targets
         : engine.modeledCalls.flatMap((candidate) =>
             candidate.kind === slot.relation &&
-            jellySpanKey(candidate.site) === jellySpanKey(slot.site) &&
+            jellySpanKey(candidate.site) === site &&
             location.targets.some((target) => jellySpanKey(target) === jellySpanKey(candidate.entry))
               ? [candidate.entry]
               : [],

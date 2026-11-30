@@ -1847,3 +1847,13 @@ and exact, authenticated coverage of the acquire, factory, private release,
 and close slots. An authored failure witness remains a refusal even when the
 engine is incomplete. Source and coverage gaps remain Unknown. The model
 takes source identity and the finite source judgment as inputs.
+
+`JellyPublicationDecision.v` composes finite source member-target checks with
+the accepted publication-member transition in `JointLifecycle.v`. An exact
+source record and own method descriptor must match the lease's runtime
+operation snapshot, under the standard promise and descriptor premises.
+An accepted member receipt then uses the same watch, draft, lease, lane and
+provider as the open scope. A mismatching draft cannot be accepted even
+with the same provider. The source check establishes the requested callable
+identity under these premises. The replay establishes the captured dynamic
+lifetime. [DSH publication experiment](../evaluation/jelly-lifecycle/README.md)

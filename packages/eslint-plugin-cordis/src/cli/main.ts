@@ -59,14 +59,25 @@ const version = (
   }
 ).version
 const defaultPlan = 'cordis.plan.json'
-const help = `Usage\n  cordis-lint check [<plan.json> ... | --project <tsconfig>] [--effects | --native | --scoped] [--strict] [--format terminal|json|sarif]\n  cordis-lint check --effects --jelly <engine> --entry <source> [--project <tsconfig>] [--base-dir <dir>] [--strict]\n  cordis-lint compile --project <tsconfig> --entry <source.ts> [--export <name>] [--config <settings.json>] [--output <plan.json>] [--format json|terminal]\n  cordis-lint explain [<CL code>] [--format terminal|json]\n  cordis-lint inspect [<plan.json>] [--scoped] [--format terminal|json]\n  cordis-lint inspect --effects [--lexical] --project <tsconfig> --entry <project-relative source.ts> [--export <name>] [--format terminal|json]\n  cordis-lint candidates --jelly <engine> --project <tsconfig> --entry <source> [--base-dir <dir>] [--strict] [--format terminal|json]\n  cordis-lint init [<new-plan.json>]\n  cordis-lint --version\n\nWithout an explicit input, check uses tsconfig.json first, then cordis.plan.json.\nRefused checks and native findings exit 1. Unknown checks exit 1 under --strict. Incomplete or refused compilation exits 1. Usage and I/O errors exit 2.\n`
+const help = `Usage\n  cordis-lint check [<plan.json> ... | --project <tsconfig>] [--effects | --native | --scoped] [--strict] [--format terminal|json|sarif]\n  cordis-lint check --effects --jelly <engine> --entry <source> [--project <tsconfig>] [--base-dir <dir>] [--publications] [--strict]\n  cordis-lint compile --project <tsconfig> --entry <source.ts> [--export <name>] [--config <settings.json>] [--output <plan.json>] [--format json|terminal]\n  cordis-lint explain [<CL code>] [--format terminal|json]\n  cordis-lint inspect [<plan.json>] [--scoped] [--format terminal|json]\n  cordis-lint inspect --effects [--lexical] --project <tsconfig> --entry <project-relative source.ts> [--export <name>] [--format terminal|json]\n  cordis-lint candidates --jelly <engine> --project <tsconfig> --entry <source> [--base-dir <dir>] [--publications] [--strict] [--format terminal|json]\n  cordis-lint init [<new-plan.json>]\n  cordis-lint --version\n\nWithout an explicit input, check uses tsconfig.json first, then cordis.plan.json.\nRefused checks and native findings exit 1. Unknown checks exit 1 under --strict. Incomplete or refused compilation exits 1. Usage and I/O errors exit 2.\n`
 
 class UsageError extends Error {}
 
 const supportedFlags = {
-  check: ['project', 'native', 'scoped', 'effects', 'strict', 'format', 'jelly', 'entry', 'base-dir'],
+  check: [
+    'project',
+    'native',
+    'scoped',
+    'effects',
+    'strict',
+    'format',
+    'jelly',
+    'entry',
+    'base-dir',
+    'publications',
+  ],
   compile: ['project', 'entry', 'export', 'config', 'output', 'format'],
-  candidates: ['jelly', 'project', 'entry', 'base-dir', 'strict', 'format'],
+  candidates: ['jelly', 'project', 'entry', 'base-dir', 'publications', 'strict', 'format'],
   explain: ['format'],
   inspect: ['format', 'scoped', 'effects', 'lexical', 'project', 'entry', 'export'],
   init: [],
@@ -136,6 +147,7 @@ interface CheckOptions {
   readonly jelly?: string
   readonly entry?: string
   readonly baseDir?: string
+  readonly publications?: boolean
   readonly strict: boolean
   readonly native: boolean
   readonly effects: boolean
@@ -145,7 +157,18 @@ interface CheckOptions {
 
 async function check(
   paths: readonly string[],
-  { project, jelly, entry, baseDir, strict, native, effects, scoped, format }: CheckOptions,
+  {
+    project,
+    jelly,
+    entry,
+    baseDir,
+    publications,
+    strict,
+    native,
+    effects,
+    scoped,
+    format,
+  }: CheckOptions,
   io: Io,
   cwd: string,
 ): Promise<number> {
@@ -157,6 +180,9 @@ async function check(
   const defaultProject =
     paths.length === 0 && existsSync(resolve(cwd, 'tsconfig.json')) ? 'tsconfig.json' : undefined
   const config = project ?? (scoped ? undefined : defaultProject)
+  if (publications && jelly === undefined) {
+    throw new UsageError('--publications requires a Jelly-backed direct-effects check.')
+  }
   if (jelly === undefined && (entry !== undefined || baseDir !== undefined)) {
     throw new UsageError('--entry and --base-dir require --jelly when used with check.')
   }
@@ -177,6 +203,7 @@ async function check(
             engineDir: resolve(cwd, jelly),
             baseDir: resolve(cwd, baseDir ?? dirname(file)),
             entry,
+            publications,
           })
         : analyzeProject(file, { mode: effects ? 'effects' : native ? 'native' : 'plan' }),
     ]
@@ -416,6 +443,7 @@ export async function main(
         project: { type: 'string' },
         jelly: { type: 'string' },
         'base-dir': { type: 'string' },
+        publications: { type: 'boolean' },
         config: { type: 'string' },
         entry: { type: 'string' },
         export: { type: 'string' },
@@ -458,6 +486,7 @@ export async function main(
             jelly: values.jelly,
             entry: values.entry,
             baseDir: values['base-dir'],
+            publications: values.publications,
             strict: values.strict ?? false,
             native: values.native ?? false,
             effects: values.effects ?? false,
@@ -478,6 +507,7 @@ export async function main(
           engineDir: resolve(cwd, values.jelly),
           baseDir,
           entry: values.entry,
+          publications: values.publications,
         })
         if (format === 'json') printJson(io, report)
         else {

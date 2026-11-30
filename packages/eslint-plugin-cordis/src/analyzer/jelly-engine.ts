@@ -18,12 +18,26 @@ export interface JellySourceSpan {
   readonly sha256?: string
 }
 
-export interface FrameworkCallCandidate {
-  readonly kind: 'provider-operation' | 'callback-dispatch' | 'resource-acquire'
+interface PublicationLink {
+  readonly publicationSite: JellySourceSpan
+  readonly producerSite: JellySourceSpan
+  readonly operationRecord: JellySourceSpan
+  readonly member: string
+}
+
+export interface FrameworkCallCandidate extends Partial<PublicationLink> {
+  readonly kind:
+    | 'provider-operation'
+    | 'callback-dispatch'
+    | 'resource-acquire'
+    | 'publication-scope'
+    | 'publication-operation'
+    | 'derivation-build'
   readonly site: JellySourceSpan
   readonly entry: JellySourceSpan
   readonly argumentOffset: number
   readonly scopeIndex?: number
+  readonly service?: JellySourceSpan
 }
 
 export interface JellyResourcePair {
@@ -60,7 +74,7 @@ export interface JellyCallObservation {
   readonly external: boolean
 }
 
-export interface JellyModeledCall {
+export interface JellyModeledCall extends Partial<PublicationLink> {
   readonly kind: FrameworkCallCandidate['kind'] | 'with-scope'
   readonly site: JellySourceSpan
   readonly entry: JellySourceSpan
@@ -123,7 +137,7 @@ interface EngineOperations {
   expVar(node: EngineNode, path: EnginePath): EngineVariable | undefined
   callFunctionTokenBound(
     token: EngineFunctionToken,
-    base: undefined,
+    base: EngineVariable | undefined,
     caller: object,
     args: (EngineToken | EngineVariable | undefined)[],
     result: EngineVariable | undefined,
@@ -260,7 +274,7 @@ function inlineDriver(node: EngineNode) {
   }
 }
 
-function directLeaseReturns(functionNode: EngineNode): EngineNode[] {
+function directOwnRecordReturns(functionNode: EngineNode): EngineNode[] {
   const body = functionNode.body
   if (!body || Array.isArray(body)) return []
   const values =
@@ -336,9 +350,10 @@ async function observe(request: JellyEngineRequest): Promise<JellyEngineResult> 
   const { Operations } = load('./lib/analysis/operations.js') as {
     Operations: { prototype: EngineOperations }
   }
-  const { AllocationSiteToken, FunctionToken, NativeObjectToken, ObjectToken } = load(
+  const { AccessPathToken, AllocationSiteToken, FunctionToken, NativeObjectToken, ObjectToken } = load(
     './lib/analysis/tokens.js',
   ) as {
+    AccessPathToken: new (...args: never[]) => EngineToken & { readonly ap: object }
     AllocationSiteToken: new (...args: never[]) => EngineAllocationToken
     FunctionToken: new (node: EngineNode) => EngineFunctionToken
     ObjectToken: new (...args: never[]) => EngineAllocationToken
@@ -347,6 +362,9 @@ async function observe(request: JellyEngineRequest): Promise<JellyEngineResult> 
       module?: undefined,
       invoke?: (call: EngineNativeCall) => void,
     ) => EngineToken
+  }
+  const { UnknownAccessPath } = load('./lib/analysis/accesspaths.js') as {
+    UnknownAccessPath: { readonly instance: object }
   }
   const { PROMISE_FULFILLED_VALUES } = load('./lib/natives/ecmascript.js') as {
     PROMISE_FULFILLED_VALUES: string
@@ -393,6 +411,13 @@ async function observe(request: JellyEngineRequest): Promise<JellyEngineResult> 
     ...call,
     site: validSpan(call.site),
     entry: validSpan(call.entry),
+    ...((call.kind === 'publication-scope' ||
+      call.kind === 'derivation-build' ||
+      call.kind === 'publication-operation') &&
+      call.service && { service: validSpan(call.service) }),
+    ...(call.publicationSite && { publicationSite: validSpan(call.publicationSite) }),
+    ...(call.producerSite && { producerSite: validSpan(call.producerSite) }),
+    ...(call.operationRecord && { operationRecord: validSpan(call.operationRecord) }),
   }))
   const resourcePairs = (request.resourcePairs ?? []).map((pair): JellyResourcePair => ({
     site: validSpan(pair.site),
@@ -496,11 +521,22 @@ async function observe(request: JellyEngineRequest): Promise<JellyEngineResult> 
     kind: JellyModeledCall['kind'],
     site: JellySourceSpan,
     entry: JellySourceSpan,
+    publication?: PublicationLink,
   ) => {
-    const key = JSON.stringify([kind, spanKey(site), spanKey(entry)])
+    const key = JSON.stringify([
+      kind,
+      spanKey(site),
+      spanKey(entry),
+      publication && [
+        spanKey(publication.publicationSite),
+        spanKey(publication.producerSite),
+        spanKey(publication.operationRecord),
+        publication.member,
+      ],
+    ])
     if (!modeledKeys.has(key)) {
       modeledKeys.add(key)
-      modeledCalls.push({ kind, site, entry })
+      modeledCalls.push({ kind, site, entry, ...publication })
     }
   }
   const scopes = new Map<string, EngineToken>()
@@ -537,9 +573,25 @@ async function observe(request: JellyEngineRequest): Promise<JellyEngineResult> 
   const d = solver.diagnostics
   const interrupted = () =>
     d.aborted || d.timeout || d.waveLimitReached > 0 || d.indirectionsLimitReached > 0
+  const vp = solver.varProducer
+  const publicationBodies = new Map<string, { service: JellySourceSpan; facade: EngineToken }>()
+  const derivations = new Map<
+    string,
+    {
+      entry: EngineNode
+      service: JellySourceSpan
+      result: EngineVariable
+    }
+  >()
+  const publicationCalls: FrameworkCallCandidate[] = []
+  let modeledBoundaryConstraints = false
   for (const call of frameworkCalls) {
     if (interrupted()) {
       unresolved.push({ site: call.site, reason: 'Jelly stopped before framework modeling.' })
+      continue
+    }
+    if (call.kind === 'publication-operation') {
+      publicationCalls.push(call)
       continue
     }
     const record = paths.get(spanKey(call.site))
@@ -569,6 +621,68 @@ async function observe(request: JellyEngineRequest): Promise<JellyEngineResult> 
       continue
     }
     const { operation, path } = record
+    if (call.kind === 'publication-scope' || call.kind === 'derivation-build') {
+      const capturesPublication = call.kind === 'publication-scope'
+      const expectedLength = capturesPublication ? 2 : 3
+      const service = call.service
+      const callback =
+        args.length === expectedLength && operation.expVar(args[expectedLength - 1], path)
+      const key = spanKey(call.site)
+      if (
+        !callback ||
+        !service ||
+        call.argumentOffset !== expectedLength ||
+        call.scopeIndex !== undefined ||
+        !entry.params ||
+        entry.generator ||
+        entry.params.length > (capturesPublication ? 1 : 2) ||
+        (capturesPublication && entry.params.some((parameter) => parameter.type !== 'Identifier')) ||
+        (capturesPublication ? publicationBodies.has(key) : derivations.has(key))
+      ) {
+        unresolved.push({
+          site: call.site,
+          reason: 'The publication syntax or callback could not be bound exactly.',
+        })
+        continue
+      }
+      const facade = capturesPublication
+        ? global.canonicalizeToken(new NativeObjectToken('cordis:publication:' + key))
+        : undefined
+      const result = capturesPublication
+        ? undefined
+        : vp.intermediateVar(path.node, 'Cordis derived operation table')
+      if (facade) publicationBodies.set(key, { service, facade })
+      if (result) derivations.set(key, { entry, service, result })
+      const target = global.canonicalizeToken(new FunctionToken(entry))
+      const caller = global.getEnclosingFunctionOrModule(path)
+      const seen = new Set<EngineToken>()
+      solver.addForAllTokensConstraint(callback, 65532, { n: path.node, t: target }, (token) => {
+        if (seen.has(token)) return
+        seen.add(token)
+        if (token !== target) {
+          unresolved.push({
+            site: call.site,
+            reason: 'The framework callback has an additional unresolved value.',
+          })
+          return
+        }
+        operation.callFunctionTokenBound(
+          target,
+          undefined,
+          caller,
+          facade ? [facade] : [],
+          undefined,
+          false,
+          path,
+          { native: true },
+        )
+        // The caller normally discards ctx.derive's result. Its private builder result is still retained.
+        if (result) solver.addSubsetConstraint(vp.returnVar(entry), result)
+        addModeled(call.kind, call.site, call.entry)
+      })
+      modeledBoundaryConstraints = true
+      continue
+    }
     const argumentsToEntry: (EngineVariable | EngineToken | undefined)[] = args
       .slice(call.argumentOffset)
       .map((argument) => operation.expVar(argument, path))
@@ -600,10 +714,171 @@ async function observe(request: JellyEngineRequest): Promise<JellyEngineResult> 
     }
   }
 
+  function observeFulfilled(
+    input: EngineVariable,
+    key: number,
+    node: EngineNode,
+    accept: (token: EngineToken) => void,
+    context?: EngineToken,
+  ): void {
+    const promises = new Set<EngineToken>()
+    const listen = (variable: EngineVariable, origin?: EngineToken) => {
+      solver.addForAllTokensConstraint(variable, key, { n: node, t: origin }, (token) => {
+        if (token instanceof AllocationSiteToken && token.kind === 'Promise') {
+          if (!promises.has(token)) {
+            promises.add(token)
+            listen(vp.objPropVar(token, PROMISE_FULFILLED_VALUES), token)
+          }
+        } else {
+          accept(token)
+        }
+      })
+    }
+    listen(input, context)
+  }
+
+  type HeldMember = {
+    entry: EngineNode
+    target: EngineVariable
+    receiver: EngineVariable
+    link: PublicationLink
+  }
+  const publicationCallCounts = new Map<string, number>()
+  for (const { site } of publicationCalls) {
+    const key = spanKey(site)
+    publicationCallCounts.set(key, (publicationCallCounts.get(key) ?? 0) + 1)
+  }
+  const publicationMembers = new Map<string, { token: EngineToken; sites: Map<string, HeldMember> }>()
+  for (const call of publicationCalls) {
+    const { publicationSite, producerSite, operationRecord, member, service } = call
+    const lease = publicationSite && publicationBodies.get(spanKey(publicationSite))
+    const producer = producerSite && derivations.get(spanKey(producerSite))
+    const record = paths.get(spanKey(call.site))
+    const entry = functions.get(spanKey(call.entry))
+    const siteKey = spanKey(call.site)
+    const candidate =
+      producer &&
+      operationRecord &&
+      directOwnRecordReturns(producer.entry).find((node) => {
+        const span = nodeSpan(node)
+        return span && spanKey(span) === spanKey(operationRecord)
+      })
+    if (
+      !publicationSite ||
+      !producerSite ||
+      !operationRecord ||
+      !member ||
+      !service ||
+      !lease ||
+      !producer ||
+      !record ||
+      !entry ||
+      !candidate ||
+      publicationCallCounts.get(siteKey) !== 1 ||
+      spanKey(lease.service) !== spanKey(service) ||
+      spanKey(producer.service) !== spanKey(service) ||
+      driverFunction(ownDataProperties(candidate)?.get(member)) !== entry ||
+      record.path.node.type !== 'CallExpression' ||
+      call.argumentOffset !== 0 ||
+      call.scopeIndex !== undefined
+    ) {
+      unresolved.push({
+        site: call.site,
+        reason: 'The publication member does not match a modeled lease and private operation table.',
+      })
+      continue
+    }
+    const key = JSON.stringify([spanKey(publicationSite), member])
+    let binding = publicationMembers.get(key)
+    if (!binding) {
+      const sites = new Map<string, HeldMember>()
+      const token = global.canonicalizeToken(
+        new NativeObjectToken(
+          'cordis:publication-member:' + key,
+          undefined,
+          ({ path, callArgs, op }) => {
+            const site = nodeSpan(path.node)
+            const selected = site && sites.get(spanKey(site))
+            if (!site || !selected || callArgs.some((argument) => argument.type === 'SpreadElement'))
+              return
+            const caller = global.getEnclosingFunctionOrModule(path)
+            const args = callArgs.map((argument) => op.expVar(argument, path))
+            solver.addForAllTokensConstraint(
+              selected.target,
+              65530,
+              { n: path.node, t: token },
+              (target) => {
+                // Jelly adds @Unknown to properties of objects it treats as escaping.
+                // This field is an authored own function on the exact fresh return record.
+                // Keep requiring that function token and leave other concrete values open.
+                if (target instanceof AccessPathToken && target.ap === UnknownAccessPath.instance) {
+                  return
+                }
+                if (!(target instanceof FunctionToken) || target.fun !== selected.entry) {
+                  unresolved.push({
+                    site,
+                    reason: 'The held operation table contains an unresolved member value.',
+                  })
+                  return
+                }
+                const entry = nodeSpan(target.fun)
+                if (!entry) return
+                // Invocation completion includes the lease work bookkeeping, so the wrapper stays opaque.
+                op.callFunctionTokenBound(
+                  target,
+                  selected.receiver,
+                  caller,
+                  args,
+                  undefined,
+                  false,
+                  path,
+                  {
+                    native: true,
+                  },
+                )
+                addModeled('publication-operation', site, entry, selected.link)
+              },
+            )
+          },
+        ),
+      )
+      binding = { token, sites }
+      publicationMembers.set(key, binding)
+      solver.addTokenConstraint(token, vp.objPropVar(lease.facade, member))
+    }
+    const target = vp.intermediateVar(record.path.node, 'Cordis held publication member')
+    const receiver = vp.intermediateVar(record.path.node, 'Cordis held publication receiver')
+    binding.sites.set(siteKey, {
+      entry,
+      target,
+      receiver,
+      link: { publicationSite, producerSite, operationRecord, member },
+    })
+    // Fit only the fulfilled return of the exact producer to this lease facade.
+    // Keys and raw operation tables never flow into the body.
+    observeFulfilled(
+      producer.result,
+      65531,
+      record.path.node,
+      (token) => {
+        if (token instanceof ObjectToken && token.allocSite === candidate) {
+          solver.addTokenConstraint(token, receiver)
+          solver.addSubsetConstraint(vp.objPropVar(token, member), target)
+        } else {
+          unresolved.push({
+            site: call.site,
+            reason: 'The derivation can fulfill with an unresolved operation table.',
+          })
+        }
+      },
+      binding.token,
+    )
+  }
+
   const returnedLeases = new Map<string, EngineNode | null>()
   if (resourcePairs.some(({ lease }) => lease !== undefined)) {
     for (const fn of global.functionInfos.keys()) {
-      for (const value of directLeaseReturns(fn)) {
+      for (const value of directOwnRecordReturns(fn)) {
         const span = nodeSpan(value)
         if (span) {
           const key = spanKey(span)
@@ -644,9 +919,8 @@ async function observe(request: JellyEngineRequest): Promise<JellyEngineResult> 
       evidence.reason = 'The evidenced lease is not one fresh, directly returned data record.'
       return evidence
     }
-    const allowed = claimedLease ? new Set([claimedLease]) : new Set(directLeaseReturns(acquire))
+    const allowed = claimedLease ? new Set([claimedLease]) : new Set(directOwnRecordReturns(acquire))
     const { path, operation } = record
-    const vp = solver.varProducer
     const raw = vp.intermediateVar(path.node, 'Cordis private driver result')
     const fulfilled = vp.intermediateVar(path.node, 'Cordis private fulfilled lease')
     const receiver = operation.expVar(driver.literal, path)
@@ -656,35 +930,23 @@ async function observe(request: JellyEngineRequest): Promise<JellyEngineResult> 
     // different solver variable from the private driver result and fulfillment.
     solver.addSubsetConstraint(vp.returnVar(acquire), raw)
     solver.addSubsetConstraint(fulfilled, vp.nodeVar(driver.leaseParam))
-    const inspected = new Set<EngineToken>()
-    const listen = (input: EngineVariable, origin?: EngineToken) => {
-      // Reserve a distinct listener kind from withScope and upstream Jelly.
-      solver.addForAllTokensConstraint(input, 65533, { n: path.node, t: origin }, (token) => {
-        if (token instanceof AllocationSiteToken && token.kind === 'Promise') {
-          if (!inspected.has(token)) {
-            inspected.add(token)
-            listen(vp.objPropVar(token, PROMISE_FULFILLED_VALUES), token)
+    observeFulfilled(raw, 65533, path.node, (token) => {
+      if (token instanceof ObjectToken && allowed.has(token.allocSite)) {
+        const span = nodeSpan(token.allocSite)
+        if (span) {
+          if (values.size === 0 && release.type !== 'ArrowFunctionExpression') {
+            solver.addSubsetConstraint(receiver, vp.thisVar(release))
           }
+          values.set(spanKey(span), span)
+          solver.addTokenConstraint(token, fulfilled)
           return
         }
-        if (token instanceof ObjectToken && allowed.has(token.allocSite)) {
-          const span = nodeSpan(token.allocSite)
-          if (span) {
-            if (values.size === 0 && release.type !== 'ArrowFunctionExpression') {
-              solver.addSubsetConstraint(receiver, vp.thisVar(release))
-            }
-            values.set(spanKey(span), span)
-            solver.addTokenConstraint(token, fulfilled)
-            return
-          }
-        }
-        evidence.reason ??= 'Jelly found a result outside the supported non-thenable lease record.'
-      })
-    }
-    listen(raw)
+      }
+      evidence.reason ??= 'Jelly found a result outside the supported non-thenable lease record.'
+    })
     return evidence
   })
-  if (modeledCalls.length) {
+  if (modeledCalls.length || modeledBoundaryConstraints) {
     try {
       await solver.propagate('Analyzing')
     } catch (error) {

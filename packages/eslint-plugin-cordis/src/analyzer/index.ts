@@ -128,3 +128,10 @@ export {
 export { providerCoverageEnvelope } from './jelly-provider-coverage.js'
 
 export type { JellyResourcePair, JellyResourceTransfer, JellySourceSpan } from './jelly-engine.js'
+
+export {
+  inspectPublicationCoverage,
+  refinePublications,
+  type PublicationRefinement,
+  type PublicationSource,
+} from './jelly-publication-coverage.js'

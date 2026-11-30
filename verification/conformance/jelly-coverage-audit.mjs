@@ -11,6 +11,7 @@ import {
   auditJellyCoverageFacts,
   inspectFrameworkModel,
   inspectNativeHandoffCoverage,
+  inspectPublicationCoverage,
   projectJellyCoverage,
   refineNativeHandoffs,
 } from '../../packages/eslint-plugin-cordis/lib/analyzer/index.js'
@@ -77,7 +78,11 @@ function encodeCoverage(demands, proposed) {
     if (evidence.kind === 'open') return slot + ':o'
     const target = intern(
       targets,
-      JSON.stringify([spanIdentity(evidence.target), evidence.lease && spanIdentity(evidence.lease)]),
+      JSON.stringify([
+        spanIdentity(evidence.target),
+        evidence.lease && spanIdentity(evidence.lease),
+        evidence.member,
+      ]),
     )
     if (isDemand) allowed.get(slot).add(target)
     return slot + ':' + target
@@ -474,6 +479,123 @@ function fixtures(capture) {
   return { coverageCases, handoffCases }
 }
 
+function publicationFixtures(capture) {
+  assert.equal(capture.kind, 'jelly-candidates', 'Use a candidates --publications JSON capture.')
+  assert.equal(
+    capture.engine?.diagnostics?.incomplete,
+    false,
+    'The DSH candidate engine is incomplete.',
+  )
+  const fixture = 'examples/dsh-free-search-settings/fixture/'
+  const authored = fixture + 'managed-tools.ts'
+  const parsed = ts.parseJsonConfigFileContent(
+    {
+      extends: './tsconfig.base.json',
+      compilerOptions: {
+        allowJs: true,
+        checkJs: false,
+        noEmit: true,
+        types: ['node'],
+        typeRoots: [join(root, 'node_modules/@types')],
+        allowImportingTsExtensions: true,
+      },
+      files: [fixture + 'coupled.mjs', authored],
+    },
+    ts.sys,
+    root,
+  )
+  assert.deepEqual(parsed.errors, [])
+  const program = ts.createProgram(parsed.fileNames, parsed.options)
+  assert.deepEqual(ts.getPreEmitDiagnostics(program), [])
+  const { demands, publications } = inspectPublicationCoverage(program)
+  assert.equal(publications.length, 1, 'Expected one authored Free Search publication lease.')
+  assert.deepEqual(
+    demands.map(({ relation }) => relation),
+    ['derivation-build', 'publication-scope', ...Array(3).fill('publication-operation')],
+  )
+  assert.deepEqual(
+    demands.slice(2).map(({ evidence }) => evidence.member),
+    ['schema', 'query', 'schema'],
+  )
+
+  // Use fresh source grounds. The captured coverage and publication verdict are
+  // observational output and play no role in this comparison.
+  const authoredFile = realpathSync(join(root, authored))
+  const bytes = readFileSync(authoredFile)
+  const digest = createHash('sha256').update(bytes).digest('hex')
+  const sourceLength = bytes.toString('utf8').length
+  const matched = Object.keys(capture.model.sources).filter((file) =>
+    file.replaceAll('\\', '/').endsWith('/' + authored),
+  )
+  assert.equal(matched.length, 1, 'Expected one captured authored source identity.')
+  const [capturedFile] = matched
+  assert.equal(capture.model.sources[capturedFile], digest, 'The captured publication source differs.')
+  const authenticate = (span) => {
+    if (span.file !== capturedFile) return span
+    assert.equal(span.sha256, digest, 'The captured publication span has a stale hash.')
+    assert.ok(
+      Number.isSafeInteger(span.start) &&
+        Number.isSafeInteger(span.end) &&
+        0 <= span.start &&
+        span.start < span.end &&
+        span.end <= sourceLength,
+      'The captured publication span is outside the authored source.',
+    )
+    return { ...span, file: authoredFile }
+  }
+  const engine = {
+    ...capture.engine,
+    augmented: capture.engine.augmented.map((row) => ({
+      ...row,
+      site: authenticate(row.site),
+      targets: row.targets.map(authenticate),
+    })),
+    modeledCalls: capture.engine.modeledCalls.map((row) => ({
+      ...row,
+      site: authenticate(row.site),
+      entry: authenticate(row.entry),
+      ...(row.publicationSite && { publicationSite: authenticate(row.publicationSite) }),
+      ...(row.producerSite && { producerSite: authenticate(row.producerSite) }),
+      ...(row.operationRecord && { operationRecord: authenticate(row.operationRecord) }),
+    })),
+    unresolved: capture.engine.unresolved.map((row) => ({ ...row, site: authenticate(row.site) })),
+  }
+  const last = demands.at(-1)
+  const matching = engine.modeledCalls.filter(
+    (row) => row.kind === 'publication-operation' && targetKey(row.site) === targetKey(last.site),
+  )
+  assert.equal(matching.length, 1, 'Expected one typed delivery at the second schema occurrence.')
+  const [exact] = matching
+  const cases = [
+    { name: 'DSH captured publication exact five slots', graph: engine, expected: 'covered' },
+    ...[
+      ['missing the second schema delivery', undefined],
+      ['same target and record with a different member', { ...exact, member: 'query' }],
+      ['same target and member from a different record', { ...exact, operationRecord: exact.entry }],
+      [
+        'same target in a different publication route',
+        { ...exact, publicationSite: exact.producerSite },
+      ],
+      ['same target in a different producer route', { ...exact, producerSite: exact.publicationSite }],
+    ].map(([name, replacement]) => ({
+      name: 'DSH captured publication ' + name,
+      graph: {
+        ...engine,
+        modeledCalls: engine.modeledCalls.flatMap((row) =>
+          row !== exact ? [row] : replacement ? [replacement] : [],
+        ),
+      },
+      expected: 'unknown',
+      diagnostic: /^MissingFact 4 [0-9]+$/,
+    })),
+  ]
+  return cases.map(({ graph, ...control }) => ({
+    ...control,
+    demands,
+    proposed: projectJellyCoverage(demands, graph),
+  }))
+}
+
 /**
  * Compare finite ground audits and the source handoff decision using authored spans.
  * Build the packages first with pnpm build. No Rocq submodule is required.
@@ -481,16 +603,22 @@ function fixtures(capture) {
  * To use a measured candidate graph, regenerate it with
  * node evaluation/jelly-lifecycle/compare.mjs --jelly /path/to/pinned/jelly --with-agent > capture.json
  * and pass --capture capture.json to this command.
+ * To audit the DSH publication slots, install its fixture by its lockfile
+ * and pass --publication-capture with candidates --publications JSON.
  */
-export function runJellyCoverageAudit({ capture } = {}) {
+export function runJellyCoverageAudit({ capture, publicationCapture } = {}) {
   const observed = capture === undefined ? undefined : JSON.parse(readFileSync(capture, 'utf8'))
   const { coverageCases, handoffCases } = fixtures(observed)
+  const publications = publicationCapture
+    ? publicationFixtures(JSON.parse(readFileSync(publicationCapture, 'utf8')))
+    : []
   const scratch = mkdtempSync(join(tmpdir(), 'cordis-jelly-coverage-'))
   try {
     const executable = buildReference(scratch)
     return [
       ...coverageCases.map((testCase) => compareCoverage(executable, testCase)),
       ...handoffCases.map((testCase) => compareHandoff(executable, testCase)),
+      ...publications.map((testCase) => compareCoverage(executable, testCase)),
     ]
   } finally {
     rmSync(scratch, { recursive: true, force: true })
@@ -498,6 +626,12 @@ export function runJellyCoverageAudit({ capture } = {}) {
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {
-  const { values } = parseArgs({ options: { capture: { type: 'string' } } })
-  for (const { name, status } of runJellyCoverageAudit(values)) console.log(status + ' · ' + name)
+  const { values } = parseArgs({
+    options: { capture: { type: 'string' }, 'publication-capture': { type: 'string' } },
+  })
+  for (const { name, status } of runJellyCoverageAudit({
+    capture: values.capture,
+    publicationCapture: values['publication-capture'],
+  }))
+    console.log(status + ' · ' + name)
 }

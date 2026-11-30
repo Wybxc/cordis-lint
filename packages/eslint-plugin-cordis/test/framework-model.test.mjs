@@ -143,3 +143,121 @@ test('Agent source demands the paired private release and identifies the returne
   assert.match(sourceAt(pair.lease), /async close\(\)/)
   assert.match(sourceAt(pair.lease), /await file.close\(\)/)
 })
+
+test('publication candidates bind exact projections, leased entries and their unique producer', (context) => {
+  const root = mkdtempSync(join(here, '.cordis-test-publication-model-'))
+  context.after(() => rmSync(root, { recursive: true, force: true }))
+  const file = join(root, 'main.ts')
+  writeFileSync(
+    file,
+    `
+import { callback, defineComponent, defineService, operation, priorityRegister, select } from 'cordis-safe'
+const Settings = defineService('settings', { rule: priorityRegister<[], number>() })
+const View = defineService('duplicate', {
+  read: operation<() => Promise<string>>(),
+  hidden: operation<() => Promise<string>>(),
+})
+const Other = defineService('duplicate', { read: operation<() => Promise<string>>() })
+const Ambiguous = defineService('ambiguous', { read: operation<() => Promise<string>>() })
+const Opaque = defineService('opaque', { read: operation<() => Promise<string>>() })
+const ReadOnly = select(View, { invoke: ['read'] })
+const Routes = defineService('routes', { get: callback<[string], string, string>() })
+const coordinate = { service: Settings, member: 'rule', keys: [] } as const
+
+defineComponent({ name: 'one', requires: [Settings], exports: [View] }, ctx => {
+  ctx.derive(coordinate, View, () => {
+    return {
+      async read() { return 'view' },
+      async hidden() { return 'hidden' },
+    }
+  })
+})
+defineComponent({ name: 'other', requires: [Settings], exports: [Other] }, ctx => {
+  ctx.derive(coordinate, Other, () => ({ read: async () => 'other' }))
+})
+defineComponent({ name: 'ambiguous', requires: [Settings], exports: [Ambiguous] }, ctx => {
+  ctx.derive(coordinate, Ambiguous, () => ({ read: async () => 'first' }))
+  ctx.derive(coordinate, Ambiguous, () => ({ read: async () => 'second' }))
+})
+defineComponent({ name: 'opaque', requires: [Settings], exports: [Opaque] }, ctx => {
+  ctx.derive(coordinate, Opaque, () => ({ ...{ read: async () => 'spread' } }))
+})
+
+defineComponent({ name: 'handler', requires: [Routes, ReadOnly, Other, Ambiguous, Opaque] }, ctx => {
+  const routes = ctx.use(Routes)
+  routes.get('/lease', (_input, scope) => {
+    const { withPublication: retain } = scope
+    const counterfeit = { withPublication: retain } as typeof scope
+    counterfeit.withPublication(ReadOnly, selected => selected.read())
+    return retain(ReadOnly, selected => {
+      const alias = selected
+      const { read: leasedRead } = alias
+      const hidden = alias as typeof alias & { hidden(): Promise<string> }
+      void hidden.hidden()
+      return leasedRead()
+    })
+  })
+  routes.get('/other', (_input, scope) =>
+    scope.withPublication(Other, ({ read: otherRead }) => otherRead()),
+  )
+  routes.get('/ambiguous', (_input, scope) =>
+    scope.withPublication(Ambiguous, ambiguous => ambiguous.read()),
+  )
+  routes.get('/opaque', (_input, scope) =>
+    scope.withPublication(Opaque, opaque => opaque.read()),
+  )
+  routes.get('/rebound', (_input, scope) => scope.withPublication(ReadOnly, selected => {
+    selected = { read: async () => 'not a lease' }
+    return selected.read()
+  }))
+})
+`,
+  )
+  const model = inspectFrameworkModel(ts.createProgram([file], options))
+  const scopes = model.calls.filter(({ kind }) => kind === 'publication-scope')
+  const builders = model.calls.filter(({ kind }) => kind === 'derivation-build')
+  const operations = model.calls.filter(({ kind }) => kind === 'publication-operation')
+  assert.equal(scopes.length, 5)
+  assert.equal(builders.length, 5)
+  assert.ok(
+    scopes.every(({ argumentOffset, scopeIndex }) => argumentOffset === 2 && scopeIndex === undefined),
+  )
+  assert.ok(
+    builders.every(
+      ({ argumentOffset, scopeIndex }) => argumentOffset === 3 && scopeIndex === undefined,
+    ),
+  )
+  assert.ok(scopes.every(({ site }) => !sourceAt(site).includes('counterfeit')))
+  assert.deepEqual(
+    operations.map(({ site, entry }) => [sourceAt(site), sourceAt(entry)]),
+    [
+      ['leasedRead()', "async read() { return 'view' }"],
+      ['otherRead()', "async () => 'other'"],
+    ],
+  )
+  for (const operation of operations) {
+    assert.ok(
+      scopes.some(
+        ({ site, service }) =>
+          site.start === operation.publicationSite.start && service.start === operation.service.start,
+      ),
+    )
+    assert.ok(
+      builders.some(
+        ({ site, service }) =>
+          site.start === operation.producerSite.start && service.start === operation.service.start,
+      ),
+    )
+    assert.ok(sourceAt(operation.operationRecord).includes(sourceAt(operation.entry)))
+    assert.equal(operation.argumentOffset, 0)
+    assert.equal(operation.scopeIndex, undefined)
+  }
+  assert.deepEqual(
+    model.unresolved.map(({ site, reason }) => [sourceAt(site), reason]),
+    [
+      ['hidden.hidden()', 'open-member'],
+      ['ambiguous.read()', 'open-entry'],
+      ['opaque.read()', 'open-entry'],
+    ],
+  )
+})

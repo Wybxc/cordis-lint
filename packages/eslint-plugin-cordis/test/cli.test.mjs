@@ -615,6 +615,9 @@ test('Jelly-backed checks require an explicit direct-effects entry', (context) =
   file('app.ts', 'export const example = 1')
   file('project.json', { files: ['app.ts'] })
   const project = ['--project', 'project.json']
+  const noEngine = run('check', '--effects', '--publications', ...project)
+  assert.equal(noEngine.status, 2)
+  assert.match(noEngine.stderr, /--publications requires a Jelly-backed direct-effects check/)
   const missingEntry = run('check', '--effects', '--jelly', 'no-engine', ...project)
   assert.equal(missingEntry.status, 2)
   assert.match(

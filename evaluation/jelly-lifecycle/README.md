@@ -60,6 +60,33 @@ adds a separate requirement for the positive protected-transfer result.
 
 The independent runtime probe observes one reserved ticket, a refusal, and acknowledgment. It checks that the same real file descriptor still identifies the workspace file after application teardown, then closes it. Its observations remain in the oracle field and play no part in the static verdict. This is a controlled defect in a copy of the application.
 
+## DSH tool publication
+
+This comparison uses the unchanged Free Search integration. An authenticated settings edit changes the published tool while an earlier turn still holds its previous draft. The source check selects the derivation builder, the publication callback, and the three calls to the held operation table. [DSH fixture and dependency lock](../../examples/dsh-free-search-settings/README.md)
+
+| Layer                  | Exact source targets | Typed deliveries | Publication result                                    |
+| ---------------------- | -------------------: | ---------------: | ----------------------------------------------------- |
+| A · source analyzer    |          Unavailable |      Unavailable | Conditional ownership of the joined callback          |
+| B · raw Jelly          |                  2/5 |              0/5 | Unknown                                               |
+| C · Cordis candidates  |                  5/5 |              5/5 | Unknown                                               |
+| D · audited refinement |           5/5 from C |       5/5 from C | Verified conditional on an admitted exact publication |
+
+Raw Jelly recovers the two literal callback targets. The framework model adds the three method calls through the facade for the held publication. D also requires independent source evidence for the same member and returned operation table. The check assumes a fresh non-thenable record and standard Promise and property descriptor semantics. Removing any typed delivery or substituting a different member or record returns Unknown. Complete source lifetime remains Unknown.
+
+The isolated runtime probe separately verifies three actual turns and nine member calls. The held turn stays on the older draft within the same provider generation and continues after the fresh turn closes. The probe uses the real DSH settings editor, prompt assembly and SQLite-backed tool. Its receipts are reported alongside the static results. [Rocq replay of the coupled fixture](../../examples/dsh-free-search-settings/README.md#replay-the-coupled-lifecycle)
+
+Use Node 24 or later and the same [loopback isolation](../../examples/dsh-free-search-settings/README.md#run) as the fixture.
+
+```sh
+pnpm build
+npm --prefix examples/dsh-free-search-settings/fixture ci --ignore-scripts --legacy-peer-deps
+node evaluation/jelly-lifecycle/publication-compare.mjs \
+  --jelly /absolute/path/to/jelly --output /tmp/jelly-cordis-dsh-publication.json \
+  --candidate-output /tmp/jelly-cordis-dsh-candidates.json
+opam exec -- node verification/conformance/jelly-coverage-audit.mjs \
+  --publication-capture /tmp/jelly-cordis-dsh-candidates.json
+```
+
 ## Audit source call coverage
 
 ```sh

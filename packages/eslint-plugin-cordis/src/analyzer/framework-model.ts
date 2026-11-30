@@ -3,7 +3,7 @@ import { realpathSync } from 'node:fs'
 import { resolve } from 'node:path'
 import ts from 'typescript'
 import type { Callback, ProtocolShape } from './effects-fragment.js'
-import { immediateNodes } from './effects-reachability.js'
+import { immediateNodes, unwrap } from './effects-reachability.js'
 import { effectDeclarations } from './effects-source.js'
 import { joinsCallback } from './joined-callback.js'
 import { inlineResourceDriver } from './native-file-release.js'
@@ -29,6 +29,7 @@ type BoundaryKind =
   | 'derivation'
   | 'child-scope'
   | 'publication'
+  | 'publication-member'
   | 'resource-acquire'
   | 'resource-release'
   | 'reaction'
@@ -45,8 +46,7 @@ export interface FrameworkBoundary {
   readonly argumentOffset?: number
 }
 
-export interface FrameworkCallCandidate {
-  readonly kind: 'provider-operation' | 'callback-dispatch' | 'resource-acquire'
+interface FrameworkCall {
   readonly site: FrameworkSourceSpan
   readonly entry: FrameworkSourceSpan
   readonly component?: FrameworkSourceSpan
@@ -57,6 +57,27 @@ export interface FrameworkCallCandidate {
   /** A synthetic framework authority occupies this formal, when present. */
   readonly scopeIndex?: number
 }
+
+export type FrameworkCallCandidate = FrameworkCall &
+  (
+    | {
+        readonly kind:
+          | 'provider-operation'
+          | 'callback-dispatch'
+          | 'resource-acquire'
+          | 'publication-scope'
+          | 'derivation-build'
+        readonly publicationSite?: never
+        readonly producerSite?: never
+        readonly operationRecord?: never
+      }
+    | {
+        readonly kind: 'publication-operation'
+        readonly publicationSite: FrameworkSourceSpan
+        readonly producerSite: FrameworkSourceSpan
+        readonly operationRecord: FrameworkSourceSpan
+      }
+  )
 
 export interface FrameworkResourcePair {
   readonly site: FrameworkSourceSpan
@@ -78,12 +99,43 @@ export interface FrameworkModel {
 
 type Syntax = ReturnType<typeof effectDeclarations>
 
+interface PublicationTable {
+  readonly record: FrameworkSourceSpan
+  readonly methods: ReadonlyMap<string, FrameworkSourceSpan>
+}
+
+interface PublicationProducer {
+  readonly site: FrameworkSourceSpan
+  readonly table?: PublicationTable
+}
+
+function hasPublicationShape(shape: ProtocolShape): boolean {
+  return (
+    shape.operations.size > 0 &&
+    !shape.registrations.size &&
+    !shape.observations.size &&
+    !shape.published.size
+  )
+}
+
+function sourceKey({ file, start, end }: FrameworkSourceSpan): string {
+  return JSON.stringify([file, start, end])
+}
+
 class FrameworkDiscovery {
   readonly #sources = new Map<ts.SourceFile, string>()
   readonly #hashes: Record<string, string> = Object.create(null)
   readonly #boundaries: FrameworkBoundary[] = []
   readonly #direct: FrameworkCallCandidate[] = []
   readonly #resourcePairs: FrameworkResourcePair[] = []
+  readonly #producers = new Map<string, Map<string, PublicationProducer>>()
+  readonly #publicationInvocations: {
+    site: FrameworkSourceSpan
+    publicationSite: FrameworkSourceSpan
+    component: FrameworkSourceSpan
+    service: FrameworkSourceSpan
+    member: string
+  }[] = []
   readonly #invocations: {
     site: FrameworkSourceSpan
     service: FrameworkSourceSpan
@@ -206,23 +258,16 @@ class FrameworkDiscovery {
       }
       return
     }
-    if (
-      activation &&
-      (method === 'start' || method === 'derive' || method === 'timeout' || method === 'interval')
-    ) {
-      const kind = method === 'start' ? 'startup' : method === 'derive' ? 'derivation' : 'timer'
-      const body = this.#syntax.callback(
-        call.arguments[method === 'start' ? 0 : method === 'derive' ? 2 : 1],
-      )
+    if (activation && method === 'derive') {
+      this.#derivation(call, component)
+      return
+    }
+    if (activation && (method === 'start' || method === 'timeout' || method === 'interval')) {
+      const kind = method === 'start' ? 'startup' : 'timer'
+      const body = this.#syntax.callback(call.arguments[method === 'start' ? 0 : 1])
       if (body) {
-        const scopeIndex = kind === 'derivation' ? 1 : 0
-        this.#boundary(kind, call, component, body, { scopeIndex })
-        this.#scan(
-          body,
-          scopeIndex,
-          kind === 'startup' ? 'StartupScope' : kind === 'derivation' ? 'DerivationScope' : 'CallScope',
-          component,
-        )
+        this.#boundary(kind, call, component, body, { scopeIndex: 0 })
+        this.#scan(body, 0, kind === 'startup' ? 'StartupScope' : 'CallScope', component)
       } else if (method === 'start') {
         this.#driver(call, call.arguments[0], component)
       }
@@ -247,8 +292,7 @@ class FrameworkDiscovery {
       return
     }
     if (invoking && method === 'withPublication') {
-      const entry = this.#syntax.callback(call.arguments[1])
-      if (entry) this.#boundary('publication', call, component, entry)
+      this.#publication(call, component)
       return
     }
     if (activation) {
@@ -288,6 +332,133 @@ class FrameworkDiscovery {
       'scope',
       (factory) => this.#syntax.fromScope(factory, scope, phase) === 'use',
     )
+  }
+
+  #derivation(call: ts.CallExpression, component: FrameworkSourceSpan): void {
+    if (call.arguments.length !== 3 || call.arguments.some(ts.isSpreadElement)) return
+    const output = this.#protocol(call.arguments[1])
+    const entry = this.#syntax.callback(call.arguments[2])
+    const service = output && !output.invocation && hasPublicationShape(output.shape) && output.service
+    if (entry) {
+      this.#boundary('derivation', call, component, entry, {
+        ...(service && { service }),
+        scopeIndex: 1,
+      })
+      this.#scan(entry, 1, 'DerivationScope', component)
+    }
+    const site = this.#span(call)
+    if (!service || !output) {
+      this.#unresolved.push({ site, reason: 'open-binding' })
+      return
+    }
+    const table = entry && this.#publicationTable(entry, output.shape)
+    const key = sourceKey(service)
+    let producers = this.#producers.get(key)
+    if (!producers) this.#producers.set(key, (producers = new Map()))
+    producers.set(sourceKey(site), { site, ...(table && { table }) })
+    if (!entry?.body || ('asteriskToken' in entry && entry.asteriskToken)) {
+      this.#unresolved.push({ site, reason: 'open-entry' })
+      return
+    }
+    this.#direct.push({
+      kind: 'derivation-build',
+      site,
+      entry: this.#span(entry),
+      component,
+      service,
+      member: 'derive',
+      argumentOffset: 3,
+    })
+    for (const [member, memberEntry] of table?.methods ?? []) {
+      this.#boundaries.push({
+        kind: 'publication-member',
+        site,
+        entry: memberEntry,
+        component,
+        service,
+        member,
+      })
+    }
+  }
+
+  #publicationTable(entry: Callback, shape: ProtocolShape): PublicationTable | undefined {
+    if (!entry.body || ('asteriskToken' in entry && entry.asteriskToken)) return
+    const returns: (ts.Expression | undefined)[] = []
+    if (ts.isBlock(entry.body)) {
+      immediateNodes(entry.body, (node) => {
+        if (ts.isReturnStatement(node)) returns.push(node.expression)
+      })
+    } else returns.push(entry.body)
+    const record = returns.length === 1 && returns[0] && unwrap(returns[0])
+    if (!record || !ts.isObjectLiteralExpression(record)) return
+    const methods = this.#syntax.methods(record)
+    if (
+      methods.length !== shape.operations.size ||
+      methods.length !== record.properties.length ||
+      methods.some(
+        ({ name, callback }) =>
+          name === '__proto__' ||
+          name === 'then' ||
+          !shape.operations.has(name) ||
+          ('asteriskToken' in callback && callback.asteriskToken),
+      )
+    )
+      return
+    return {
+      record: this.#span(record),
+      methods: new Map(methods.map(({ name, callback }) => [name, this.#span(callback)])),
+    }
+  }
+
+  #publication(call: ts.CallExpression, component: FrameworkSourceSpan): void {
+    if (call.arguments.length !== 2 || call.arguments.some(ts.isSpreadElement)) return
+    const protocol = this.#protocol(call.arguments[0])
+    const entry = this.#syntax.callback(call.arguments[1])
+    const site = this.#span(call)
+    if (!protocol || !hasPublicationShape(protocol.shape) || protocol.invocation?.size === 0) {
+      this.#unresolved.push({ site, reason: 'open-binding' })
+      return
+    }
+    if (!entry?.body || ('asteriskToken' in entry && entry.asteriskToken)) {
+      this.#unresolved.push({ site, reason: 'open-entry' })
+      return
+    }
+    const { service, shape, invocation } = protocol
+    this.#boundary('publication', call, component, entry, { service })
+    this.#direct.push({
+      kind: 'publication-scope',
+      site,
+      entry: this.#span(entry),
+      component,
+      service,
+      member: 'withPublication',
+      argumentOffset: 2,
+    })
+    const parameter = entry.parameters[0]
+    if (!parameter || parameter.dotDotDotToken || parameter.initializer) return
+    immediateNodes(entry.body, (node) => {
+      if (
+        !ts.isCallExpression(node) ||
+        ts.isOptionalChain(node) ||
+        node.arguments.some(ts.isSpreadElement)
+      ) {
+        return
+      }
+      const member = this.#syntax.parameterMember(node.expression, parameter)
+      if (!member) return
+      const operationSite = this.#span(node)
+      if (!shape.operations.has(member) || (invocation && !invocation.has(member))) {
+        this.#unresolved.push({ site: operationSite, reason: 'open-member' })
+        return
+      }
+      this.#publicationInvocations.push({
+        site: operationSite,
+        publicationSite: site,
+        component,
+        service,
+        member,
+      })
+    })
   }
 
   #invocation(
@@ -422,11 +593,31 @@ class FrameworkDiscovery {
         argumentOffset: argumentOffset ?? 0,
       }))
     })
+    const publicationCalls = this.#publicationInvocations.flatMap((call): FrameworkCallCandidate[] => {
+      const producers = this.#producers.get(sourceKey(call.service))
+      const producer = producers?.size === 1 && producers.values().next().value
+      const table = producer && producer.table
+      const entry = table && table.methods.get(call.member)
+      if (!producer || !table || !entry) {
+        this.#unresolved.push({ site: call.site, reason: 'open-entry' })
+        return []
+      }
+      return [
+        {
+          ...call,
+          kind: 'publication-operation',
+          entry,
+          producerSite: producer.site,
+          operationRecord: table.record,
+          argumentOffset: 0,
+        },
+      ]
+    })
     return {
       kind: 'framework-candidates',
       sources: this.#hashes,
       boundaries: this.#boundaries,
-      calls: [...calls, ...this.#direct],
+      calls: [...calls, ...this.#direct, ...publicationCalls],
       resourcePairs: this.#resourcePairs,
       unresolved: this.#unresolved,
     }

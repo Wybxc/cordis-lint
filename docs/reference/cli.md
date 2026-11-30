@@ -260,6 +260,20 @@ regular checks and the ESLint `direct-effects` rule. Opaque initialization still
 needs separate evidence. The Jelly-backed check preserves other source
 obligations, including Unknowns about effects unrelated to the handoff.
 
+Add `--publications` to `candidates` or a Jelly-backed `check --effects` to
+select publication leases. The audit checks the derivation builder, lease
+callback, and authored member calls against the same freshly returned operation
+record. Each member must be granted by the selected service reference.
+`check` reports CL6013 when a previously verified work-ownership obligation
+lacks the publication evidence required by this mode.
+
+A covered lease is conditional on admission of the exact publication with the
+authored own method descriptors. The fresh operation record must remain
+non-thenable through its prototype chain, with standard promise and descriptor
+semantics. The report records these premises in `jellyCoverage`. It leaves
+broader body effects and application lifetime obligations to their existing
+checks. [Reproduce the DSH publication comparison](../../evaluation/jelly-lifecycle/README.md)
+
 ## Inspect a direct-effects assembly
 
 `inspect --effects` takes a TypeScript project and an entry relative to its configuration file.
