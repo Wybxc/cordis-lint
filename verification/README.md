@@ -1861,13 +1861,18 @@ the preceding pin.
 [Contribution keys](https://github.com/alpha-beta-eta/cordis-rocq/commit/4359721752f2256f7b1a9037a7e3f57b77348115) ·
 [External reads](https://github.com/alpha-beta-eta/cordis-rocq/commit/dcee91f888b10ef03eb9277c840ef9343d7ccfdd)
 
-The current `a669478` pin includes the external-read differential suite from
+The `a669478` revision includes the external-read differential suite from
 `482fd8f` and the upstream documentation of its longer run. The locally
 re-extracted length-three suite matched 74,352 traces in four fixed worlds.
 The core and intersection suites also matched. The Rocq library manifests and
 the native adapter match the preceding pin.
 [External-read lockstep suite](https://github.com/alpha-beta-eta/cordis-rocq/commit/482fd8f15c1032b5e98220c826896b722de2044d) ·
 [Upstream longer run](https://github.com/alpha-beta-eta/cordis-rocq/commit/a66947812e93fb6ca9a5e55c2a1453975c5a8779)
+
+The current `c5a76ee` pin documents the direct semantics and its position
+among the upstream layers. The Rocq theories, manifests, native adapter,
+extracted differential checker and fixtures match the preceding revision.
+[Upstream direct semantics](https://github.com/alpha-beta-eta/cordis-rocq/blob/c5a76eecd085b5fb4a6c02bd3265c2b10f638430/docs/DIRECT-SEMANTICS.md)
 
 ### Finite Jelly coverage
 
