@@ -247,6 +247,19 @@ type HostMember<Member> =
             ? () => Promise<MultisetObservation<Value>>
             : never
 
+export type ProtocolCallbacks<Protocol extends AnyServiceProtocol> = {
+  readonly [
+    Name in keyof MembersOf<Protocol> as MembersOf<Protocol>[Name] extends
+      AnyCallback | AnyCatalogedCallback
+      ? MemberName<Name>
+      : never
+  ]: MembersOf<Protocol>[Name] extends
+    | CallbackDescriptor<infer Keys, infer Input, infer Output>
+    | CatalogedCallbackDescriptor<infer Keys, infer Input, infer Output, unknown>
+    ? { readonly keys: Keys; readonly input: Input; readonly output: Output }
+    : never
+}
+
 export type HostOf<Protocol extends AnyServiceProtocol> = {
   readonly [
     Name in keyof MembersOf<Protocol> as MembersOf<Protocol>[Name] extends ManagedDescriptor

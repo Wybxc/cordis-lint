@@ -91,7 +91,12 @@ import {
   type ScopedOperation,
 } from './provider-operation.js'
 import { continueOnce, executableResult, orderExecutables } from './executable.js'
-import { protocolMetadata, type AnyServiceProtocol, type HostOf } from './service-protocol.js'
+import {
+  protocolMetadata,
+  type AnyServiceProtocol,
+  type HostOf,
+  type ProtocolCallbacks,
+} from './service-protocol.js'
 import {
   CallbackRegistry,
   selectByPriority,
@@ -145,6 +150,23 @@ function dispatchSignal(signal?: AbortSignal): AbortSignal | undefined {
 }
 
 export type DispatchResult<Response> = Selection<Response>
+
+/** A host ingress for one selected registry entry. Closing it joins admitted invocations. */
+export interface CallbackIngress<Request, Response> {
+  invoke(input: Request, signal?: AbortSignal): Promise<DispatchResult<Response>>
+  close(): Promise<void>
+}
+
+type CallbackSelection<
+  Protocol extends AnyServiceProtocol,
+  Member extends keyof ProtocolCallbacks<Protocol>,
+> = ProtocolCallbacks<Protocol>[Member] extends {
+  readonly keys: infer Keys extends readonly RegistryKey[]
+  readonly input: infer Request
+  readonly output: infer Response
+}
+  ? { readonly keys: Readonly<Keys>; readonly ingress: CallbackIngress<Request, Response> }
+  : never
 
 export interface LifecycleOptions {
   readonly roots: readonly (Component | RealmPlacement)[]
@@ -346,6 +368,15 @@ export interface LifecycleRuntime {
     service: Protocol,
     options?: DispatchOptions,
   ): HostOf<Protocol>
+  captureCallback<
+    Protocol extends AnyServiceProtocol,
+    Member extends keyof ProtocolCallbacks<Protocol> & string,
+  >(
+    service: Protocol,
+    member: Member,
+    keys: NoInfer<CallbackSelection<Protocol, Member>['keys']>,
+    options?: Pick<DispatchOptions, 'realm'>,
+  ): DispatchResult<CallbackSelection<Protocol, Member>['ingress']>
   inspect(): LifecycleInspection
   takeInvocationTrace(): readonly InvocationTraceEvent[]
   takeStartupTrace(): readonly StartupTraceEvent[]
@@ -745,6 +776,84 @@ class DirectRuntime implements LifecycleRuntime {
     return Object.freeze(facade)
   }
 
+  captureCallback<
+    Protocol extends AnyServiceProtocol,
+    Member extends keyof ProtocolCallbacks<Protocol> & string,
+  >(
+    service: Protocol,
+    member: Member,
+    keys: NoInfer<CallbackSelection<Protocol, Member>['keys']>,
+    options?: Pick<DispatchOptions, 'realm'>,
+  ): DispatchResult<CallbackSelection<Protocol, Member>['ingress']>
+  captureCallback(
+    service: AnyServiceProtocol,
+    memberName: string,
+    keys: readonly RegistryKey[],
+    { realm = defaultRealm }: Pick<DispatchOptions, 'realm'> = {},
+  ): DispatchResult<CallbackIngress<unknown, unknown>> {
+    this.#assertHostDispatch()
+    const member = protocolMetadata(service)?.members.get(memberName)
+    if (member?.kind !== 'callback') throw new TypeError('Expected a callback member.')
+    const lane = resolveLane(realm, service)
+    const key = callbackPosition(member, keys).key
+    const selected = this.#selectExport(lane)
+    if (selected.kind !== 'value') return selected
+    const { registry } = selected.value
+    const position = registry.position(key)
+    const entry = registry.selectAt(position, this.#registrationEligibility(selected.value))
+    if (entry.kind !== 'value') return entry
+
+    // A cached host callback must not keep a retired generation or handler alive.
+    const provider = new WeakRef(selected.value)
+    const registration = new WeakRef(entry.value)
+    let pending = 0
+    let finishClose: (() => void) | undefined
+    let closing: Promise<void> | undefined
+    const ingress: CallbackIngress<unknown, unknown> = {
+      invoke: async (input, signal) => {
+        this.#assertHostDispatch()
+        if (closing) return { kind: 'absent' }
+        // Signal normalization may synchronously read an own accessor in the host.
+        if (signal !== undefined && signalAborted.call(signal)) throw signalReason.call(signal)
+        signal = dispatchSignal(signal)
+        if (closing) return { kind: 'absent' }
+        const current = this.#selectExport(lane)
+        if (current.kind !== 'value' || current.value !== provider.deref()) return { kind: 'absent' }
+        const binding = current.value
+        const eligible = binding.registry.selectAt(position, this.#registrationEligibility(binding))
+        if (eligible.kind !== 'value' || eligible.value !== registration.deref())
+          return { kind: 'absent' }
+        if (signal && signalAborted.call(signal)) throw signalReason.call(signal)
+
+        pending++
+        try {
+          const request = this.#traceHostRoute(lane, 'selection', current, realm)
+          return await this.#dispatchSelection(
+            binding,
+            eligible,
+            input,
+            signal,
+            request,
+            this.#lifecycle?.position(binding.registry, position),
+          )
+        } finally {
+          if (--pending === 0) finishClose?.()
+        }
+      },
+      close: async () => {
+        this.#assertLifecycleWait()
+        closing ??=
+          pending === 0
+            ? Promise.resolve()
+            : new Promise<void>((resolve) => {
+                finishClose = resolve
+              })
+        await closing
+      },
+    }
+    return { kind: 'value', value: Object.freeze(ingress) }
+  }
+
   #invocationOperations(
     reference: ServiceAccess,
     binding: Binding,
@@ -923,6 +1032,19 @@ class DirectRuntime implements LifecycleRuntime {
       this.#endRoute(request, false)
       throw error
     }
+    return this.#dispatchSelection(binding, entry, input, signal, request, position, path)
+  }
+
+  #dispatchSelection(
+    binding: Binding,
+    entry: Selection<RegistryEntry<Episode, Callback>>,
+    input: unknown,
+    signal?: AbortSignal,
+    request?: number,
+    position?: number,
+    path?: ProviderPath,
+  ): DispatchResult<unknown> | Promise<DispatchResult<unknown>> {
+    const trace = this.#lifecycle
     if (trace && request !== undefined) {
       trace.emit({
         kind: 'select',

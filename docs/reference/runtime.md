@@ -89,6 +89,28 @@ for a legacy event service. `DispatchOptions` accepts `realm` for
 selection and `signal` for cancellation. Host dispatch and binding
 are guarded against use from managed code, including across runtime instances.
 
+### Capture a callback for a host registration
+
+Use `runtime.captureCallback(protocol, member, keys, { realm })` when a native
+host will keep a callback in its own registry. Capture selects the current
+public provider and one callback registration at the supplied key. It
+returns a `DispatchResult<CallbackIngress<Input, Output>>`. A successful
+capture snapshots the key and binds the returned ingress to the exact
+registration.
+
+Pass the host request and its signal to `ingress.invoke(input, signal)`.
+Each call rechecks selection. A replacement, conflict, or closed ingress
+returns `absent`; a signal that has already been aborted rejects before call
+admission. A temporarily shadowed registration can accept calls again if
+the same registration becomes selected. Withdrawing that registration
+retires its identity.
+
+Call `ingress.close()` from the host to fence new calls immediately and
+await existing invocations and their cleanup. The host owns its native
+registry withdrawal and supplies any cancellation signal. Already admitted
+work holds its captured generations until it finishes.
+[Native DSH tool comparison](../../examples/dsh-free-search-settings#native-tool-ingress)
+
 ## Inspection and tracing
 
 `inspect(): LifecycleInspection` returns current instances, their diagnostic

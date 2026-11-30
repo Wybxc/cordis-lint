@@ -6,7 +6,7 @@ export class ContributionStore<Entry> {
   readonly #slots = new Map<string, Map<symbol, Entry>>()
 
   add(key: RegistryKey, entry: Entry, observePosition?: (canonical: string) => void): () => void {
-    const position = this.#keys.canonical(key)
+    const position = this.position(key)
     observePosition?.(position)
 
     let bag = this.#slots.get(position)
@@ -22,9 +22,9 @@ export class ContributionStore<Entry> {
   }
 
   snapshot(key: RegistryKey, observePosition?: (canonical: string) => void): () => Iterable<Entry> {
-    const position = this.#keys.canonical(key)
+    const position = this.position(key)
     observePosition?.(position)
-    return () => this.#slots.get(position)?.values() ?? []
+    return () => this.entriesAt(position)
   }
 
   *values(): Iterable<Entry> {
@@ -32,8 +32,16 @@ export class ContributionStore<Entry> {
   }
 
   entries(key: RegistryKey, observePosition?: (canonical: string) => void): Iterable<Entry> {
-    const position = this.#keys.canonical(key)
+    const position = this.position(key)
     observePosition?.(position)
+    return this.entriesAt(position)
+  }
+
+  position(key: RegistryKey): string {
+    return this.#keys.canonical(key)
+  }
+
+  entriesAt(position: string): Iterable<Entry> {
     return this.#slots.get(position)?.values() ?? []
   }
 }

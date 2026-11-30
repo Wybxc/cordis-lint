@@ -85,7 +85,20 @@ export class CallbackRegistry<Owner, Handler> {
     isActive: (owner: Owner) => boolean,
     observePosition?: (canonical: string) => void,
   ): Selection<RegistryEntry<Owner, Handler>> {
-    return selectByPriority(this.#contributions.entries(key, observePosition), ({ owner, priority }) =>
+    const position = this.position(key)
+    observePosition?.(position)
+    return this.selectAt(position, isActive)
+  }
+
+  position(key: RegistryKey): string {
+    return this.#contributions.position(key)
+  }
+
+  selectAt(
+    position: string,
+    isActive: (owner: Owner) => boolean,
+  ): Selection<RegistryEntry<Owner, Handler>> {
+    return selectByPriority(this.#contributions.entriesAt(position), ({ owner, priority }) =>
       isActive(owner) ? priority : -1,
     )
   }
