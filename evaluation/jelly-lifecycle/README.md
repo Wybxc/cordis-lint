@@ -310,6 +310,47 @@ node verification/conformance/native-resource-handoff-evidence.mjs
 opam exec -- node verification/conformance/native-resource-handoff-parity.mjs
 ```
 
+## Built-in process driver
+
+All four configurations use the TypeScript text-transform application and
+its installed Cordis runtime. The comparison checks the authored
+`processDriver(...)` call, the acquire method of the returned driver, and
+the transfer of the private lease to the release method on that same
+driver. The driver record and lease record have distinct allocation sites.
+[Application](../../examples/managed-process/app.ts)
+
+| Layer                 | Observed result                                                                                                                                                                                                                                                                           |
+| --------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| A · source analyzer   | Verifies framework ownership after successful acquisition, conditional on invocation admission and standard Node child-process intrinsics.                                                                                                                                                |
+| B · raw Jelly         | Finds the exact driver factory. The invocation acquire edge and private lease transfer remain Unknown.                                                                                                                                                                                    |
+| C · Cordis candidates | Adds the typed acquisition edge to the driver's exact acquire method and flows the private lease to its release formal. The adapter supplies identity-preserving `Object.freeze` projections for the installed driver and lease records.                                                  |
+| D · coverage audit    | Covers the three exact source demands on C's graph. Removing the typed edge or the ordinary factory target, substituting the driver record for the private lease, changing the release target, or marking the engine incomplete yields Unknown. General process lifetime remains Unknown. |
+
+The runtime probe runs the same source twice with real child processes.
+It checks that the native close and reaping of each direct child precede
+managed release of its own lease and acknowledgment of its child scope,
+on normal completion and after cancellation. The report records these
+observations separately from the static results. Both analyses use the
+same pinned Jelly build, entry, and TypeScript project. Node 22 and 24
+matched all source digests, graph results, and runtime event counts.
+The elapsed time for A covers source analysis of a loaded TypeScript
+program. C includes project loading and engine execution. D reuses C's
+result and measures just the selected coverage audit.
+[Physical runtime probe](../../verification/conformance/managed-process-source.mjs)
+
+```sh
+pnpm build
+node evaluation/jelly-lifecycle/process-driver-compare.mjs \
+  --jelly /absolute/path/to/jelly --output /tmp/jelly-managed-process.json \
+  --candidate-output /tmp/jelly-managed-process-candidates.json
+opam exec -- node verification/conformance/jelly-coverage-audit.mjs \
+  --process-capture /tmp/jelly-managed-process-candidates.json
+```
+
+The second command compares the TypeScript coverage audit with the extracted
+Rocq decision for the captured graph and two incomplete controls. Generate
+the capture in the same checkout as the audit so the file identities match.
+
 ## Agent ordered middleware
 
 The Agent Harness registers three handlers for one ordered executable.

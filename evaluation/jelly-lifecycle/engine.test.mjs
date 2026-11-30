@@ -7,6 +7,7 @@ import { fileURLToPath } from 'node:url'
 import { test } from 'node:test'
 import { auditJellyCoverage } from '../../packages/eslint-plugin-cordis/lib/analyzer/jelly-coverage.js'
 import { analyzeJelly } from '../../packages/eslint-plugin-cordis/lib/analyzer/jelly-engine.js'
+import { inspectJellyProject } from '../../packages/eslint-plugin-cordis/lib/analyzer/jelly-project.js'
 import { reactionCallerPath } from '../../packages/eslint-plugin-cordis/lib/analyzer/jelly-reaction-engine.js'
 import { providerEntry, providerSource, providerSubjects } from './provider-oracle.mjs'
 
@@ -802,5 +803,66 @@ test(
     } finally {
       await rm(baseDir, { recursive: true, force: true })
     }
+  },
+)
+
+test(
+  'the installed process factory flows through the authored scope acquire to its private release',
+  { skip: !engineDir && 'Set CORDIS_JELLY_ROOT to run the pinned Jelly bridge' },
+  async () => {
+    const baseDir = fileURLToPath(new URL('../../', import.meta.url))
+    const entry = 'examples/managed-process/app.ts'
+    const projectConfig = resolve(baseDir, 'examples/managed-process/tsconfig.json')
+    const { engine, coverage } = await inspectJellyProject(projectConfig, {
+      engineDir,
+      baseDir,
+      entry,
+    })
+    assert.equal(engine.diagnostics.incomplete, false)
+    const [transfer] = engine.resourceTransfers.filter(({ factory }) => factory)
+    assert.equal(transfer.status, 'fulfilled-candidate')
+    const { site, acquire, release, lease, factory } = transfer
+    assert.deepEqual(transfer.values, [lease])
+    assert.match(factory.entry.file, /cordis-safe[/\\].*[/\\]process-resource\.js$/)
+    assert.deepEqual(engine.raw.find((row) => row.site.start === factory.site.start).targets, [
+      factory.entry,
+    ])
+    assert.ok(
+      engine.modeledCalls.some(
+        (row) =>
+          row.kind === 'resource-acquire' &&
+          row.site.start === site.start &&
+          row.entry.start === acquire.start,
+      ),
+    )
+    assert.deepEqual(
+      coverage.slots.map(({ relation, status }) => [relation, status]),
+      [
+        ['javascript', 'covered'],
+        ['resource-acquire', 'covered'],
+        ['private-release', 'covered'],
+      ],
+    )
+
+    // Keep the honest factory edge and both real methods, but substitute another
+    // allocated object for the claimed private lease. The graph cannot certify it.
+    const counterfeit = await analyzeJelly({
+      engineDir,
+      baseDir,
+      projectConfig,
+      entries: [entry],
+      queries: [site, factory.site],
+      resourcePairs: [{ site, acquire, release, lease: factory.record, factory }],
+    })
+    assert.equal(counterfeit.resourceTransfers[0].status, 'open')
+    assert.deepEqual(counterfeit.resourceTransfers[0].values, [])
+    const sourceDemands = coverage.slots.flatMap(({ site, callers, relation, required }) =>
+      required.map((evidence) => ({ site, callers, relation, evidence })),
+    )
+    const rejected = auditJellyCoverage(sourceDemands, counterfeit)
+    assert.equal(
+      rejected.slots.find(({ relation }) => relation === 'private-release').status,
+      'unknown',
+    )
   },
 )

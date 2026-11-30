@@ -1,11 +1,12 @@
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import test from 'node:test'
 import { fileURLToPath } from 'node:url'
 import { analyzeEffectsSource, classifyLifecycleObligation } from 'eslint-plugin-cordis/analyzer'
 import ts from 'typescript'
+import { inspectBuiltInResources } from '../lib/analyzer/jelly-built-in-resource.js'
 
 const files = {
   'join.ts': `
@@ -206,6 +207,31 @@ defineComponent({ name: 'routes', requires: [Routes], resources: [Process] }, ct
   }
   assert.match(lines[installed[0].evidence.site.line - 1], /startup\.acquire\(driver\)/)
   assert.match(lines[installed[1].evidence.site.line - 1], /child\.acquire\(Process, ownedProcess/)
+
+  const { pairs, demands } = inspectBuiltInResources(
+    program,
+    new Map([[realpathSync(main), source]]),
+    report.obligations,
+  )
+  assert.deepEqual(
+    pairs.map(({ factory }) => factory.argument),
+    [0, 1],
+  )
+  assert.deepEqual(
+    pairs.map(({ site }) => source.text.slice(site.start, site.end)),
+    ['startup.acquire(driver)', "child.acquire(Process, ownedProcess('node'))"],
+  )
+  assert.deepEqual(
+    demands.map(({ relation, evidence }) => [relation, evidence.kind]),
+    [
+      ['javascript', 'known'],
+      ['resource-acquire', 'known'],
+      ['private-release', 'known'],
+      ['javascript', 'known'],
+      ['resource-acquire', 'known'],
+      ['private-release', 'known'],
+    ],
+  )
 
   const [custom] = report.obligations.filter(({ check }) => check === 'resource-driver-contract')
   assert.equal(custom.verdict, 'unknown')

@@ -83,6 +83,14 @@ export interface JellyResourcePair {
   readonly release: JellySourceSpan
   /** The fresh record independently identified by a supported source handoff. */
   readonly lease?: JellySourceSpan
+  readonly factory?: {
+    readonly site: JellySourceSpan
+    readonly entry: JellySourceSpan
+    readonly record: JellySourceSpan
+    readonly freeze: JellySourceSpan
+    readonly leaseFreeze: JellySourceSpan
+    readonly argument: number
+  }
 }
 
 export interface JellyResourceTransfer extends JellyResourcePair {
@@ -561,6 +569,16 @@ export async function observeJelly(request: JellyEngineRequest): Promise<JellyEn
     acquire: validSpan(pair.acquire),
     release: validSpan(pair.release),
     ...(pair.lease && { lease: validSpan(pair.lease) }),
+    ...(pair.factory && {
+      factory: {
+        site: validSpan(pair.factory.site),
+        entry: validSpan(pair.factory.entry),
+        record: validSpan(pair.factory.record),
+        freeze: validSpan(pair.factory.freeze),
+        leaseFreeze: validSpan(pair.factory.leaseFreeze),
+        argument: pair.factory.argument,
+      },
+    }),
   }))
   const pairCounts = new Map<string, number>()
   for (const { site } of resourcePairs) {
@@ -707,6 +725,9 @@ export async function observeJelly(request: JellyEngineRequest): Promise<JellyEn
   ]
   const requestedCalls = new Set([
     ...frameworkCalls.map(({ site }) => spanKey(site)),
+    ...resourcePairs.flatMap(({ site, factory }) =>
+      factory ? [site, factory.site, factory.freeze, factory.leaseFreeze].map(spanKey) : [],
+    ),
     ...middlewareFlows.flatMap(({ site, use, scopeSite, service, projection, registrations }) =>
       [
         site,
@@ -1240,16 +1261,150 @@ export async function observeJelly(request: JellyEngineRequest): Promise<JellyEn
       }
     }
   }
+  function frozenValue(target: JellySourceSpan, source: JellySourceSpan, enclosing: EngineNode) {
+    const record = paths.get(spanKey(target))
+    if (!record) return
+    const { path, operation } = record
+    const call = path.node
+    const member = call.callee
+    const argument = call.arguments?.[0]
+    const span = argument && nodeSpan(argument)
+    if (
+      call.type !== 'CallExpression' ||
+      member?.type !== 'MemberExpression' ||
+      member.computed ||
+      member.object?.type !== 'Identifier' ||
+      member.object.name !== 'Object' ||
+      member.property?.type !== 'Identifier' ||
+      member.property.name !== 'freeze' ||
+      call.arguments?.length !== 1 ||
+      argument?.type !== 'ObjectExpression' ||
+      !span ||
+      spanKey(span) !== spanKey(source) ||
+      span.sha256 !== source.sha256 ||
+      global.getEnclosingFunctionOrModule(path) !== global.functionInfos.get(enclosing) ||
+      !f.nativeCallLocations.has(call) ||
+      f.externalCallLocations.has(call) ||
+      (f.callToFunction.get(call)?.size ?? 0) > 0
+    )
+      return
+    const operand = operation.expVar(argument, path)
+    const result = operation.expVar(call, path)
+    if (operand && result) return { operand, result }
+  }
+  const frozenModeled = new Set<string>()
+  let factoryResourceConstraints = false
   const pendingTransfers = resourcePairs.map((pair) => {
     const values = new Map<string, JellySourceSpan>()
-    const evidence: { pair: JellyResourcePair; values: Map<string, JellySourceSpan>; reason?: string } =
-      { pair, values }
+    const evidence: {
+      pair: JellyResourcePair
+      values: Map<string, JellySourceSpan>
+      reason?: string
+      driverBound?: boolean
+    } = { pair, values }
     const key = spanKey(pair.site)
     const record = paths.get(key)
     const driver = record && inlineDriver(record.path.node)
     const acquire = functions.get(spanKey(pair.acquire))
     const release = functions.get(spanKey(pair.release))
     const entries = resourceEntries.get(key)
+    if (pair.factory) {
+      const { factory, lease } = pair
+      const argument = record?.path.node.arguments?.[factory.argument]
+      const origin = paths.get(spanKey(factory.site))?.path.node
+      const entry = functions.get(spanKey(factory.entry))
+      const info = entry && global.functionInfos.get(entry)
+      const factoryTargets = origin && f.callToFunction.get(origin)
+      const leaseParam = release?.params?.[0]
+      if (
+        interrupted() ||
+        pairCounts.get(key) !== 1 ||
+        !record ||
+        !argument ||
+        argument.type === 'SpreadElement' ||
+        record.path.node.arguments?.length !== factory.argument + 1 ||
+        !origin ||
+        !info ||
+        factoryTargets?.size !== 1 ||
+        !factoryTargets.has(info) ||
+        f.externalCallLocations.has(origin) ||
+        !acquire ||
+        !release ||
+        !lease ||
+        release.params?.length !== 1 ||
+        leaseParam?.type !== 'Identifier'
+      ) {
+        evidence.reason = 'Jelly did not resolve the one installed driver factory and its endpoints.'
+        return evidence
+      }
+      const { path, operation } = record
+      const driverValue = operation.expVar(argument, path)
+      if (!driverValue) {
+        evidence.reason = 'The factory-produced driver operand could not be observed.'
+        return evidence
+      }
+      const recordFreeze = entry && frozenValue(factory.freeze, factory.record, entry)
+      const leaseFreeze = frozenValue(factory.leaseFreeze, lease, acquire)
+      if (!recordFreeze || !leaseFreeze) {
+        evidence.reason =
+          'Jelly did not bind the installed Object.freeze calls to the native intrinsic.'
+        return evidence
+      }
+      // The pinned native model omits the value returned by Object.freeze. Supply
+      // only these two independently identified record identities under the source
+      // evidence's standard-intrinsics premise.
+      for (const [key, { operand, result }] of [
+        [spanKey(factory.freeze), recordFreeze],
+        [spanKey(factory.leaseFreeze), leaseFreeze],
+      ] as const) {
+        if (frozenModeled.has(key)) continue
+        frozenModeled.add(key)
+        solver.addSubsetConstraint(operand, result)
+      }
+      factoryResourceConstraints = true
+      evidence.driverBound = false
+      const receiver = vp.intermediateVar(path.node, 'Cordis exact factory driver')
+      const privateResult = vp.intermediateVar(path.node, 'Cordis factory driver private result')
+      const fulfilled = vp.intermediateVar(path.node, 'Cordis factory driver fulfilled lease')
+      solver.addSubsetConstraint(fulfilled, vp.nodeVar(leaseParam))
+      const signal = global.canonicalizeToken(new NativeObjectToken('cordis:resource-signal:' + key))
+      solver.addForAllTokensConstraint(driverValue, 65529, { n: path.node }, (token) => {
+        const span = token instanceof ObjectToken && nodeSpan(token.allocSite)
+        if (
+          !span ||
+          spanKey(span) !== spanKey(factory.record) ||
+          span.sha256 !== factory.record.sha256
+        ) {
+          evidence.reason ??= 'Jelly found a driver operand outside the installed factory record.'
+          return
+        }
+        solver.addTokenConstraint(token, receiver)
+        if (evidence.driverBound) return
+        evidence.driverBound = true
+        operation.callFunctionTokenBound(
+          global.canonicalizeToken(new FunctionToken(acquire)),
+          receiver,
+          global.getEnclosingFunctionOrModule(path),
+          [signal],
+          privateResult,
+          false,
+          path,
+          { native: true },
+        )
+        addModeled('resource-acquire', pair.site, pair.acquire)
+      })
+      observeFulfilled(privateResult, 65528, path.node, (token) => {
+        const span = token instanceof ObjectToken && nodeSpan(token.allocSite)
+        if (!span || spanKey(span) !== spanKey(lease) || span.sha256 !== lease.sha256) {
+          evidence.reason ??= 'Jelly found a result outside the installed private lease.'
+          return
+        }
+        solver.addSubsetConstraint(receiver, vp.thisVar(release))
+        values.set(spanKey(span), span)
+        solver.addTokenConstraint(token, fulfilled)
+      })
+      return evidence
+    }
     if (
       !record ||
       !driver ||
@@ -1397,6 +1552,7 @@ export async function observeJelly(request: JellyEngineRequest): Promise<JellyEn
   if (
     modeledCalls.length ||
     modeledBoundaryConstraints ||
+    factoryResourceConstraints ||
     reactions.hasConstraints ||
     startups.hasConstraints ||
     timers.hasConstraints ||
@@ -1442,9 +1598,13 @@ export async function observeJelly(request: JellyEngineRequest): Promise<JellyEn
     raw,
     augmented: observations(),
     modeledCalls,
-    resourceTransfers: pendingTransfers.map(({ pair, values, reason }) => {
+    resourceTransfers: pendingTransfers.map(({ pair, values, reason, driverBound }) => {
       const open =
-        reason ?? (interrupted() ? 'Jelly stopped before completing private fulfillment.' : undefined)
+        reason ??
+        (interrupted() ? 'Jelly stopped before completing private fulfillment.' : undefined) ??
+        (pair.factory && (!driverBound || !values.size)
+          ? 'Jelly did not retain the installed driver operand and its exact private lease.'
+          : undefined)
       return {
         ...pair,
         values: [...values.values()],

@@ -76,3 +76,6 @@ jobs:
       - run: >-
           node evaluation/jelly-lifecycle/middleware-compare.mjs --jelly .jelly-engine
           --output /tmp/jelly-cordis-agent-middleware.json
+      - run: >-
+          node evaluation/jelly-lifecycle/process-driver-compare.mjs --jelly .jelly-engine
+          --output /tmp/jelly-cordis-managed-process.json

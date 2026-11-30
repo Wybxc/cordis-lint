@@ -20,6 +20,7 @@ import { inspectReactionCoverage } from '../../packages/eslint-plugin-cordis/lib
 import { inspectStartupCoverage } from '../../packages/eslint-plugin-cordis/lib/analyzer/jelly-startup-coverage.js'
 import { inspectTimerCoverage } from '../../packages/eslint-plugin-cordis/lib/analyzer/jelly-timer-coverage.js'
 import { agentSubjects } from '../../evaluation/jelly-lifecycle/agent-control.mjs'
+import { processDriverCoverageInputs } from '../../evaluation/jelly-lifecycle/process-driver-compare.mjs'
 import {
   providerEntry,
   providerSource,
@@ -1373,6 +1374,35 @@ function projectedMulticastFixtures(capture) {
   }))
 }
 
+function processFixtures(capture) {
+  assert.equal(capture.kind, 'jelly-candidates', 'Use the process driver candidate capture.')
+  const { demands } = processDriverCoverageInputs()
+  const { engine } = capture
+  assert.equal(engine.diagnostics.incomplete, false)
+  const proposed = projectJellyCoverage(demands, engine)
+  return [
+    {
+      name: 'managed process source and private lease coverage',
+      demands,
+      proposed,
+      expected: 'covered',
+    },
+    {
+      name: 'managed process capture with no private release evidence',
+      demands,
+      proposed: proposed.filter(({ relation }) => relation !== 'private-release'),
+      expected: 'unknown',
+    },
+    {
+      name: 'managed process capture from an incomplete engine',
+      demands,
+      proposed,
+      incomplete: true,
+      expected: 'unknown',
+    },
+  ]
+}
+
 /**
  * Compare finite ground audits and the source handoff decision using authored spans.
  * Build the packages first with pnpm build. No Rocq submodule is required.
@@ -1387,6 +1417,7 @@ function projectedMulticastFixtures(capture) {
  * Pass --timer-capture with candidates --timers JSON for the Notebook timer roles.
  * Pass --multicast-capture with candidates --multicast JSON for the Notebook listener routes.
  * Pass --projected-multicast-capture with Agent candidates --multicast JSON for the projected route.
+ * Pass --process-capture with the managed-process comparator candidate output from this checkout.
  */
 export function runJellyCoverageAudit({
   capture,
@@ -1396,6 +1427,7 @@ export function runJellyCoverageAudit({
   timerCapture,
   multicastCapture,
   projectedMulticastCapture,
+  processCapture,
 } = {}) {
   const observed = capture === undefined ? undefined : JSON.parse(readFileSync(capture, 'utf8'))
   const { coverageCases, handoffCases } = fixtures(observed)
@@ -1415,6 +1447,9 @@ export function runJellyCoverageAudit({
   const projectedMulticasts = projectedMulticastCapture
     ? projectedMulticastFixtures(JSON.parse(readFileSync(projectedMulticastCapture, 'utf8')))
     : []
+  const processes = processCapture
+    ? processFixtures(JSON.parse(readFileSync(processCapture, 'utf8')))
+    : []
   const scratch = mkdtempSync(join(tmpdir(), 'cordis-jelly-coverage-'))
   try {
     const executable = buildReference(scratch)
@@ -1427,6 +1462,7 @@ export function runJellyCoverageAudit({
       ...timers.map((testCase) => compareCoverage(executable, testCase)),
       ...multicasts.map((testCase) => compareCoverage(executable, testCase)),
       ...projectedMulticasts.map((testCase) => compareCoverage(executable, testCase)),
+      ...processes.map((testCase) => compareCoverage(executable, testCase)),
     ]
   } finally {
     rmSync(scratch, { recursive: true, force: true })
@@ -1443,6 +1479,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1]
       'timer-capture': { type: 'string' },
       'multicast-capture': { type: 'string' },
       'projected-multicast-capture': { type: 'string' },
+      'process-capture': { type: 'string' },
     },
   })
   for (const { name, status } of runJellyCoverageAudit({
@@ -1453,6 +1490,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1]
     timerCapture: values['timer-capture'],
     multicastCapture: values['multicast-capture'],
     projectedMulticastCapture: values['projected-multicast-capture'],
+    processCapture: values['process-capture'],
   }))
     console.log(status + ' · ' + name)
 }

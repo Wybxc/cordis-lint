@@ -4,6 +4,7 @@ import { dirname, isAbsolute, relative, resolve, sep } from 'node:path'
 import ts from 'typescript'
 import { analyzeEffectsSource } from './effects-source.js'
 import { inspectFrameworkModel, type FrameworkSourceSpan } from './framework-model.js'
+import { inspectBuiltInResources } from './jelly-built-in-resource.js'
 import { auditJellyCoverage, multicastCallerPath, multicastPublisherPath } from './jelly-coverage.js'
 import { analyzeJelly, type JellyParsedInput, type JellySourceSpan } from './jelly-engine.js'
 import {
@@ -547,9 +548,11 @@ async function inspectProject(config: string, options: JellyProjectOptions) {
     }) ?? []
   const publications = options.publications ? inspectPublicationCoverage(program) : undefined
   const reactions = options.reactions ? inspectReactionCoverage(program) : undefined
-  const resourceObligations = [...sources.values()].flatMap((source) =>
-    analyzeEffectsSource(program, source).obligations.filter(isNativeResourceHandoff),
+  const sourceObligations = [...sources.values()].flatMap(
+    (source) => analyzeEffectsSource(program, source).obligations,
   )
+  const resourceObligations = sourceObligations.filter(isNativeResourceHandoff)
+  const builtInResources = inspectBuiltInResources(program, sources, sourceObligations)
   const startups =
     options.startups || resourceObligations.some(({ verdict }) => verdict === 'verified')
       ? inspectStartupCoverage(program)
@@ -566,6 +569,7 @@ async function inspectProject(config: string, options: JellyProjectOptions) {
   )
   const selected = [
     ...demands,
+    ...builtInResources.demands,
     ...providers,
     ...(publications?.demands ?? []),
     ...(reactions?.demands ?? []),
@@ -595,8 +599,19 @@ async function inspectProject(config: string, options: JellyProjectOptions) {
     entries: [entry],
     queries,
     frameworkCalls: candidates,
-    resourcePairs: resourcePairs.filter(({ site, acquire, release, lease }) =>
-      [site, acquire, release, ...(lease ? [lease] : [])].every(queryable),
+    resourcePairs: [...resourcePairs, ...builtInResources.pairs].filter(
+      ({ site, acquire, release, lease, factory }) =>
+        [
+          site,
+          acquire,
+          release,
+          lease,
+          factory?.site,
+          factory?.entry,
+          factory?.record,
+          factory?.freeze,
+          factory?.leaseFreeze,
+        ].every((span) => !span || queryable(span)),
     ),
     ...(reactions && {
       spread: true,
