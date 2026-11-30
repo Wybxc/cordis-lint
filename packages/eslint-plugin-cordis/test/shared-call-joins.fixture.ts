@@ -17,6 +17,23 @@ async function adopt<T>(pending: Promise<T>) {
   return job
 }
 
+function forward<T>(pending: Promise<T>) {
+  const box = { pending }
+  try {
+    return box.pending
+  } catch {
+    return undefined
+  }
+}
+
+function discardedByFinally<T>(pending: Promise<T>) {
+  try {
+    return pending
+  } finally {
+    return undefined
+  }
+}
+
 async function unchangedThroughFinally<T>(pending: Promise<T>) {
   try {
     return pending
@@ -99,6 +116,29 @@ defineComponent({ name: 'shared call joins', requires: [Routes] }, (ctx) => {
     const wrapper = adopt(pending)
     const file = await wrapper // awaited-adopted-wrapper
     await file.close()
+    return 'done'
+  })
+
+  routes.read('sync forwarder returns the existing acquisition promise', async (path) => {
+    const pending = open(path, 'r') // forwarded-open
+    const wrapper = forward(pending)
+    const file = await wrapper // forwarded-open-boundary
+    await file?.close()
+    return 'done'
+  })
+
+  routes.read('sync finalizer overrides the acquisition promise', async (path) => {
+    const pending = open(path, 'r') // overwritten-forward-open
+    const wrapper = discardedByFinally(pending)
+    await wrapper
+    return 'done'
+  })
+
+  routes.read('sync forwarder returns the existing close promise', async (path) => {
+    const file = await open(path, 'r') // forwarded-handle
+    const wrapper = file.close() // forwarded-close
+    const pending = forward(wrapper)
+    await pending // forwarded-close-boundary
     return 'done'
   })
 

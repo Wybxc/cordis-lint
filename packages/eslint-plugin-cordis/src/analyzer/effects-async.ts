@@ -21,6 +21,7 @@ import { directFileDriver, fileReleaseAfter, type FileRelease } from './native-f
 import { protectedFileHandoff, type FileHandoff } from './native-file-handoff.js'
 import { summarizeSourceJoin } from './source-join.js'
 import { settlesAfter, type NativePromiseOperation } from './promise-settlement.js'
+import { isAsyncFunction } from './structured-control.js'
 
 export interface AsyncForkAuthority {
   readonly root: ts.ParameterDeclaration
@@ -254,10 +255,6 @@ function inlineOrdinaryCallback(callback: Callback): callback is ts.FunctionExpr
     ts.isCallExpression(expression.parent) &&
     expression.parent.arguments.some((argument) => argument === expression)
   )
-}
-
-function asyncFunction(callback: Callback): boolean {
-  return !!ts.getModifiers(callback)?.some((modifier) => modifier.kind === ts.SyntaxKind.AsyncKeyword)
 }
 
 /** The second ordinary parameter of the framework's authenticated activation callback. */
@@ -828,7 +825,7 @@ class OwnershipSites {
         const target = this.#value(node.expression, environment)
         const native =
           target?.kind === 'node-file-open' ||
-          (target?.kind === 'closure' && asyncFunction(target.callback)) ||
+          (target?.kind === 'closure' && isAsyncFunction(target.callback)) ||
           this.#nativeScheduler(node) === 'promise'
         return settlesAfter(node, native)
       }
@@ -1051,7 +1048,7 @@ class OwnershipSites {
             borrow &&
             consumption === 'discarded' &&
             detachedExit &&
-            !asyncFunction(work.callback) &&
+            !isAsyncFunction(work.callback) &&
             ts.isArrowFunction(work.callback) &&
             ts.isCallExpression(borrow) &&
             reachesBeforeOtherEvaluation(deferredEntry(work.callback), borrow) &&
@@ -1069,7 +1066,7 @@ class OwnershipSites {
               return value
             })
             if (
-              asyncFunction(target.callback) &&
+              isAsyncFunction(target.callback) &&
               consumption !== 'awaited' &&
               consumption !== 'returned'
             ) {
@@ -1305,7 +1302,7 @@ class OwnershipSites {
           helpers,
           arrow &&
             helpers.length === 0 &&
-            !asyncFunction(callback) &&
+            !isAsyncFunction(callback) &&
             callback.parameters.every((parameter, index) =>
               closedParameterEntry(parameter, args[index]),
             ),

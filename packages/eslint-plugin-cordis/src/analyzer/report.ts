@@ -358,6 +358,7 @@ type DirectEffectEvidence =
       readonly continuationUpperBound?: 0 | 1
       readonly helperCalls?: number
       readonly effectLimit?: number
+      readonly assumption?: 'standard-promise-intrinsics'
     }
   | {
       readonly kind: 'direct-effect-witness'

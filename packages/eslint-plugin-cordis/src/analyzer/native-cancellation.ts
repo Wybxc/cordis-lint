@@ -8,7 +8,7 @@ import {
   unwrapNativeExpression,
   type NativeSourceRange,
 } from './native-provenance.js'
-import { finiteCompletion } from './structured-control.js'
+import { finiteCompletion, isAsyncFunction } from './structured-control.js'
 
 type Path = 'first-iteration' | 'next-iteration'
 
@@ -157,7 +157,7 @@ function transition(
   cancel: FunctionDeclaration,
   provenance: NativeProvenance,
 ): Transition | undefined {
-  if (ts.getModifiers(cancel)?.some(({ kind }) => kind === ts.SyntaxKind.AsyncKeyword)) return
+  if (isAsyncFunction(cancel)) return
   const [check, change] = cancel.body.statements
   if (
     !check ||
@@ -267,7 +267,7 @@ function workBodies(worker: FunctionDeclaration) {
     if (
       ts.isArrowFunction(callback) &&
       !callback.parameters.length &&
-      callback.modifiers?.some(({ kind }) => kind === ts.SyntaxKind.AsyncKeyword) &&
+      isAsyncFunction(callback) &&
       ts.isBlock(callback.body)
     )
       bodies.push(callback.body)
@@ -493,7 +493,7 @@ export function nativeCancellationSlices(
       const { slot, active, cancelled, cancel, write } = marker
       const escapes = recordEscapes(owner, slot, provenance)
       for (const worker of exposed) {
-        if (!ts.getModifiers(worker)?.some(({ kind }) => kind === ts.SyntaxKind.AsyncKeyword)) continue
+        if (!isAsyncFunction(worker)) continue
         const starts = workBodies(worker).flatMap(({ statements }) =>
           statements.flatMap((statement, index) =>
             fieldWrite(statement, slot, provenance) === active

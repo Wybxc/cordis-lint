@@ -362,6 +362,127 @@ Arguments Thrown {Value} _.
 
 Inductive Value := Promise (id : nat) | Ordinary (id : nat).
 
+Inductive Settlement := Fulfilled | Rejected.
+
+(** Await resumes from an observed settlement, carrying the actual value or
+    rejection reason. Native Promise dependencies may project away this
+    payload when only the settlement direction matters. *)
+Inductive PromiseOutcome (Payload : Type) :=
+| PromiseFulfilled (value : Payload)
+| PromiseRejected (reason : Payload).
+Arguments PromiseFulfilled {Payload} _.
+Arguments PromiseRejected {Payload} _.
+
+Definition settlement_kind {Payload} (outcome : PromiseOutcome Payload) :=
+  match outcome with PromiseFulfilled _ => Fulfilled | PromiseRejected _ => Rejected end.
+
+Definition return_after_await {Payload} (outcome : PromiseOutcome Payload) :=
+  match outcome with
+  | PromiseFulfilled value => Returned value
+  | PromiseRejected reason => Thrown reason
+  end.
+
+(** Completion of a direct return of a synchronous call after entry. The
+    caller supplies the ordinary value used for a body that falls through. *)
+Definition invoke_sync {Payload} (implicit_return : Payload) (body : Completion Payload) :=
+  match body with Normal => Returned implicit_return | _ => body end.
+
+Inductive AsyncResolution :=
+| SettleWith (outcome : PromiseOutcome Value)
+| AdoptExact (operand : nat).
+
+Definition async_resolution undefined_id (body : Completion Value) :=
+  match body with
+  | Normal => SettleWith (PromiseFulfilled (Ordinary undefined_id))
+  | Returned (Ordinary id) => SettleWith (PromiseFulfilled (Ordinary id))
+  | Returned (Promise operand) => AdoptExact operand
+  | Thrown reason => SettleWith (PromiseRejected reason)
+  end.
+
+(** The authenticated invocation has entered the callee and allocated its
+    wrapper. Argument evaluation and pre-entry failures are outside this
+    boundary. The first component is the synchronous completion of a bare
+    return of that call, and the second describes resolution of the wrapper. *)
+Definition invoke_async wrapper undefined_id body :=
+  (Returned (Promise wrapper), async_resolution undefined_id body).
+
+Theorem awaited_catch_receives_exact_reason {Payload} handler
+    (outcome : PromiseOutcome Payload) caught completed :
+  select_catch handler (return_after_await outcome) = (Some caught, completed) <->
+  outcome = PromiseRejected caught /\
+  exists run, handler = Some run /\ completed = run caught.
+Proof.
+  rewrite selected_catch_uses_exact_throw.
+  destruct outcome; cbn [return_after_await]; intuition congruence.
+Qed.
+
+Theorem bare_async_forwarding_skips_catch wrapper undefined_id body handler :
+  let pending := fst (invoke_async wrapper undefined_id body) in
+  select_catch handler pending = (None, Returned (Promise wrapper)) /\
+  async_resolution undefined_id (finish_protected handler pending Normal) = AdoptExact wrapper.
+Proof. split; reflexivity. Qed.
+
+Section PayloadHost.
+Variable settled : nat -> nat -> PromiseOutcome Value -> Prop.
+
+(** For an exact admitted resolution, the host authenticates the observed
+    payload and, when adopting, the exact prior dependency. The contract
+    quantifies over observations and makes no eventual-settlement claim. *)
+Definition resolution_contract wrapper resolution :=
+  match resolution with
+  | SettleWith expected =>
+      forall time observed, settled wrapper time observed -> observed = expected
+  | AdoptExact operand =>
+      operand <> wrapper /\
+      forall time observed, settled wrapper time observed ->
+        exists earlier, earlier <= time /\ settled operand earlier observed
+  end.
+
+Theorem observed_adoption_of_raised_body_preserves_reason operand wrapper undefined_id
+    time reason observed handler :
+  resolution_contract operand (snd (invoke_async operand undefined_id (Thrown reason))) ->
+  resolution_contract wrapper (AdoptExact operand) ->
+  settled wrapper time observed ->
+  operand <> wrapper /\
+  observed = PromiseRejected reason /\
+  (exists earlier, earlier <= time /\ settled operand earlier (PromiseRejected reason)) /\
+  select_catch (Some handler) (return_after_await observed) =
+    (Some reason, handler reason).
+Proof.
+  intros Body [Distinct Adopts] Observed.
+  destruct (Adopts _ _ Observed) as (earlier & Before & Operand).
+  specialize (Body _ _ Operand).
+  change (observed = PromiseRejected reason) in Body.
+  subst observed.
+  split; [exact Distinct|].
+  split; [reflexivity|].
+  split; [now exists earlier|reflexivity].
+Qed.
+End PayloadHost.
+
+Example synchronous_throw_and_async_rejection_cross_different_boundaries :
+  let reason := Ordinary 12 in
+  let handler := Some (fun value => Returned value) in
+  let async := invoke_async 4 0 (Thrown reason) in
+  select_catch handler (invoke_sync (Ordinary 0) (Thrown reason)) =
+    (Some reason, Returned reason) /\
+  async = (Returned (Promise 4), SettleWith (PromiseRejected reason)) /\
+  select_catch handler (fst async) = (None, Returned (Promise 4)) /\
+  async_resolution 0 (finish_protected handler (fst async) Normal) = AdoptExact 4 /\
+  select_catch handler (return_after_await (PromiseRejected reason)) =
+    (Some reason, Returned reason) /\
+  select_catch handler (return_after_await (PromiseRejected reason)) <>
+    (Some (Ordinary 13), Returned (Ordinary 13)).
+Proof. repeat split; try reflexivity; discriminate. Qed.
+
+Example a_promise_rejection_reason_is_not_an_adopted_return :
+  let reason := Promise 4 in
+  let resolution := snd (invoke_async 7 0 (Thrown reason)) in
+  resolution = SettleWith (PromiseRejected reason) /\
+  settlement_kind (PromiseRejected reason) = Rejected /\
+  resolution <> AdoptExact 4.
+Proof. repeat split; try reflexivity; discriminate. Qed.
+
 Inductive Callee :=
 | AwaitBeforeExit (site operand : nat)
 | Returning (pending finalizer : Completion Value).
@@ -519,8 +640,6 @@ Inductive NativeProducer :=
 | AllSettledOf (inputs : list nat).
 
 Inductive RequiredOutcome := OnFulfillment | OnSettlement.
-Inductive Settlement := Fulfilled | Rejected.
-
 Definition covers_outcome need actual :=
   match need with OnFulfillment => actual = Fulfilled | OnSettlement => True end.
 
@@ -676,6 +795,9 @@ Proof. repeat split; reflexivity. Qed.
 
 End CheckedCallCompletion.
 
+Print Assumptions CheckedCallCompletion.awaited_catch_receives_exact_reason.
+Print Assumptions CheckedCallCompletion.bare_async_forwarding_skips_catch.
+Print Assumptions CheckedCallCompletion.observed_adoption_of_raised_body_preserves_reason.
 Print Assumptions CheckedCallCompletion.checked_join_has_exact_distinct_promise.
 Print Assumptions CheckedCallCompletion.detached_result_never_certifies_completion.
 Print Assumptions CheckedCallCompletion.checked_call_completion_depends_on_exact_promise.

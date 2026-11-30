@@ -4,12 +4,31 @@ import { unwrap } from './effects-reachability.js'
 type Facts<Origin> = ReadonlySet<Origin>
 type Outcome<Origin> = Facts<Origin> | undefined
 
+/** Possible outcomes at settlement. The promise may still be pending. */
+export interface Settlement<Payload> {
+  readonly fulfilled: Payload | undefined
+  readonly rejected: Payload | undefined
+}
+
+export type SettlementCase<Payload> = {
+  readonly kind: 'fulfilled' | 'rejected'
+  readonly value: Payload
+}
+
+export function settlementCases<Payload>({
+  fulfilled,
+  rejected,
+}: Settlement<Payload>): SettlementCase<Payload>[] {
+  const cases: SettlementCase<Payload>[] = []
+  if (fulfilled !== undefined) cases.push({ kind: 'fulfilled', value: fulfilled })
+  if (rejected !== undefined) cases.push({ kind: 'rejected', value: rejected })
+  return cases
+}
+
 /** Facts hold for each specified outcome. An absent outcome is impossible in this model. */
-export interface PromiseSettlement<Origin> {
+export interface PromiseSettlement<Origin> extends Settlement<Facts<Origin>> {
   readonly kind: 'promise'
   readonly native: boolean
-  readonly fulfilled: Outcome<Origin>
-  readonly rejected: Outcome<Origin>
 }
 
 export function settlesAfter<Origin>(origin: Origin, native: boolean): PromiseSettlement<Origin> {
@@ -18,11 +37,8 @@ export function settlesAfter<Origin>(origin: Origin, native: boolean): PromiseSe
 }
 
 export function joinsPromise<Origin>(promise: PromiseSettlement<Origin>, origin: Origin): boolean {
-  return (
-    (promise.fulfilled !== undefined || promise.rejected !== undefined) &&
-    (promise.fulfilled?.has(origin) ?? true) &&
-    (promise.rejected?.has(origin) ?? true)
-  )
+  const cases = settlementCases(promise)
+  return cases.length > 0 && cases.every(({ value }) => value.has(origin))
 }
 
 export type NativePromiseOperation =

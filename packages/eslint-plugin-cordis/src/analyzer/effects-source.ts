@@ -2946,14 +2946,20 @@ function inspectComponent(
             {
               code: 'EFFECTS_CONTINUATION_REUSE',
               path: [],
-              message:
-                'If this handler is invoked, this path attempts to use the same continuation twice.',
+              message: result.promiseIntrinsic
+                ? 'Under standard Promise intrinsics, this invocation path attempts to use the same continuation twice.'
+                : 'If this handler is invoked, this path attempts to use the same continuation twice.',
             },
             'refusal',
             location,
           ),
         )
-        evidence = { kind: 'direct-effect-witness', property: 'one-shot-continuation', sites }
+        evidence = {
+          kind: 'direct-effect-witness',
+          property: 'one-shot-continuation',
+          sites,
+          ...(result.promiseIntrinsic && { assumption: 'standard-promise-intrinsics' }),
+        }
       } else if (result.verdict === 'verified') {
         evidence = {
           kind: 'static-effect-proof',
@@ -2962,6 +2968,7 @@ function inspectComponent(
             : 'call-local-continuation',
           continuationUpperBound: result.upperBound,
           ...(result.helperCalls && { helperCalls: result.helperCalls }),
+          ...(result.promiseIntrinsic && { assumption: 'standard-promise-intrinsics' }),
         }
       } else {
         continuationObstruction ??= result.at

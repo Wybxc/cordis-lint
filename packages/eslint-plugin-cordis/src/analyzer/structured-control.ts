@@ -5,6 +5,10 @@ export type CompletionKind = 'continue' | 'return' | 'throw'
 
 type Completion = { readonly exit: CompletionKind }
 
+export function isAsyncFunction(node: ts.FunctionLikeDeclaration): boolean {
+  return !!ts.getModifiers(node)?.some(({ kind }) => kind === ts.SyntaxKind.AsyncKeyword)
+}
+
 export function advanceNormal<Path extends Completion>(
   paths: readonly Path[],
   step: (path: Path) => readonly Path[],

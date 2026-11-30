@@ -264,6 +264,42 @@ runtime oracle supplies case labels and observations. Only source verdicts
 enter the static counts.
 [Frozen application corpus](../../benchmarks/corpora/application-lifetime)
 
+## Call exit and Promise resumption
+
+The same inspected middleware helper calls the continuation and then
+rejects with a literal reason. A synchronous forwarding function can
+return that Promise from inside a try block. Its local catch is
+unreachable for that rejection and the analysis certifies a single use.
+An awaiting caller can catch the exact reason and attempt a second use.
+The analyzer reports both call locations with the standard Promise
+intrinsics premise. The runtime observes the one-shot refusal at the
+second call. A mismatched reason does not justify a repeat and an opaque
+reason remains Unknown. The previous analyzer classified the forwarding,
+awaiting and opaque variants as Unknown.
+[Authored middleware controls](../../packages/eslint-plugin-cordis/test/affine-continuation.test.mjs)
+
+Native file work and release reuse the call summary when a synchronous
+helper returns the original Promise or an async helper adopts or awaits it.
+A finalizer that replaces the forwarded value prevents that summary.
+The shared settlement representation supports exact rejection payloads in
+the continuation domain and dependency sets in the file domain. The Rocq
+lemmas model the two boundaries for already admitted calls and observed
+settlement. They use an explicit host contract for adoption.
+[Exact file completion controls](../../packages/eslint-plugin-cordis/test/shared-call-joins.test.mjs) ·
+[Promise outcome lemmas](../../verification/rocq/AnalysisEvidence.v)
+
+The real Agent Harness provides another test for the shared analyzer. Its
+grouped prompt derivation reads a manifest while relinquishing a SQLite
+index, then waits for the index cleanup in a finalizer. The probe holds
+the exact cleanup operation and checks the live manifest descriptor and
+SQLite file. The original driver waits on both fulfilled and rejected
+manifest reads. A scratch copy with a detached close can retire before
+the index file is removed and closes the manifest first. The analyzer
+currently gives both versions two Verified structural findings and six
+Unknowns. Proving which exact lease and release result the finalizer
+waits for remains a source-analysis obligation.
+[Grouped cleanup probe](grouped-cleanup.mjs)
+
 ## Reproduce
 
 Run from the repository root with the workspace packages built.
@@ -272,6 +308,7 @@ Run from the repository root with the workspace packages built.
 pnpm build
 node evaluation/shared-semantics/observe.mjs
 node evaluation/shared-semantics/grouped-promises.mjs
+node evaluation/shared-semantics/grouped-cleanup.mjs
 CORDIS_JELLY_ROOT=/path/to/pinned/jelly node evaluation/shared-semantics/jelly-probe.mjs
 
 ark_dir=$(mktemp -d)

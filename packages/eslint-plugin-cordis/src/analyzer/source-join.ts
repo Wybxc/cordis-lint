@@ -8,13 +8,18 @@ import {
   type LocalValue,
   type PlainRecordSyntax,
 } from './plain-record.js'
-import { finiteCompletion, preservesPendingReturn, simpleCatchBinding } from './structured-control.js'
+import {
+  finiteCompletion,
+  isAsyncFunction,
+  preservesPendingReturn,
+  simpleCatchBinding,
+} from './structured-control.js'
 
 type EntryLeaf = number | 'literal'
 type EntryValue = LocalValue<EntryLeaf>
 
 type SourceJoin =
-  | { readonly kind: 'await' | 'adopt'; readonly formal: number }
+  | { readonly kind: 'await' | 'adopt' | 'forward'; readonly formal: number }
   | {
       readonly kind: 'callback'
       readonly formal: number
@@ -22,18 +27,14 @@ type SourceJoin =
       readonly aliases: ReadonlySet<ts.Symbol>
     }
 
-/** A consumed result depends on the exact operand of a checked async entry. */
+/** A checked call waits for, adopts, or returns the exact input. */
 export function summarizeSourceJoin(
   callback: Callback,
   records: PlainRecordSyntax,
 ): SourceJoin | undefined {
   const body = callback.body
-  if (
-    !body ||
-    !ts.getModifiers(callback)?.some(({ kind }) => kind === ts.SyntaxKind.AsyncKeyword) ||
-    ('asteriskToken' in callback && callback.asteriskToken)
-  )
-    return
+  if (!body || ('asteriskToken' in callback && callback.asteriskToken)) return
+  const asynchronous = isAsyncFunction(callback)
 
   const { provenance } = records
   const values = new Map<ts.Symbol, EntryValue>()
@@ -55,9 +56,14 @@ export function summarizeSourceJoin(
     enter: () => --fuel >= 0,
     onRead: (node) => reads.add(node),
   })
-  function inspect(input: ts.Expression, returned: boolean, mayAdopt: boolean): SourceJoin | undefined {
+  function inspect(
+    input: ts.Expression,
+    returned: boolean,
+    returnSurvives: boolean,
+  ): SourceJoin | undefined {
     const expression = unwrap(input)
     if (ts.isAwaitExpression(expression)) {
+      if (!asynchronous) return
       const operand = unwrap(expression.expression)
       const value = read(operand)
       if (typeof value === 'number') return { kind: 'await', formal: value }
@@ -80,31 +86,32 @@ export function summarizeSourceJoin(
           }
         }
       }
-    } else if (returned && mayAdopt) {
+    } else if (returned && returnSurvives) {
       const value = read(expression)
-      if (typeof value === 'number') return { kind: 'adopt', formal: value }
+      if (typeof value === 'number') return { kind: asynchronous ? 'adopt' : 'forward', formal: value }
     }
   }
 
-  function scan(block: ts.Block, mayAdopt: boolean, depth = 0): SourceJoin | undefined {
+  function scan(block: ts.Block, returnSurvives: boolean, depth = 0): SourceJoin | undefined {
     if (depth > 16) return
     for (const statement of block.statements) {
       if (--fuel < 0) return
       if (ts.isReturnStatement(statement)) {
-        return statement.expression && inspect(statement.expression, true, mayAdopt)
+        return statement.expression && inspect(statement.expression, true, returnSurvives)
       }
-      if (ts.isExpressionStatement(statement)) return inspect(statement.expression, false, mayAdopt)
+      if (ts.isExpressionStatement(statement))
+        return inspect(statement.expression, false, returnSurvives)
       if (ts.isTryStatement(statement)) {
         const { tryBlock, catchClause, finallyBlock } = statement
         const inert = (input: ts.Expression) => read(input) === 'literal'
-        const adopt = mayAdopt && preservesPendingReturn(finallyBlock, inert)
+        const preserved = returnSurvives && preservesPendingReturn(finallyBlock, inert)
         const selected =
           catchClause &&
           simpleCatchBinding(catchClause) !== null &&
           finiteCompletion(tryBlock, inert) === 'throw'
             ? catchClause.block
             : tryBlock
-        return scan(selected, adopt, depth + 1)
+        return scan(selected, preserved, depth + 1)
       }
       if (
         !ts.isVariableStatement(statement) ||
@@ -114,7 +121,7 @@ export function summarizeSourceJoin(
       for (const declaration of statement.declarationList.declarations) {
         if (!declaration.initializer) return
         const initializer = unwrap(declaration.initializer)
-        if (ts.isAwaitExpression(initializer)) return inspect(initializer, false, mayAdopt)
+        if (ts.isAwaitExpression(initializer)) return inspect(initializer, false, returnSurvives)
         const value = read(initializer)
         if (
           value === undefined ||

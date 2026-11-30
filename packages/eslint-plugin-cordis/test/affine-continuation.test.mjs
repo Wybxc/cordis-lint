@@ -1350,3 +1350,132 @@ try {
   assert.match(violation, /Continuation has already been used/)
   assert.equal(fd, -1)
 })
+
+test('an async rejection enters catch only when the caller awaits the helper result', (context) => {
+  const cases = [
+    {
+      name: 'forward',
+      modifier: '',
+      thrown: '17',
+      body: `
+    const forward = () => {
+      try {
+        return attempted()
+      } catch {
+        return next() // retry-forward
+      }
+    }
+    return forward()
+`,
+      outcome: 'rejected',
+      observed: /^17$/,
+    },
+    {
+      name: 'awaited',
+      modifier: 'async ',
+      thrown: '17',
+      body: `
+    try {
+      await attempted()
+    } catch (error) {
+      if (error === 17) return next() // retry-awaited
+    }
+    return empty
+`,
+      outcome: 'rejected',
+      observed: /Continuation has already been used/,
+    },
+    {
+      name: 'mismatch',
+      modifier: 'async ',
+      thrown: '17',
+      body: `
+    try {
+      await attempted()
+    } catch (error) {
+      if (error === 23) return next() // retry-mismatch
+    }
+    return empty
+`,
+      outcome: 'fulfilled',
+      observed: /^absent$/,
+    },
+    {
+      name: 'opaque',
+      modifier: 'async ',
+      thrown: 'Number(process.argv[3])',
+      body: `
+    try {
+      await attempted()
+    } catch (error) {
+      if (error === 17) return next() // retry-opaque
+    }
+    return empty
+`,
+      outcome: 'rejected',
+      observed: /Continuation has already been used/,
+    },
+  ]
+  const layers = cases.map(
+    ({ name, modifier, thrown, body }, index) => `
+const Layer${index} = defineComponent({ name: '${name}', requires: [Register] }, ctx => {
+  ctx.use(Register).route({ key: '${name}' }, ${modifier}(_job, next) => {
+    const attempted = async () => {
+      void next() // first-${name}
+      throw ${thrown}
+    }
+    ${body}
+  })
+})
+`,
+  )
+  const source =
+    setup +
+    layers.join('\n') +
+    `
+const Host = defineComponent({ name: 'host', exports: [Pipeline] }, ctx => ctx.provide(Pipeline))
+const selected = [${cases.map((_, index) => 'Layer' + index).join(', ')}][Number(process.argv[2])]
+const runtime = createLifecycleRuntime({ roots: [Host, selected] })
+const host = runtime.install(Host, undefined)
+const layer = runtime.install(selected, undefined)
+try {
+  await runtime.settle()
+  const result = await runtime.bind(Pipeline).route('input')
+  console.log(JSON.stringify(['fulfilled', result.kind]))
+} catch (error) {
+  console.log(JSON.stringify(['rejected', String(error)]))
+} finally {
+  await runtime.dispose(layer)
+  await runtime.dispose(host)
+}
+`
+  const { root, file, report, obligations } = fixture(context, source)
+  assert.equal(obligations.length, cases.length)
+  for (const [index, { name, outcome, observed }] of cases.entries()) {
+    const run = spawnSync(process.execPath, [file, String(index), '17'], {
+      cwd: root,
+      encoding: 'utf8',
+      timeout: 5000,
+    })
+    assert.ifError(run.error)
+    assert.equal(run.status, 0, run.stderr)
+    const [status, value] = JSON.parse(run.stdout)
+    assert.equal(status, outcome, name)
+    assert.match(value, observed, name)
+  }
+
+  const [forward, awaited, mismatch, opaque] = obligations
+  assert.deepEqual(
+    [forward.verdict, awaited.verdict, opaque.verdict],
+    ['verified', 'refuted', 'unknown'],
+  )
+  assert.equal(forward.evidence.continuationUpperBound, 1)
+  assert.equal(awaited.conditionalOn, 'admitted-invocation')
+  assert.equal(awaited.evidence.assumption, 'standard-promise-intrinsics')
+  assert.ok(['verified', 'unknown'].includes(mismatch.verdict))
+  const marker = ({ line }) => source.split('\n')[line - 1].split('//').at(-1).trim()
+  assert.deepEqual(awaited.evidence.sites.map(marker), ['first-awaited', 'retry-awaited'])
+  assert.deepEqual(report.diagnostics.filter(({ stableCode }) => stableCode === 'CL6007').map(marker), [
+    'retry-awaited',
+  ])
+})

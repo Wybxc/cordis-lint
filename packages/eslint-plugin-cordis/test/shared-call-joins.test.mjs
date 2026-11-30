@@ -48,9 +48,11 @@ test('call completion follows each exact wrapper result and keeps distinct autho
   const opening = (marker) => nativeAt('native-file-work', 'site', marker)
   const wrapped = opening('wrapped-open')
   const adopted = opening('adopted-open')
+  const forwarded = opening('forwarded-open')
   const adoptedThroughFinally = opening('adopt-finally-open')
   const adoptedAfterCatch = opening('adopt-catch-open')
   const closing = nativeAt('native-file-release', 'acquisition', 'wrapped-close-handle')
+  const forwardedClose = nativeAt('native-file-release', 'acquisition', 'forwarded-handle')
   const closedBeforeOverride = nativeAt('native-file-release', 'acquisition', 'override-close-handle')
   const borrowed = obligations.find(
     ({ evidence }) =>
@@ -95,6 +97,13 @@ test('call completion follows each exact wrapper result and keeps distinct autho
   assertSpan(wrapped.evidence.site, 'wrapped-open', "open(path, 'r')")
   assertSpan(wrapped.evidence.boundary, 'awaited-open-wrapper', 'await wrapper')
   assertSpan(adopted.evidence.boundary, 'awaited-adopted-wrapper', 'await wrapper')
+  assert.equal(forwarded.verdict, 'verified')
+  assert.equal(forwarded.evidence.completion, 'joined')
+  assertSpan(forwarded.evidence.boundary, 'forwarded-open-boundary', 'await wrapper')
+  assert.equal(forwardedClose.verdict, 'verified')
+  assert.equal(forwardedClose.evidence.disposition, 'joined-close')
+  assertSpan(forwardedClose.evidence.close, 'forwarded-close', 'file.close()')
+  assertSpan(forwardedClose.evidence.boundary, 'forwarded-close-boundary', 'await pending')
   assertSpan(adoptedThroughFinally.evidence.boundary, 'adopt-finally-boundary', 'await wrapper')
   assertSpan(adoptedAfterCatch.evidence.boundary, 'adopt-catch-boundary', 'await wrapper')
   assertSpan(closing.evidence.close, 'wrapped-close', 'file.close()')
@@ -121,6 +130,7 @@ test('call completion follows each exact wrapper result and keeps distinct autho
     'abrupt-open',
     'shadowed-open',
     'overridden-open',
+    'overwritten-forward-open',
     'opaque-catch-open',
     'opaque-finally-open',
     'unrelated-open',

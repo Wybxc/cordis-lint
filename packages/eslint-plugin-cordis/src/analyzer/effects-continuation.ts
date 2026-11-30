@@ -20,18 +20,27 @@ import {
   valueSymbol,
 } from './lifecycle-value-flow.js'
 import { PlainRecordSyntax, ownFieldBindings, readOwnPath, type PlainRecord } from './plain-record.js'
+import { settlementCases, type Settlement } from './promise-settlement.js'
 import {
   advanceNormal,
   completeProtected,
+  finiteCompletion,
+  isAsyncFunction,
   preservesPendingReturn,
   simpleCatchBinding,
 } from './structured-control.js'
 
 export type ContinuationAnalysis =
-  | { readonly verdict: 'verified'; readonly upperBound: 0 | 1; readonly helperCalls: number }
+  | {
+      readonly verdict: 'verified'
+      readonly upperBound: 0 | 1
+      readonly helperCalls: number
+      readonly promiseIntrinsic?: true
+    }
   | {
       readonly verdict: 'refuted'
       readonly witness: readonly ts.Node[]
+      readonly promiseIntrinsic?: true
     }
   | {
       readonly verdict: 'unknown'
@@ -48,7 +57,6 @@ export type ContinuationOpenPremise =
   | 'callee-initialization'
   | 'await-settlement'
   | 'forward-completion'
-  | 'helper-rejection'
 
 type Attempt = {
   readonly site: ts.CallExpression
@@ -83,7 +91,8 @@ type Constraint = {
 type Frames = ReadonlyMap<Callable, object>
 type Closure = { readonly kind: 'closure'; readonly body: Callable; readonly frames: Frames }
 interface RecordValue extends PlainRecord<Value> {}
-type Value = Atom | Closure | RecordValue
+type PromiseResult = { readonly kind: 'promise-result' } & Settlement<Value>
+type Value = Atom | Closure | RecordValue | PromiseResult
 
 type LexicalScope = {
   readonly frames: Frames
@@ -157,10 +166,6 @@ class Repeated extends Error {
   constructor(readonly sites: readonly ts.Node[]) {
     super()
   }
-}
-
-function asyncFunction(node: Callable): boolean {
-  return !!ts.getModifiers(node)?.some((modifier) => modifier.kind === ts.SyntaxKind.AsyncKeyword)
 }
 
 function callable(node: ts.Node | undefined): node is Callable {
@@ -394,8 +399,8 @@ class AffineAnalysis {
     return { exit: 'continue', state, value }
   }
 
-  #throw(state: State): Threw {
-    return { exit: 'throw', state, value: ordinary }
+  #throw(state: State, value: Value = ordinary): Threw {
+    return { exit: 'throw', state, value }
   }
 
   #opaqueState(node: ts.Node, state: State): State {
@@ -461,8 +466,15 @@ class AffineAnalysis {
     })
   }
 
-  #closedLeaf(body: Callable): boolean {
-    if (!body.body || ts.isBlock(body.body) || asyncFunction(body)) return false
+  #closedLeaf(body: Callable, joined: boolean): boolean {
+    if (!body.body) return false
+    const asynchronous = isAsyncFunction(body)
+    if (asynchronous && !joined) return false
+    if (ts.isBlock(body.body)) {
+      return (
+        asynchronous && !!finiteCompletion(body.body, (input) => !!literalValue(this.unwrap(input)))
+      )
+    }
     const expression = this.unwrap(body.body)
     return (
       literalValue(expression) !== undefined ||
@@ -577,8 +589,16 @@ class AffineAnalysis {
     if (ts.isAwaitExpression(node)) {
       return this.#expression(node.expression, state, true).flatMap((entry): Result[] => {
         if (entry.exit === 'throw') return [entry]
-        if (this.#carries(entry.value, entry.state)) throw new Unknown(node)
-        const settled = this.#uncertain(entry.state, 'await-settlement')
+        const { value, state } = entry
+        if (this.#carries(value, state)) throw new Unknown(node)
+        if (value.kind === 'ordinary' && value.knowledge?.kind === 'literal') return [entry]
+        if (value.kind === 'promise-result') {
+          this.#promiseIntrinsic = true
+          return settlementCases(value).map(({ kind, value }) =>
+            kind === 'fulfilled' ? this.#normal(state, value) : this.#throw(state, value),
+          )
+        }
+        const settled = this.#uncertain(state, 'await-settlement')
         return [this.#normal(settled), this.#throw(settled)]
       })
     }
@@ -764,9 +784,9 @@ class AffineAnalysis {
       }
       if (
         target.kind === 'closure' &&
-        (borrowed || this.#carries(target, state) || this.#closedLeaf(target.body))
+        (borrowed || this.#carries(target, state) || this.#closedLeaf(target.body, joined))
       ) {
-        const asynchronous = asyncFunction(target.body)
+        const asynchronous = isAsyncFunction(target.body)
         if (asynchronous && !joined) throw new Unknown(node)
         this.#helpers.add(node)
         const entering = {
@@ -774,22 +794,19 @@ class AffineAnalysis {
           frames: target.frames,
           via: [...state.via, node],
         }
-        return this.#body(target.body, args, entering, joined, { target, site: node }).flatMap(
-          (exit): Result[] => {
+        return this.#body(target.body, args, entering, joined, { target, site: node }).map(
+          (exit): Result => {
             const restored = {
               ...exit.state,
               frames: state.frames,
               via: state.via,
             }
-            if (exit.exit === 'throw') {
-              if (!asynchronous) return [this.#throw(restored)]
-              // A rejected async helper returns a promise. At a joined call
-              // site it may be returned or awaited by the surrounding code.
-              const pending = this.#uncertain(restored, 'helper-rejection')
-              return [this.#normal(pending), this.#throw(pending)]
+            if (asynchronous) {
+              if (this.#carries(exit.value, exit.state)) throw new Unknown(node)
+              return this.#normal(restored, this.#asyncResult(exit))
             }
-            if (asynchronous && this.#carries(exit.value, exit.state)) throw new Unknown(node)
-            return [this.#normal(restored, exit.exit === 'return' ? exit.value : ordinary)]
+            if (exit.exit === 'throw') return this.#throw(restored, exit.value)
+            return this.#normal(restored, exit.exit === 'return' ? exit.value : ordinary)
           },
         )
       }
@@ -797,6 +814,19 @@ class AffineAnalysis {
       const abstract = this.#uncertain(state, 'opaque-evaluation')
       return [this.#normal(abstract), this.#throw(abstract)]
     })
+  }
+
+  #asyncResult({ exit, value }: Exit): Value {
+    if (exit === 'throw') return { kind: 'promise-result', fulfilled: undefined, rejected: value }
+    if (exit === 'continue') {
+      return { kind: 'promise-result', fulfilled: literal(undefined), rejected: undefined }
+    }
+    if (value.kind === 'promise-result') return { ...value }
+    if (value.kind === 'ordinary' && value.knowledge?.kind === 'literal') {
+      return { kind: 'promise-result', fulfilled: value, rejected: undefined }
+    }
+    // An opaque return may run a thenable's code and may settle either way.
+    return ordinary
   }
 
   /**
@@ -892,7 +922,7 @@ class AffineAnalysis {
     }
     if (ts.isReturnStatement(node) || ts.isThrowStatement(node)) {
       const exit = ts.isReturnStatement(node) ? 'return' : 'throw'
-      if (!node.expression) return [{ exit, state, value: ordinary }]
+      if (!node.expression) return [{ exit, state, value: literal(undefined) }]
       return this.#expression(node.expression, state, exit === 'return' && joined).map((entry) => {
         if (entry.exit === 'throw') return entry
         const { state, value } = entry
@@ -1004,7 +1034,7 @@ class AffineAnalysis {
       throw new Unknown(body)
     }
     this.#active.add(body)
-    if (this.certificate && asyncFunction(body)) this.certificate.reject()
+    if (this.certificate && isAsyncFunction(body)) this.certificate.reject()
     const frame = {}
     this.certificate?.enter(frame, invocation?.site ?? body, invocation?.target)
     try {
@@ -1052,10 +1082,15 @@ class AffineAnalysis {
         verdict: 'verified',
         upperBound: this.#used ? 1 : 0,
         helperCalls: this.#helpers.size,
+        ...(this.#promiseIntrinsic && { promiseIntrinsic: true }),
       }
     } catch (error) {
       if (error instanceof Repeated) {
-        return { verdict: 'refuted', witness: error.sites }
+        return {
+          verdict: 'refuted',
+          witness: error.sites,
+          ...(this.#promiseIntrinsic && { promiseIntrinsic: true }),
+        }
       }
       if (error instanceof Unknown) return this.#unknown(error.at, error.reason)
       throw error
@@ -1068,6 +1103,7 @@ class AffineAnalysis {
   }
 
   #used = false
+  #promiseIntrinsic = false
 }
 
 /** Analyze the exact invocation continuation through its authenticated source callback. */
@@ -1077,6 +1113,6 @@ export function analyzeOrderedContinuation(
   unwrap: (node: ts.Expression) => ts.Expression,
   certificate?: EffectCertificateRecorder,
 ): ContinuationAnalysis {
-  if (certificate && (!ts.isArrowFunction(callback) || asyncFunction(callback))) certificate.reject()
+  if (certificate && (!ts.isArrowFunction(callback) || isAsyncFunction(callback))) certificate.reject()
   return new AffineAnalysis(provenance, unwrap, certificate).analyze(callback)
 }

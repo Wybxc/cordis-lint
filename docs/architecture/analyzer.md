@@ -19,15 +19,27 @@ the underlying leaf. This lets the file checks follow the same native Promise
 through a record and pin its completion to the exact await.
 [Own-field implementation](../../packages/eslint-plugin-cordis/src/analyzer/plain-record.ts)
 
-The file-work, file-release and callback-wrapper checks share an async
-source summary. It follows exact formals and closed aliases up to the
+The file-work, file-release and callback-wrapper checks share a source
+summary. It follows exact formals and closed aliases up to the
 first consuming operation. A checked await makes the result depend on the
-input's settlement. A bare return can adopt the input after a selected catch
+input's settlement. A bare async return can adopt the input after a selected catch
 and through a finalizer whose normal completion is established. An opaque or
 overriding finalizer leaves adoption open. Awaiting the distinct wrapper then
 supplies the corresponding completion dependency.
 Successful native settlement remains a host premise.
 [Source summary](../../packages/eslint-plugin-cordis/src/analyzer/source-join.ts)
+
+An inspectable synchronous helper can return the original Promise through
+the same checked control flow. The file-work and file-release checks follow
+that exact result to the caller's await. The continuation check also
+distinguishes an async body from its caller's synchronous completion.
+Returning a rejected Promise leaves the caller's synchronous catch
+unselected. Awaiting the Promise resumes with the original rejection value,
+which can select the catch and its guard. When a proof or witness uses an
+exact native Promise outcome, it reports the standard Promise intrinsics
+premise. Opaque thenables keep their settlement open, and progress requires
+separate host evidence.
+[Continuation regression](../../packages/eslint-plugin-cordis/test/affine-continuation.test.mjs)
 
 Native Promise composition records the exact work that must have settled
 for each possible outcome. A derived `.then()` result retains the dependency
