@@ -166,3 +166,128 @@ test(
     }
   },
 )
+
+test(
+  'resource pairs send only fulfilled private leases to their exact release callback',
+  { skip: !engineDir && 'Set CORDIS_JELLY_ROOT to run the pinned Jelly bridge' },
+  async () => {
+    const baseDir = await mkdtemp(join(tmpdir(), 'cordis-jelly-private-lease-'))
+    const file = join(baseDir, 'driver.mjs')
+    const nestedLease = '{ close() { return "nested" }, secret() { return "private" } }'
+    const immediateLease = '{ close() { return "discarded" } }'
+    const rows = [
+      {
+        id: 'nested',
+        acquire: 'async acquire(signal) { return factory() }',
+        release: 'release(rawNested) { return rawNested.close() }',
+        close: 'rawNested.close()',
+        target: 'close() { return "nested" }',
+        lease: nestedLease,
+        status: 'fulfilled-candidate',
+      },
+      {
+        id: 'discarded',
+        acquire: 'acquire(signal) { return ' + immediateLease + ' }',
+        release: 'release(rawDiscarded) { return rawDiscarded.close() }',
+        close: 'rawDiscarded.close()',
+        target: 'close() { return "discarded" }',
+        status: 'fulfilled-candidate',
+      },
+      {
+        id: 'rejected',
+        acquire: 'acquire(signal) { return Promise.reject({ close() { return "rejected" } }) }',
+        release: 'release(rawRejected) { this.acquire(); return rawRejected.close() }',
+        close: 'rawRejected.close()',
+        status: 'no-fulfillment',
+      },
+      {
+        id: 'thenable',
+        acquire: 'acquire(signal) { return { then(done) { done(ignored) }, close() {} } }',
+        release: 'release(rawThenable) { return rawThenable.close() }',
+        close: 'rawThenable.close()',
+        status: 'open',
+      },
+      {
+        id: 'mixed',
+        acquire:
+          'acquire(signal) { if (unknownGuard) return { then(done) { done(ignored) } }; return { close() { return "partial" } } }',
+        release: 'release(rawMixed) { return rawMixed.close() }',
+        close: 'rawMixed.close()',
+        target: 'close() { return "partial" }',
+        status: 'open',
+      },
+      {
+        id: 'swapped',
+        acquire: 'acquire(signal) { return { close() { return "wrong" } } }',
+        release: 'release(rawSwapped) { return rawSwapped.close() }',
+        close: 'rawSwapped.close()',
+        status: 'open',
+      },
+    ].map((row) => ({
+      ...row,
+      call: 'scope.acquire("' + row.id + '", { ' + row.acquire + ', ' + row.release + ' })',
+    }))
+    const program = [
+      'const scope = {}',
+      'const ignored = {}',
+      'const unknownGuard = Math.random()',
+      'async function factory() { return ' + nestedLease + ' }',
+      'const publicFacade = ' + rows[0].call,
+      'publicFacade.secret()',
+      ...rows.slice(1).map(({ call }) => call),
+      'const decoy = { release(unrelated) { return unrelated.close() } }',
+    ].join('\n')
+    await writeFile(file, program)
+    function span(text) {
+      const start = program.indexOf(text)
+      assert.ok(start >= 0 && start === program.lastIndexOf(text), text)
+      return { file, start, end: start + text.length }
+    }
+    try {
+      const report = await analyzeJelly({
+        engineDir,
+        baseDir,
+        entries: [file],
+        queries: [
+          ...rows.map(({ close }) => span(close)),
+          span('publicFacade.secret()'),
+          span('this.acquire()'),
+          span(rows[0].call),
+        ],
+        frameworkCalls: rows.map(({ call, acquire }) => ({
+          kind: 'resource-acquire',
+          site: span(call),
+          entry: span(acquire),
+          argumentOffset: 2,
+        })),
+        resourcePairs: rows.map(({ id, call, acquire, release, lease }) => ({
+          site: span(call),
+          acquire: span(acquire),
+          release: span(id === 'swapped' ? 'release(unrelated) { return unrelated.close() }' : release),
+          ...(lease && { lease: span(lease) }),
+        })),
+      })
+      assert.equal(report.diagnostics.incomplete, false, JSON.stringify(report.diagnostics.issues))
+      assert.deepEqual(report.unresolved, [])
+      assert.deepEqual(
+        report.resourceTransfers.map(({ status, values }) => [status, values.length]),
+        rows.map(({ status, target }) => [status, target ? 1 : 0]),
+      )
+      const targetsAt = ({ targets }) => targets.map(({ start, end }) => [start, end])
+      // The base solver can infer the declaration's own receiver. A refused
+      // acquisition supplies no additional receiver through private delivery.
+      const rejectedReceiver = report.raw.at(-2)
+      assert.equal(rejectedReceiver.site.start, span('this.acquire()').start)
+      assert.deepEqual(report.augmented.map(targetsAt), [
+        ...rows.map(({ target }) => (target ? [[span(target).start, span(target).end]] : [])),
+        [],
+        targetsAt(rejectedReceiver),
+        [[span(rows[0].acquire).start, span(rows[0].acquire).end]],
+      ])
+      assert.ok(report.raw.every((entry) => entry === rejectedReceiver || entry.targets.length === 0))
+      assert.ok(report.modeledCalls.every(({ kind }) => kind === 'resource-acquire'))
+    } finally {
+      await rm(baseDir, { recursive: true, force: true })
+    }
+  },
+)

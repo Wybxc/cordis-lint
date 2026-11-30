@@ -4,7 +4,11 @@ import { mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from '
 import { join } from 'node:path'
 import { test } from 'node:test'
 import { fileURLToPath } from 'node:url'
-import { inspectFrameworkModel, inspectFrameworkProject } from 'eslint-plugin-cordis/analyzer'
+import {
+  inspectFrameworkModel,
+  inspectFrameworkProject,
+  inspectNativeHandoffCoverage,
+} from 'eslint-plugin-cordis/analyzer'
 import ts from 'typescript'
 
 const here = fileURLToPath(new URL('.', import.meta.url))
@@ -113,4 +117,29 @@ test('Agent file drivers share their scope boundary through the authored joined 
   assert.deepEqual(acquire.entry, method[0].entry)
   assert.equal(acquire.argumentOffset, 2)
   assert.equal(acquire.scopeIndex, undefined)
+  const pair = model.resourcePairs.find(
+    ({ site }) => site.file === acquire.site.file && site.start === acquire.site.start,
+  )
+  assert.deepEqual(pair, { site: acquire.site, acquire: method[0].entry, release: method[1].entry })
+})
+
+test('Agent source demands the paired private release and identifies the returned lease', () => {
+  const directory = realpathSync(
+    fileURLToPath(new URL('../../../examples/agent-harness/', import.meta.url)),
+  )
+  const inputs = [join(directory, 'app.ts')]
+  const program = ts.createProgram(inputs, { ...options, allowImportingTsExtensions: true })
+  const model = inspectFrameworkModel(program)
+  const handoff = inspectNativeHandoffCoverage(program, model)
+  const pair = handoff.resourcePairs.find(({ lease }) => lease !== undefined)
+  const demand = handoff.demands.find(({ relation }) => relation === 'private-release')
+  assert.ok(pair?.lease)
+  assert.deepEqual(demand, {
+    relation: 'private-release',
+    site: pair.site,
+    callers: [pair.acquire],
+    evidence: { kind: 'known', target: pair.release, lease: pair.lease },
+  })
+  assert.match(sourceAt(pair.lease), /async close\(\)/)
+  assert.match(sourceAt(pair.lease), /await file.close\(\)/)
 })

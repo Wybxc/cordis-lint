@@ -224,6 +224,10 @@ those lookups open until it can establish the namespace identity.
 The JSON report includes a `coverage` result for a finite set of source call
 requirements. It currently recognizes private FileHandle lease handoffs.
 The analyzer API also accepts explicitly selected Provider entry paths.
+For an inline resource driver, Jelly can pass the supported fulfilled
+record to its paired release callback. The private release requirement
+matches the acquisition callback, release callback and authored lease
+allocation. The scope's public result keeps its own value flow.
 Missing exact targets, unknown source operations, incomplete solver results,
 and additional targets without source evidence produce Unknown. A target at
 the same source position cannot satisfy a different authored caller slot.

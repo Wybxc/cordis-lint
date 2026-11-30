@@ -1,4 +1,5 @@
 import ts from 'typescript'
+import type { Callback } from './effects-fragment.js'
 import { literalTruth, unwrap } from './effects-reachability.js'
 import {
   immutableDeclaration,
@@ -392,11 +393,11 @@ function fileLeaseKey(
 }
 
 /** Read the own operations of the literal driver before any effects. */
-export function fileDriverOperations(input: ts.Expression) {
+export function inlineResourceDriver(input: ts.Expression) {
   const definition = unwrap(input)
   if (!ts.isObjectLiteralExpression(definition) || definition.properties.length !== 2) return
-  let acquire: ts.ConciseBody | undefined
-  let release: ts.ConciseBody | undefined
+  let acquire: Callback | undefined
+  let release: Callback | undefined
   let handle: ts.Identifier | undefined
   let signal: ts.Identifier | undefined
   for (const member of definition.properties) {
@@ -415,7 +416,7 @@ export function fileDriverOperations(input: ts.Expression) {
       return
     if (member.name.text === 'acquire') {
       if (acquire || operation.parameters.length > 1) return
-      acquire = operation.body
+      acquire = operation
       const name = operation.parameters[0]?.name
       if (name && ts.isIdentifier(name)) signal = name
     } else if (member.name.text === 'release') {
@@ -423,11 +424,18 @@ export function fileDriverOperations(input: ts.Expression) {
       const name = operation.parameters[0].name
       if (!ts.isIdentifier(name)) return
       handle = name
-      release = operation.body
+      release = operation
     } else return
   }
-  if (!acquire || !release || !handle) return
-  return { acquire, release, handle, signal }
+  if (!acquire?.body || !release?.body || !handle) return
+  return {
+    acquire: acquire.body,
+    release: release.body,
+    acquireEntry: acquire,
+    releaseEntry: release,
+    handle,
+    signal,
+  }
 }
 
 /** Match exact native acquisition and release through two own driver operations. */
@@ -436,7 +444,7 @@ export function directFileDriver(
   authenticOpen: (input: ts.Expression) => ts.CallExpression | undefined,
   provenance: NativeProvenance,
 ) {
-  const driver = fileDriverOperations(input)
+  const driver = inlineResourceDriver(input)
   if (!driver) return
   const { acquire, release, handle } = driver
   const value = returnValue(acquire)

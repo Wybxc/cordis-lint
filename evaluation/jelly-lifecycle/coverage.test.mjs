@@ -14,7 +14,7 @@ import {
   auditJellyCoverageFacts,
   projectJellyCoverage,
 } from '../../packages/eslint-plugin-cordis/lib/analyzer/jelly-coverage.js'
-import { nativeHandoffCoverageEnvelope } from '../../packages/eslint-plugin-cordis/lib/analyzer/jelly-native-coverage.js'
+import { inspectNativeHandoffCoverage } from '../../packages/eslint-plugin-cordis/lib/analyzer/jelly-native-coverage.js'
 import { providerCoverageEnvelope } from '../../packages/eslint-plugin-cordis/lib/analyzer/jelly-provider-coverage.js'
 import { analyzeJelly } from '../../packages/eslint-plugin-cordis/lib/analyzer/jelly-engine.js'
 import { agentEntry, agentFiles, agentSubjects, observeAgentControl } from './agent-control.mjs'
@@ -82,12 +82,13 @@ async function analyze(entry, files, queries, collect) {
       assert.deepEqual(ts.getPreEmitDiagnostics(program, source), [])
     }
     const model = inspectFrameworkModel(program)
-    const demands = collect(program, model)
+    const { demands, resourcePairs = [] } = collect(program, model)
     const engine = await analyzeJelly({
       engineDir,
       baseDir: root,
       projectConfig,
       entries: [entry],
+      resourcePairs,
       queries: [
         ...new Map(
           [...queries, ...demands.map(({ site }) => site)].map((span) => [
@@ -104,7 +105,7 @@ async function analyze(entry, files, queries, collect) {
     })
     assert.equal(engine.diagnostics.errors, 0, JSON.stringify(engine.diagnostics.issues))
     assert.equal(engine.diagnostics.incomplete, false)
-    return { engine, demands }
+    return { engine, demands, resourcePairs }
   } finally {
     await rm(directory, { recursive: true, force: true })
   }
@@ -153,12 +154,17 @@ test(
       providerEntry,
       [providerSource],
       [subjects.hostRoute, subjects.providerCall].map(authenticated),
-      (program) =>
-        providerCoverageEnvelope(program, program.getSourceFile(resolve(root, providerSource)), {
-          component: 'Store',
-          provision: 0,
-          member: 'read',
-        }),
+      (program) => ({
+        demands: providerCoverageEnvelope(
+          program,
+          program.getSourceFile(resolve(root, providerSource)),
+          {
+            component: 'Store',
+            provision: 0,
+            member: 'read',
+          },
+        ),
+      }),
     )
     assert.equal(demands.length, 4)
     const [held, fresh] = oracle.runs
@@ -243,38 +249,102 @@ test(
     assert.equal(cancelled.cleanup, 'signal')
     assert.notEqual(failed.fileObject, cancelled.fileObject)
 
-    const { engine, demands } = await analyze(agentEntry, agentFiles, [], (program, model) => {
-      const envelope = nativeHandoffCoverageEnvelope(program, model)
-      const withoutFrameworkDiscovery = nativeHandoffCoverageEnvelope(program, { ...model, calls: [] })
-      assert.equal(withoutFrameworkDiscovery.length, envelope.length)
-      const acquisition = slotAt(withoutFrameworkDiscovery, {
-        site: authenticated(subjects.acquireSite),
-        callers: [],
-        relation: 'resource-acquire',
-      })
-      assert.equal(acquisition.evidence.kind, 'open')
-      return envelope
+    const { engine, demands, resourcePairs } = await analyze(
+      agentEntry,
+      agentFiles,
+      [],
+      (program, model) => {
+        const selected = inspectNativeHandoffCoverage(program, model)
+        const withoutFrameworkDiscovery = inspectNativeHandoffCoverage(program, {
+          ...model,
+          calls: [],
+          resourcePairs: [],
+        })
+        assert.equal(withoutFrameworkDiscovery.demands.length, selected.demands.length)
+        assert.deepEqual(withoutFrameworkDiscovery.resourcePairs, [])
+        const acquisition = slotAt(withoutFrameworkDiscovery.demands, {
+          site: authenticated(subjects.acquireSite),
+          callers: [],
+          relation: 'resource-acquire',
+        })
+        assert.equal(acquisition.evidence.kind, 'open')
+        return selected
+      },
+    )
+    assert.equal(demands.length, 4)
+    const pair = {
+      site: authenticated(subjects.acquireSite),
+      acquire: authenticated(subjects.acquisitionBoundary),
+      release: authenticated(subjects.releaseBoundary),
+      lease: authenticated(subjects.lease),
+    }
+    assert.deepEqual(resourcePairs, [pair])
+    const transfer = unique(
+      engine.resourceTransfers,
+      (row) => sameSpan(row.site, pair.site),
+      'Actual private transfer',
+    )
+    assert.deepEqual(transfer, {
+      ...pair,
+      status: 'fulfilled-candidate',
+      values: [pair.lease],
     })
-    assert.equal(demands.length, 3)
     const expected = [
       ['resource-acquire', subjects.acquireSite, subjects.acquisitionBoundary],
+      ['private-release', subjects.acquireSite, subjects.releaseBoundary],
       ['javascript', subjects.acquireCall, subjects.nativeFactory],
       ['javascript', subjects.releaseCall, subjects.leaseClose],
     ].map(([relation, site, target]) => ({
       relation,
       site: authenticated(site),
-      callers: relation === 'resource-acquire' ? [] : [authenticated(subjects.acquireSite)],
-      evidence: { kind: 'known', target: authenticated(target) },
+      callers:
+        relation === 'resource-acquire'
+          ? []
+          : [relation === 'private-release' ? pair.acquire : pair.site],
+      evidence: {
+        kind: 'known',
+        target: authenticated(target),
+        ...(relation === 'private-release' && { lease: pair.lease }),
+      },
     }))
     for (const demand of expected) {
       assert.deepEqual(slotAt(demands, demand).evidence, demand.evidence)
       assert.equal(demand.site.sha256, evidence.sourceDigests[subjects.acquireSite.file])
     }
-    const [reservation, factory, close] = expected
+    const [, release, factory, close] = expected
     const actual = auditJellyCoverage(demands, engine)
-    requireIssue(actual, close, 'missing-target')
-    assert.equal(slotAt(actual.slots, reservation).status, 'covered')
-    assert.equal(slotAt(actual.slots, factory).status, 'covered')
+    assert.equal(actual.status, 'covered')
+    assert.equal(actual.slots.length, 4)
+    assert.ok(
+      !engine.raw.some(
+        (row) =>
+          sameSpan(row.site, close.site) &&
+          row.targets.some((target) => sameSpan(target, close.evidence.target)),
+      ),
+    )
+    const omittedTransfer = {
+      ...engine,
+      resourceTransfers: engine.resourceTransfers.filter((row) => row !== transfer),
+    }
+    assert.ok(graphTarget(omittedTransfer, close.site, close.evidence.target))
+    requireIssue(auditJellyCoverage(demands, omittedTransfer), release, 'missing-target')
+    const alterTransfer = (change) => ({
+      ...engine,
+      resourceTransfers: engine.resourceTransfers.map((row) =>
+        row === transfer ? { ...row, ...change } : row,
+      ),
+    })
+    for (const change of [
+      { release: factory.evidence.target },
+      { status: 'open' },
+      { values: [] },
+      { values: [factory.evidence.target] },
+      { lease: factory.evidence.target, values: [factory.evidence.target] },
+    ]) {
+      requireIssue(auditJellyCoverage(demands, alterTransfer(change)), release, 'missing-target')
+    }
+    const missingClose = changeObservation(engine, close.site, (row) => ({ ...row, targets: [] }))
+    requireIssue(auditJellyCoverage(demands, missingClose), close, 'missing-target')
 
     const cli = spawnSync(
       process.execPath,
@@ -296,17 +366,9 @@ test(
       { cwd: root, encoding: 'utf8' },
     )
     assert.ifError(cli.error)
-    assert.equal(cli.status, 1, cli.stderr)
-    requireIssue(JSON.parse(cli.stdout).coverage, close, 'missing-target')
+    assert.equal(cli.status, 0, cli.stderr)
+    assert.equal(JSON.parse(cli.stdout).coverage.status, 'covered')
 
-    // Proposing the physically observed receiver still owes the independently inferred exact source target.
-    const supplied = changeObservation(engine, close.site, (row) => ({
-      ...row,
-      targets: [close.evidence.target],
-      native: false,
-      external: false,
-    }))
-    assert.equal(auditJellyCoverage(demands, supplied).status, 'covered')
     const impersonated = changeObservation(engine, close.site, (row) => ({
       ...row,
       targets: [
@@ -323,7 +385,7 @@ test(
     }))
     requireIssue(auditJellyCoverage(demands, wrongReceiver), close, 'missing-target')
 
-    const facts = projectJellyCoverage(demands, supplied)
+    const facts = projectJellyCoverage(demands, engine)
     const closeFact = slotAt(facts, close)
     const unhashed = { ...closeFact, site: { ...closeFact.site, sha256: undefined } }
     requireIssue(auditJellyCoverageFacts([unhashed], [unhashed]), unhashed, 'unbound-source')
@@ -339,7 +401,7 @@ test(
       },
     }
     const stronger = [...demands, hostPremise]
-    const both = projectJellyCoverage(stronger, supplied)
+    const both = projectJellyCoverage(stronger, engine)
     requireIssue(auditJellyCoverageFacts(stronger, both), hostPremise, 'open-source')
     requireIssue(
       auditJellyCoverageFacts(

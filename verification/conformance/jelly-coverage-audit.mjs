@@ -68,7 +68,10 @@ function compareCase(executable, { name, demands, proposed, expected, diagnostic
     if (isDemand && !allowed.has(slot)) allowed.set(slot, new Set())
     const { evidence } = fact
     if (evidence.kind === 'open') return slot + ':o'
-    const target = intern(targets, targetKey(evidence.target))
+    const target = intern(
+      targets,
+      JSON.stringify([spanIdentity(evidence.target), evidence.lease && spanIdentity(evidence.lease)]),
+    )
     if (isDemand) allowed.get(slot).add(target)
     return slot + ':' + target
   }
@@ -131,11 +134,11 @@ function fixtures(capture) {
     }
     return { ...span, file, sha256: hashes.get(file) }
   }
-  const known = (relation, site, callers, target) => ({
+  const known = (relation, site, callers, target, lease) => ({
     relation,
     site: authentic(site),
     callers: callers.map(authentic),
-    evidence: { kind: 'known', target: authentic(target) },
+    evidence: { kind: 'known', target: authentic(target), ...(lease && { lease: authentic(lease) }) },
   })
 
   const [heldHelper, freshHelper] = provider.helpers
@@ -189,6 +192,40 @@ function fixtures(capture) {
   const providerGraph = graph(providerDemands, capture?.C.graph)
   const providerProposal = projectJellyCoverage(providerDemands, providerGraph)
   const agentProposal = projectJellyCoverage(agentDemands, graph(agentDemands, capture?.agent.C.graph))
+
+  const privateRelease = known(
+    'private-release',
+    agent.acquireSite,
+    [agent.acquisitionBoundary],
+    agent.releaseBoundary,
+    agent.lease,
+  )
+  const close = known('javascript', agent.releaseCall, [agent.acquireSite], agent.leaseClose)
+  const pairedDemands = [factory, privateRelease, close]
+  const sources = graph([factory, close], capture?.agent.C.graph)
+  const transferRows = capture
+    ? capture.agent.C.resourceTransfers
+    : [
+        {
+          site: agent.acquireSite,
+          acquire: agent.acquisitionBoundary,
+          release: agent.releaseBoundary,
+          lease: agent.lease,
+          status: 'fulfilled-candidate',
+          values: [agent.lease],
+        },
+      ]
+  assert.ok(Array.isArray(transferRows), 'Regenerate the capture with the private release graph.')
+  const resourceTransfers = transferRows.map(({ site, acquire, release, lease, ...row }) => ({
+    ...row,
+    site: authentic(site),
+    acquire: authentic(acquire),
+    release: authentic(release),
+    ...(lease && { lease: authentic(lease) }),
+    values: row.values.map(authentic),
+  }))
+  const pairedGraph = { ...sources, resourceTransfers }
+  const substitute = authentic(agent.leaseClose)
   const heldFork = providerDemands[2]
   return [
     {
@@ -225,6 +262,43 @@ function fixtures(capture) {
       diagnostic: /^UnprovedTarget \d+$/,
     },
     { name: 'agent file factory', demands: [factory], proposed: agentProposal, expected: 'covered' },
+    {
+      name: 'agent exact private allocation and release',
+      demands: pairedDemands,
+      proposed: projectJellyCoverage(pairedDemands, pairedGraph),
+      expected: 'covered',
+    },
+    {
+      name: 'agent close edge without private fulfillment',
+      demands: pairedDemands,
+      proposed: projectJellyCoverage(pairedDemands, { ...pairedGraph, resourceTransfers: [] }),
+      expected: 'unknown',
+      diagnostic: /^MissingFact 1 \d+$/,
+    },
+    {
+      name: 'agent same release callback with a substituted allocation',
+      demands: pairedDemands,
+      proposed: projectJellyCoverage(pairedDemands, {
+        ...pairedGraph,
+        resourceTransfers: resourceTransfers.map((row) => ({
+          ...row,
+          lease: substitute,
+          values: [substitute],
+        })),
+      }),
+      expected: 'unknown',
+      diagnostic: /^MissingFact 1 \d+$/,
+    },
+    {
+      name: 'agent release candidate with no value',
+      demands: pairedDemands,
+      proposed: projectJellyCoverage(pairedDemands, {
+        ...pairedGraph,
+        resourceTransfers: resourceTransfers.map((row) => ({ ...row, values: [] })),
+      }),
+      expected: 'unknown',
+      diagnostic: /^MissingFact 1 \d+$/,
+    },
     {
       name: 'agent retained Open release',
       demands: agentDemands,

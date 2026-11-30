@@ -76,6 +76,12 @@ export function agentSubjects(base) {
     (node) => node.name.getText(domain) === 'close',
     'Returned lease close method',
   )
+  const returned = one(
+    native.body.statements,
+    (node) =>
+      ts.isReturnStatement(node) && node.expression && ts.isObjectLiteralExpression(node.expression),
+    'Fresh private lease returned by the native factory',
+  )
   const startsAtAsync = native.modifiers
     .find(({ kind }) => kind === ts.SyntaxKind.AsyncKeyword)
     .getStart(domain)
@@ -86,6 +92,7 @@ export function agentSubjects(base) {
     acquireCall: at(agentApp, acquireCall),
     releaseCall: at(agentApp, releaseCall),
     nativeFactory: { ...at(agentDomain, native), start: startsAtAsync },
+    lease: at(agentDomain, returned.expression),
     leaseClose: at(agentDomain, close),
   }
 }

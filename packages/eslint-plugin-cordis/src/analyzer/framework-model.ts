@@ -6,6 +6,7 @@ import type { Callback, ProtocolShape } from './effects-fragment.js'
 import { immediateNodes } from './effects-reachability.js'
 import { effectDeclarations } from './effects-source.js'
 import { joinsCallback } from './joined-callback.js'
+import { inlineResourceDriver } from './native-file-release.js'
 import { NativeProvenance } from './native-provenance.js'
 import { parseProject } from './project.js'
 
@@ -57,11 +58,18 @@ export interface FrameworkCallCandidate {
   readonly scopeIndex?: number
 }
 
+export interface FrameworkResourcePair {
+  readonly site: FrameworkSourceSpan
+  readonly acquire: FrameworkSourceSpan
+  readonly release: FrameworkSourceSpan
+}
+
 export interface FrameworkModel {
   readonly kind: 'framework-candidates'
   readonly sources: Readonly<Record<string, string>>
   readonly boundaries: readonly FrameworkBoundary[]
   readonly calls: readonly FrameworkCallCandidate[]
+  readonly resourcePairs: readonly FrameworkResourcePair[]
   readonly unresolved: readonly {
     readonly site: FrameworkSourceSpan
     readonly reason: 'open-member' | 'open-binding' | 'open-entry' | 'open-namespace'
@@ -75,6 +83,7 @@ class FrameworkDiscovery {
   readonly #hashes: Record<string, string> = Object.create(null)
   readonly #boundaries: FrameworkBoundary[] = []
   readonly #direct: FrameworkCallCandidate[] = []
+  readonly #resourcePairs: FrameworkResourcePair[] = []
   readonly #invocations: {
     site: FrameworkSourceSpan
     service: FrameworkSourceSpan
@@ -326,6 +335,14 @@ class FrameworkDiscovery {
     component: FrameworkSourceSpan,
     service?: FrameworkSourceSpan,
   ): void {
+    const driver = service && table && inlineResourceDriver(table)
+    if (driver) {
+      this.#resourcePairs.push({
+        site: this.#span(site),
+        acquire: this.#span(driver.acquireEntry),
+        release: this.#span(driver.releaseEntry),
+      })
+    }
     for (const method of this.#syntax.methods(table)) {
       if (method.name !== 'acquire' && method.name !== 'release') continue
       this.#boundary(
@@ -410,6 +427,7 @@ class FrameworkDiscovery {
       sources: this.#hashes,
       boundaries: this.#boundaries,
       calls: [...calls, ...this.#direct],
+      resourcePairs: this.#resourcePairs,
       unresolved: this.#unresolved,
     }
   }

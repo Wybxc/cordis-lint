@@ -4,7 +4,12 @@ import ts from 'typescript'
 import type { JellyEngineResult, JellySourceSpan } from './jelly-engine.js'
 
 export type JellyCoverageRelation =
-  'javascript' | 'callback-dispatch' | 'provider-operation' | 'resource-acquire' | 'with-scope'
+  | 'javascript'
+  | 'callback-dispatch'
+  | 'provider-operation'
+  | 'resource-acquire'
+  | 'private-release'
+  | 'with-scope'
 
 export interface JellyCoverageSlot {
   readonly site: JellySourceSpan
@@ -13,7 +18,7 @@ export interface JellyCoverageSlot {
 }
 
 export type JellyCoverageEvidence =
-  | { readonly kind: 'known'; readonly target: JellySourceSpan }
+  | { readonly kind: 'known'; readonly target: JellySourceSpan; readonly lease?: JellySourceSpan }
   | { readonly kind: 'open'; readonly reason: string }
 
 export interface JellyCoverageDemand extends JellyCoverageSlot {
@@ -96,7 +101,11 @@ function group(facts: readonly JellyCoverageDemand[]) {
       row = { slot: { site, callers, relation }, facts: new Map() }
       slots.set(key, row)
     }
-    row.facts.set(evidence.kind === 'known' ? spanKey(evidence.target) : 'open', evidence)
+    const identity =
+      evidence.kind === 'known'
+        ? JSON.stringify([spanKey(evidence.target), evidence.lease && spanKey(evidence.lease)])
+        : 'open'
+    row.facts.set(identity, evidence)
   }
   return slots
 }
@@ -111,6 +120,38 @@ export function projectJellyCoverage(
   for (const { slot, facts } of group(demands).values()) {
     const open = facts.get('open')
     if (open) result.push({ ...slot, evidence: open })
+    if (slot.relation === 'private-release') {
+      const [acquire] = slot.callers
+      if (slot.callers.length !== 1 || !acquire) continue
+      for (const transfer of engine.resourceTransfers ?? []) {
+        if (
+          spanKey(transfer.site) !== spanKey(slot.site) ||
+          spanKey(transfer.acquire) !== spanKey(acquire)
+        )
+          continue
+        const lease = transfer.lease
+        const boundValues =
+          transfer.values.length > 0 &&
+          transfer.values.every(
+            (value) => hasSourceIdentity(value) && (!lease || spanKey(value) === spanKey(lease)),
+          )
+        if (transfer.status === 'fulfilled-candidate' && boundValues) {
+          result.push({
+            ...slot,
+            evidence: { kind: 'known', target: transfer.release, ...(lease && { lease }) },
+          })
+        } else if (transfer.status !== 'no-fulfillment') {
+          result.push({
+            ...slot,
+            evidence: {
+              kind: 'open',
+              reason: transfer.reason ?? 'Private fulfillment for this driver remains unresolved.',
+            },
+          })
+        }
+      }
+      continue
+    }
     const location = locations.get(spanKey(slot.site))
     if (!location || location.status !== 'mapped') continue
     const targets =
@@ -141,7 +182,10 @@ export function auditJellyCoverageFacts(
     const issues: CoverageIssue[] = []
     if (![slot.site, ...slot.callers].every(hasSourceIdentity)) issues.push({ kind: 'unbound-source' })
     for (const [id, evidence] of facts) {
-      if (evidence.kind === 'known' && !hasSourceIdentity(evidence.target)) {
+      if (
+        evidence.kind === 'known' &&
+        (!hasSourceIdentity(evidence.target) || (evidence.lease && !hasSourceIdentity(evidence.lease)))
+      ) {
         issues.push({ kind: 'unbound-source', evidence })
       }
       if (!retained?.has(id)) {

@@ -1,43 +1,45 @@
 import { realpathSync } from 'node:fs'
 import ts from 'typescript'
+import { unwrap } from './effects-reachability.js'
 import { analyzeEffectsSource } from './effects-source.js'
 import type { FrameworkModel } from './framework-model.js'
 import { jellySourceSpan, type JellyCoverageDemand } from './jelly-coverage.js'
-import type { JellySourceSpan } from './jelly-engine.js'
+import type { JellyResourcePair, JellySourceSpan } from './jelly-engine.js'
+import { inlineResourceDriver } from './native-file-release.js'
 import type { AnalysisLocation } from './report.js'
 
 /** Match the source analyzer's exact occurrence to the authored syntax node. */
-function locate(
+function locate<T extends ts.Node>(
   sources: ReadonlyMap<string, ts.SourceFile>,
   location: AnalysisLocation,
-  match: (node: ts.Node) => boolean,
-): JellySourceSpan | undefined {
+  match: (node: ts.Node) => node is T,
+): T | undefined {
   const { file, line, column, endLine, endColumn } = location
   if (!file || !line || !column || !endLine || !endColumn) return
   const source = sources.get(realpathSync(file))
   if (!source) return
   const start = source.getPositionOfLineAndCharacter(line - 1, column - 1)
   const end = source.getPositionOfLineAndCharacter(endLine - 1, endColumn - 1)
-  function visit(node: ts.Node): JellySourceSpan | undefined {
+  function visit(node: ts.Node): T | undefined {
     const at = node.getStart(source)
     if (at > start || node.end < end) return
-    if (at === start && node.end === end && match(node)) return jellySourceSpan(node)
+    if (at === start && node.end === end && match(node)) return node
     return ts.forEachChild(node, visit)
   }
   return visit(source)
 }
 
-const callable = (node: ts.Node) =>
+const callable = (node: ts.Node): node is ts.FunctionLikeDeclaration =>
   ts.isFunctionDeclaration(node) ||
   ts.isFunctionExpression(node) ||
   ts.isArrowFunction(node) ||
   ts.isMethodDeclaration(node)
 
-/** Build the call demands of the supported private FileHandle lease handoff. */
-export function nativeHandoffCoverageEnvelope(
+/** Collect independent source demands and exact private lease allocation anchors. */
+export function inspectNativeHandoffCoverage(
   program: ts.Program,
   model: FrameworkModel,
-): readonly JellyCoverageDemand[] {
+): { demands: readonly JellyCoverageDemand[]; resourcePairs: readonly JellyResourcePair[] } {
   const sources = new Map(
     program
       .getSourceFiles()
@@ -52,6 +54,16 @@ export function nativeHandoffCoverageEnvelope(
     if (previous) previous.push(entry)
     else acquireSites.set(key(site), [entry])
   }
+  const locateSpan = <T extends ts.Node>(
+    location: AnalysisLocation,
+    match: (node: ts.Node) => node is T,
+  ) => {
+    const node = locate(sources, location, match)
+    return node && jellySourceSpan(node)
+  }
+  const pairKey = ({ site, acquire, release }: JellyResourcePair) =>
+    JSON.stringify([key(site), key(acquire), key(release)])
+  const leaseSites = new Map<string, JellySourceSpan | null>()
   const demands: JellyCoverageDemand[] = []
   // Discover demands from authored reports even when the framework graph omitted a site.
   for (const source of sources.values()) {
@@ -59,8 +71,8 @@ export function nativeHandoffCoverageEnvelope(
       if (obligation.kind !== 'direct-effects' || obligation.evidence?.kind !== 'native-file-handoff')
         continue
       const evidence = obligation.evidence
-      const scope = locate(sources, evidence.scopeCall, ts.isCallExpression)
-      if (!scope) {
+      const scopeCall = locate(sources, evidence.scopeCall, ts.isCallExpression)
+      if (!scopeCall) {
         demands.push({
           site: jellySourceSpan(source),
           callers: [],
@@ -72,25 +84,31 @@ export function nativeHandoffCoverageEnvelope(
         })
         continue
       }
+      const scope = jellySourceSpan(scopeCall)
+      const syntax = scopeCall.arguments.length === 2 && inlineResourceDriver(scopeCall.arguments[1])
+      const pair = syntax && {
+        site: scope,
+        acquire: jellySourceSpan(syntax.acquireEntry),
+        release: jellySourceSpan(syntax.releaseEntry),
+      }
       const routes = acquireSites.get(key(scope))
-      const driver = routes?.[0]
-      const digest = driver && model.sources[driver.file]
-      const unique = driver && routes?.every((route) => key(route) === key(driver))
+      const exactDriver =
+        pair && routes?.length && routes.every((route) => key(route) === key(pair.acquire))
       demands.push({
         site: scope,
         callers: [],
         relation: 'resource-acquire',
         evidence:
-          driver && digest && unique
-            ? { kind: 'known', target: { ...driver, sha256: digest } }
+          pair && exactDriver
+            ? { kind: 'known', target: pair.acquire }
             : {
                 kind: 'open',
                 reason: 'The managed driver entry did not have an exact framework identity.',
               },
       })
 
-      const factory = locate(sources, evidence.factory, callable)
-      const acquire = locate(sources, evidence.acquireCall, ts.isCallExpression)
+      const factory = locateSpan(evidence.factory, callable)
+      const acquire = locateSpan(evidence.acquireCall, ts.isCallExpression)
       demands.push({
         site: acquire ?? scope,
         callers: [scope],
@@ -101,10 +119,37 @@ export function nativeHandoffCoverageEnvelope(
             : { kind: 'open', reason: 'The authored factory call or callable could not be located.' },
       })
 
-      const release = locate(sources, evidence.releaseCall, ts.isCallExpression)
+      const transfer =
+        obligation.verdict === 'verified' && evidence.disposition === 'protected-transfer'
+          ? locate(sources, evidence.transfer, ts.isReturnStatement)?.expression
+          : undefined
+      const literal = transfer && unwrap(transfer)
+      const lease =
+        literal && ts.isObjectLiteralExpression(literal) ? jellySourceSpan(literal) : undefined
+      demands.push({
+        site: scope,
+        callers: pair ? [pair.acquire] : [],
+        relation: 'private-release',
+        evidence: pair
+          ? { kind: 'known', target: pair.release, ...(lease && { lease }) }
+          : {
+              kind: 'open',
+              reason: 'The release could not be paired with the exact own acquisition method.',
+            },
+      })
+      if (pair && lease) {
+        const identity = pairKey(pair)
+        const previous = leaseSites.get(identity)
+        leaseSites.set(
+          identity,
+          previous === undefined || (previous && key(previous) === key(lease)) ? lease : null,
+        )
+      }
+
+      const release = locateSpan(evidence.releaseCall, ts.isCallExpression)
       const releaseEntry =
         evidence.disposition === 'protected-transfer'
-          ? locate(sources, evidence.releaseEntry, callable)
+          ? locateSpan(evidence.releaseEntry, callable)
           : undefined
       demands.push({
         site: release ?? scope,
@@ -120,5 +165,28 @@ export function nativeHandoffCoverageEnvelope(
       })
     }
   }
-  return demands
+  const resourcePairs = new Map<string, JellyResourcePair>()
+  const authenticate = (span: JellySourceSpan): JellySourceSpan => ({
+    ...span,
+    sha256: model.sources[span.file],
+  })
+  for (const { site, acquire, release } of model.resourcePairs) {
+    const pair = {
+      site: authenticate(site),
+      acquire: authenticate(acquire),
+      release: authenticate(release),
+    }
+    const identity = pairKey(pair)
+    const lease = leaseSites.get(identity)
+    resourcePairs.set(identity, { ...pair, ...(lease && { lease }) })
+  }
+  return { demands, resourcePairs: [...resourcePairs.values()] }
+}
+
+/** Build the source demands of the supported FileHandle handoff. */
+export function nativeHandoffCoverageEnvelope(
+  program: ts.Program,
+  model: FrameworkModel,
+): readonly JellyCoverageDemand[] {
+  return inspectNativeHandoffCoverage(program, model).demands
 }

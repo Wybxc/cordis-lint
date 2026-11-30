@@ -9,7 +9,7 @@ import {
 } from './lifecycle-value-flow.js'
 import type { NativeProvenance } from './native-provenance.js'
 import {
-  fileDriverOperations,
+  inlineResourceDriver,
   inFileHandle,
   ordinaryParameters,
   returnValue,
@@ -229,7 +229,7 @@ export function protectedFileHandoff(
   input: ts.Expression,
   syntax: HandoffSyntax,
 ): FileHandoff | undefined {
-  const driver = fileDriverOperations(input)
+  const driver = inlineResourceDriver(input)
   if (!driver?.signal) return
   const acquireCall = underlyingCall(returnValue(driver.acquire))
   const releaseCall = underlyingCall(returnValue(driver.release))

@@ -26,6 +26,20 @@ export interface FrameworkCallCandidate {
   readonly scopeIndex?: number
 }
 
+export interface JellyResourcePair {
+  readonly site: JellySourceSpan
+  readonly acquire: JellySourceSpan
+  readonly release: JellySourceSpan
+  /** The fresh record independently identified by a supported source handoff. */
+  readonly lease?: JellySourceSpan
+}
+
+export interface JellyResourceTransfer extends JellyResourcePair {
+  readonly status: 'fulfilled-candidate' | 'open' | 'no-fulfillment'
+  readonly values: readonly JellySourceSpan[]
+  readonly reason?: string
+}
+
 export interface JellyEngineRequest {
   readonly engineDir: string
   readonly baseDir: string
@@ -33,6 +47,7 @@ export interface JellyEngineRequest {
   readonly entries: readonly string[]
   readonly queries?: readonly JellySourceSpan[]
   readonly frameworkCalls?: readonly FrameworkCallCandidate[]
+  readonly resourcePairs?: readonly JellyResourcePair[]
   readonly ignoreDependencies?: boolean
   readonly timeoutSeconds?: number
 }
@@ -64,6 +79,7 @@ export interface JellyEngineResult {
   readonly raw: readonly JellyCallObservation[]
   readonly augmented: readonly JellyCallObservation[]
   readonly modeledCalls: readonly JellyModeledCall[]
+  readonly resourceTransfers: readonly JellyResourceTransfer[]
   readonly unresolved: readonly { readonly site: JellySourceSpan; readonly reason: string }[]
 }
 
@@ -78,6 +94,15 @@ interface EngineNode {
   readonly loc?: { readonly module?: { getPath(): string } } | null
   readonly arguments?: EngineNode[]
   readonly params?: EngineNode[]
+  readonly body?: EngineNode | EngineNode[]
+  readonly argument?: EngineNode
+  readonly properties?: EngineNode[]
+  readonly key?: EngineNode
+  readonly name?: string
+  readonly value?: unknown
+  readonly kind?: string
+  readonly computed?: boolean
+  readonly generator?: boolean
 }
 
 interface EnginePath {
@@ -86,6 +111,11 @@ interface EnginePath {
 
 interface EngineFunctionToken extends EngineToken {
   readonly fun: EngineNode
+}
+
+interface EngineAllocationToken extends EngineToken {
+  readonly kind: string
+  readonly allocSite: EngineNode
 }
 
 interface EngineOperations {
@@ -126,6 +156,10 @@ interface EngineSolver {
   }
   readonly varProducer: {
     objPropVar(token: EngineToken, member: string): EngineVariable
+    returnVar(node: EngineNode): EngineVariable
+    thisVar(node: EngineNode): EngineVariable
+    nodeVar(node: EngineNode): EngineVariable
+    intermediateVar(node: EngineNode, label: string): EngineVariable
   }
   readonly diagnostics: {
     modules: number
@@ -138,10 +172,11 @@ interface EngineSolver {
     indirectionsLimitReached: number
   }
   addTokenConstraint(token: EngineToken, variable: EngineVariable): void
+  addSubsetConstraint(from: EngineVariable | undefined, to: EngineVariable): void
   addForAllTokensConstraint(
     variable: EngineVariable | undefined,
     key: number,
-    context: { n: EngineNode; t: EngineToken },
+    context: { n: EngineNode; t?: EngineToken },
     listener: (token: EngineToken) => void,
   ): void
   propagate(phase: 'Analyzing'): Promise<void>
@@ -174,6 +209,67 @@ function verifiedEngine(engineDir: string) {
     throw new Error('Expected the offline build of pinned Jelly revision ' + jellyEnginePin.revision)
   }
   return createRequire(packageFile)
+}
+
+function ownDataProperties(node: EngineNode | undefined): Map<string, EngineNode> | undefined {
+  if (node?.type !== 'ObjectExpression' || !node.properties) return
+  const properties = new Map<string, EngineNode>()
+  for (const property of node.properties) {
+    if (
+      property.computed ||
+      (property.type !== 'ObjectProperty' &&
+        (property.type !== 'ObjectMethod' || property.kind !== 'method'))
+    )
+      return
+    const key = property.key
+    const name =
+      key?.type === 'Identifier'
+        ? key.name
+        : key?.type === 'StringLiteral' && typeof key.value === 'string'
+          ? key.value
+          : undefined
+    if (!name || name === '__proto__' || properties.has(name)) return
+    properties.set(name, property)
+  }
+  return properties
+}
+
+function driverFunction(property: EngineNode | undefined): EngineNode | undefined {
+  if (!property) return
+  const method = property.type === 'ObjectMethod' ? property : (property.value as EngineNode)
+  if (
+    method &&
+    (method.type === 'ObjectMethod' ||
+      method.type === 'ArrowFunctionExpression' ||
+      method.type === 'FunctionExpression') &&
+    !method.generator &&
+    method.params?.every((param) => param.type === 'Identifier' && param.name !== 'this')
+  )
+    return method
+}
+
+function inlineDriver(node: EngineNode) {
+  if (node.type !== 'CallExpression' || node.arguments?.length !== 2) return
+  const literal = node.arguments[1]
+  const fields = ownDataProperties(literal)
+  if (fields?.size !== 2) return
+  const acquire = driverFunction(fields.get('acquire'))
+  const release = driverFunction(fields.get('release'))
+  if (acquire?.params && acquire.params.length <= 1 && release?.params?.length === 1) {
+    return { literal, acquire, release, leaseParam: release.params[0] }
+  }
+}
+
+function directLeaseReturns(functionNode: EngineNode): EngineNode[] {
+  const body = functionNode.body
+  if (!body || Array.isArray(body)) return []
+  const values =
+    body.type === 'BlockStatement' && Array.isArray(body.body)
+      ? body.body.flatMap((statement) =>
+          statement.type === 'ReturnStatement' && statement.argument ? [statement.argument] : [],
+        )
+      : [body]
+  return values.filter((value) => ownDataProperties(value)?.has('then') === false)
 }
 
 function sourceFiles(baseDir: string) {
@@ -240,13 +336,20 @@ async function observe(request: JellyEngineRequest): Promise<JellyEngineResult> 
   const { Operations } = load('./lib/analysis/operations.js') as {
     Operations: { prototype: EngineOperations }
   }
-  const { FunctionToken, NativeObjectToken } = load('./lib/analysis/tokens.js') as {
+  const { AllocationSiteToken, FunctionToken, NativeObjectToken, ObjectToken } = load(
+    './lib/analysis/tokens.js',
+  ) as {
+    AllocationSiteToken: new (...args: never[]) => EngineAllocationToken
     FunctionToken: new (node: EngineNode) => EngineFunctionToken
+    ObjectToken: new (...args: never[]) => EngineAllocationToken
     NativeObjectToken: new (
       name: string,
       module?: undefined,
       invoke?: (call: EngineNativeCall) => void,
     ) => EngineToken
+  }
+  const { PROMISE_FULFILLED_VALUES } = load('./lib/natives/ecmascript.js') as {
+    PROMISE_FULFILLED_VALUES: string
   }
   const { setOptions } = load('./lib/options.js') as {
     setOptions(options: object): void
@@ -291,6 +394,17 @@ async function observe(request: JellyEngineRequest): Promise<JellyEngineResult> 
     site: validSpan(call.site),
     entry: validSpan(call.entry),
   }))
+  const resourcePairs = (request.resourcePairs ?? []).map((pair): JellyResourcePair => ({
+    site: validSpan(pair.site),
+    acquire: validSpan(pair.acquire),
+    release: validSpan(pair.release),
+    ...(pair.lease && { lease: validSpan(pair.lease) }),
+  }))
+  const pairCounts = new Map<string, number>()
+  for (const { site } of resourcePairs) {
+    const key = spanKey(site)
+    pairCounts.set(key, (pairCounts.get(key) ?? 0) + 1)
+  }
   const requestedCalls = new Set(frameworkCalls.map(({ site }) => spanKey(site)))
   const paths = new Map<string, { path: EnginePath; operation: EngineOperations } | null>()
   const original = Operations.prototype.callFunction
@@ -419,6 +533,7 @@ async function observe(request: JellyEngineRequest): Promise<JellyEngineResult> 
       })
     }),
   )
+  const resourceEntries = new Map<string, Set<EngineNode>>()
   const d = solver.diagnostics
   const interrupted = () =>
     d.aborted || d.timeout || d.waveLimitReached > 0 || d.indirectionsLimitReached > 0
@@ -477,7 +592,98 @@ async function observe(request: JellyEngineRequest): Promise<JellyEngineResult> 
       { native: true },
     )
     addModeled(call.kind, call.site, call.entry)
+    if (call.kind === 'resource-acquire') {
+      const key = spanKey(call.site)
+      const previous = resourceEntries.get(key)
+      if (previous) previous.add(entry)
+      else resourceEntries.set(key, new Set([entry]))
+    }
   }
+
+  const returnedLeases = new Map<string, EngineNode | null>()
+  if (resourcePairs.some(({ lease }) => lease !== undefined)) {
+    for (const fn of global.functionInfos.keys()) {
+      for (const value of directLeaseReturns(fn)) {
+        const span = nodeSpan(value)
+        if (span) {
+          const key = spanKey(span)
+          const previous = returnedLeases.get(key)
+          if (previous === undefined) returnedLeases.set(key, value)
+          else if (previous !== value) returnedLeases.set(key, null)
+        }
+      }
+    }
+  }
+  const pendingTransfers = resourcePairs.map((pair) => {
+    const values = new Map<string, JellySourceSpan>()
+    const evidence: { pair: JellyResourcePair; values: Map<string, JellySourceSpan>; reason?: string } =
+      { pair, values }
+    const key = spanKey(pair.site)
+    const record = paths.get(key)
+    const driver = record && inlineDriver(record.path.node)
+    const acquire = functions.get(spanKey(pair.acquire))
+    const release = functions.get(spanKey(pair.release))
+    const entries = resourceEntries.get(key)
+    if (
+      !record ||
+      !driver ||
+      !acquire ||
+      !release ||
+      driver.acquire !== acquire ||
+      driver.release !== release ||
+      entries?.size !== 1 ||
+      !entries.has(acquire) ||
+      pairCounts.get(key) !== 1 ||
+      interrupted()
+    ) {
+      evidence.reason = 'The site and two endpoints do not identify one modeled inline driver.'
+      return evidence
+    }
+    const claimedLease = pair.lease && returnedLeases.get(spanKey(pair.lease))
+    if (pair.lease && !claimedLease) {
+      evidence.reason = 'The evidenced lease is not one fresh, directly returned data record.'
+      return evidence
+    }
+    const allowed = claimedLease ? new Set([claimedLease]) : new Set(directLeaseReturns(acquire))
+    const { path, operation } = record
+    const vp = solver.varProducer
+    const raw = vp.intermediateVar(path.node, 'Cordis private driver result')
+    const fulfilled = vp.intermediateVar(path.node, 'Cordis private fulfilled lease')
+    const receiver = operation.expVar(driver.literal, path)
+    if (acquire.type !== 'ArrowFunctionExpression')
+      solver.addSubsetConstraint(receiver, vp.thisVar(acquire))
+    // A discarded public acquisition can still own a lease. Its facade is a
+    // different solver variable from the private driver result and fulfillment.
+    solver.addSubsetConstraint(vp.returnVar(acquire), raw)
+    solver.addSubsetConstraint(fulfilled, vp.nodeVar(driver.leaseParam))
+    const inspected = new Set<EngineToken>()
+    const listen = (input: EngineVariable, origin?: EngineToken) => {
+      // Reserve a distinct listener kind from withScope and upstream Jelly.
+      solver.addForAllTokensConstraint(input, 65533, { n: path.node, t: origin }, (token) => {
+        if (token instanceof AllocationSiteToken && token.kind === 'Promise') {
+          if (!inspected.has(token)) {
+            inspected.add(token)
+            listen(vp.objPropVar(token, PROMISE_FULFILLED_VALUES), token)
+          }
+          return
+        }
+        if (token instanceof ObjectToken && allowed.has(token.allocSite)) {
+          const span = nodeSpan(token.allocSite)
+          if (span) {
+            if (values.size === 0 && release.type !== 'ArrowFunctionExpression') {
+              solver.addSubsetConstraint(receiver, vp.thisVar(release))
+            }
+            values.set(spanKey(span), span)
+            solver.addTokenConstraint(token, fulfilled)
+            return
+          }
+        }
+        evidence.reason ??= 'Jelly found a result outside the supported non-thenable lease record.'
+      })
+    }
+    listen(raw)
+    return evidence
+  })
   if (modeledCalls.length) {
     try {
       await solver.propagate('Analyzing')
@@ -511,6 +717,16 @@ async function observe(request: JellyEngineRequest): Promise<JellyEngineResult> 
     raw,
     augmented: observations(),
     modeledCalls,
+    resourceTransfers: pendingTransfers.map(({ pair, values, reason }) => {
+      const open =
+        reason ?? (interrupted() ? 'Jelly stopped before completing private fulfillment.' : undefined)
+      return {
+        ...pair,
+        values: [...values.values()],
+        status: open ? 'open' : values.size ? 'fulfilled-candidate' : 'no-fulfillment',
+        ...(open && { reason: open }),
+      }
+    }),
     unresolved,
   }
 }

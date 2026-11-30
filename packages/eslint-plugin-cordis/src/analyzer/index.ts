@@ -98,6 +98,7 @@ export {
   type FrameworkBoundary,
   type FrameworkCallCandidate,
   type FrameworkModel,
+  type FrameworkResourcePair,
   type FrameworkSourceSpan,
 } from './framework-model.js'
 export { inspectJellyProject, type JellyProjectOptions, type JellyRefinement } from './jelly-project.js'
@@ -112,5 +113,7 @@ export {
   type JellyCoverageRelation,
   type JellyCoverageSlot,
 } from './jelly-coverage.js'
-export { nativeHandoffCoverageEnvelope } from './jelly-native-coverage.js'
+export { inspectNativeHandoffCoverage, nativeHandoffCoverageEnvelope } from './jelly-native-coverage.js'
 export { providerCoverageEnvelope } from './jelly-provider-coverage.js'
+
+export type { JellyResourcePair, JellyResourceTransfer, JellySourceSpan } from './jelly-engine.js'

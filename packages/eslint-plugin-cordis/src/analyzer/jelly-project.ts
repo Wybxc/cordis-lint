@@ -6,7 +6,7 @@ import { analyzeEffectsSource } from './effects-source.js'
 import { inspectFrameworkModel, type FrameworkSourceSpan } from './framework-model.js'
 import { auditJellyCoverage } from './jelly-coverage.js'
 import { analyzeJelly, type JellySourceSpan } from './jelly-engine.js'
-import { nativeHandoffCoverageEnvelope } from './jelly-native-coverage.js'
+import { inspectNativeHandoffCoverage } from './jelly-native-coverage.js'
 import { providerCoverageEnvelope } from './jelly-provider-coverage.js'
 import { parseProject } from './project.js'
 import type { AnalysisLocation, DirectEffectObligation } from './report.js'
@@ -116,7 +116,7 @@ export async function inspectJellyProject(config: string, options: JellyProjectO
     targets.set(spanKey(entry), call.entry)
     return [{ ...call, site, entry }]
   })
-  const demands = nativeHandoffCoverageEnvelope(program, model)
+  const { demands, resourcePairs } = inspectNativeHandoffCoverage(program, model)
   const providers =
     options.providers?.flatMap(({ source, ...selector }) => {
       const path = realpathSync(resolve(baseDir, source))
@@ -134,6 +134,9 @@ export async function inspectJellyProject(config: string, options: JellyProjectO
     entries: [entry],
     queries,
     frameworkCalls: candidates,
+    resourcePairs: resourcePairs.filter(({ site, acquire, release, lease }) =>
+      [site, acquire, release, ...(lease ? [lease] : [])].every(queryable),
+    ),
     ...(options.timeoutSeconds !== undefined && { timeoutSeconds: options.timeoutSeconds }),
   })
   const refined = new Set<string>()

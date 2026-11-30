@@ -300,6 +300,7 @@ export async function withRocqReference(
               'ReactiveCutAutomatic.v',
               'JointLifecycle.v',
               'InvocationResourceTrace.v',
+              'JellyPrivateRelease.v',
               'ReactionReplay.v',
               'SourceScopeAuthority.v',
               'PublicationProjection.v',

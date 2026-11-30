@@ -23,6 +23,8 @@ import {
   inspectFrameworkModel,
 } from '../../packages/eslint-plugin-cordis/lib/analyzer/index.js'
 import { analyzeJelly } from '../../packages/eslint-plugin-cordis/lib/analyzer/jelly-engine.js'
+import { auditJellyCoverage } from '../../packages/eslint-plugin-cordis/lib/analyzer/jelly-coverage.js'
+import { inspectNativeHandoffCoverage } from '../../packages/eslint-plugin-cordis/lib/analyzer/jelly-native-coverage.js'
 import {
   agentApp,
   agentEntry,
@@ -296,8 +298,35 @@ async function analyzeAgentControl(base, engineDir) {
     const model = inspectFrameworkModel(program)
     for (const file of agentFiles)
       assert.equal(model.sources[resolve(root, file)] ?? digest(file), evidence.sourceDigests[file])
-    const graph = await analyzeJelly({ ...engine, frameworkCalls: rebaseCalls(model, base) })
-    return { model, graph }
+    const { demands, resourcePairs } = inspectNativeHandoffCoverage(program, model)
+    const rebase = (span) => ({ ...span, file: resolve(base, relative(root, span.file)) })
+    const graph = await analyzeJelly({
+      ...engine,
+      frameworkCalls: rebaseCalls(model, base),
+      resourcePairs: resourcePairs.map(({ site, acquire, release, lease }) => ({
+        site: rebase(site),
+        acquire: rebase(acquire),
+        release: rebase(release),
+        ...(lease && { lease: rebase(lease) }),
+      })),
+    })
+    const coverage = auditJellyCoverage(
+      demands.map(({ site, callers, relation, evidence }) => ({
+        site: rebase(site),
+        callers: callers.map(rebase),
+        relation,
+        evidence:
+          evidence.kind === 'known'
+            ? {
+                kind: 'known',
+                target: rebase(evidence.target),
+                ...(evidence.lease && { lease: rebase(evidence.lease) }),
+              }
+            : evidence,
+      })),
+      graph,
+    )
+    return { model, graph, coverage }
   })
   assert.deepEqual(b.result.engine, c.result.graph.engine)
   const projected = (span) => normalize(root, span)
@@ -319,6 +348,30 @@ async function analyzeAgentControl(base, engineDir) {
   const raw = foldGraph(base, rows, b.result.raw)
   const augmented = foldGraph(base, rows, c.result.graph.augmented, c.result.graph.modeledCalls)
   assert.ok(augmented[0].matched && augmented[0].modeled, 'Managed acquisition targets its driver')
+  assert.equal(raw[2].matched, false, 'Raw Jelly does not know the private lease receiver')
+  assert.ok(augmented[2].matched, 'Paired release receives the exact authored close target')
+  const transfers = c.result.graph.resourceTransfers.filter(({ site }) =>
+    sameSpan(normalize(base, site), subjects.acquireSite),
+  )
+  assert.equal(transfers.length, 1)
+  const [transfer] = transfers
+  const projectedTransfer = {
+    site: normalize(base, transfer.site),
+    acquire: normalize(base, transfer.acquire),
+    release: normalize(base, transfer.release),
+    lease: transfer.lease && normalize(base, transfer.lease),
+    status: transfer.status,
+    values: transfer.values.map((span) => normalize(base, span)),
+  }
+  assert.deepEqual(projectedTransfer, {
+    site: subjects.acquireSite,
+    acquire: subjects.acquisitionBoundary,
+    release: subjects.releaseBoundary,
+    lease: subjects.lease,
+    status: 'fulfilled-candidate',
+    values: [subjects.lease],
+  })
+  assert.equal(c.result.coverage.status, 'covered')
   const d = await measure(() => refineAgentBoundary(boundaries, validated, a.result))
   return {
     oracle: { ...evidence, staticEntryObservation },
@@ -336,6 +389,8 @@ async function analyzeAgentControl(base, engineDir) {
       property: 'unknown',
       graph: augmented,
       boundaries,
+      resourceTransfers: [projectedTransfer],
+      coverage: { status: c.result.coverage.status, slots: c.result.coverage.slots.length },
       stats: c.result.graph.diagnostics,
       cost: c.cost,
     },

@@ -1828,3 +1828,15 @@ Pass `--capture` with a JSON file produced by the Jelly comparison's
 The comparison checks source identity before interning the location and
 caller path of each authored demand.
 [Generate a Jelly capture](../evaluation/jelly-lifecycle/README.md)
+
+`JellyPrivateRelease.v` checks exact paired release endpoints separately
+from the ordinary close call. The allocation check requires a nonempty
+set of values tied to the independently selected allocation. It proves
+that a release candidate corroborated
+by the accepted invocation trace and exact ticket entails a permitted driver
+and the corresponding acquisition, claim, and finish history. A refused
+driver ticket cannot corroborate delivery. A public facade supplies no
+private fulfillment evidence. The driver may fulfill before public delivery
+is cancelled, and cleanup then uses the exact private lease. Relating a
+solver allocation to the actual JavaScript value and observing successful
+OS close require their own evidence.
