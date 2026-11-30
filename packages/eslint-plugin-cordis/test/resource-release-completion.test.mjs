@@ -149,6 +149,44 @@ defineComponent({ name: 'caller', requires: [Routes], resources: [Resource] }, c
     })
     return lease.read()
   })
+  ctx.use(Routes).get('protected release', async (_value, scope) => {
+    await scope.acquire(Resource, { // release-joined-in-finally
+      acquire: () => openLocal(), // finalizer-acquire
+      async release(owned) { // finalizer-release
+        const pending = owned.close() // finalizer-close
+        try { return pending }
+        finally { await pending } // finalizer-await
+      },
+    })
+    await scope.acquire(Resource, { // release-awaited-before-rejecting-finally
+      acquire: () => openLocal(), // rejecting-finalizer-acquire
+      async release(owned) { // rejecting-finalizer-release
+        const pending = owned.close() // rejecting-finalizer-close
+        try { return await pending } // await-before-rejecting-finalizer
+        finally { throw 'finalizer failure' }
+      },
+    })
+    await scope.acquire(Resource, { // release-discarded-in-finally
+      acquire: () => openLocal(), // discarding-finalizer-acquire
+      async release(owned) { // discarding-finalizer-release
+        const pending = owned.close() // discarding-finalizer-close
+        try { return pending }
+        finally {
+          void pending // finalizer-discard
+          return
+        }
+      },
+    })
+    await scope.acquire(Resource, { // release-opaque-finally
+      acquire: () => openLocal(),
+      async release(owned) {
+        const pending = owned.close()
+        try { return pending }
+        finally { await hostWait() }
+      },
+    })
+    return 0
+  })
 })
 `
 
@@ -234,6 +272,36 @@ test('managed driver release completion follows the exact owned method and its P
       disposition: 'joined',
     },
     {
+      scope: 'release-joined-in-finally',
+      phase: 'handler',
+      acquire: 'finalizer-acquire',
+      release: 'finalizer-release',
+      site: 'finalizer-close',
+      boundary: 'finalizer-await',
+      verdict: 'verified',
+      disposition: 'joined',
+    },
+    {
+      scope: 'release-awaited-before-rejecting-finally',
+      phase: 'handler',
+      acquire: 'rejecting-finalizer-acquire',
+      release: 'rejecting-finalizer-release',
+      site: 'rejecting-finalizer-close',
+      boundary: 'await-before-rejecting-finalizer',
+      verdict: 'verified',
+      disposition: 'joined',
+    },
+    {
+      scope: 'release-discarded-in-finally',
+      phase: 'handler',
+      acquire: 'discarding-finalizer-acquire',
+      release: 'discarding-finalizer-release',
+      site: 'discarding-finalizer-close',
+      boundary: 'finalizer-discard',
+      verdict: 'refuted',
+      disposition: 'detached',
+    },
+    {
       scope: 'call-joined',
       phase: 'handler',
       acquire: 'call-acquire',
@@ -287,6 +355,7 @@ test('managed driver release completion follows the exact owned method and its P
     'ordinary-close',
     'competing-returns',
     'mutable-lease',
+    'release-opaque-finally',
   ]) {
     const matches = at(marker)
     assert.equal(matches.length, 1, marker)
@@ -297,6 +366,12 @@ test('managed driver release completion follows the exact owned method and its P
   }
   assert.equal(at('forged-scope').length, 0)
   const diagnostics = report.diagnostics.filter(({ stableCode }) => stableCode === 'CL6027')
-  assert.equal(diagnostics.length, 1)
-  assertSite(diagnostics[0], filename, source, 'detached-close', 'owned.close()')
+  assert.equal(diagnostics.length, 2)
+  const diagnosticAt = (marker) =>
+    diagnostics.find((diagnostic) => diagnostic.line === lineOf(source, marker))
+  for (const marker of ['detached-close', 'discarding-finalizer-close']) {
+    const diagnostic = diagnosticAt(marker)
+    assert.ok(diagnostic, marker)
+    assertSite(diagnostic, filename, source, marker, 'owned.close()')
+  }
 })

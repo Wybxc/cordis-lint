@@ -67,6 +67,33 @@ Corollary abrupt_finally_replaces_after_catch {Value} handler
   finalizer <> Normal -> finish_protected handler pending finalizer = finalizer.
 Proof. apply finally_abrupt. Qed.
 
+Definition finish_finalizers {Value} (pending : Completion Value) finalizers :=
+  fold_left finish_finally finalizers pending.
+
+Lemma normal_finalizers_preserve_pending {Value} (pending : Completion Value) finalizers :
+  Forall (eq Normal) finalizers -> finish_finalizers pending finalizers = pending.
+Proof.
+  intros NormalTail. induction NormalTail as [|finalizer tail Same NormalTail IH].
+  - reflexivity.
+  - subst finalizer. exact IH.
+Qed.
+
+Theorem last_abrupt_finalizer_determines_completion {Value} (pending abrupt : Completion Value)
+    earlier later :
+  abrupt <> Normal -> Forall (eq Normal) later ->
+  finish_finalizers pending (earlier ++ abrupt :: later) = abrupt.
+Proof.
+  intros Abrupt NormalTail. unfold finish_finalizers. rewrite fold_left_app.
+  cbn [fold_left]. rewrite finally_abrupt by exact Abrupt.
+  apply normal_finalizers_preserve_pending, NormalTail.
+Qed.
+
+(** Finish the selected body or its caught completion, then run the given
+    chain of finalizers in inner-to-outer order. A subsequent outer catch
+    selects from this completion before its own chain runs. *)
+Definition effective_protected_completion {Value} handler (pending : Completion Value) finalizers :=
+  finish_finalizers (snd (select_catch handler pending)) finalizers.
+
 Definition entails (low high : Transition) :=
   forall start events finish, low start events finish -> high start events finish.
 Definition covers_guard (low high : State -> Prop) := forall point, low point -> high point.
@@ -144,6 +171,8 @@ Print Assumptions finally_abrupt.
 Print Assumptions selected_catch_uses_exact_throw.
 Print Assumptions normal_finally_preserves_after_catch.
 Print Assumptions abrupt_finally_replaces_after_catch.
+Print Assumptions normal_finalizers_preserve_pending.
+Print Assumptions last_abrupt_finalizer_determines_completion.
 Print Assumptions serial_brackets.
 Print Assumptions alternative_brackets.
 Print Assumptions verdicts_are_sound_and_exclusive.
@@ -602,7 +631,78 @@ Proof.
       exact (Contract time outcome Wrapper). }
   exact (before_is_monotone _ _ _ Operand Earlier).
 Qed.
+
+Variable region_exited : nat -> nat -> nat -> Prop.
+
+(** An authenticated selected region can be the protected body, its catch,
+    or a finalizer. The body's exit is after all enclosing finalizers.
+    A later abrupt completion can replace the value but cannot erase the
+    settlement observed by an earlier lexical await. *)
+Theorem checked_protected_await_has_prior_settlement operand wrapper region site use :
+  check_join operand wrapper (AwaitBeforeExit site operand) use = true ->
+  (forall time outcome, settled wrapper time outcome ->
+    exists exit, exit <= time /\ body_exited wrapper exit) ->
+  (forall exit, body_exited wrapper exit ->
+    exists completed, completed <= exit /\ region_exited wrapper region completed) ->
+  (forall completed, region_exited wrapper region completed ->
+    exists resume, resume <= completed /\ resumed wrapper site operand resume) ->
+  (forall resume, resumed wrapper site operand resume -> settles_before operand resume) ->
+  consumes_wrapper use wrapper ->
+  operand <> wrapper /\
+  forall boundary, consumed use wrapper boundary -> settles_before operand boundary.
+Proof.
+  intros Checked Exits Region Reaches Awaits Consumes.
+  eapply checked_call_completion_depends_on_exact_promise; [exact Checked| |exact Consumes].
+  split; [exact Exits|]. split; [|exact Awaits].
+  intros exit Exited.
+  destruct (Region exit Exited) as (completed & BeforeExit & Completed).
+  destruct (Reaches completed Completed) as (resume & BeforeRegion & Resumes).
+  exists resume. split; [eapply Nat.le_trans; eassumption|exact Resumes].
+Qed.
 End Host.
+
+Theorem effective_protected_adopts_exact handler pending finalizers undefined_id operand :
+  let effective := effective_protected_completion handler pending finalizers in
+  async_resolution undefined_id effective = AdoptExact operand <->
+  effective = Returned (Promise operand).
+Proof.
+  cbn zeta. destruct (effective_protected_completion handler pending finalizers)
+    as [|[id|id]|reason]; cbn [async_resolution]; intuition congruence.
+Qed.
+
+Section ProtectedAdoptionHost.
+Variable settled : nat -> nat -> PromiseOutcome Value -> Prop.
+Variable consumed : CallerUse -> nat -> nat -> Prop.
+
+(** A saved Promise is just a return value until protected completion
+    finishes. An observed adoption of the effective return carries the
+    exact operand's outcome, under the native resolution contract. *)
+Theorem checked_effective_adoption_has_exact_prior_outcome
+    operand wrapper use handler pending finalizers undefined_id :
+  let effective := effective_protected_completion handler pending finalizers in
+  check_join operand wrapper (Returning effective Normal) use = true ->
+  resolution_contract settled wrapper (async_resolution undefined_id effective) ->
+  consumes_wrapper settled consumed use wrapper ->
+  operand <> wrapper /\
+  forall boundary, consumed use wrapper boundary ->
+    exists earlier when outcome,
+      earlier <= when /\ when <= boundary /\
+      settled operand earlier outcome /\ settled wrapper when outcome.
+Proof.
+  cbn zeta. intros Checked Resolution Consumes.
+  apply checked_join_has_exact_distinct_promise in Checked as (Distinct & _ & Selected).
+  assert (Effective : effective_protected_completion handler pending finalizers = Returned (Promise operand)).
+  { cbn [selected_promise finish_finally] in Selected.
+    destruct (effective_protected_completion handler pending finalizers) as [|[id|id]|reason];
+      try discriminate. now injection Selected as ->. }
+  rewrite Effective in Resolution. cbn [async_resolution resolution_contract] in Resolution.
+  destruct Resolution as [_ Adopted]. split; [exact Distinct|].
+  intros boundary Observed.
+  destruct (Consumes boundary Observed) as (time & outcome & Before & Wrapper).
+  destruct (Adopted time outcome Wrapper) as (earlier & Prior & Operand).
+  exists earlier, time, outcome. auto.
+Qed.
+End ProtectedAdoptionHost.
 
 Example normal_finally_preserves_the_returned_promise :
   check_join 4 7 (Returning (Returned (Promise 4)) Normal) ReturnResult = true.
@@ -622,6 +722,36 @@ Proof. repeat split; reflexivity. Qed.
 Example overriding_finally_removes_the_returned_promise :
   check_join 4 7 (Returning (Returned (Promise 4)) (Returned (Ordinary 0))) AwaitResult = false.
 Proof. reflexivity. Qed.
+
+Example lexical_wait_and_effective_return_can_select_different_promises :
+  let effective := effective_protected_completion None (Returned (Promise 4))
+    [Normal; Returned (Promise 5); Normal] in
+  check_join 4 7 (AwaitBeforeExit 10 4) AwaitResult = true /\
+  check_join 4 7 (Returning effective Normal) AwaitResult = false /\
+  check_join 5 7 (Returning effective Normal) AwaitResult = true.
+Proof. repeat split; reflexivity. Qed.
+
+Example a_finalizer_can_return_the_same_promise_again_but_throwing_it_rejects :
+  let pending := Returned (Promise 4) in
+  async_resolution 0 (effective_protected_completion None pending
+    [Thrown (Ordinary 1); Returned (Promise 4); Normal]) = AdoptExact 4 /\
+  async_resolution 0 (effective_protected_completion None pending
+    [Returned (Promise 4); Thrown (Promise 4); Normal]) = SettleWith (PromiseRejected (Promise 4)).
+Proof. split; reflexivity. Qed.
+
+Example overridden_bare_return_allows_wrapper_settlement_without_operand_settlement :
+  let settled id time (outcome : PromiseOutcome Value) :=
+    id = 7 /\ time = 0 /\ outcome = PromiseFulfilled (Ordinary 0) in
+  let effective := effective_protected_completion None (Returned (Promise 4))
+    [Normal; Returned (Ordinary 0); Normal] in
+  resolution_contract settled 7 (async_resolution 0 effective) /\
+  settled 7 0 (PromiseFulfilled (Ordinary 0)) /\ ~ settles_before settled 4 0.
+Proof.
+  cbn zeta. split.
+  - intros time outcome (_ & _ & Exact). exact Exact.
+  - split; [repeat split; reflexivity|].
+    intros (time & outcome & Before & Impossible & _ & _). discriminate.
+Qed.
 
 Example same_shape_cannot_substitute_another_awaited_operand :
   check_join 4 7 (AwaitBeforeExit 10 5) AwaitResult = false.
@@ -801,6 +931,9 @@ Print Assumptions CheckedCallCompletion.observed_adoption_of_raised_body_preserv
 Print Assumptions CheckedCallCompletion.checked_join_has_exact_distinct_promise.
 Print Assumptions CheckedCallCompletion.detached_result_never_certifies_completion.
 Print Assumptions CheckedCallCompletion.checked_call_completion_depends_on_exact_promise.
+Print Assumptions CheckedCallCompletion.checked_protected_await_has_prior_settlement.
+Print Assumptions CheckedCallCompletion.effective_protected_adopts_exact.
+Print Assumptions CheckedCallCompletion.checked_effective_adoption_has_exact_prior_outcome.
 Print Assumptions CheckedCallCompletion.checked_native_join_has_exact_dependency.
 Print Assumptions CheckedCallCompletion.settlement_edges_compose.
 Print Assumptions CheckedCallCompletion.checked_native_join_implies_exact_prior_settlement.

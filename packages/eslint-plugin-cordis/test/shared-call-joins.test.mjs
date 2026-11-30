@@ -112,6 +112,48 @@ test('call completion follows each exact wrapper result and keeps distinct autho
   assertSpan(closedBeforeOverride.evidence.close, 'override-close', 'file.close()')
   assertSpan(closedBeforeOverride.evidence.boundary, 'awaited-override-wrapper', 'await wrapper')
   assert.equal(closedBeforeOverride.evidence.physicalClose, 'if-close-fulfills')
+
+  const joinedInFinally = opening('joined-in-finally-open')
+  assert.equal(joinedInFinally.verdict, 'verified')
+  assert.equal(joinedInFinally.conditionalOn, 'native-file-start')
+  assert.equal(joinedInFinally.evidence.completion, 'joined')
+  assertSpan(joinedInFinally.evidence.site, 'joined-in-finally-open', "open(path, 'r')")
+  assertSpan(joinedInFinally.evidence.boundary, 'joined-in-finally-open-boundary', 'await wrapper')
+  for (const prefix of ['joined-in-finally', 'rejecting-finally']) {
+    const joinedClose = nativeAt('native-file-release', 'acquisition', prefix + '-handle')
+    assert.equal(joinedClose.verdict, 'verified', prefix)
+    assert.equal(joinedClose.conditionalOn, 'native-file-opened', prefix)
+    assert.equal(joinedClose.evidence.disposition, 'joined-close', prefix)
+    assert.equal(joinedClose.evidence.physicalClose, 'if-close-fulfills', prefix)
+    assertSpan(joinedClose.evidence.close, prefix + '-close', 'file.close()')
+    assertSpan(joinedClose.evidence.boundary, prefix + '-close-boundary', 'await wrapper')
+  }
+  const unrelatedClose = nativeAt('native-file-release', 'acquisition', 'unrelated-close-handle')
+  assert.equal(unrelatedClose.verdict, 'unknown')
+  assert.equal(unrelatedClose.evidence.disposition, 'unresolved')
+  const [scopedFinally] = obligations.filter(
+    ({ check, line }) => check === 'async-work-ownership' && line === lineOf('finally-scope-work') + 1,
+  )
+  assert.equal(scopedFinally?.verdict, 'verified')
+  assert.equal(scopedFinally.evidence.ownership, 'source-joined')
+  assertSpan(
+    scopedFinally.evidence.boundary,
+    'finally-scope-boundary',
+    'await Promise.allSettled([pending])',
+  )
+  const escapedRoute = lineOf('escaped-scope-route')
+  const [lifetime] = obligations.filter(
+    ({ check, line }) => check === 'scope-lifetime' && line === escapedRoute - 1,
+  )
+  assert.equal(lifetime?.verdict, 'unknown')
+  assert.ok(
+    !obligations.some(
+      ({ evidence, line }) =>
+        evidence.ownership === 'source-joined' &&
+        line > escapedRoute &&
+        line < lineOf('escaped-scope-return'),
+    ),
+  )
   assertSpan(borrowed.evidence.site, 'scope-work', 'Promise.resolve().then(() => scope.use(Routes))')
   assert.equal(borrowed.evidence.admission, 'conditional-on-success')
   const wrapperStart = lineOf('callback-wrapper') - 1
@@ -133,6 +175,7 @@ test('call completion follows each exact wrapper result and keeps distinct autho
     'overwritten-forward-open',
     'opaque-catch-open',
     'opaque-finally-open',
+    'opaque-before-finally-open',
     'unrelated-open',
   ]) {
     const fact = opening(marker)

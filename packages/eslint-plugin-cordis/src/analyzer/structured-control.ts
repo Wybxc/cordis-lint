@@ -1,10 +1,10 @@
 import ts from 'typescript'
 import type { Callback } from './effects-fragment.js'
-import { immediateNodes, literalTruth } from './effects-reachability.js'
+import { immediateNodes, literalTruth, unwrap } from './effects-reachability.js'
 
 export type CompletionKind = 'continue' | 'return' | 'throw'
 
-type Completion = { readonly exit: CompletionKind }
+type Completion = { readonly exit: CompletionKind | 'observed' | 'open' }
 
 export function isAsyncFunction(node: ts.FunctionLikeDeclaration): boolean {
   return !!ts.getModifiers(node)?.some(({ kind }) => kind === ts.SyntaxKind.AsyncKeyword)
@@ -29,17 +29,125 @@ export function completeProtected<Path extends Completion & { readonly state: un
     path.exit === 'throw' && recover ? recover(path) : [path],
   )
   if (!finalize) return pending
-  return pending.flatMap((path) =>
-    finalize(path.state).map((finalizer) =>
+  return pending.flatMap((path) => {
+    // A prefix query has already established its observation, or lost coverage.
+    if (path.exit === 'observed' || path.exit === 'open') return [path]
+    return finalize(path.state).map((finalizer) =>
       finalizer.exit === 'continue' ? { ...path, state: finalizer.state } : finalizer,
-    ),
-  )
+    )
+  })
 }
 
 /** Undefined means no binding, while null marks unsupported destructuring. */
 export function simpleCatchBinding(clause: ts.CatchClause): ts.Identifier | null | undefined {
   const binding = clause.variableDeclaration?.name
   return !binding || ts.isIdentifier(binding) ? binding : null
+}
+
+export type PrefixUse = 'expression' | 'return' | 'throw'
+
+export type PrefixEvaluation<Observed, Saved> =
+  | { readonly kind: 'normal'; readonly saved?: Saved }
+  | { readonly kind: 'observed'; readonly evidence: Observed }
+
+type PrefixExit<Observed, Saved> =
+  | { readonly exit: 'continue' | 'open' | 'throw'; readonly at: ts.Node }
+  | { readonly exit: 'observed'; readonly evidence: Observed }
+  | { readonly exit: 'return'; readonly at: ts.Node; readonly saved?: Saved }
+
+/**
+ * Walk one checked prefix of the authored body. A saved return is pending
+ * until all enclosing finalizers finish. An exact observation and an open
+ * prefix both stop this query. The client supplies expression and binding
+ * semantics and can only admit normal evaluation or an established observation.
+ */
+export function checkedCompletionPrefix<Observed, Saved>(
+  input: ts.Expression | readonly ts.Statement[],
+  boundary: ts.Node,
+  semantics: {
+    evaluate: (input: ts.Expression, use: PrefixUse) => PrefixEvaluation<Observed, Saved> | undefined
+    bind: (declaration: ts.VariableDeclaration, input: ts.Expression) => boolean
+  },
+): PrefixExit<Observed, Saved> {
+  type Path = PrefixExit<Observed, Saved> & { readonly state: undefined }
+  let remaining = 128
+
+  function evaluate(input: ts.Expression, use: PrefixUse, at: ts.Node): Path {
+    const result = semantics.evaluate(unwrap(input), use)
+    if (!result) return { exit: 'open', at, state: undefined }
+    if (result.kind === 'observed')
+      return { exit: 'observed', evidence: result.evidence, state: undefined }
+    if (use === 'return') {
+      return {
+        exit: 'return',
+        at,
+        ...(result.saved !== undefined && { saved: result.saved }),
+        state: undefined,
+      }
+    }
+    return { exit: use === 'throw' ? 'throw' : 'continue', at, state: undefined }
+  }
+
+  function sequence(statements: readonly ts.Statement[], at: ts.Node, depth: number): Path {
+    let path: Path = { exit: 'continue', at, state: undefined }
+    for (const statement of statements) {
+      path = inspect(statement, depth)
+      if (path.exit !== 'continue') break
+    }
+    return path
+  }
+
+  function inspect(statement: ts.Statement, depth: number): Path {
+    const at = statement
+    const open: Path = { exit: 'open', at, state: undefined }
+    const normal: Path = { exit: 'continue', at, state: undefined }
+    if (--remaining < 0 || depth > 32) return open
+    if (ts.isBlock(statement)) return sequence(statement.statements, at, depth + 1)
+    if (ts.isEmptyStatement(statement)) return normal
+    if (ts.isExpressionStatement(statement)) return evaluate(statement.expression, 'expression', at)
+    if (ts.isReturnStatement(statement)) {
+      return statement.expression
+        ? evaluate(statement.expression, 'return', at)
+        : { exit: 'return', at, state: undefined }
+    }
+    if (ts.isThrowStatement(statement)) return evaluate(statement.expression, 'throw', at)
+    if (ts.isIfStatement(statement)) {
+      const truth = literalTruth(statement.expression)
+      if (truth === undefined) return open
+      const selected = truth ? statement.thenStatement : statement.elseStatement
+      return selected ? inspect(selected, depth + 1) : normal
+    }
+    if (ts.isTryStatement(statement)) {
+      const { tryBlock, catchClause, finallyBlock } = statement
+      const body = inspect(tryBlock, depth + 1)
+      return completeProtected<Path>([body], {
+        ...(catchClause && {
+          catch: () => [
+            simpleCatchBinding(catchClause) === null ? open : inspect(catchClause.block, depth + 1),
+          ],
+        }),
+        ...(finallyBlock && { finally: () => [inspect(finallyBlock, depth + 1)] }),
+      })[0]
+    }
+    if (
+      ts.isVariableStatement(statement) &&
+      (statement.declarationList.flags & ts.NodeFlags.BlockScoped) === ts.NodeFlags.Const
+    ) {
+      for (const declaration of statement.declarationList.declarations) {
+        if (--remaining < 0 || !declaration.initializer) return open
+        const input = unwrap(declaration.initializer)
+        if (ts.isAwaitExpression(input)) {
+          const result = evaluate(input, 'expression', declaration)
+          return result.exit === 'observed' ? result : open
+        }
+        if (!semantics.bind(declaration, input)) return open
+      }
+      return normal
+    }
+    return open
+  }
+
+  return 'kind' in input ? evaluate(input, 'return', boundary) : sequence(input, boundary, 0)
 }
 
 /**

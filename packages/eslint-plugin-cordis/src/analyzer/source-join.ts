@@ -9,10 +9,10 @@ import {
   type PlainRecordSyntax,
 } from './plain-record.js'
 import {
-  finiteCompletion,
+  checkedCompletionPrefix,
   isAsyncFunction,
-  preservesPendingReturn,
-  simpleCatchBinding,
+  type PrefixEvaluation,
+  type PrefixUse,
 } from './structured-control.js'
 
 type EntryLeaf = number | 'literal'
@@ -56,19 +56,31 @@ export function summarizeSourceJoin(
     enter: () => --fuel >= 0,
     onRead: (node) => reads.add(node),
   })
+  const completion = checkedCompletionPrefix<SourceJoin, SourceJoin>(
+    ts.isBlock(body) ? body.statements : body,
+    body,
+    { evaluate: inspect, bind },
+  )
+  if (completion.exit === 'observed') return completion.evidence
+  if (completion.exit === 'return') return completion.saved
+
+  function bind(declaration: ts.VariableDeclaration, initializer: ts.Expression): boolean {
+    const value = read(initializer)
+    return value !== undefined && bindLocalValues(values, declaration.name, value, asRecord, provenance)
+  }
+
   function inspect(
-    input: ts.Expression,
-    returned: boolean,
-    returnSurvives: boolean,
-  ): SourceJoin | undefined {
-    const expression = unwrap(input)
+    expression: ts.Expression,
+    use: PrefixUse,
+  ): PrefixEvaluation<SourceJoin, SourceJoin> | undefined {
     if (ts.isAwaitExpression(expression)) {
       if (!asynchronous) return
       const operand = unwrap(expression.expression)
       const value = read(operand)
-      if (typeof value === 'number') return { kind: 'await', formal: value }
+      if (typeof value === 'number')
+        return { kind: 'observed', evidence: { kind: 'await', formal: value } }
       if (
-        returned &&
+        use === 'return' &&
         ts.isCallExpression(operand) &&
         !ts.isOptionalChain(operand) &&
         operand.arguments.length === 0 &&
@@ -82,55 +94,19 @@ export function summarizeSourceJoin(
             [...values].filter(([, value]) => includes(value)).map(([name]) => name),
           )
           if (bindingsAreStable(body!, aliases, provenance)) {
-            return { kind: 'callback', formal, aliases, reads }
+            return { kind: 'observed', evidence: { kind: 'callback', formal, aliases, reads } }
           }
         }
       }
-    } else if (returned && returnSurvives) {
-      const value = read(expression)
-      if (typeof value === 'number') return { kind: asynchronous ? 'adopt' : 'forward', formal: value }
+      return
     }
-  }
-
-  function scan(block: ts.Block, returnSurvives: boolean, depth = 0): SourceJoin | undefined {
-    if (depth > 16) return
-    for (const statement of block.statements) {
-      if (--fuel < 0) return
-      if (ts.isReturnStatement(statement)) {
-        return statement.expression && inspect(statement.expression, true, returnSurvives)
-      }
-      if (ts.isExpressionStatement(statement))
-        return inspect(statement.expression, false, returnSurvives)
-      if (ts.isTryStatement(statement)) {
-        const { tryBlock, catchClause, finallyBlock } = statement
-        const inert = (input: ts.Expression) => read(input) === 'literal'
-        const preserved = returnSurvives && preservesPendingReturn(finallyBlock, inert)
-        const selected =
-          catchClause &&
-          simpleCatchBinding(catchClause) !== null &&
-          finiteCompletion(tryBlock, inert) === 'throw'
-            ? catchClause.block
-            : tryBlock
-        return scan(selected, preserved, depth + 1)
-      }
-      if (
-        !ts.isVariableStatement(statement) ||
-        (statement.declarationList.flags & ts.NodeFlags.BlockScoped) !== ts.NodeFlags.Const
-      )
-        return
-      for (const declaration of statement.declarationList.declarations) {
-        if (!declaration.initializer) return
-        const initializer = unwrap(declaration.initializer)
-        if (ts.isAwaitExpression(initializer)) return inspect(initializer, false, returnSurvives)
-        const value = read(initializer)
-        if (
-          value === undefined ||
-          !bindLocalValues(values, declaration.name, value, asRecord, provenance)
-        )
-          return
+    const value = read(ts.isVoidExpression(expression) ? expression.expression : expression)
+    if (value === 'literal') return { kind: 'normal' }
+    if (use === 'return' && !ts.isVoidExpression(expression) && typeof value === 'number') {
+      return {
+        kind: 'normal',
+        saved: { kind: asynchronous ? 'adopt' : 'forward', formal: value },
       }
     }
   }
-
-  return ts.isBlock(body) ? scan(body, true) : inspect(body, true, true)
 }

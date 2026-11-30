@@ -321,6 +321,22 @@ their own host evidence.
 [Async await semantics](https://tc39.es/ecma262/multipage/control-abstraction-objects.html#await) ·
 [Try statement evaluation](https://tc39.es/ecma262/multipage/ecmascript-language-statements-and-declarations.html#sec-try-statement-runtime-semantics-evaluation)
 
+`checked_protected_await_has_prior_settlement` lifts an authenticated
+resumption through the exit of its selected protected region and the
+settlement of the wrapper. It covers an await in a body, catch or
+finalizer. For a saved return, `effective_protected_adopts_exact`
+selects the Promise only after the enclosing finalizers finish.
+`checked_effective_adoption_has_exact_prior_outcome` then relates
+settlement of that exact Promise to the wrapper outcome under the
+native resolution contract. One counterexample permits the wrapper to
+settle while the overwritten return's operand remains pending.
+These theorems assume region reachability, exact Promise identity and
+host settlement. The source walk establishes region coverage and
+identity for supported prefixes. Settlement retains its host premises.
+The FileHandle probe independently measures five execution orders.
+[Protected completion theorems](rocq/AnalysisEvidence.v) ·
+[FileHandle probes](../evaluation/shared-semantics/grouped-promises.mjs)
+
 The native join results in [AnalysisEvidence.v](rocq/AnalysisEvidence.v)
 require an observed completion of the exact derived or aggregate Promise.
 A `.then()` edge preserves prior settlement of its receiver. With the

@@ -38,6 +38,18 @@ supplies the corresponding completion dependency.
 Successful native settlement remains a host premise.
 [Source summary](../../packages/eslint-plugin-cordis/src/analyzer/source-join.ts)
 
+Helper summaries and local Promise consumption now use the same source
+walk for constant bindings, literal branches, catch and finally. The walk
+carries a saved return through normal finalizers and uses the replacement
+when a finalizer returns or throws. It can also establish an exact await
+in a protected body, a selected catch or the finalizer itself. Once it
+reaches that await, a later replacement cannot undo the observed
+settlement. Unsupported evaluation before the wait or before a saved
+return becomes effective leaves coverage open. Callback confinement and
+the authentication of actual arguments remain separate checks.
+[Shared control walk](../../packages/eslint-plugin-cordis/src/analyzer/structured-control.ts) ·
+[Authored Promise regressions](../../packages/eslint-plugin-cordis/test/shared-call-joins.test.mjs)
+
 An inspectable synchronous helper can return the original Promise through
 the same checked control flow. The file-work and file-release checks follow
 that exact result to the caller's await. The continuation check also

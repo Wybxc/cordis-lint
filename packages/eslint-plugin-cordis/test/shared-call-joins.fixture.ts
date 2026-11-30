@@ -4,6 +4,7 @@ import { callback, defineComponent, defineService } from 'cordis-safe'
 const Routes = defineService('joins', {
   read: callback<[string], string, string>(),
   foreign: callback<[string], Promise<FileHandle>, string>(),
+  foreignClose: callback<[string], Promise<void>, string>(),
 })
 
 async function join<T>(pending: Promise<T>, _hint?: number) {
@@ -85,7 +86,34 @@ async function joinedBeforeOverride(pending: Promise<void>) {
   }
 }
 
-async function joinOther(_pending: Promise<FileHandle>, unrelated: Promise<FileHandle>) {
+async function joinedInsideFinally<T>(pending: Promise<T>) {
+  try {
+    return pending
+  } finally {
+    await pending
+  }
+}
+
+async function joinedBeforeRejectingFinally(pending: Promise<void>) {
+  try {
+    return await pending
+  } finally {
+    throw 'rejected by finalizer'
+  }
+}
+
+async function opaqueBeforeFinally<T>(pending: Promise<T>) {
+  try {
+    finiteHostWork()
+    return pending
+  } finally {
+    await pending
+  }
+}
+
+declare function finiteHostWork(): void
+
+async function joinOther<T>(_pending: Promise<T>, unrelated: Promise<T>) {
   const { unrelated: job } = { unrelated }
   return await job
 }
@@ -94,6 +122,16 @@ async function runJoined<T>(pending: () => Promise<T>) {
   const box = { nested: { pending } }
   const { pending: body } = box.nested
   return await body()
+}
+
+const retainedJobs: (() => Promise<unknown>)[] = []
+
+async function runJoinedButEscapes<T>(pending: () => Promise<T>) {
+  try {
+    return await pending()
+  } finally {
+    retainedJobs.push(pending)
+  }
 }
 
 function halt(): never {
@@ -187,6 +225,72 @@ defineComponent({ name: 'shared call joins', requires: [Routes] }, (ctx) => {
     await wrapper // awaited-override-wrapper
     return 'done'
   })
+
+  routes.read('open settles when its wrapper awaits in finally', async (path) => {
+    const pending = open(path, 'r') // joined-in-finally-open
+    const wrapper = joinedInsideFinally(pending)
+    const file = await wrapper // joined-in-finally-open-boundary
+    await file.close()
+    return 'done'
+  })
+
+  routes.read('close settles when its wrapper awaits in finally', async (path) => {
+    const file = await open(path, 'r') // joined-in-finally-handle
+    const pending = file.close() // joined-in-finally-close
+    const wrapper = joinedInsideFinally(pending)
+    await wrapper // joined-in-finally-close-boundary
+    return 'done'
+  })
+
+  routes.read('close settles before its wrapper rejects in finally', async (path) => {
+    const file = await open(path, 'r') // rejecting-finally-handle
+    const pending = file.close() // rejecting-finally-close
+    const wrapper = joinedBeforeRejectingFinally(pending)
+    await wrapper // rejecting-finally-close-boundary
+    return 'done'
+  })
+
+  routes.read('opaque protected prefix leaves the explicit finalizer wait open', async (path) => {
+    const pending = open(path, 'r') // opaque-before-finally-open
+    const wrapper = opaqueBeforeFinally(pending)
+    await wrapper
+    return 'done'
+  })
+
+  routes.foreignClose(
+    'a same-typed unrelated close result does not join this file',
+    async (unrelated) => {
+      const file = await open('probe.txt', 'r') // unrelated-close-handle
+      const pending = file.close()
+      const wrapper = joinOther(pending, unrelated)
+      await wrapper
+      return 'done'
+    },
+  )
+
+  routes.read('scope-owned work is joined by a finalizer', async (_value, scope) => {
+    // finally-scope-work
+    const pending = Promise.resolve().then(() => {
+      scope.use(Routes)
+      return 'done'
+    })
+    try {
+      return pending
+    } finally {
+      await Promise.allSettled([pending]) // finally-scope-boundary
+    }
+  })
+
+  routes.read(
+    'retaining a callback during finalization leaves the scoped borrow open',
+    async (_value, scope) => {
+      // escaped-scope-route
+      await runJoinedButEscapes(async () => {
+        await Promise.resolve().then(() => scope.use(Routes)) // escaped-scope-work
+      })
+      return 'done' // escaped-scope-return
+    },
+  )
 
   routes.read('callback joined through an immutable own field', async (_value, scope) => {
     await runJoined(async () => {

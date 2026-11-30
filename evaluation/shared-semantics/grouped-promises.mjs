@@ -143,12 +143,158 @@ async function observeEarlyRejection() {
   }
 }
 
+async function pendingThroughFinally(close, enterFinally) {
+  try {
+    return close
+  } finally {
+    await enterFinally()
+  }
+}
+
+const protectedCompletions = [
+  {
+    name: 'normal finally preserves return adoption',
+    waitsForClose: true,
+    run: pendingThroughFinally,
+  },
+  {
+    name: 'finally return replaces the pending adoption',
+    replacement: true,
+    async run(close, enterFinally, replacement) {
+      try {
+        return close
+      } finally {
+        await enterFinally()
+        return replacement
+      }
+    },
+  },
+  {
+    name: 'finally rejection replaces the pending adoption',
+    rejects: true,
+    run: pendingThroughFinally,
+  },
+  {
+    name: 'explicit await joins before finally rejects',
+    waitsForClose: true,
+    finallyAfterClose: true,
+    rejects: true,
+    async run(close, enterFinally) {
+      try {
+        return await close
+      } finally {
+        await enterFinally()
+      }
+    },
+  },
+  {
+    name: 'finally joins the exact operand before rejecting',
+    waitsForClose: true,
+    rejects: true,
+    async run(close, enterFinally) {
+      try {
+        return close
+      } finally {
+        const completion = enterFinally()
+        await close
+        await completion
+      }
+    },
+  },
+]
+
+async function observeProtectedCompletion(scenario) {
+  const file = await open(new URL(import.meta.url))
+  const descriptor = file.fd
+  const permit = Promise.withResolvers()
+  const finalizer = Promise.withResolvers()
+  // The finalizer may be selected only after the close settles.
+  void finalizer.promise.catch(() => {})
+  const receipt = Object.freeze({ closed: true })
+  const replacement = Object.freeze({ overridden: true })
+  const rejection = new Error('controlled finally rejection')
+  const expected = scenario.rejects
+    ? { kind: 'rejected', value: rejection }
+    : { kind: 'fulfilled', value: scenario.replacement ? replacement : receipt }
+  const order = []
+  const close = permit.promise.then(async () => {
+    await file.close()
+    order.push('file-closed')
+    return receipt
+  })
+  const wrapped = scenario.run(
+    close,
+    () => {
+      order.push('finally-entered')
+      return finalizer.promise
+    },
+    replacement,
+  )
+  let observed
+  const finished = wrapped.then(
+    (value) => {
+      observed = { kind: 'fulfilled', value }
+      order.push('wrapper-settled')
+      return observed
+    },
+    (error) => {
+      observed = { kind: 'rejected', value: error }
+      order.push('wrapper-settled')
+      return observed
+    },
+  )
+
+  try {
+    assert.notEqual(wrapped, close)
+    if (scenario.rejects) finalizer.reject(rejection)
+    else finalizer.resolve()
+    await nextTurn()
+
+    const beforeClose = {
+      finallyEntered: order.includes('finally-entered'),
+      wrapper: observed?.kind ?? 'pending',
+      descriptorOpen: file.fd === descriptor,
+    }
+    assert.equal(beforeClose.finallyEntered, !scenario.finallyAfterClose, scenario.name)
+    assert.equal(beforeClose.wrapper, scenario.waitsForClose ? 'pending' : expected.kind, scenario.name)
+    assert.ok(beforeClose.descriptorOpen, scenario.name)
+
+    permit.resolve()
+    const result = await finished
+    assert.equal(await close, receipt)
+    assert.equal(file.fd, -1)
+    assert.equal(result.kind, expected.kind)
+    assert.equal(result.value, expected.value)
+    assert.equal(
+      order.indexOf('file-closed') < order.indexOf('wrapper-settled'),
+      Boolean(scenario.waitsForClose),
+      scenario.name,
+    )
+    assert.deepEqual(order.toSorted(), ['file-closed', 'finally-entered', 'wrapper-settled'])
+    return { scenario: scenario.name, beforeClose, order, outcome: result.kind }
+  } finally {
+    permit.resolve()
+    finalizer.resolve()
+    await Promise.allSettled([close, finished])
+    if (file.fd !== -1) await file.close()
+  }
+}
+
+async function observeProtectedCompletions() {
+  const observations = []
+  for (const scenario of protectedCompletions) {
+    observations.push(await observeProtectedCompletion(scenario))
+  }
+  return observations
+}
+
 console.log(
   JSON.stringify(
     {
       node: process.version,
       groupedSettlement: await observeGroupedSettlement(),
       earlyRejectionControl: await observeEarlyRejection(),
+      protectedCompletion: await observeProtectedCompletions(),
     },
     null,
     2,

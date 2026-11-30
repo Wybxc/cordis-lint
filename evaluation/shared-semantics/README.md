@@ -288,6 +288,25 @@ settlement. They use an explicit host contract for adoption.
 [Exact file completion controls](../../packages/eslint-plugin-cordis/test/shared-call-joins.test.mjs) ·
 [Promise outcome lemmas](../../verification/rocq/AnalysisEvidence.v)
 
+The helper summary and local consumption now share the same walk over
+authored protected control flow. An exact wait in a finalizer is recognized
+for native open, native close, managed release and scoped async work.
+Tests still leave an opaque prefix, unrelated Promise and a retained
+callback open. An explicit discarded close followed by a checked literal
+exit supplies a source witness.
+
+The runtime probe holds an actual FileHandle open and records when the
+outer async function enters its finalizer. A normal finalizer preserves
+the saved return and the wrapper stays pending. Returning a replacement
+or rejecting from the finalizer lets the wrapper settle first. An
+explicit await in the protected body delays entry to the finalizer until
+the file closes. Awaiting the same Promise inside the finalizer delays
+the wrapper's settlement, even when the finalizer then rejects. The
+probe checks the exact fulfillment or rejection value. Source verdicts
+are measured separately.
+[Shared source regressions](../../packages/eslint-plugin-cordis/test/shared-call-joins.test.mjs) ·
+[Five FileHandle controls](grouped-promises.mjs)
+
 ## Managed release completion
 
 The Agent Harness grouped prompt derivation reads a manifest while relinquishing a SQLite
