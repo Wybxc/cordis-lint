@@ -171,10 +171,21 @@ acquisition and the source completion path. Physical close and a complete
 host ownership contract require their own evidence.
 [Primary regression and runtime controls](../../benchmarks/corpora/native-file-work)
 
-Release analysis begins at an authenticated awaited allocation or the
-successful return of an inspectable managed file driver. It keeps a
-separate identity for each opening and follows initialized const aliases
-and certified record fields. A direct wait or an immutable close
+Release analysis begins at an authenticated allocation or the successful
+return of an inspectable managed file driver. When a callback saves the
+opening Promise, the shared completion rules follow its fulfilled payload
+through supported local bindings and inspectable helper calls. A normal
+finalizer preserves a pending return, and an abrupt finalizer can replace
+it. A helper can discard its result while the caller still has the original
+Promise and can retrieve the handle from it. The release check identifies
+where the caller receives the exact handle, or where a checked path exits
+with it unowned. Unresolved calls or writes leave an Unknown obligation.
+These results assume that the native opening fulfills and that standard
+Promise and file intrinsics are in use.
+[FileHandle delivery controls](../../packages/eslint-plugin-cordis/test/native-file-promise-carrier.test.mjs)
+
+Release uses a separate identity for each opening and follows initialized
+const aliases and certified record fields. A direct wait or an immutable close
 completion establishes a source join on that identity. A finally block
 can establish the join on normal and throwing exits of its protected body
 when the file stays within supported borrows. Before the protected region
@@ -216,7 +227,8 @@ the source checks for resource identity and inverse completion with the
 FileHandle profile. The record-lease checker resolves the resource field
 through the acquire return and the paired release parameter. It checks
 which path compensates before transfer and which passes the lease to the
-runtime. Jelly supplies candidate addresses for these routes. The source
+runtime. A supported finalizer must finish normally on both paths to
+preserve these outcomes. Jelly supplies candidate addresses for these routes. The source
 check derives the required coverage independently.
 [SQLite and FileHandle comparison](../../evaluation/jelly-lifecycle/README.md#native-resource-handoff)
 

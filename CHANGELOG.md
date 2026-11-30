@@ -14,6 +14,9 @@
 - Execute typed TypeScript components directly, including registered async handlers, generation-pinned
   calls, optional and private service views, and owned resource cleanup.
 - Analyze direct component source through `check --effects`, the standalone analyzer, and the typed ESLint preset.
+- Track whether a joined file-opening Promise delivers the exact handle to its caller. Report
+  a supported path that drops the handle through `CL6010` and reuse the existing close
+  check when the caller receives it.
 - Compose direct activation effect bounds across branches and helper calls. Assembly `bounds`
   uses charged activation effects, and `programBound` still describes structural projection.
 - Track ordered continuations through inspectable helpers and report evidenced repeat calls.

@@ -19,6 +19,7 @@ import {
 import { nativeFileOpen } from './native-file-work.js'
 import { directFileDriver, fileReleaseAfter, type FileRelease } from './native-file-release.js'
 import { protectedFileHandoff, type FileHandoff } from './native-file-handoff.js'
+import { localResourceDelivery } from './resource-delivery-source.js'
 import { summarizeSourceJoin } from './source-join.js'
 import { settlesAfter, type NativePromiseOperation } from './promise-settlement.js'
 import { isAsyncFunction } from './structured-control.js'
@@ -705,6 +706,38 @@ class OwnershipSites {
     })
   }
 
+  #sourceFileRelease(
+    name: ts.Identifier,
+    opened: ts.CallExpression,
+    statements: readonly ts.Statement[],
+    index: number,
+    environment: Environment,
+    helpers: readonly ts.CallExpression[],
+    promiseIntrinsic?: true,
+  ): void {
+    const release = this.#fileBoundary
+      ? ({ disposition: 'unresolved', boundary: this.#fileBoundary.at } as const)
+      : fileReleaseAfter(
+          name,
+          opened,
+          statements.slice(0, index),
+          { statements: statements.slice(index + 1) },
+          {
+            provenance: this.syntax.provenance,
+            records: this.#records,
+            openedFile: (input) => this.#openedFile(input, environment),
+            joinsWork: (call, follows) => this.#joinsFormal(call, follows, environment),
+            identifyPromise: (call) => this.#identifyPromise(call),
+          },
+        )
+    this.#releaseFact(
+      opened,
+      helpers,
+      { ...release, ...(promiseIntrinsic && { promiseIntrinsic }) },
+      'source',
+    )
+  }
+
   #fileDriver(
     call: ts.CallExpression,
     environment: Environment,
@@ -1143,22 +1176,48 @@ class OwnershipSites {
           ) {
             const opened = this.#openedFile(item.initializer, environment)
             if (opened) {
-              const fileRelease = this.#fileBoundary
-                ? ({ disposition: 'unresolved', boundary: this.#fileBoundary.at } as const)
-                : fileReleaseAfter(
-                    item.name,
-                    opened,
-                    block.statements.slice(0, index),
-                    { statements: block.statements.slice(index + 1) },
-                    {
-                      provenance: this.syntax.provenance,
-                      records: this.#records,
-                      openedFile: (input) => this.#openedFile(input, environment),
-                      joinsWork: (call, follows) => this.#joinsFormal(call, follows, environment),
-                      identifyPromise: (call) => this.#identifyPromise(call),
-                    },
+              this.#sourceFileRelease(item.name, opened, block.statements, index, environment, helpers)
+            } else if (!this.#fileBoundary) {
+              const pending = this.#nativeOpenCall(item.initializer, environment)
+              const delivery =
+                pending &&
+                localResourceDelivery(
+                  item,
+                  block.statements.slice(index + 1),
+                  this.#records,
+                  (call) => {
+                    const target = this.#value(call.expression, environment)
+                    return target?.kind === 'closure' ? target.callback : undefined
+                  },
+                )
+              if (pending && delivery?.kind === 'delivered') {
+                const { name, parent } = delivery.binding
+                const statement = parent.parent
+                if (ts.isIdentifier(name) && ts.isVariableStatement(statement)) {
+                  const deliveredAt = block.statements.indexOf(statement, index + 1)
+                  this.#sourceFileRelease(
+                    name,
+                    pending,
+                    block.statements,
+                    deliveredAt,
+                    environment,
+                    helpers,
+                    true,
                   )
-              this.#releaseFact(opened, helpers, fileRelease, 'source')
+                }
+              } else if (pending && delivery && delivery.kind !== 'delivered') {
+                this.#releaseFact(
+                  pending,
+                  helpers,
+                  {
+                    disposition:
+                      delivery.kind === 'lost' && closedFilePrefix ? 'missing-close' : 'unresolved',
+                    boundary: delivery.at,
+                    ...(delivery.kind === 'lost' && closedFilePrefix && { promiseIntrinsic: true }),
+                  },
+                  'source',
+                )
+              }
             }
           }
           const initialized =

@@ -10,7 +10,7 @@ import {
 } from './lifecycle-value-flow.js'
 import { precedingConst, type NativeProvenance } from './native-provenance.js'
 import { ownDriver, propertyName, sameRelease } from './resource-driver-source.js'
-import { finiteThrow } from './structured-control.js'
+import { finiteCompletion, finiteThrow } from './structured-control.js'
 
 /** Contract operations are authenticated by source identity before inspecting control flow. */
 export interface NativeResourceContract<Acquisition extends ts.Expression> {
@@ -31,11 +31,14 @@ export function resourceAllocationAt<Acquisition extends ts.Expression>(
   if (acquisition) return { name: binding.name, acquisition }
 }
 
+function literalCompletion(input: ts.Expression): boolean {
+  const node = unwrap(input)
+  const value = ts.isVoidExpression(node) ? unwrap(node.expression) : node
+  return !!literalPrimitive(value) || ts.isBigIntLiteral(value)
+}
+
 export function handoffThrow(statement: ts.Statement | undefined): ts.ThrowStatement | undefined {
-  return finiteThrow(statement, (input) => {
-    const node = unwrap(input)
-    return !!literalPrimitive(node) || ts.isBigIntLiteral(node)
-  })
+  return finiteThrow(statement, literalCompletion)
 }
 
 export function exactResourceClose(
@@ -242,7 +245,7 @@ export function inspectRecordResourceHandoff<A extends ts.Expression>(
     if (
       !setup ||
       !ts.isTryStatement(setup) ||
-      setup.finallyBlock ||
+      (setup.finallyBlock && finiteCompletion(setup.finallyBlock, literalCompletion) !== 'continue') ||
       !setup.catchClause ||
       body.statements.length !== index + 3 ||
       !bindingsAreStable(body, new Set([binding, leaseBinding]), provenance)

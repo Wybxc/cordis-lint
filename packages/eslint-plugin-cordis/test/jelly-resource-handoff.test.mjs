@@ -193,6 +193,25 @@ test('SQLite source distinguishes a feasible abandoned allocation from uncovered
   }
 })
 
+test('a SQLite driver finalizer must preserve both transfer and compensation', () => {
+  const catchTail = 'release(lease)\n            throw error\n          }'
+  for (const [finalizer, expected] of [
+    ['try { void 0 } finally {}', 'verified'],
+    ['return lease', 'unknown'],
+  ]) {
+    const { obligations } = notebook((bytes) => {
+      assert.ok(bytes.includes(catchTail))
+      return bytes.replace(catchTail, `${catchTail} finally { ${finalizer} }`)
+    })
+    const [result] = obligations.filter(({ check }) => check === 'native-resource-handoff')
+    assert.equal(result.verdict, expected)
+    assert.equal(
+      result.evidence.disposition,
+      expected === 'verified' ? 'protected-transfer' : 'unresolved',
+    )
+  }
+})
+
 const engineDir = process.env.CORDIS_JELLY_ROOT
 test(
   'pinned Jelly binds the unchanged Notebook SQLite compensation and private lease',

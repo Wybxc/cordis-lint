@@ -49,6 +49,7 @@ export type PrefixUse = 'expression' | 'return' | 'throw'
 export type PrefixEvaluation<Observed, Saved> =
   | { readonly kind: 'normal'; readonly saved?: Saved }
   | { readonly kind: 'observed'; readonly evidence: Observed }
+type PrefixBinding<Observed> = boolean | { readonly evidence: Observed }
 
 type PrefixExit<Observed, Saved> =
   | { readonly exit: 'continue' | 'open' | 'throw'; readonly at: ts.Node }
@@ -67,6 +68,10 @@ export function checkedCompletionPrefix<Observed, Saved>(
   semantics: {
     evaluate: (input: ts.Expression, use: PrefixUse) => PrefixEvaluation<Observed, Saved> | undefined
     bind: (declaration: ts.VariableDeclaration, input: ts.Expression) => boolean
+    bindAwait?: (
+      declaration: ts.VariableDeclaration,
+      input: ts.AwaitExpression,
+    ) => PrefixBinding<Observed>
   },
 ): PrefixExit<Observed, Saved> {
   type Path = PrefixExit<Observed, Saved> & { readonly state: undefined }
@@ -137,6 +142,13 @@ export function checkedCompletionPrefix<Observed, Saved>(
         if (--remaining < 0 || !declaration.initializer) return open
         const input = unwrap(declaration.initializer)
         if (ts.isAwaitExpression(input)) {
+          if (semantics.bindAwait) {
+            const result = semantics.bindAwait(declaration, input)
+            if (typeof result === 'object')
+              return { exit: 'observed', evidence: result.evidence, state: undefined }
+            if (!result) return open
+            continue
+          }
           const result = evaluate(input, 'expression', declaration)
           return result.exit === 'observed' ? result : open
         }
