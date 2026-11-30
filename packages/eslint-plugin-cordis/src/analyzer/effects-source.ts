@@ -2747,6 +2747,7 @@ function inspectComponent(
               }),
               assumption: 'standard-node-file-intrinsics',
               ...(release.disposition === 'joined-close' && { physicalClose: 'if-close-fulfills' }),
+              ...(release.promiseIntrinsic && { promiseAssumption: 'standard-promise-intrinsics' }),
             },
             ...location,
           })
@@ -2878,6 +2879,11 @@ function inspectComponent(
                   ...(fact.ownership === 'source-joined' && {
                     assumption: 'standard-scheduler-intrinsics',
                   }),
+                  ...(fact.ownership === 'source-joined' &&
+                    fact.promiseJoinBoundary && {
+                      promiseAssumption: 'standard-promise-intrinsics',
+                      boundary: range(fact.promiseJoinBoundary),
+                    }),
                 }
               : fact.verdict === 'refuted'
                 ? {

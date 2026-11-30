@@ -390,6 +390,8 @@ type AsyncOwnershipEvidence = {
   readonly helpers: readonly AnalysisLocation[]
   readonly builtInDriver?: BuiltInResourceDriverEvidence
   readonly assumption?: 'standard-scheduler-intrinsics'
+  readonly promiseAssumption?: 'standard-promise-intrinsics'
+  readonly boundary?: AnalysisLocation
 }
 
 type NativeFileWorkEvidence = {
@@ -415,6 +417,7 @@ type NativeFileReleaseEvidence = {
   readonly otherAcquisition?: AnalysisLocation
   readonly assumption: 'standard-node-file-intrinsics'
   readonly physicalClose?: 'if-close-fulfills'
+  readonly promiseAssumption?: 'standard-promise-intrinsics'
 }
 
 type NativeFileHandoffEvidence = {

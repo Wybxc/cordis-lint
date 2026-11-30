@@ -20,6 +20,7 @@ import {
 import { directFileDriver, fileReleaseAfter, type FileRelease } from './native-file-release.js'
 import { protectedFileHandoff, type FileHandoff } from './native-file-handoff.js'
 import { summarizeSourceJoin } from './source-join.js'
+import { settlesAfter, type NativePromiseOperation } from './promise-settlement.js'
 
 export interface AsyncForkAuthority {
   readonly root: ts.ParameterDeclaration
@@ -91,6 +92,7 @@ export type AsyncOwnership =
   | {
       readonly verdict: 'verified'
       readonly ownership: 'source-joined' | 'framework-resource'
+      readonly promiseJoinBoundary?: ts.Node
       readonly node: ts.CallExpression
       readonly helpers: readonly ts.CallExpression[]
     }
@@ -537,25 +539,13 @@ class OwnershipSites {
     ) {
       return 'callback'
     }
-    const method = member(callee)
-    const receiver = method && unwrap(method.base)
+    const operation = this.#identifyPromise(call)
+    if (operation?.kind !== 'then' || call.arguments.length !== 1) return
+    const receiver = unwrap(operation.receiver)
     if (
-      !method ||
-      method.key !== 'then' ||
-      !receiver ||
-      !ts.isCallExpression(receiver) ||
-      ts.isOptionalChain(receiver) ||
-      call.arguments.length !== 1 ||
-      receiver.arguments.length !== 0
-    )
-      return
-    const resolution = member(receiver.expression)
-    const declaration = this.syntax.provenance.checker.getResolvedSignature(call)?.declaration
-    if (
-      resolution?.key === 'resolve' &&
-      this.#global('Promise', resolution.base) &&
-      declaration &&
-      this.syntax.program.isSourceFileDefaultLibrary(declaration.getSourceFile())
+      ts.isCallExpression(receiver) &&
+      receiver.arguments.length === 0 &&
+      this.#identifyPromise(receiver)?.kind === 'resolve'
     )
       return 'promise'
   }
@@ -765,6 +755,7 @@ class OwnershipSites {
         records: this.#records,
         openedFile: (input) => this.#openedFile(input, environment),
         joinsWork: (call, follows) => this.#joinsFormal(call, follows, environment),
+        identifyPromise: (call) => this.#identifyPromise(call),
       },
       ownerKey,
     )
@@ -823,8 +814,9 @@ class OwnershipSites {
     }
   }
 
-  #fileInitializer(
+  #workInitializer(
     input: ts.Expression,
+    environment: Environment,
   ): { readonly task: ts.CallExpression; readonly abstractValue: FileCompletionValue } | undefined {
     let task: ts.CallExpression | undefined
     const visit = (expression: ts.Expression, depth: number): FileCompletionValue | undefined => {
@@ -833,7 +825,12 @@ class OwnershipSites {
       if (literalTruth(node) !== undefined) return 'literal'
       if (ts.isCallExpression(node) && !ts.isOptionalChain(node) && !task) {
         task = node
-        return 'job'
+        const target = this.#value(node.expression, environment)
+        const native =
+          target?.kind === 'node-file-open' ||
+          (target?.kind === 'closure' && asyncFunction(target.callback)) ||
+          this.#nativeScheduler(node) === 'promise'
+        return settlesAfter(node, native)
       }
       if (ts.isObjectLiteralExpression(node)) {
         return this.#records.value(node, (field) => visit(field, depth + 1))
@@ -871,16 +868,32 @@ class OwnershipSites {
     )
   }
 
-  #standardResolve(call: ts.CallExpression): boolean {
-    if (ts.isOptionalChain(call)) return false
-    const access = member(call.expression)
+  #identifyPromise(call: ts.CallExpression): NativePromiseOperation | undefined {
+    if (ts.isOptionalChain(call)) return
+    const access = staticMember(unwrap(call.expression))
     const declaration = this.syntax.provenance.checker.getResolvedSignature(call)?.declaration
-    return (
-      access?.key === 'resolve' &&
-      !!declaration &&
-      this.#global('Promise', access.base) &&
-      this.syntax.program.isSourceFileDefaultLibrary(declaration.getSourceFile())
+    if (
+      !access ||
+      !declaration ||
+      !ts.isMethodSignature(declaration) ||
+      !ts.isIdentifier(declaration.name) ||
+      declaration.name.text !== access.key ||
+      !ts.isInterfaceDeclaration(declaration.parent) ||
+      !this.syntax.program.isSourceFileDefaultLibrary(declaration.getSourceFile())
     )
+      return
+    if (access.key === 'then' && declaration.parent.name.text === 'Promise') {
+      return { kind: 'then', receiver: access.base }
+    }
+    if (
+      declaration.parent.name.text === 'PromiseConstructor' &&
+      this.#global('Promise', access.base) &&
+      (access.key === 'resolve' ||
+        access.key === 'reject' ||
+        access.key === 'all' ||
+        access.key === 'allSettled')
+    )
+      return { kind: access.key }
   }
 
   #unresolvedFileArguments(
@@ -1027,7 +1040,13 @@ class OwnershipSites {
             native === 'promise' &&
             (consumption === 'awaited' || consumption === 'returned')
           ) {
-            this.#record({ verdict: 'verified', ownership: 'source-joined', node, helpers })
+            this.#record({
+              verdict: 'verified',
+              ownership: 'source-joined',
+              node,
+              helpers,
+              ...(use?.promiseIntrinsic && { promiseJoinBoundary: use.at }),
+            })
           } else if (
             borrow &&
             consumption === 'discarded' &&
@@ -1139,6 +1158,7 @@ class OwnershipSites {
                       records: this.#records,
                       openedFile: (input) => this.#openedFile(input, environment),
                       joinsWork: (call, follows) => this.#joinsFormal(call, follows, environment),
+                      identifyPromise: (call) => this.#identifyPromise(call),
                     },
                   )
               this.#releaseFact(opened, helpers, fileRelease, 'source')
@@ -1146,17 +1166,18 @@ class OwnershipSites {
           }
           const initialized =
             this.syntax.nativeFiles && statement.declarationList.declarations.length === 1
-              ? this.#fileInitializer(item.initializer)
+              ? this.#workInitializer(item.initializer, environment)
               : undefined
           const use =
             initialized &&
             localFileWorkCompletion(
               item,
+              initialized.task,
               initialized.abstractValue,
               block.statements.slice(index + 1),
               this.#records,
               (call, isJob) => this.#joinsFormal(call, isJob, environment),
-              (call) => this.#standardResolve(call),
+              (call) => this.#identifyPromise(call),
             )
           const definite = use?.kind === 'discarded' && !closedFilePrefix ? undefined : use
           expression(

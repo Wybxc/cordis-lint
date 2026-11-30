@@ -121,6 +121,10 @@ export function localValueReader<Leaf>(
     readonly asRecord: (value: LocalValue<Leaf>) => LocalRecord<Leaf> | undefined
     readonly enter: () => boolean
     readonly onRead?: (node: ts.Identifier) => void
+    readonly interpret?: (
+      node: ts.Expression,
+      readOperand: (input: ts.Expression) => LocalValue<Leaf> | undefined,
+    ) => Leaf | undefined
   },
 ): (input: ts.Expression) => LocalValue<Leaf> | undefined {
   const path = {
@@ -137,6 +141,7 @@ export function localValueReader<Leaf>(
       if (ts.isObjectLiteralExpression(node)) {
         return records.value(node, (field) => readOwnPath(field, path, depth + 1))
       }
+      return syntax.interpret?.(node, (input) => readOwnPath(input, path, depth + 1))
     },
   }
   return (input) => readOwnPath(input, path)

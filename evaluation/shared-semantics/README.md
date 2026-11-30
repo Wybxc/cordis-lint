@@ -135,6 +135,24 @@ observed success order and a counterexample to unconditional joining
 through `Promise.all`.
 [Grouped Promise probe](grouped-promises.mjs)
 
+The rejection control feeds the same two derived objects to both aggregate
+operations. When `all` rejects, the second branch still owns an open
+FileHandle and `allSettled` is pending. Releasing the second branch closes
+that handle and lets `allSettled` return the original error and the exact
+release receipt in input order.
+
+The static regression exercises direct open, source close, private
+driver release and scoped asynchronous work with the shared outcome model. The analyzer follows own
+fields to an exact native receiver and accepts only authenticated
+intrinsics with inert arguments. Aggregate inputs are fixed dense
+Array literals. The host premise covers the standard constructor,
+resolution, species and native `.then`, and the standard Array iterator.
+An independent possible rejection keeps `all` open. When all rejecting
+inputs already depend on the same work, or peers are proved unable to
+reject, the same model can establish the join. A joined close records
+settlement and makes physical closure conditional on successful close.
+[Promise outcome regression](../../packages/eslint-plugin-cordis/test/shared-promise-outcomes.test.mjs)
+
 The clients still use distinct abstract domains for closure, file and task
 identities. The cancellation matcher resolves its mutable cell and identifies
 suspension locally. The generic resource handoff contracts and

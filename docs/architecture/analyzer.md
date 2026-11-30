@@ -23,6 +23,16 @@ distinct wrapper then supplies the corresponding completion dependency.
 Successful native settlement remains a host premise.
 [Source summary](../../packages/eslint-plugin-cordis/src/analyzer/source-join.ts)
 
+Native Promise composition records the exact work that must have settled
+for each possible outcome. A derived `.then()` result retains the dependency
+on its receiver. For a fixed dense array, `Promise.all` combines the facts
+from every fulfilled input on success. On rejection it keeps only facts
+shared by every possible rejecting input. `Promise.allSettled` combines
+the settlement facts for all inputs. The file and scoped-work checks
+require the original work on every possible outcome and record the
+standard Promise intrinsics premise and exact wait boundary.
+[Promise settlement implementation](../../packages/eslint-plugin-cordis/src/analyzer/promise-settlement.ts)
+
 The TypeScript frontend authenticates imported plan constructors against the built `cordis-safe` package. It lowers supported literal declarations to immutable data and invokes the same
 checker used by the runtime. Source ranges are retained for diagnostics.
 

@@ -321,6 +321,19 @@ their own host evidence.
 [Async await semantics](https://tc39.es/ecma262/multipage/control-abstraction-objects.html#await) ·
 [Try statement evaluation](https://tc39.es/ecma262/multipage/ecmascript-language-statements-and-declarations.html#sec-try-statement-runtime-semantics-evaluation)
 
+The native join results in [AnalysisEvidence.v](rocq/AnalysisEvidence.v)
+require an observed completion of the exact derived or aggregate Promise.
+A `.then()` edge preserves prior settlement of its receiver. With the
+standard setup premise, successful `all` observes each input's fulfillment
+and `allSettled` observes either outcome of each input. The stronger
+`all` settlement theorem requires exact evidence of a rejecting input
+and preserves a selected dependency when every possible rejecting input
+carries it. A separate composition lemma transports directed settlement
+through wrappers. Host contracts supply the observed outcomes.
+[Runtime rejection and release control](../evaluation/shared-semantics/grouped-promises.mjs) ·
+[ECMAScript all](https://tc39.es/ecma262/multipage/control-abstraction-objects.html#sec-performpromiseall) ·
+[ECMAScript allSettled](https://tc39.es/ecma262/multipage/control-abstraction-objects.html#sec-performpromiseallsettled)
+
 [OrderedContinuationHistory.v](rocq/OrderedContinuationHistory.v) proves that a
 sealed request retains the exact work ticket of a successful continuation use
 through all accepted later steps, including acknowledgment. Every further
@@ -1874,12 +1887,18 @@ among the upstream layers. The Rocq theories, manifests, native adapter,
 extracted differential checker and fixtures match the preceding revision.
 [Upstream direct semantics](https://github.com/alpha-beta-eta/cordis-rocq/blob/c5a76eecd085b5fb4a6c02bd3265c2b10f638430/docs/DIRECT-SEMANTICS.md)
 
-The current `64d018b` pin adds the upstream layer-over-contributions
+The `64d018b` revision adds the upstream layer-over-contributions
 theory. Its core build and nine selected assumption checks pass with
 Rocq 9.3. The layer results are stated for the upstream semantic
 model and its coverage and endpoint premises. The native EDSL adapter
 and differential fixtures match the preceding pin.
 [Upstream Layer.v](https://github.com/alpha-beta-eta/cordis-rocq/blob/64d018b46160fb24c49dbd81483a36f6b6d86a22/theories/Services/Layer.v)
+
+The current `0a81e7c` pin also includes the upstream layer owner and host
+adapter. The stock layer tests pass with Racket and OCaml artifacts and
+with the native Cordis adapter. The Rocq library and project manifests
+match `64d018b`.
+[Upstream layer adapter](https://github.com/alpha-beta-eta/cordis-rocq/commit/0a81e7c04d6882e37fd1a4bd27b4bef2e9a91b04)
 
 ### Finite Jelly coverage
 

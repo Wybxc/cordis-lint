@@ -8,7 +8,12 @@ import {
   valueSymbol,
 } from './lifecycle-value-flow.js'
 import type { NativeProvenance } from './native-provenance.js'
-import { localFileWorkCompletion, type JoinsFileWork } from './native-file-work.js'
+import {
+  localFileWorkCompletion,
+  type JoinsFileWork,
+  type IdentifyNativePromise,
+} from './native-file-work.js'
+import { settlesAfter } from './promise-settlement.js'
 import {
   bindLocalValues,
   localValueReader,
@@ -17,7 +22,7 @@ import {
 } from './plain-record.js'
 import { finiteCompletion } from './structured-control.js'
 
-export type FileRelease =
+export type FileRelease = { readonly promiseIntrinsic?: true } & (
   | { readonly disposition: 'unresolved' | 'missing-close'; readonly boundary: ts.Node }
   | {
       readonly disposition: 'joined-close' | 'detached-close'
@@ -30,11 +35,13 @@ export type FileRelease =
       readonly close: ts.CallExpression
       readonly otherAcquisition: ts.CallExpression
     }
+)
 
 interface ReleaseSyntax {
   readonly provenance: NativeProvenance
   readonly records: PlainRecordSyntax
   readonly joinsWork: JoinsFileWork
+  readonly identifyPromise: IdentifyNativePromise
   readonly openedFile: (expression: ts.Expression) => ts.CallExpression | undefined
 }
 
@@ -166,7 +173,12 @@ export function fileReleaseAfter(
     return { call, value, boundary, joined: awaited || (returned && !ts.isVoidExpression(node)) }
   }
 
-  const finish = (attempt: Attempt | undefined, boundary: ts.Node): FileRelease => {
+  const finish = (
+    attempt: Attempt | undefined,
+    boundary: ts.Node,
+    promiseIntrinsic?: true,
+  ): FileRelease => {
+    const assumption = promiseIntrinsic && { promiseIntrinsic }
     if (!attempt) return { disposition: 'missing-close', boundary }
     if (attempt.value.open !== acquisition) {
       return {
@@ -174,9 +186,10 @@ export function fileReleaseAfter(
         boundary,
         close: attempt.call,
         otherAcquisition: attempt.value.open,
+        ...assumption,
       }
     }
-    return { disposition: 'detached-close', boundary, close: attempt.call }
+    return { disposition: 'detached-close', boundary, close: attempt.call, ...assumption }
   }
 
   const find = (
@@ -211,15 +224,28 @@ export function fileReleaseAfter(
           }
           const use = closing.joined
             ? undefined
-            : localFileWorkCompletion(declaration, 'job', after, records, syntax.joinsWork, () => false)
+            : localFileWorkCompletion(
+                declaration,
+                closing.call,
+                settlesAfter(closing.call, true),
+                after,
+                records,
+                syntax.joinsWork,
+                syntax.identifyPromise,
+              )
           if (
             closing.value.open === acquisition &&
             (closing.joined || use?.kind === 'returned' || use?.kind === 'awaited')
           ) {
             if (mayExitBeforeClose) return unresolved(statement)
-            return { disposition: 'joined-close', close: closing.call, boundary: use?.at ?? statement }
+            return {
+              disposition: 'joined-close',
+              close: closing.call,
+              boundary: use?.at ?? statement,
+              ...(use?.promiseIntrinsic && { promiseIntrinsic: true }),
+            }
           }
-          if (use?.kind === 'discarded') return finish(closing, use.at)
+          if (use?.kind === 'discarded') return finish(closing, use.at, use.promiseIntrinsic)
         }
         return unresolved(statement)
       }

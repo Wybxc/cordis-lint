@@ -460,8 +460,176 @@ Example repeating_the_operand_as_wrapper_is_refused :
   check_join 4 4 (AwaitBeforeExit 10 4) AwaitResult = false.
 Proof. reflexivity. Qed.
 
+(** The authored source must authenticate the standard Promise operation
+    and the exact receiver or fixed inert input array. No candidate edge
+    establishes this source premise. *)
+Inductive NativeProducer :=
+| ThenOf (receiver : nat)
+| AllOf (inputs : list nat)
+| AllSettledOf (inputs : list nat).
+
+Inductive RequiredOutcome := OnFulfillment | OnSettlement.
+Inductive Settlement := Fulfilled | Rejected.
+
+Definition covers_outcome need actual :=
+  match need with OnFulfillment => actual = Fulfilled | OnSettlement => True end.
+
+Definition native_selects operand producer need :=
+  match producer with
+  | ThenOf receiver => operand =? receiver
+  | AllOf inputs =>
+      match need with
+      | OnFulfillment => existsb (Nat.eqb operand) inputs
+      | OnSettlement => false
+      end
+  | AllSettledOf inputs => existsb (Nat.eqb operand) inputs
+  end.
+
+Definition check_native_join operand wrapper producer use need :=
+  negb (operand =? wrapper) && result_is_consumed use && native_selects operand producer need.
+
+Local Lemma input_is_exact operand inputs :
+  existsb (Nat.eqb operand) inputs = true <-> In operand inputs.
+Proof.
+  rewrite existsb_exists. split.
+  - intros (actual & Listed & Same). now apply Nat.eqb_eq in Same as <-.
+  - intros Listed. exists operand. split; [exact Listed|apply Nat.eqb_refl].
+Qed.
+
+Theorem checked_native_join_has_exact_dependency operand wrapper producer use need :
+  check_native_join operand wrapper producer use need = true <->
+  operand <> wrapper /\ result_is_consumed use = true /\
+  match producer with
+  | ThenOf receiver => operand = receiver
+  | AllOf inputs => need = OnFulfillment /\ In operand inputs
+  | AllSettledOf inputs => In operand inputs
+  end.
+Proof.
+  unfold check_native_join. rewrite !andb_true_iff, negb_true_iff, Nat.eqb_neq.
+  destruct producer; cbn [native_selects].
+  - rewrite Nat.eqb_eq. tauto.
+  - destruct need; rewrite ?input_is_exact; intuition discriminate.
+  - rewrite input_is_exact. tauto.
+Qed.
+
+Section NativeHost.
+Variable settled : nat -> nat -> Settlement -> Prop.
+Variable observed : CallerUse -> nat -> Settlement -> nat -> Prop.
+
+(** Observe the outcome of this wrapper itself. An enclosing catch may
+    complete normally after observing that the wrapper rejected. *)
+Definition consumes_reported_outcome use wrapper :=
+  forall outcome boundary, observed use wrapper outcome boundary ->
+  exists time, time <= boundary /\ settled wrapper time outcome.
+
+Definition settlement_edge operand wrapper :=
+  forall time outcome, settled wrapper time outcome -> settles_before settled operand time.
+
+Theorem settlement_edges_compose operand intermediate wrapper :
+  settlement_edge operand intermediate ->
+  settlement_edge intermediate wrapper ->
+  settlement_edge operand wrapper.
+Proof.
+  intros First Second time outcome Wrapper.
+  destruct (Second time outcome Wrapper) as (middle & result & Before & Middle).
+  eapply before_is_monotone; [exact (First middle result Middle)|exact Before].
+Qed.
+
+(** For then, the host contract covers both outcomes of the wrapper and
+    imposes no equality of outcomes. For allSettled the closed array and
+    standard intrinsics rule out aggregate setup rejection. Each selected
+    input may still fulfill or reject. *)
+Definition native_contract wrapper producer :=
+  match producer with
+  | ThenOf receiver => settlement_edge receiver wrapper
+  | AllOf inputs =>
+      forall time, settled wrapper time Fulfilled -> forall operand, In operand inputs ->
+        exists earlier, earlier <= time /\ settled operand earlier Fulfilled
+  | AllSettledOf inputs =>
+      (forall time, ~ settled wrapper time Rejected) /\
+      (forall time, settled wrapper time Fulfilled -> forall operand, In operand inputs ->
+        settles_before settled operand time)
+  end.
+
+(** A fail-fast rejection can discharge a dependency only when an exact
+    rejected input accounts for it. Setup errors are excluded by this host
+    premise, not by the membership test. *)
+Definition all_rejection_is_from_input wrapper inputs :=
+  forall time, settled wrapper time Rejected ->
+  exists input earlier,
+    In input inputs /\ earlier <= time /\ settled input earlier Rejected.
+
+Definition outcome_dependency operand input outcome :=
+  forall time, settled input time outcome -> settles_before settled operand time.
+
+(** On fulfillment every input fulfills, so any input can supply the
+    dependency. On rejection one input rejects, so every possible cause
+    must supply it. An input proved unable to reject needs no such edge. *)
+Theorem all_settlement_dependency_from_exact_rejection_causes operand wrapper inputs :
+  native_contract wrapper (AllOf inputs) ->
+  all_rejection_is_from_input wrapper inputs ->
+  (exists input, In input inputs /\ outcome_dependency operand input Fulfilled) ->
+  (forall input, In input inputs -> outcome_dependency operand input Rejected) ->
+  settlement_edge operand wrapper.
+Proof.
+  intros AllSuccess ExactFailure (witness & Listed & FromSuccess) FromFailure time outcome Wrapper.
+  destruct outcome.
+  - destruct (AllSuccess time Wrapper witness Listed) as (earlier & Before & Input).
+    eapply before_is_monotone; [exact (FromSuccess earlier Input)|exact Before].
+  - destruct (ExactFailure time Wrapper) as (cause & earlier & Member & Before & Input).
+    eapply before_is_monotone; [exact (FromFailure cause Member earlier Input)|exact Before].
+Qed.
+
+Theorem checked_native_join_implies_exact_prior_settlement operand wrapper producer use need :
+  check_native_join operand wrapper producer use need = true ->
+  native_contract wrapper producer ->
+  consumes_reported_outcome use wrapper ->
+  operand <> wrapper /\
+  forall outcome boundary, observed use wrapper outcome boundary ->
+    covers_outcome need outcome -> settles_before settled operand boundary.
+Proof.
+  intros Checked Contract Consumed.
+  apply checked_native_join_has_exact_dependency in Checked as (Different & _ & Exact).
+  split; [exact Different|].
+  intros outcome boundary Observation Allowed.
+  destruct (Consumed outcome boundary Observation) as (time & Before & Wrapper).
+  assert (Operand : settles_before settled operand time).
+  { destruct producer as [receiver|inputs|inputs].
+    - cbn in Exact. subst receiver. exact (Contract time outcome Wrapper).
+    - cbn in Exact. destruct Exact as (-> & Member).
+      cbn [covers_outcome] in Allowed. subst outcome.
+      destruct (Contract time Wrapper operand Member) as (earlier & Prior & FulfilledHere).
+      exists earlier, Fulfilled. auto.
+    - cbn in Exact. destruct Contract as (NoRejected & FulfilledInputs).
+      destruct outcome.
+      + exact (FulfilledInputs time Wrapper operand Exact).
+      + exfalso. now apply (NoRejected time). }
+  exact (before_is_monotone _ _ _ _ Operand Before).
+Qed.
+End NativeHost.
+
+Example standard_then_needs_the_exact_receiver :
+  check_native_join 4 7 (ThenOf 4) AwaitResult OnSettlement = true /\
+  check_native_join 4 7 (ThenOf 5) AwaitResult OnSettlement = false.
+Proof. split; reflexivity. Qed.
+
+Example all_cannot_discharge_a_fail_fast_rejection :
+  check_native_join 4 7 (AllOf [4; 5]) AwaitResult OnFulfillment = true /\
+  check_native_join 4 7 (AllOf [4; 5]) AwaitResult OnSettlement = false.
+Proof. split; reflexivity. Qed.
+
+Example closed_allSettled_covers_both_input_outcomes :
+  check_native_join 4 7 (AllSettledOf [4; 5]) AwaitResult OnSettlement = true /\
+  check_native_join 6 7 (AllSettledOf [4; 5]) AwaitResult OnSettlement = false /\
+  check_native_join 4 7 (AllSettledOf [4; 5]) Detached OnSettlement = false.
+Proof. repeat split; reflexivity. Qed.
+
 End CheckedCallCompletion.
 
 Print Assumptions CheckedCallCompletion.checked_join_has_exact_distinct_promise.
 Print Assumptions CheckedCallCompletion.detached_result_never_certifies_completion.
 Print Assumptions CheckedCallCompletion.checked_call_completion_depends_on_exact_promise.
+Print Assumptions CheckedCallCompletion.checked_native_join_has_exact_dependency.
+Print Assumptions CheckedCallCompletion.settlement_edges_compose.
+Print Assumptions CheckedCallCompletion.checked_native_join_implies_exact_prior_settlement.
+Print Assumptions CheckedCallCompletion.all_settlement_dependency_from_exact_rejection_causes.

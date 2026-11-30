@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
-import { readFile } from 'node:fs/promises'
+import { open, readFile } from 'node:fs/promises'
+import { setImmediate as nextTurn } from 'node:timers/promises'
 import { promiseHooks } from 'node:v8'
 import { runGroupedSettlementEvidence } from '../../examples/agent-harness/grouped-settlement-evidence.ts'
 
@@ -98,23 +99,48 @@ async function observeGroupedSettlement() {
 
 async function observeEarlyRejection() {
   const failed = Promise.withResolvers()
-  const held = Promise.withResolvers()
-  const reason = new Error('first branch failed while the second was held')
+  const permit = Promise.withResolvers()
+  const file = await open(new URL(import.meta.url))
+  const descriptor = file.fd
+  const reason = new Error('first branch failed while the file was held')
+  const receipt = Object.freeze({ released: true })
   const first = { done: failed.promise.then(() => undefined) }
-  let finished = false
-  const second = { done: held.promise.then(() => (finished = true)) }
-  const joined = Promise.all([first.done, second.done])
-  const rejection = assert.rejects(joined, (error) => error === reason)
+  const second = {
+    done: permit.promise.then(async () => {
+      await file.close()
+      return receipt
+    }),
+  }
+  const selected = /** @type {const} */ ([first.done, second.done])
+  const rejection = assert.rejects(Promise.all(selected), (error) => error === reason)
+  let allSettledFinished = false
+  const drained = Promise.allSettled(selected).finally(() => {
+    allSettledFinished = true
+  })
   try {
     failed.reject(reason)
     await rejection
-    assert.equal(finished, false, 'rejection leaves second branch pending')
+    await nextTurn()
+    assert.equal(file.fd, descriptor, 'Promise.all rejected while the file was still open')
+    assert.equal(allSettledFinished, false, 'Promise.allSettled still waits for the held release')
+
+    permit.resolve()
+    const [failure, release] = await drained
+    assert.equal(file.fd, -1)
+    assert.ok(failure.status === 'rejected' && release.status === 'fulfilled')
+    assert.equal(failure.reason, reason)
+    assert.equal(release.value, receipt)
+    return {
+      aggregateRejectedBeforeSecondDerivedFinished: true,
+      allSettledPendingWhileFileOpen: true,
+      allSettledFulfilledAfterFileClose: true,
+      selectedOutcomes: [failure.status, release.status],
+      preservedReasonAndReleaseReceipt: true,
+    }
   } finally {
-    held.resolve()
-    await second.done
+    permit.resolve()
+    await drained
   }
-  assert.equal(finished, true)
-  return { aggregateRejectedBeforeSecondDerivedFinished: true }
 }
 
 console.log(
