@@ -1,12 +1,11 @@
 import ts from 'typescript'
-import { literalTruth, unwrap } from './effects-reachability.js'
-import type { Callback } from './effects-fragment.js'
+import { unwrap } from './effects-reachability.js'
 import { nativeEsm, valueSymbol } from './lifecycle-value-flow.js'
 import type { NativeProvenance } from './native-provenance.js'
 import {
-  readOwnPath,
+  localValueReader,
   bindLocalValues,
-  type PlainRecord,
+  type LocalValue,
   type PlainRecordSyntax,
 } from './plain-record.js'
 import { finiteCompletion } from './structured-control.js'
@@ -33,49 +32,13 @@ export function nativeFileOpen(reference: ts.Identifier, provenance: NativeProve
   return provenance.fromPackage(provenance.symbol(reference)?.declarations?.[0], '@types/node')
 }
 
-/** An ordinary async helper awaits this exact formal before other body work. */
-export function firstAwaitedFormal(
-  callback: Callback,
-  provenance: NativeProvenance,
-): number | undefined {
-  if (
-    !callback.body ||
-    !ts.getModifiers(callback)?.some(({ kind }) => kind === ts.SyntaxKind.AsyncKeyword) ||
-    ('asteriskToken' in callback && callback.asteriskToken) ||
-    callback.parameters.some(
-      ({ name, initializer, dotDotDotToken }) =>
-        !ts.isIdentifier(name) || name.text === 'this' || initializer || dotDotDotToken,
-    )
-  ) {
-    return
-  }
-  let input: ts.Expression | undefined
-  if (!ts.isBlock(callback.body)) input = callback.body
-  else {
-    const first = callback.body.statements[0]
-    if (first && (ts.isReturnStatement(first) || ts.isExpressionStatement(first))) {
-      input = first.expression
-    } else if (
-      first &&
-      ts.isVariableStatement(first) &&
-      (first.declarationList.flags & ts.NodeFlags.BlockScoped) === ts.NodeFlags.Const &&
-      first.declarationList.declarations.length === 1 &&
-      ts.isIdentifier(first.declarationList.declarations[0].name)
-    ) {
-      input = first.declarationList.declarations[0].initializer
-    }
-  }
-  const awaited = input && unwrap(input)
-  if (!awaited || !ts.isAwaitExpression(awaited)) return
-  const name = unwrap(awaited.expression)
-  if (!ts.isIdentifier(name)) return
-  const symbol = valueSymbol(name, provenance)
-  const index = callback.parameters.findIndex((item) => item === symbol?.valueDeclaration)
-  if (index !== -1) return index
-}
+type CompletionLeaf = 'job' | 'dependent' | 'literal'
+export type FileCompletionValue = LocalValue<CompletionLeaf>
 
-export type FileCompletionValue = 'job' | 'literal' | FileCompletionRecord
-interface FileCompletionRecord extends PlainRecord<FileCompletionValue> {}
+export type JoinsFileWork = (
+  call: ts.CallExpression,
+  follows: (input: ts.Expression) => boolean,
+) => boolean
 
 export type LocalCompletion = {
   readonly kind: 'awaited' | 'returned' | 'discarded'
@@ -92,7 +55,7 @@ export function localFileWorkCompletion(
   initial: FileCompletionValue,
   tail: readonly ts.Statement[],
   records: PlainRecordSyntax,
-  awaitedFormal: (call: ts.CallExpression, positionIsJob: (input: ts.Expression) => boolean) => boolean,
+  joinsWork: JoinsFileWork,
   standardResolve: (call: ts.CallExpression) => boolean,
 ): LocalCompletion | undefined {
   if (!ts.isIdentifier(declaration.name) || tail.length > 64) return
@@ -103,33 +66,26 @@ export function localFileWorkCompletion(
 
   let valueFuel = 2048
   const asRecord = (value: FileCompletionValue) => (typeof value === 'object' ? value : undefined)
-  const path = {
+  const read = localValueReader<CompletionLeaf>(records, bindings, {
+    literal: 'literal',
+    asRecord,
     enter: () => --valueFuel >= 0,
-    fields: (value: FileCompletionValue) => asRecord(value)?.fields,
-    root: (node: ts.Expression, level: number): FileCompletionValue | undefined => {
-      if (literalTruth(node) !== undefined) return 'literal'
-      if (ts.isIdentifier(node)) {
-        const symbol = valueSymbol(node, provenance)
-        return symbol && bindings.get(symbol)
-      }
-      if (ts.isObjectLiteralExpression(node)) {
-        return records.value(node, (field) => readOwnPath(field, path, level + 1))
-      }
-    },
+  })
+  const follows = (input: ts.Expression) => {
+    const value = read(input)
+    return value === 'job' || value === 'dependent'
   }
-  const read = (input: ts.Expression) => readOwnPath(input, path)
-  const isJob = (input: ts.Expression) => read(input) === 'job'
   const forwards = (input: ts.Expression): boolean => {
     const call = unwrap(input)
     return (
       ts.isCallExpression(call) &&
       !ts.isOptionalChain(call) &&
       !call.arguments.some(ts.isSpreadElement) &&
-      awaitedFormal(call, isJob)
+      joinsWork(call, follows)
     )
   }
   const awaited = (node: ts.Expression) =>
-    ts.isAwaitExpression(node) && (isJob(node.expression) || forwards(node.expression))
+    ts.isAwaitExpression(node) && (follows(node.expression) || forwards(node.expression))
 
   let remaining = 64
   function scan(statements: readonly ts.Statement[]): LocalCompletion | undefined {
@@ -148,7 +104,7 @@ export function localFileWorkCompletion(
       }
       if (ts.isReturnStatement(statement)) {
         const value = statement.expression && unwrap(statement.expression)
-        if (value && (isJob(value) || forwards(value))) return { kind: 'returned', at: statement }
+        if (value && (follows(value) || forwards(value))) return { kind: 'returned', at: statement }
         if (value && awaited(value)) return { kind: 'awaited', at: value }
         if (!value || read(value) === 'literal') return { kind: 'discarded', at: statement }
         if (
@@ -186,7 +142,7 @@ export function localFileWorkCompletion(
         if (!binding.initializer) return
         const value = unwrap(binding.initializer)
         if (awaited(value)) return { kind: 'awaited', at: value }
-        const resolved = read(value)
+        const resolved = read(value) ?? (forwards(value) ? 'dependent' : undefined)
         if (!resolved || !bindLocalValues(bindings, binding.name, resolved, asRecord, provenance))
           return
       }

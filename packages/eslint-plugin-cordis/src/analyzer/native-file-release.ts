@@ -8,11 +8,11 @@ import {
   valueSymbol,
 } from './lifecycle-value-flow.js'
 import type { NativeProvenance } from './native-provenance.js'
-import { localFileWorkCompletion } from './native-file-work.js'
+import { localFileWorkCompletion, type JoinsFileWork } from './native-file-work.js'
 import {
   bindLocalValues,
-  readOwnPath,
-  type PlainRecord,
+  localValueReader,
+  type LocalValue,
   type PlainRecordSyntax,
 } from './plain-record.js'
 import { finiteCompletion } from './structured-control.js'
@@ -34,11 +34,12 @@ export type FileRelease =
 interface ReleaseSyntax {
   readonly provenance: NativeProvenance
   readonly records: PlainRecordSyntax
+  readonly joinsWork: JoinsFileWork
   readonly openedFile: (expression: ts.Expression) => ts.CallExpression | undefined
 }
 
-type FileValue = 'literal' | { readonly kind: 'file'; readonly open: ts.CallExpression } | FileRecord
-interface FileRecord extends PlainRecord<FileValue> {}
+type FileLeaf = 'literal' | { readonly kind: 'file'; readonly open: ts.CallExpression }
+type FileValue = LocalValue<FileLeaf>
 
 type Attempt = {
   readonly call: ts.CallExpression
@@ -121,21 +122,11 @@ export function fileReleaseAfter(
 
   const asRecord = (value: FileValue) =>
     value !== 'literal' && value.kind === 'record' ? value : undefined
-  const path = {
+  const resolve = localValueReader<FileLeaf>(records, aliases, {
+    literal: 'literal',
+    asRecord,
     enter: () => --fuel >= 0,
-    fields: (value: FileValue) => asRecord(value)?.fields,
-    root: (node: ts.Expression, level: number): FileValue | undefined => {
-      if (literalTruth(node) !== undefined) return 'literal'
-      if (ts.isIdentifier(node)) {
-        const symbol = valueSymbol(node, provenance)
-        return symbol && aliases.get(symbol)
-      }
-      if (ts.isObjectLiteralExpression(node)) {
-        return records.value(node, (field) => readOwnPath(field, path, level + 1))
-      }
-    },
-  }
-  const resolve = (input: ts.Expression) => readOwnPath(input, path)
+  })
   const bind = (name: ts.BindingName, value: FileValue, prefix: readonly ts.Node[]): boolean =>
     bindLocalValues(
       aliases,
@@ -220,14 +211,7 @@ export function fileReleaseAfter(
           }
           const use = closing.joined
             ? undefined
-            : localFileWorkCompletion(
-                declaration,
-                'job',
-                after,
-                records,
-                () => false,
-                () => false,
-              )
+            : localFileWorkCompletion(declaration, 'job', after, records, syntax.joinsWork, () => false)
           if (
             closing.value.open === acquisition &&
             (closing.joined || use?.kind === 'returned' || use?.kind === 'awaited')

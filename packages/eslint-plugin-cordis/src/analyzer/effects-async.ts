@@ -12,7 +12,6 @@ import {
 import { PlainRecordSyntax, type PlainRecord } from './plain-record.js'
 import { joinsCallback } from './joined-callback.js'
 import {
-  firstAwaitedFormal,
   localFileWorkCompletion,
   nativeFileOpen,
   type FileCompletionValue,
@@ -20,6 +19,7 @@ import {
 } from './native-file-work.js'
 import { directFileDriver, fileReleaseAfter, type FileRelease } from './native-file-release.js'
 import { protectedFileHandoff, type FileHandoff } from './native-file-handoff.js'
+import { summarizeSourceJoin } from './source-join.js'
 
 export interface AsyncForkAuthority {
   readonly root: ts.ParameterDeclaration
@@ -764,6 +764,7 @@ class OwnershipSites {
         provenance: this.syntax.provenance,
         records: this.#records,
         openedFile: (input) => this.#openedFile(input, environment),
+        joinsWork: (call, follows) => this.#joinsFormal(call, follows, environment),
       },
       ownerKey,
     )
@@ -849,9 +850,10 @@ class OwnershipSites {
   ): boolean {
     const target = this.#value(call.expression, environment)
     if (target?.kind !== 'closure') return false
-    const formal = firstAwaitedFormal(target.callback, this.syntax.provenance)
+    const join = summarizeSourceJoin(target.callback, this.#records)
+    if (!join || join.kind === 'callback') return false
+    const { formal } = join
     return (
-      formal !== undefined &&
       !!call.arguments[formal] &&
       isJob(call.arguments[formal]) &&
       call.arguments.every((argument) => {
@@ -1136,6 +1138,7 @@ class OwnershipSites {
                       provenance: this.syntax.provenance,
                       records: this.#records,
                       openedFile: (input) => this.#openedFile(input, environment),
+                      joinsWork: (call, follows) => this.#joinsFormal(call, follows, environment),
                     },
                   )
               this.#releaseFact(opened, helpers, fileRelease, 'source')

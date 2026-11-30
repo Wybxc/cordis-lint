@@ -309,3 +309,159 @@ End CheckedOwnPaths.
 Print Assumptions CheckedOwnPaths.checked_own_projection_follows_exact_fields.
 Print Assumptions CheckedOwnPaths.checked_alias_transports_own_path.
 Print Assumptions CheckedOwnPaths.checked_destructure_reads_one_base_in_order.
+
+(** One authenticated call path. The source establishes fixed callee and
+    argument bindings, ordinary call entry, and the reported completion
+    shape. The host supplies settlement and consumption of exact Promises.
+    A wrapper's settlement can depend on the operand without the wrapper
+    being that operand or having the same outcome. *)
+Module CheckedCallCompletion.
+
+Arguments Normal {Value}.
+Arguments Returned {Value} _.
+Arguments Thrown {Value} _.
+
+Inductive Value := Promise (id : nat) | Ordinary (id : nat).
+
+Inductive Callee :=
+| AwaitBeforeExit (site operand : nat)
+| Returning (pending finalizer : Completion Value).
+
+Inductive CallerUse :=
+| AwaitResult
+| ReturnResult
+| Detached.
+
+Definition selected_promise source :=
+  match source with
+  | AwaitBeforeExit _ operand => Some operand
+  | Returning pending Normal =>
+      match finish_finally pending Normal with
+      | Returned (Promise operand) => Some operand
+      | _ => None
+      end
+  | Returning _ _ => None
+  end.
+
+Definition result_is_consumed use :=
+  match use with AwaitResult | ReturnResult => true | Detached => false end.
+
+Definition check_join operand wrapper source use :=
+  negb (operand =? wrapper) && result_is_consumed use &&
+  match selected_promise source with
+  | Some actual => operand =? actual
+  | None => false
+  end.
+
+Theorem checked_join_has_exact_distinct_promise operand wrapper source use :
+  check_join operand wrapper source use = true <->
+  operand <> wrapper /\ result_is_consumed use = true /\ selected_promise source = Some operand.
+Proof.
+  unfold check_join. rewrite !andb_true_iff, negb_true_iff, Nat.eqb_neq.
+  destruct (selected_promise source) as [actual|].
+  - rewrite Nat.eqb_eq. intuition congruence.
+  - intuition discriminate.
+Qed.
+
+Corollary detached_result_never_certifies_completion operand wrapper source :
+  check_join operand wrapper source Detached = false.
+Proof.
+  destruct (check_join operand wrapper source Detached) eqn:Check; [|reflexivity].
+  apply checked_join_has_exact_distinct_promise in Check. intuition discriminate.
+Qed.
+
+Section Host.
+Context {Outcome : Type}.
+Variable settled : nat -> nat -> Outcome -> Prop.
+Variable body_exited : nat -> nat -> Prop.
+Variable resumed : nat -> nat -> nat -> nat -> Prop.
+Variable consumed : CallerUse -> nat -> nat -> Prop.
+
+Definition settles_before id boundary :=
+  exists when outcome, when <= boundary /\ settled id when outcome.
+
+(** The host premise records observations at the consumer boundary. A
+    returned wrapper needs a consumer that actually adopts or awaits it. *)
+Definition consumes_wrapper use wrapper :=
+  forall boundary, consumed use wrapper boundary -> settles_before wrapper boundary.
+
+Definition awaits_before_exit wrapper site operand :=
+  (forall time outcome, settled wrapper time outcome ->
+    exists exit, exit <= time /\ body_exited wrapper exit) /\
+  (forall exit, body_exited wrapper exit ->
+    exists resume, resume <= exit /\ resumed wrapper site operand resume) /\
+  (forall resume, resumed wrapper site operand resume -> settles_before operand resume).
+
+Definition adopts_return wrapper returned :=
+  match returned with
+  | Returned (Promise operand) =>
+      forall time outcome, settled wrapper time outcome -> settles_before operand time
+  | _ => True
+  end.
+
+Definition callee_contract wrapper source :=
+  match source with
+  | AwaitBeforeExit site operand => awaits_before_exit wrapper site operand
+  | Returning pending finalizer => adopts_return wrapper (finish_finally pending finalizer)
+  end.
+
+Local Lemma before_is_monotone id early late :
+  settles_before id early -> early <= late -> settles_before id late.
+Proof.
+  intros (when & outcome & Before & Settled) Later. exists when, outcome.
+  split; [eapply Nat.le_trans; eassumption|exact Settled].
+Qed.
+
+(** Both kinds of source evidence yield a directed implication on finite
+    observations. Neither establishes eventual settlement. A rejecting
+    Promise satisfies the same ordering without claiming fulfillment. *)
+Theorem checked_call_completion_depends_on_exact_promise operand wrapper source use :
+  check_join operand wrapper source use = true ->
+  callee_contract wrapper source ->
+  consumes_wrapper use wrapper ->
+  operand <> wrapper /\
+  forall boundary, consumed use wrapper boundary -> settles_before operand boundary.
+Proof.
+  intros Checked Contract Consumer.
+  apply checked_join_has_exact_distinct_promise in Checked as (Different & _ & Exact).
+  split; [exact Different|].
+  intros boundary Observed.
+  destruct (Consumer _ Observed) as (time & outcome & Earlier & Wrapper).
+  assert (Operand : settles_before operand time).
+  { destruct source as [site actual|pending finalizer].
+    - cbn [selected_promise] in Exact. injection Exact as <-.
+      destruct Contract as (Exits & BeforeExit & Awaits).
+      destruct (Exits time outcome Wrapper) as (exit & During & Body).
+      destruct (BeforeExit exit Body) as (resume & Before & Reached).
+      eapply before_is_monotone.
+      + eapply before_is_monotone; [exact (Awaits resume Reached)|exact Before].
+      + exact During.
+    - destruct finalizer; cbn [selected_promise] in Exact; try discriminate.
+      destruct pending as [|[actual|actual]|error]; try discriminate.
+      cbn [finish_finally] in *. injection Exact as <-.
+      exact (Contract time outcome Wrapper). }
+  exact (before_is_monotone _ _ _ Operand Earlier).
+Qed.
+End Host.
+
+Example normal_finally_preserves_the_returned_promise :
+  check_join 4 7 (Returning (Returned (Promise 4)) Normal) ReturnResult = true.
+Proof. reflexivity. Qed.
+
+Example overriding_finally_removes_the_returned_promise :
+  check_join 4 7 (Returning (Returned (Promise 4)) (Returned (Ordinary 0))) AwaitResult = false.
+Proof. reflexivity. Qed.
+
+Example same_shape_cannot_substitute_another_awaited_operand :
+  check_join 4 7 (AwaitBeforeExit 10 5) AwaitResult = false.
+Proof. reflexivity. Qed.
+
+Example repeating_the_operand_as_wrapper_is_refused :
+  check_join 4 4 (AwaitBeforeExit 10 4) AwaitResult = false.
+Proof. reflexivity. Qed.
+
+End CheckedCallCompletion.
+
+Print Assumptions CheckedCallCompletion.checked_join_has_exact_distinct_promise.
+Print Assumptions CheckedCallCompletion.detached_result_never_certifies_completion.
+Print Assumptions CheckedCallCompletion.checked_call_completion_depends_on_exact_promise.

@@ -1,0 +1,128 @@
+import { open, type FileHandle } from 'node:fs/promises'
+import { callback, defineComponent, defineService } from 'cordis-safe'
+
+const Routes = defineService('joins', {
+  read: callback<[string], string, string>(),
+  foreign: callback<[string], Promise<FileHandle>, string>(),
+})
+
+async function join<T>(pending: Promise<T>, _hint?: number) {
+  const box = { nested: { pending } }
+  const { pending: job } = box.nested
+  return await job
+}
+
+async function adopt<T>(pending: Promise<T>) {
+  const { pending: job } = { pending }
+  return job
+}
+
+async function overridden<T>(pending: Promise<T>) {
+  try {
+    return pending
+  } finally {
+    return undefined
+  }
+}
+
+async function joinedBeforeOverride(pending: Promise<void>) {
+  try {
+    return await pending
+  } finally {
+    return
+  }
+}
+
+async function joinOther(_pending: Promise<FileHandle>, unrelated: Promise<FileHandle>) {
+  const { unrelated: job } = { unrelated }
+  return await job
+}
+
+async function runJoined<T>(pending: () => Promise<T>) {
+  const box = { nested: { pending } }
+  const { pending: body } = box.nested
+  return await body()
+}
+
+function halt(): never {
+  throw new Error('the wrapper was never entered')
+}
+
+defineComponent({ name: 'shared call joins', requires: [Routes] }, (ctx) => {
+  const routes = ctx.use(Routes)
+
+  routes.read('open through an awaited wrapper', async (path) => {
+    const pending = open(path, 'r') // wrapped-open
+    const wrapper = join(pending)
+    const file = await wrapper // awaited-open-wrapper
+    await file.close()
+    return 'done'
+  })
+
+  routes.read('open through return adoption', async (path) => {
+    const pending = open(path, 'r') // adopted-open
+    const wrapper = adopt(pending)
+    const file = await wrapper // awaited-adopted-wrapper
+    await file.close()
+    return 'done'
+  })
+
+  routes.read('close through an awaited wrapper', async (path) => {
+    const file = await open(path, 'r') // wrapped-close-handle
+    const pending = file.close() // wrapped-close
+    const wrapper = join(pending)
+    await wrapper // awaited-close-wrapper
+    return 'done'
+  })
+
+  routes.read('close settles before finally replaces the value', async (path) => {
+    const file = await open(path, 'r') // override-close-handle
+    const pending = file.close() // override-close
+    const wrapper = joinedBeforeOverride(pending)
+    await wrapper // awaited-override-wrapper
+    return 'done'
+  })
+
+  routes.read('callback joined through an immutable own field', async (_value, scope) => {
+    await runJoined(async () => {
+      // callback-wrapper
+      await Promise.resolve().then(() => scope.use(Routes)) // scope-work
+    })
+    return 'done'
+  })
+
+  routes.read('argument throws before wrapper entry', async (path) => {
+    const pending = open(path, 'r') // abrupt-open
+    const wrapper = join(pending, halt())
+    await wrapper
+    return 'done'
+  })
+
+  routes.read('shadowed wrapper name', async (path) => {
+    const join = async (_pending: Promise<FileHandle>) => undefined
+    const pending = open(path, 'r') // shadowed-open
+    const wrapper = join(pending)
+    await wrapper
+    return 'done'
+  })
+
+  routes.read('return overridden before adoption', async (path) => {
+    const pending = open(path, 'r') // overridden-open
+    const wrapper = overridden(pending)
+    await wrapper
+    return 'done'
+  })
+
+  routes.foreign('another Promise of a compatible type', async (unrelated) => {
+    const pending = open('probe.txt', 'r') // unrelated-open
+    const wrapper = joinOther(pending, unrelated)
+    await wrapper
+    return 'done'
+  })
+
+  routes.read('drop the derived wrapper', (path) => {
+    const pending = open(path, 'r') // detached-open
+    const wrapper = join(pending)
+    return 'done' // detached-exit
+  })
+})

@@ -308,6 +308,19 @@ physical release continue to depend on the corresponding host contracts.
 [Own-field source gate](conformance/own-path-evidence.mjs) ·
 [Authored fixture](../packages/eslint-plugin-cordis/test/shared-own-values.fixture.ts)
 
+The checked call completion theorem in
+[AnalysisEvidence.v](rocq/AnalysisEvidence.v) composes two directed facts.
+The caller consumes the exact wrapper, and the wrapper settles after the
+selected operand has settled. The second fact comes from a checked await
+before the body exits or a return that survives the finalizer and adopts
+the operand. The observed wrapper and origin have distinct identities.
+Rejection and fulfillment satisfy the order premise in the same way.
+Termination of the underlying work and physical resource release require
+their own host evidence.
+[Native Agent Harness observation](../evaluation/shared-semantics/grouped-promises.mjs) ·
+[Async await semantics](https://tc39.es/ecma262/multipage/control-abstraction-objects.html#await) ·
+[Try statement evaluation](https://tc39.es/ecma262/multipage/ecmascript-language-statements-and-declarations.html#sec-try-statement-runtime-semantics-evaluation)
+
 [OrderedContinuationHistory.v](rocq/OrderedContinuationHistory.v) proves that a
 sealed request retains the exact work ticket of a successful continuation use
 through all accepted later steps, including acknowledgment. Every further

@@ -1,5 +1,5 @@
 import ts from 'typescript'
-import { unwrap } from './effects-reachability.js'
+import { literalTruth, unwrap } from './effects-reachability.js'
 import {
   immutableDeclaration,
   runtimeClassBase,
@@ -23,6 +23,9 @@ export type PlainRecord<Value> = {
   readonly kind: 'record'
   readonly fields: ReadonlyMap<string, Value>
 }
+
+export type LocalValue<Leaf> = Leaf | LocalRecord<Leaf>
+interface LocalRecord<Leaf> extends PlainRecord<LocalValue<Leaf>> {}
 
 export function simpleBindings(pattern: ts.BindingName): readonly Binding[] | undefined {
   if (!ts.isObjectBindingPattern(pattern)) return
@@ -108,6 +111,35 @@ export function readOwnPath<Value>(
   if (!access) return semantics.root(node, depth)
   const receiver = readOwnPath(access.base, semantics, depth + 1)
   if (receiver !== undefined) return semantics.fields(receiver)?.get(access.key)
+}
+
+export function localValueReader<Leaf>(
+  records: PlainRecordSyntax,
+  bindings: ReadonlyMap<ts.Symbol, LocalValue<Leaf>>,
+  syntax: {
+    readonly literal: Leaf
+    readonly asRecord: (value: LocalValue<Leaf>) => LocalRecord<Leaf> | undefined
+    readonly enter: () => boolean
+    readonly onRead?: (node: ts.Identifier) => void
+  },
+): (input: ts.Expression) => LocalValue<Leaf> | undefined {
+  const path = {
+    enter: syntax.enter,
+    fields: (value: LocalValue<Leaf>) => syntax.asRecord(value)?.fields,
+    root: (node: ts.Expression, depth: number): LocalValue<Leaf> | undefined => {
+      if (literalTruth(node) !== undefined) return syntax.literal
+      if (ts.isIdentifier(node)) {
+        const symbol = valueSymbol(node, records.provenance)
+        const value = symbol && bindings.get(symbol)
+        if (value !== undefined) syntax.onRead?.(node)
+        return value
+      }
+      if (ts.isObjectLiteralExpression(node)) {
+        return records.value(node, (field) => readOwnPath(field, path, depth + 1))
+      }
+    },
+  }
+  return (input) => readOwnPath(input, path)
 }
 
 function outerExpression(node: ts.Expression): ts.Expression {

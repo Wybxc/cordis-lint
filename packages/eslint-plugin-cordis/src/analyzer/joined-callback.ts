@@ -5,8 +5,11 @@ import {
   namedValueBinding,
   nativeEsm,
   runtimeClassBase,
+  valueSymbol,
 } from './lifecycle-value-flow.js'
 import { precedingConst, type NativeProvenance } from './native-provenance.js'
+import { PlainRecordSyntax } from './plain-record.js'
+import { summarizeSourceJoin } from './source-join.js'
 
 function esm(node: ts.Node): boolean {
   const source = node.getSourceFile()
@@ -56,36 +59,9 @@ export function joinsCallback(
   provenance: NativeProvenance,
 ): boolean {
   const wrapper = sourceFunction(input, program, provenance)
-  if (
-    !wrapper?.body ||
-    wrapper.asteriskToken ||
-    wrapper.parameters.length !== 1 ||
-    !ts.getModifiers(wrapper)?.some(({ kind }) => kind === ts.SyntaxKind.AsyncKeyword)
-  )
-    return false
-  const [parameter] = wrapper.parameters
-  if (!ts.isIdentifier(parameter.name) || parameter.initializer || parameter.dotDotDotToken)
-    return false
-  const binding = provenance.symbol(parameter.name)
-  if (
-    !binding ||
-    binding.declarations?.length !== 1 ||
-    !bindingsAreStable(wrapper, new Set([binding]), provenance)
-  )
-    return false
-  if (wrapper.body.statements.length !== 1) return false
-  const [first] = wrapper.body.statements
-  const result = ts.isTryStatement(first)
-    ? first.tryBlock.statements.length === 1 && first.tryBlock.statements[0]
-    : first
-  if (!result || !ts.isReturnStatement(result) || !result.expression) return false
-  const awaited = unwrap(result.expression)
-  if (!ts.isAwaitExpression(awaited)) return false
-  const call = unwrap(awaited.expression)
-  if (!ts.isCallExpression(call) || ts.isOptionalChain(call) || call.arguments.length !== 0)
-    return false
-  const callee = unwrap(call.expression)
-  if (!ts.isIdentifier(callee) || provenance.symbol(callee) !== binding) return false
+  if (!wrapper?.body || wrapper.parameters.length !== 1) return false
+  const summary = summarizeSourceJoin(wrapper, new PlainRecordSyntax(provenance))
+  if (summary?.kind !== 'callback') return false
   const pending: ts.Node[] = [wrapper.body]
   while (pending.length) {
     const node = pending.pop()!
@@ -95,14 +71,13 @@ export function joinsCallback(
       continue
     }
     if (ts.isTypeNode(node)) continue
-    if (
-      node !== callee &&
-      (ts.isIdentifier(node)
-        ? provenance.symbol(node) === binding
-        : ts.isShorthandPropertyAssignment(node) &&
-          provenance.checker.getShorthandAssignmentValueSymbol(node) === binding)
-    )
-      return false
+    if (ts.isIdentifier(node)) {
+      const symbol = valueSymbol(node, provenance)
+      const declaresAlias =
+        symbol?.valueDeclaration === node.parent && 'name' in node.parent && node.parent.name === node
+      if (symbol && summary.aliases.has(symbol) && !declaresAlias && !summary.reads.has(node))
+        return false
+    }
     ts.forEachChild(node, (child) => {
       pending.push(child)
     })

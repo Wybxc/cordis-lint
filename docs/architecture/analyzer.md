@@ -14,6 +14,15 @@ the underlying leaf. This lets the file checks follow the same native Promise
 through a record and pin its completion to the exact await.
 [Own-field implementation](../../packages/eslint-plugin-cordis/src/analyzer/plain-record.ts)
 
+The file-work, file-release and callback-wrapper checks share an async
+source summary. It follows exact formals and closed aliases up to the
+first consuming operation. A checked await makes the result depend on the
+input's settlement. A bare return can adopt the input when control reaches
+the async exit without a finalizer replacing that return. Awaiting the
+distinct wrapper then supplies the corresponding completion dependency.
+Successful native settlement remains a host premise.
+[Source summary](../../packages/eslint-plugin-cordis/src/analyzer/source-join.ts)
+
 The TypeScript frontend authenticates imported plan constructors against the built `cordis-safe` package. It lowers supported literal declarations to immutable data and invokes the same
 checker used by the runtime. Source ranges are retained for diagnostics.
 

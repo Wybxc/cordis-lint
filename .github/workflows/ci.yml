@@ -39,6 +39,7 @@ jobs:
       - run: pnpm test
       - run: pnpm test:integration
       - run: node evaluation/shared-semantics/observe.mjs
+      - run: node evaluation/shared-semantics/grouped-promises.mjs
       - run: pnpm test:pack
 
   jelly:

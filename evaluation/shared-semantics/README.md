@@ -115,6 +115,26 @@ separate host premises.
 [Source gate](../../verification/conformance/own-path-evidence.mjs) ·
 [Projection proof](../../verification/rocq/AnalysisEvidence.v)
 
+The same local reader now feeds a shared async source summary. The summary
+connects the selected formal to the wrapper result when the source must
+await that formal before exiting or adopt it through a checked return.
+Native open, native close and source-owned callback work consume this
+shared summary. A regression follows the distinct wrapper through a local
+binding. It checks both `return await` before a finalizer overrides the
+return and the open case where a bare return is overridden. Dropping the
+wrapper still exposes the detached call.
+[Call completion regression](../../packages/eslint-plugin-cordis/test/shared-call-joins.test.mjs)
+
+The independent grouped-settlement probe runs the actual HTTP and SQLite
+Agent Harness with V8 Promise hooks. The two original Promises, two
+`.then()` results and the aggregate have five distinct identities. The
+aggregate reads both derived fields and, on the observed success path,
+settles after their completion. The rejection control settles the
+aggregate before the held second operand completes. This establishes an
+observed success order and a counterexample to unconditional joining
+through `Promise.all`.
+[Grouped Promise probe](grouped-promises.mjs)
+
 The clients still use distinct abstract domains for closure, file and task
 identities. The cancellation matcher resolves its mutable cell and identifies
 suspension locally. The generic resource handoff contracts and
@@ -160,6 +180,7 @@ Run from the repository root with the workspace packages built.
 ```sh
 pnpm build
 node evaluation/shared-semantics/observe.mjs
+node evaluation/shared-semantics/grouped-promises.mjs
 CORDIS_JELLY_ROOT=/path/to/pinned/jelly node evaluation/shared-semantics/jelly-probe.mjs
 
 ark_dir=$(mktemp -d)
