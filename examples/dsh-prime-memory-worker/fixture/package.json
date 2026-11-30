@@ -1,0 +1,15 @@
+{
+  "name": "cordis-safe-dsh-prime-memory-worker-comparison",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=24"
+  },
+  "scripts": {
+    "test": "node --test compare.test.mjs"
+  },
+  "dependencies": {
+    "dsh-prime-memory": "0.26.72"
+  }
+}

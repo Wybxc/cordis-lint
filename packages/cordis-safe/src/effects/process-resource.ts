@@ -5,6 +5,7 @@ import type { Readable } from 'node:stream'
 import { types } from 'node:util'
 import type { ResourceDriver } from './invocation.js'
 import { normalizeJson } from './json-data.js'
+import { interruptible } from './resource-driver.js'
 import { defineService, operation, ownData } from './service-protocol.js'
 
 export interface ProcessDriverOptions {
@@ -32,25 +33,6 @@ export const ProcessResource = defineService('managed child process', {
   read: operation<ProcessOperations['read']>(),
   wait: operation<ProcessOperations['wait']>(),
 })
-
-function interruptible<Value>(pending: Promise<Value>, signal: AbortSignal): Promise<Value> {
-  return new Promise((resolve, reject) => {
-    const abort = addAbortListener(signal, () => {
-      abort[Symbol.dispose]()
-      reject(signal.reason)
-    })
-    void pending.then(
-      (value) => {
-        abort[Symbol.dispose]()
-        resolve(value)
-      },
-      (cause: unknown) => {
-        abort[Symbol.dispose]()
-        reject(cause)
-      },
-    )
-  })
-}
 
 function reader(pipe: Readable): (signal: AbortSignal) => Promise<Buffer | null> {
   let reading = false

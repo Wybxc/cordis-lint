@@ -7,6 +7,7 @@ import { fileURLToPath } from 'node:url'
 import { analyzeEffectsSource, classifyLifecycleObligation } from 'eslint-plugin-cordis/analyzer'
 import ts from 'typescript'
 import { inspectBuiltInResources } from '../lib/analyzer/jelly-built-in-resource.js'
+import { inspectJellyProject } from '../lib/analyzer/jelly-project.js'
 
 const files = {
   'join.ts': `
@@ -269,4 +270,121 @@ defineComponent({ name: 'routes', requires: [Routes], resources: [Process] }, ct
     evidence.builtInDriver ? [evidence.builtInDriver.factory.file] : [],
   )
   assert.deepEqual(locations, ['main.ts', 'main.ts'])
+})
+
+test('managed Worker evidence authenticates the exact factory and resource across owning scopes', async (context) => {
+  const root = mkdtempSync(join(fileURLToPath(new URL('.', import.meta.url)), '.cordis-test-worker-'))
+  context.after(() => rmSync(root, { recursive: true, force: true }))
+  const main = join(root, 'main.ts')
+  const tsconfig = join(root, 'tsconfig.json')
+  const options = {
+    module: ts.ModuleKind.NodeNext,
+    target: ts.ScriptTarget.ES2022,
+    strict: true,
+    skipLibCheck: true,
+    noEmit: true,
+    types: ['node'],
+  }
+  const code = `
+import { callback, defineComponent, defineService } from 'cordis-safe'
+import { processDriver } from 'cordis-safe/process'
+import { workerDriver as installedThread, WorkerResource as Thread } from 'cordis-safe/worker'
+
+const Worker = Thread
+const startWorker = installedThread
+const script = new URL('./worker.mjs', import.meta.url)
+const startup = startWorker(script)
+const Routes = defineService('worker routes', { task: callback<[string], string, number>() })
+
+function workerDriver(): ReturnType<typeof installedThread> {
+  return installedThread(script)
+}
+
+defineComponent({ name: 'worker callers', requires: [Routes], resources: [Worker] }, ctx => {
+  ctx.acquire(startWorker(script))
+  ctx.start(async phase => {
+    await phase.acquire(startup)
+    await phase.acquire(workerDriver())
+  })
+  const routes = ctx.use(Routes)
+  routes.task('worker', async (_input, scope) =>
+    scope.withScope(async child => {
+      const instance = await child.acquire(Worker, startWorker(script, { data: { name: 'test' } }))
+      return instance.threadId()
+    }),
+  )
+  routes.task('counterfeit', async (_input, scope) => {
+    const instance = await scope.acquire(Worker, workerDriver())
+    return instance.threadId()
+  })
+  routes.task('wrong host kind', async (_input, scope) => {
+    const instance = await scope.acquire(Worker, processDriver('node') as unknown as ReturnType<typeof installedThread>)
+    return instance.threadId()
+  })
+})
+`
+  writeFileSync(main, code)
+  writeFileSync(
+    tsconfig,
+    JSON.stringify({
+      compilerOptions: { ...options, module: 'NodeNext', target: 'ES2022' },
+      files: ['main.ts'],
+    }),
+  )
+  const program = ts.createProgram([main], options)
+  assert.deepEqual(
+    ts.getPreEmitDiagnostics(program).map(({ messageText }) => messageText),
+    [],
+  )
+  const source = program.getSourceFile(main)
+  const report = analyzeEffectsSource(program, source)
+  const authenticated = report.obligations.filter(({ evidence }) => evidence.builtInDriver)
+  assert.deepEqual(
+    authenticated.map(({ phase, verdict, conditionalOn }) => [phase, verdict, conditionalOn]),
+    [
+      ['startup-scope', 'verified', 'admitted-startup-resource'],
+      ['local-scope', 'verified', 'admitted-invocation'],
+    ],
+  )
+  for (const { evidence } of authenticated) {
+    assert.equal(evidence.ownership, 'framework-resource')
+    assert.equal(evidence.builtInDriver.kind, 'node-worker-thread')
+    assert.equal(evidence.builtInDriver.completion, 'successful-release-observes-worker-exit')
+    assert.equal(evidence.builtInDriver.assumption, 'standard-node-worker-thread-intrinsics')
+    assert.match(code.split('\n')[evidence.builtInDriver.factory.line - 1], /startWorker\(script/)
+  }
+  const contracts = report.obligations.filter(({ check }) => check === 'resource-driver-contract')
+  assert.deepEqual(
+    contracts.map(({ verdict, evidence }) => [verdict, evidence.contract]),
+    [
+      ['unknown', 'node-worker-thread'],
+      ['unknown', 'node-worker-thread'],
+    ],
+  )
+  assert.equal(report.diagnostics.filter(({ stableCode }) => stableCode === 'CL6024').length, 2)
+
+  const engineDir = process.env.CORDIS_JELLY_ROOT
+  await context.test(
+    'pinned Jelly retains the installed Worker factory, acquired record and private release',
+    { skip: !engineDir && 'Set CORDIS_JELLY_ROOT to test with pinned Jelly' },
+    async () => {
+      const baseDir = fileURLToPath(new URL('../../../', import.meta.url))
+      const project = await inspectJellyProject(tsconfig, { baseDir, engineDir, entry: main })
+      assert.equal(
+        project.engine.diagnostics.incomplete,
+        false,
+        JSON.stringify(project.engine.diagnostics.issues),
+      )
+      assert.deepEqual(
+        project.builtInResources.map(({ jellyCoverage }) => jellyCoverage),
+        [{ verdict: 'covered' }, { verdict: 'covered' }],
+      )
+      assert.equal(project.engine.resourceTransfers.length, 2)
+      for (const { factory, lease, status, values } of project.engine.resourceTransfers) {
+        assert.match(factory.entry.file, /[/\\]effects[/\\]worker-resource\.js$/)
+        assert.equal(status, 'fulfilled-candidate')
+        assert.deepEqual(values, [lease])
+      }
+    },
+  )
 })

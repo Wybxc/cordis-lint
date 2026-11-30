@@ -104,6 +104,45 @@ of the driver factory and private lease, run the same check with Jelly.
 [Checking direct effects with Jelly](../reference/cli.md#check-direct-effects-with-jelly-coverage) ·
 [Managed process integration test](../../tests/integration/managed-process.test.mjs)
 
+## Own a Node Worker
+
+Declare `WorkerResource` in the component's `resources` and acquire it from
+the call scope. The script can be a Node module path or a file URL. The
+driver snapshots JSON worker data and outbound messages.
+
+```ts
+import { WorkerResource, workerDriver } from 'cordis-safe/worker'
+
+const driver = workerDriver(new URL('./search-worker.mjs', import.meta.url), {
+  data: { index: 'main' },
+})
+
+// Inside a callback whose component declares resources: [WorkerResource]
+const worker = await scope.acquire(WorkerResource, driver)
+worker.postMessage({ type: 'lookup', term: 'lifecycle' })
+const reply = await worker.receive(scope.signal)
+```
+
+Supply the calling scope's signal to each receive or exit wait. A lease has
+one pending receiver. Shared request protocols can use a dispatcher that
+routes replies by request ID, or serialize calls that share a receiver.
+Check incoming values before using them. `receive` returns a message or the
+thread's exit status.
+
+For a shared Worker, acquire the driver during activation or in a startup
+scope. When publishing depends on the script being ready, await an explicit
+ready message during startup. Node can create a thread before the script
+raises an initialization error. A Worker can also exit naturally, in which
+case `wait` reports its exit code and any uncaught error.
+
+Release fences sends and receives, discards pending messages, and waits for
+the exact thread's Node exit event. Already admitted calls may keep using a
+shared Worker while the owning generation drains. Work launched outside the
+thread, such as a child process, has its own lifetime and needs its own
+ownership contract.
+[Node Worker exit and termination](https://nodejs.org/docs/latest-v24.x/api/worker_threads.html#workerterminate) ·
+[Prime Memory migration](../../examples/dsh-prime-memory-worker)
+
 ## Share an overwrite-style setting
 
 When several plugins need to override one host setting, give them layers on a

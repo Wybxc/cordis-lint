@@ -315,6 +315,16 @@ let run_joint () =
   let state = ref JointReplay.initial in
   let candidates = Hashtbl.create 16 in
   let replay state = function
+      | ["worker-invocation-release"; owner; ticket; acquired_owner; acquired_ticket;
+         acquired; exited; exit_at; finish_at] ->
+          (ExactResourceExit.check_invocation_release state (nat owner) (nat ticket)
+            (nat acquired_owner) (nat acquired_ticket) (nat acquired) (nat exited)
+            (nat exit_at) (nat finish_at), state)
+      | ["worker-startup-release"; owner; ticket; acquired_owner; acquired_ticket;
+         acquired; exited; exit_at; finish_at] ->
+          (ExactResourceExit.check_startup_release state (nat owner) (nat ticket)
+            (nat acquired_owner) (nat acquired_ticket) (nat acquired) (nat exited)
+            (nat exit_at) (nat finish_at), state)
       | ["ingress-capture"; realm; lane; key; provider; owner; registration] ->
           (ExactIngress.check_capture state (optional nat realm) (nat lane) (nat key)
             (nat provider) (nat owner) (nat registration), state)

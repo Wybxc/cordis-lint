@@ -106,6 +106,7 @@ import {
   runManagedInvocationProcessEvidence,
 } from './conformance/managed-process.mjs'
 import { runManagedProcessSourceEvidence } from './conformance/managed-process-source.mjs'
+import { runManagedWorkerInvocationEvidence, verifyWorkerExit } from './conformance/managed-worker.mjs'
 import { runManagedUpdaterEvidence } from '../examples/dsh-windows-mcp/fixture/managed-evidence.mjs'
 import { runNoteMulticastReplayEvidence } from './conformance/note-multicast.mjs'
 import { verifyInvocationRuntime } from './conformance/invocation.mjs'
@@ -528,6 +529,25 @@ await withRocqReference(
     console.log(
       `Rocq Realm callback ingress: ${qualifiedIngress.lifecycle} lifecycle and ${qualifiedIngress.ingress} ingress receipts, one refused Realm substitution.`,
     )
+    const worker = await runManagedWorkerInvocationEvidence(api)
+    const workerInvocation = verifyWorkerExit(directReplay, worker.trace, worker.result, 'invocation')
+    console.log(
+      `Rocq invocation Worker exit: ${workerInvocation.receipts} runtime receipts, ${workerInvocation.refused} refused ownership or exit probes.`,
+    )
+    if (process.env.CORDIS_VERIFY_PRIME_WORKER === '1') {
+      const { runPrimeMemoryWorkerEvidence } =
+        await import('../examples/dsh-prime-memory-worker/fixture/compare.mjs')
+      const memory = await runPrimeMemoryWorkerEvidence()
+      const workerStartup = verifyWorkerExit(
+        directReplay,
+        memory.trace,
+        memory.managedFailure,
+        'startup',
+      )
+      console.log(
+        `Rocq published Prime Memory Worker exit: ${workerStartup.receipts} runtime receipts, ${workerStartup.refused} refused ownership or exit probes.`,
+      )
+    }
     if (process.env.CORDIS_VERIFY_DSH === '1') {
       const { verifyCoupledChronology } =
         await import('../examples/dsh-free-search-settings/fixture/verify-coupled.mjs')

@@ -1,5 +1,6 @@
 import type { NativeCancellationSlice } from './native-cancellation.js'
 import { diagnosticCode, type Diagnostic } from 'cordis-safe'
+import type { BuiltInNodeResourceEvidence, BuiltInNodeResourceKind } from './built-in-node-resource.js'
 import type { ContinuationOpenPremise, ContinuationStopReason } from './effects-continuation.js'
 import type { NativeFinding } from './native.ts'
 import type { NativeRecoveryEvidence } from './native-recovery.js'
@@ -227,10 +228,10 @@ export const sourceDiagnosticCatalog: Readonly<Record<string, { title: string; d
     CL6024: {
       title: 'The managed resource driver contract is unproved',
       description:
-        'Use the installed processDriver with ProcessResource or establish the custom driver contract separately.',
+        'Use the matching installed driver for the resource token or establish the custom driver contract separately.',
     },
     CL6025: {
-      title: 'Incomplete Jelly coverage for the installed process driver',
+      title: 'Incomplete Jelly coverage for an installed resource driver',
       description:
         'Check the selected program entry and dependency resolution for the installed factory, acquire callback, and private lease transfer.',
     },
@@ -364,16 +365,13 @@ type DirectEffectEvidence =
       readonly assumption?: 'standard-scheduler-intrinsics' | 'standard-promise-intrinsics'
     }
 
-type BuiltInResourceDriverEvidence = {
-  readonly kind: 'node-child-process'
+type BuiltInResourceDriverEvidence = BuiltInNodeResourceEvidence & {
   readonly factory: AnalysisLocation
-  readonly completion: 'successful-release-observes-direct-child-close'
-  readonly assumption: 'standard-node-child-process-intrinsics'
 }
 
 type ResourceDriverContractEvidence = {
   readonly kind: 'unproved-resource-driver'
-  readonly contract: 'node-child-process'
+  readonly contract: BuiltInNodeResourceKind
   readonly driver: AnalysisLocation
 }
 

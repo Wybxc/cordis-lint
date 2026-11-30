@@ -96,7 +96,7 @@ function createConsumer(directory, tarballs) {
     'pnpm-workspace.yaml': JSON.stringify({ overrides: { ...packageFiles, typescript } }),
     'tsconfig.json': JSON.stringify({
       compilerOptions: { module: 'NodeNext', strict: true, target: 'ES2022', outDir: 'out', types: [] },
-      files: ['consumer.ts', 'refused.ts', 'authored.ts', 'configured.ts', 'direct.ts'],
+      files: ['consumer.ts', 'refused.ts', 'authored.ts', 'configured.ts', 'direct.ts', 'worker.ts'],
     }),
     'tsconfig.cordis.json': JSON.stringify({ extends: './tsconfig.json', files: ['standalone.ts'] }),
     'tsconfig.direct.json': JSON.stringify({
@@ -534,12 +534,31 @@ export async function directSmoke() {
     'refused.ts': `import { definePlan } from 'cordis-safe'
 export const plan = definePlan(${JSON.stringify(rejected)})
 `,
+    'worker.ts': `import { workerDriver, type WorkerOperations } from 'cordis-safe/worker'
+
+export async function workerSmoke() {
+  const driver = workerDriver(new URL('../worker-thread.mjs', import.meta.url), { data: 7 })
+  const lease: WorkerOperations = driver.acquire(new AbortController().signal)
+  try {
+    return await lease.receive(AbortSignal.timeout(5000))
+  } finally {
+    await driver.release(lease)
+  }
+}
+`,
+    'worker-thread.mjs': `import { parentPort, workerData } from 'node:worker_threads'
+parentPort.postMessage(workerData)
+parentPort.close()
+`,
     'smoke.mjs': `import assert from 'node:assert/strict'
 import { ESLint } from 'eslint'
 import parser from '@typescript-eslint/parser'
 import { analysis, compiledPreset, description, effectsPreset, releases, resources, runtime, scoped, strict } from './out/consumer.js'
 import { constructed } from './out/authored.js'
 import { directSmoke, reactiveSmoke } from './out/direct.js'
+import { workerSmoke } from './out/worker.js'
+
+assert.deepEqual(await workerSmoke(), { kind: 'message', value: 7 })
 
 assert.deepEqual(await reactiveSmoke(), [{ kind: 'value', value: 1 }, { kind: 'value', value: 2 }, true])
 assert.deepEqual(await directSmoke(), [

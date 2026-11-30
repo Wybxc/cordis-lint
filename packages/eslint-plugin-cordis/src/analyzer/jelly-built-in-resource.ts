@@ -1,6 +1,12 @@
 import { readFileSync, realpathSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import ts from 'typescript'
+import {
+  builtInNodeResource,
+  installedResourceFile,
+  type BuiltInNodeResource,
+  type BuiltInNodeResourceKind,
+} from './built-in-node-resource.js'
 import { effectDeclarations } from './effects-source.js'
 import {
   jellySlotKey,
@@ -10,7 +16,6 @@ import {
 } from './jelly-coverage.js'
 import type { JellyResourcePair } from './jelly-engine.js'
 import { locate } from './jelly-source-location.js'
-import { inInstalledPackage } from './model-origin.js'
 import type { AnalysisObligation, DirectEffectObligation } from './report.js'
 
 type BuiltInResourceSource = {
@@ -38,14 +43,14 @@ function returnedExpression(body: ts.Block) {
 }
 
 /** Locate the installed driver's two own callbacks and its separately returned private lease. */
-function installedProcessDriver() {
+function installedDriver(resource: BuiltInNodeResource) {
   try {
-    const file = realpathSync(createRequire(import.meta.url).resolve('cordis-safe/process'))
-    if (!inInstalledPackage(file)) return
+    const file = realpathSync(createRequire(import.meta.url).resolve(resource.module))
+    if (!installedResourceFile(file, resource, ['.js'])) return
     const source = ts.createSourceFile(file, readFileSync(file, 'utf8'), ts.ScriptTarget.Latest, true)
     const factory = source.statements.find(
       (node): node is ts.FunctionDeclaration =>
-        ts.isFunctionDeclaration(node) && node.name?.text === 'processDriver',
+        ts.isFunctionDeclaration(node) && node.name?.text === resource.factory,
     )
     if (!factory?.body) return
     const record = frozenRecord(returnedExpression(factory.body))
@@ -89,7 +94,7 @@ export function inspectBuiltInResources(
   const pairs: JellyResourcePair[] = []
   const resources: BuiltInResourceSource[] = []
   const declarations = effectDeclarations(program)
-  const implementation = installedProcessDriver()
+  const implementations = new Map<BuiltInNodeResourceKind, ReturnType<typeof installedDriver>>()
   for (const item of obligations) {
     if (
       item.kind !== 'direct-effects' ||
@@ -101,6 +106,11 @@ export function inspectBuiltInResources(
     const demands: JellyCoverageDemand[] = []
     resources.push({ source: item, demands })
     const { site: location, builtInDriver } = item.evidence
+    const resource = builtInNodeResource(builtInDriver.kind)
+    if (!implementations.has(builtInDriver.kind)) {
+      implementations.set(builtInDriver.kind, installedDriver(resource))
+    }
+    const implementation = implementations.get(builtInDriver.kind)
     const call = locate(sources, location, ts.isCallExpression)
     const factory = locate(sources, builtInDriver.factory, ts.isCallExpression)
     if (!call) continue
@@ -116,7 +126,7 @@ export function inspectBuiltInResources(
         site,
         callers: [],
         relation: 'resource-acquire',
-        evidence: { kind: 'open', reason: 'The installed process driver could not be paired.' },
+        evidence: { kind: 'open', reason: 'The installed ' + resource.label + ' could not be paired.' },
       })
       continue
     }

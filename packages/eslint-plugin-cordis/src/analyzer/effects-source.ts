@@ -1,5 +1,10 @@
 import { dirname, resolve } from 'node:path'
 import ts from 'typescript'
+import {
+  builtInNodeResources,
+  installedResourceFile,
+  type BuiltInNodeResource,
+} from './built-in-node-resource.js'
 import { activationHostConfig, asyncOwnershipSites } from './effects-async.js'
 import { EffectCertificateRecorder, type EffectsCertificate } from './effects-certificate.js'
 import { analyzeOrderedContinuation } from './effects-continuation.js'
@@ -1043,21 +1048,17 @@ function knownCall(input: ts.Expression, provenance: NativeProvenance): ts.CallE
   if (value && ts.isCallExpression(value) && !ts.isOptionalChain(value)) return value
 }
 
-function processResourceOrigin(node: ts.Node): boolean {
-  const file = node.getSourceFile().fileName
-  return /(?:^|[/\\])effects[/\\]process-resource\.(?:d\.)?ts$/.test(file) && inInstalledPackage(file)
-}
-
-function isInstalledProcessResource(
+function installedBuiltInResource(
   expression: ts.Expression | undefined,
   provenance: NativeProvenance,
-): boolean {
+): BuiltInNodeResource | undefined {
   const symbol = expression && valueSymbol(expression, provenance)
-  return (
-    symbol?.name === 'ProcessResource' &&
-    !!symbol.valueDeclaration &&
-    ts.isVariableDeclaration(symbol.valueDeclaration) &&
-    processResourceOrigin(symbol.valueDeclaration)
+  const declaration = symbol?.valueDeclaration
+  if (!declaration || !ts.isVariableDeclaration(declaration)) return
+  return builtInNodeResources.find(
+    (resource) =>
+      symbol.name === resource.resource &&
+      installedResourceFile(declaration.getSourceFile().fileName, resource, ['.ts', '.d.ts']),
   )
 }
 
@@ -1065,26 +1066,22 @@ function isInstalledProcessResource(
 function builtInResourceDriver(
   expression: ts.Expression | undefined,
   provenance: NativeProvenance,
+  expected?: BuiltInNodeResource,
 ):
   | NonNullable<
       Extract<DirectEffectObligation['evidence'], { kind: 'async-work-ownership' }>['builtInDriver']
     >
   | undefined {
   const factory = expression && knownCall(expression, provenance)
-  if (
-    !factory ||
-    factory.arguments.length < 1 ||
-    factory.arguments.length > 3 ||
-    factory.arguments.some(ts.isSpreadElement) ||
-    directFactory(factory.expression, provenance, processResourceOrigin) !== 'processDriver'
+  if (!factory || factory.arguments.length < 1 || factory.arguments.some(ts.isSpreadElement)) return
+  const resource = (expected ? [expected] : builtInNodeResources).find(
+    (candidate) =>
+      factory.arguments.length <= candidate.maximumArguments &&
+      directFactory(factory.expression, provenance, (node) =>
+        installedResourceFile(node.getSourceFile().fileName, candidate, ['.ts', '.d.ts']),
+      ) === candidate.factory,
   )
-    return
-  return {
-    kind: 'node-child-process',
-    factory: range(factory),
-    completion: 'successful-release-observes-direct-child-close',
-    assumption: 'standard-node-child-process-intrinsics',
-  }
+  if (resource) return { ...resource.evidence, factory: range(factory) }
 }
 
 type WaitBinding = 'runtime' | 'scope' | 'signal'
@@ -2810,14 +2807,14 @@ function inspectComponent(
         if (host?.borrowed.length) {
           hostBorrows.push({ ...host, contracts: ['borrow-no-retention'] })
         }
-        const requestedDriver =
-          fact.verdict === 'verified' &&
-          fact.ownership === 'framework-resource' &&
-          isInstalledProcessResource(fact.node.arguments[0], provenance)
-            ? fact.node.arguments[1]
+        const requestedResource =
+          fact.verdict === 'verified' && fact.ownership === 'framework-resource'
+            ? installedBuiltInResource(fact.node.arguments[0], provenance)
             : undefined
-        const driver = builtInResourceDriver(requestedDriver, provenance)
-        if (requestedDriver && !driver) {
+        const requestedDriver = requestedResource && fact.node.arguments[1]
+        const driver =
+          requestedResource && builtInResourceDriver(requestedDriver, provenance, requestedResource)
+        if (requestedResource && requestedDriver && !driver) {
           const location = range(requestedDriver)
           obligations.push({
             ...location,
@@ -2827,7 +2824,7 @@ function inspectComponent(
             verdict: 'unknown',
             evidence: {
               kind: 'unproved-resource-driver',
-              contract: 'node-child-process',
+              contract: requestedResource.evidence.kind,
               driver: location,
             },
           })
@@ -2836,7 +2833,12 @@ function inspectComponent(
               {
                 code: 'EFFECTS_RESOURCE_DRIVER_CONTRACT',
                 path: [],
-                message: 'The driver for ProcessResource lacks the installed processDriver contract.',
+                message:
+                  'The driver for ' +
+                  requestedResource.resource +
+                  ' lacks the installed ' +
+                  requestedResource.factory +
+                  ' contract.',
               },
               'unknown',
               location,

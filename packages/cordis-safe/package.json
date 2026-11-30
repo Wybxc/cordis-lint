@@ -11,6 +11,10 @@
     "./process": {
       "types": "./lib/effects/process-resource.d.ts",
       "default": "./lib/effects/process-resource.js"
+    },
+    "./worker": {
+      "types": "./lib/effects/worker-resource.d.ts",
+      "default": "./lib/effects/worker-resource.js"
     }
   },
   "files": [

@@ -15,6 +15,7 @@ on:
       - 'packages/eslint-plugin-cordis/**'
       - 'examples/agent-harness/**'
       - 'examples/dsh-windows-mcp/**'
+      - 'examples/dsh-prime-memory-worker/**'
       - 'examples/lifecycle-effects/**'
       - 'examples/managed-process/**'
       - 'benchmarks/corpora/lifecycle/**'
@@ -34,6 +35,7 @@ on:
       - 'packages/eslint-plugin-cordis/**'
       - 'examples/agent-harness/**'
       - 'examples/dsh-windows-mcp/**'
+      - 'examples/dsh-prime-memory-worker/**'
       - 'examples/lifecycle-effects/**'
       - 'examples/managed-process/**'
       - 'benchmarks/corpora/lifecycle/**'
@@ -65,5 +67,8 @@ jobs:
           opam-pin: false
       - run: opam install --yes rocq-prover=meta.1 rocq-core=9.3.0 rocq-stdlib=9.2.0
       - run: pnpm install --frozen-lockfile
+      - run: npm --prefix examples/dsh-prime-memory-worker/fixture ci --ignore-scripts --legacy-peer-deps
       - run: opam exec -- pnpm verify
+        env:
+          CORDIS_VERIFY_PRIME_WORKER: '1'
       - run: opam exec -- node verification/conformance/jelly-coverage-audit.mjs

@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto'
 import { readFileSync, realpathSync, statSync } from 'node:fs'
 import { dirname, isAbsolute, relative, resolve, sep } from 'node:path'
 import ts from 'typescript'
+import { builtInNodeResource } from './built-in-node-resource.js'
 import { analyzeEffectsSource, effectDeclarations } from './effects-source.js'
 import {
   capturedCallbackRegistrations,
@@ -253,6 +254,10 @@ export async function prepareJellyEffectsProject(
       if (builtInResource) {
         changed = true
         if (builtInResource.verdict === 'unknown') {
+          const driver =
+            obligation.evidence.kind === 'async-work-ownership' && obligation.evidence.builtInDriver
+          const subject =
+            'the installed ' + (driver ? builtInNodeResource(driver.kind).label : 'resource driver')
           diagnostics.push(
             sourceIssue(
               {
@@ -260,8 +265,10 @@ export async function prepareJellyEffectsProject(
                 path: [],
                 message:
                   builtInResource.missing === 'source'
-                    ? 'The installed process driver has no bound candidate coverage in this compiler program.'
-                    : 'Candidate coverage of the installed process driver is incomplete at ' +
+                    ? 'No candidate coverage is bound to ' + subject + ' in this compiler program.'
+                    : 'Candidate coverage of ' +
+                      subject +
+                      ' is incomplete at ' +
                       builtInResource.missing +
                       '.',
               },

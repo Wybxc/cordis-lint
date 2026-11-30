@@ -70,6 +70,11 @@ CL6024 leaves the driver contract Unknown when a managed acquisition of
 `ProcessResource` selects an opaque or structurally compatible custom driver.
 General resource ownership is checked independently.
 
+The same check recognizes the installed `workerDriver` for `WorkerResource`
+and for a startup acquisition. Its evidence records the successful-release
+contract for the exact Worker exit. The Worker script, any work that escapes
+its thread, and synchronous activation acquisitions require separate evidence.
+
 CL6009 identifies a supported callback path that submits a genuine
 `node:fs/promises.open` task and drops the corresponding completion. A
 `native-file-work` obligation includes the exact open site, helper path,
@@ -346,12 +351,12 @@ native contracts. A reported compensation route identifies the exact
 resource and its close call. Actual release depends on the host call
 succeeding. [Compare the SQLite and FileHandle experiments](../../evaluation/jelly-lifecycle/README.md#native-resource-handoff)
 
-For the installed `processDriver`, Jelly tracks which factory result reaches
-the acquire call and which private lease reaches the paired release method.
+For the installed `processDriver` and `workerDriver`, Jelly tracks which factory
+result reaches the acquire call and which private lease reaches the paired release method.
 The report records this coverage as `jellyCoverage` alongside the
 conditional source ownership verdict. When coverage is Unknown, CL6025
 identifies the missing route at the acquire call. Strict CLI and ESLint
-checks report this lack of evidence. Actual process exit and pipe closure
+checks report this lack of evidence. Worker exit, process exit and pipe closure
 are host observations. [Run the process comparison](../../evaluation/jelly-lifecycle/README.md#built-in-process-driver)
 
 Add `--publications` to `candidates` or a Jelly-backed `check --effects` to

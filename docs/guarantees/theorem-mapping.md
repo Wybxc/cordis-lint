@@ -40,6 +40,17 @@ and the upstream EDSL process primitive have separate host termination
 contracts. [Invocation resource theorem](../../verification/rocq/InvocationResourceTrace.v) ·
 [Process source conformance](../../verification/conformance/managed-process-source.mjs)
 
+The Worker exit gate checks successful invocation and startup releases
+against a host observation of the exact acquired thread. It checks the
+owner and ticket, requires exit before the success receipt, and delegates
+admission to the existing lifecycle checker. The conformance cases exercise
+an interrupted invocation with a real loopback server and a startup failure
+against the published Prime Memory SQLite Worker. The host authenticates
+the Node exit observation. Effects that outlive the thread require their
+own resource contract.
+[Worker exit theorem](../../verification/rocq/HostResourceExit.v) ·
+[Prime Memory comparison](../../examples/dsh-prime-memory-worker)
+
 After an accepted cancellation signal, the selected invocation's projected
 suffix contains no work starts or new reservations. A later successful
 acquisition must fulfill the same ticket that was already awaiting a reply

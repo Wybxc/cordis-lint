@@ -1,3 +1,4 @@
+import { addAbortListener } from 'node:events'
 import { types } from 'node:util'
 
 /** Capture an own or inherited data method without invoking accessors or proxy traps. */
@@ -15,4 +16,23 @@ export function driverMethod<Driver extends object, Name extends keyof Driver>(
     }
     return
   }
+}
+
+export function interruptible<Value>(pending: Promise<Value>, signal: AbortSignal): Promise<Value> {
+  return new Promise((resolve, reject) => {
+    const abort = addAbortListener(signal, () => {
+      abort[Symbol.dispose]()
+      reject(signal.reason)
+    })
+    void pending.then(
+      (value) => {
+        abort[Symbol.dispose]()
+        resolve(value)
+      },
+      (cause: unknown) => {
+        abort[Symbol.dispose]()
+        reject(cause)
+      },
+    )
+  })
 }
