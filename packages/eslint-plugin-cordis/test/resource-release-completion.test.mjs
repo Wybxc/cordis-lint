@@ -8,9 +8,13 @@ import ts from 'typescript'
 
 const factory = `
 export async function openImported() { // imported-factory
-  return {
-    read() { return 1 },
-    async close() {}, // imported-operation
+  try {
+    return {
+      read() { return 1 },
+      async close() {}, // imported-operation
+    }
+  } finally {
+    void 0
   }
 }
 `
@@ -29,6 +33,29 @@ function openWithOrdinaryClose() {
   return {
     read() { return 1 },
     close() { return Promise.resolve() },
+  }
+}
+function openWithFinalReturn() { // overridden-factory
+  try {
+    return openWithOrdinaryClose()
+  } finally {
+    return {
+      read() { return 1 },
+      async close() {}, // overridden-operation
+    }
+  }
+}
+function openWithCompetingReturns() {
+  try {
+    if (hostAllows()) throw 0
+    return openWithOrdinaryClose()
+  } catch {
+    return {
+      read() { return 1 },
+      async close() {},
+    }
+  } finally {
+    void 0
   }
 }
 type Lease = Awaited<ReturnType<typeof openLocal>>
@@ -85,6 +112,14 @@ defineComponent({ name: 'startup' }, ctx => {
     })
     await startup.acquire({ // ordinary-close
       acquire: () => openWithOrdinaryClose(),
+      release: (owned) => owned.close(),
+    })
+    await startup.acquire({ // overridden-return
+      acquire: () => openWithFinalReturn(), // overridden-acquire
+      release: (owned) => owned.close(), // overridden-close
+    })
+    await startup.acquire({ // competing-returns
+      acquire: () => openWithCompetingReturns(),
       release: (owned) => owned.close(),
     })
     const overridden = await startup.acquire({ // mutable-lease
@@ -189,6 +224,16 @@ test('managed driver release completion follows the exact owned method and its P
       disposition: 'joined',
     },
     {
+      scope: 'overridden-return',
+      phase: 'startup-scope',
+      acquire: 'overridden-acquire',
+      release: 'overridden-close',
+      site: 'overridden-close',
+      boundary: 'overridden-close',
+      verdict: 'verified',
+      disposition: 'joined',
+    },
+    {
       scope: 'call-joined',
       phase: 'handler',
       acquire: 'call-acquire',
@@ -216,6 +261,10 @@ test('managed driver release completion follows the exact owned method and its P
       assert.equal(evidence.factory.file, factoryFile)
       assert.equal(evidence.factory.line, lineOf(factory, 'imported-factory'))
       assertSite(evidence.operation, factoryFile, factory, 'imported-operation', 'async close() {}')
+    } else if (row.scope === 'overridden-return') {
+      assert.equal(evidence.factory.file, filename)
+      assert.equal(evidence.factory.line, lineOf(source, 'overridden-factory'))
+      assertSite(evidence.operation, filename, source, 'overridden-operation', 'async close() {}')
     } else {
       assert.equal(evidence.factory.file, filename)
       assert.equal(evidence.factory.line, lineOf(source, 'local-factory'))
@@ -232,7 +281,13 @@ test('managed driver release completion follows the exact owned method and its P
     assert.equal(evidence.boundary.line, lineOf(source, row.boundary), row.scope)
   }
 
-  for (const marker of ['wrong-owner', 'guarded', 'ordinary-close', 'mutable-lease']) {
+  for (const marker of [
+    'wrong-owner',
+    'guarded',
+    'ordinary-close',
+    'competing-returns',
+    'mutable-lease',
+  ]) {
     const matches = at(marker)
     assert.equal(matches.length, 1, marker)
     const [{ verdict, conditionalOn, evidence }] = matches

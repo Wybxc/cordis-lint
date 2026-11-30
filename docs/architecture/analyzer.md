@@ -12,6 +12,15 @@ TypeScript across the candidate frontends and records the coverage
 requirements that remain.
 [Shared semantics study](../../evaluation/shared-semantics/README.md)
 
+Startup lease coverage and managed release discovery use the same summary
+of successful returns. A normal finalizer preserves the returned allocation.
+An unconditional return from the finalizer supplies the replacement.
+Distinct possible results leave the source identity open. The startup
+client checks lease confinement and delivery to the matching release
+callback separately. Its result remains conditional on runtime admission.
+[Startup regression](../../packages/eslint-plugin-cordis/test/jelly-startup-coverage.test.mjs) ·
+[Managed release regression](../../packages/eslint-plugin-cordis/test/resource-release-completion.test.mjs)
+
 Local field tracking accepts fresh own-data records after checking how their
 aliases are used. Continuation, async work and native file release share the
 record construction and field bindings. Each client supplies the identity of

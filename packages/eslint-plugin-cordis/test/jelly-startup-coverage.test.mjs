@@ -180,3 +180,34 @@ test('startup source remains open for incomplete sequencing, unknown leases and 
     assert.equal(result.missing, 'source')
   }
 })
+
+test('startup lease coverage shares successful exits across protected acquisition and finalization', (context) => {
+  const protectedAcquire = 'try { return lease } catch (error) { release(lease); throw error }'
+  const preserved = fixture.replace(protectedAcquire, protectedAcquire + ' finally { void 0 }')
+  const [normal] = analyze(context, preserved).flows
+  assert.equal(normal?.drivers[0].lease.start, preserved.indexOf('{ n: 1 }'))
+
+  const overridden = fixture.replace(
+    protectedAcquire,
+    'try { return { n: 2 } } finally { return { n: 3 } }',
+  )
+  const [replacement] = analyze(context, overridden).flows
+  assert.equal(replacement?.drivers[0].lease.start, overridden.indexOf('{ n: 3 }'))
+
+  for (const variant of [
+    fixture
+      .replace(protectedAcquire, 'try { return { n: 2 } } finally { throw new Error() }')
+      .replace('read: () => lease.n', 'read: () => 0'),
+    fixture.replace(
+      protectedAcquire,
+      'try { return { n: 2 } } finally { if (Date.now() > 0) return { n: 3 } }',
+    ),
+    fixture.replace(protectedAcquire, protectedAcquire + ' finally { release(lease) }'),
+  ]) {
+    const { flows, startups, demands } = analyze(context, variant)
+    assert.deepEqual(flows, [])
+    const [result] = refineStartups(startups, auditJellyCoverageFacts(demands, demands))
+    assert.equal(result.verdict, 'unknown')
+    assert.equal(result.missing, 'source')
+  }
+})

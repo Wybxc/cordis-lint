@@ -16,6 +16,7 @@ import { ordinaryParameters } from './native-file-release.js'
 import { NativeProvenance, precedingConst } from './native-provenance.js'
 
 import { blockIn, ownDriver, propertyName, sameRelease } from './resource-driver-source.js'
+import { singleSuccessfulReturn } from './structured-control.js'
 
 type StartupRelation = 'startup-task' | 'startup-acquire' | 'startup-release' | 'startup-provision'
 type StartupDemand = JellyCoverageDemand & { readonly relation: StartupRelation }
@@ -65,19 +66,6 @@ function dataRecord(input: ts.Expression | undefined): ReadonlyMap<string, ts.Ex
   return fields
 }
 
-function cannotFallThrough(statement: ts.Statement | undefined): boolean {
-  if (!statement) return false
-  if (ts.isReturnStatement(statement) || ts.isThrowStatement(statement)) return true
-  if (ts.isBlock(statement)) return cannotFallThrough(statement.statements.at(-1))
-  if (ts.isIfStatement(statement)) {
-    return cannotFallThrough(statement.thenStatement) && cannotFallThrough(statement.elseStatement)
-  }
-  if (ts.isTryStatement(statement) && statement.catchClause && !statement.finallyBlock) {
-    return cannotFallThrough(statement.tryBlock) && cannotFallThrough(statement.catchClause.block)
-  }
-  return false
-}
-
 /** The finite driver may return one fresh data record and give that record to its inverse on failure. */
 function returnedLease(
   acquire: Callback,
@@ -86,15 +74,21 @@ function returnedLease(
 ): ts.ObjectLiteralExpression | undefined {
   const body = acquire.body
   if (!body) return
+  const open = Symbol()
+  let remaining = 32768
+  const unsupported = (): never => {
+    throw open
+  }
+  const tick = () => {
+    if (--remaining < 0) unsupported()
+  }
   let result: ts.Expression | undefined
-  if (ts.isBlock(body)) {
-    const returns: ts.ReturnStatement[] = []
-    immediateNodes(body, (node) => {
-      if (ts.isReturnStatement(node)) returns.push(node)
-    })
-    if (returns.length !== 1 || !cannotFallThrough(body.statements.at(-1))) return
-    result = returns[0].expression
-  } else result = body
+  try {
+    result = singleSuccessfulReturn(acquire, tick, unsupported)
+  } catch (cause) {
+    if (cause !== open) throw cause
+    return
+  }
   const value = result && unwrap(result)
   if (!value) return
   if (ts.isObjectLiteralExpression(value) && dataRecord(value)) return value

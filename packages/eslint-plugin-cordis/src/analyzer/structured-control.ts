@@ -192,7 +192,13 @@ export function singleSuccessfulReturn(callback: Callback, tick: () => void, uns
       return uniqueExits(
         completeProtected(pending, {
           ...(recovered && { catch: () => recovered }),
-          ...(finalized && { finally: () => finalized }),
+          ...(finalized && {
+            finally: () => {
+              // Charge each propagated exit before constructing the result paths.
+              for (let i = 0; i < finalized.length; i++) tick()
+              return finalized
+            },
+          }),
         }),
       )
     }
