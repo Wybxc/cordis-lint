@@ -20,6 +20,7 @@ import {
   valueSymbol,
 } from './lifecycle-value-flow.js'
 import { PlainRecordSyntax, simpleBindings, type PlainRecord } from './plain-record.js'
+import { advanceNormal, throughFinally } from './structured-control.js'
 
 export type ContinuationAnalysis =
   | { readonly verdict: 'verified'; readonly upperBound: 0 | 1; readonly helperCalls: number }
@@ -843,9 +844,7 @@ class AffineAnalysis {
   #block(statements: readonly ts.Statement[], state: State, joined: boolean): Exit[] {
     let paths: Exit[] = [this.#normal(state)]
     for (const statement of statements) {
-      paths = paths.flatMap((path) =>
-        path.exit === 'continue' ? this.#statement(statement, path.state, joined) : [path],
-      )
+      paths = advanceNormal(paths, (path) => this.#statement(statement, path.state, joined))
       if (!this.certificate) paths = this.#joinEquivalent(paths, statement)
       if (paths.length > 64) throw new Unknown(statement, 'analysis-limitation')
     }
@@ -942,10 +941,8 @@ class AffineAnalysis {
       this.certificate?.reject()
       const finallyBlock = node.finallyBlock
       if (this.#containsAuthority(finallyBlock, state)) throw new Unknown(finallyBlock)
-      return this.#block(node.tryBlock.statements, state, joined).flatMap((incoming) =>
-        this.#block(finallyBlock.statements, incoming.state, joined).map((finalizer) =>
-          finalizer.exit === 'continue' ? { ...incoming, state: finalizer.state } : finalizer,
-        ),
+      return throughFinally(this.#block(node.tryBlock.statements, state, joined), (pending) =>
+        this.#block(finallyBlock.statements, pending, joined),
       )
     }
     if (

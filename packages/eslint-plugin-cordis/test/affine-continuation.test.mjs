@@ -379,7 +379,7 @@ test('propagates helper completions through finally before certifying affine use
     },
     {
       name: 'a throwing finally leaves the second attempt unreachable',
-      helper: "try { void next(); throw 'original' } finally { throw 'replacement' }",
+      helper: "try { void next(); { if (true) throw 'original' } } finally { throw 'replacement' }",
       verdict: 'verified',
       result: /replacement/,
     },

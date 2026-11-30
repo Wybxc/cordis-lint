@@ -1,4 +1,5 @@
 import ts from 'typescript'
+import { literalPrimitive } from './effects-primitives.js'
 import { bindingsAreStable } from './effects-reachability.js'
 import {
   constInitializer,
@@ -7,6 +8,7 @@ import {
   unwrapNativeExpression,
   type NativeSourceRange,
 } from './native-provenance.js'
+import { finiteCompletion } from './structured-control.js'
 
 type Path = 'first-iteration' | 'next-iteration'
 
@@ -137,10 +139,16 @@ function fieldWrite(statement: ts.Statement, slot: Slot, provenance: NativeProve
 
 function earlyExit(statement: ts.Statement, inLoop: boolean) {
   const body = nestedStatements(statement)
-  return (
+  const [first] = body
+  if (
     body.length === 1 &&
-    (ts.isReturnStatement(body[0]) ||
-      (inLoop && (ts.isBreakStatement(body[0]) || ts.isContinueStatement(body[0])) && !body[0].label))
+    (ts.isReturnStatement(first) ||
+      (inLoop && (ts.isBreakStatement(first) || ts.isContinueStatement(first)) && !first.label))
+  )
+    return true
+  return (
+    finiteCompletion(statement, (value) => !!literalPrimitive(unwrapNativeExpression(value))) ===
+    'return'
   )
 }
 

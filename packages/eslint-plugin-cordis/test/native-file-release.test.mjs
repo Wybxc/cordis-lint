@@ -43,6 +43,15 @@ const Client = defineComponent({ name: 'file release boundary', requires: [Route
     void file.close()
     return 'done'
   })
+  routes.read('nested finally detached close', async (path) => {
+    const file = await open(path, 'r') // nested-finally-detached
+    try {
+      { if (true) return 'done' }
+    } finally {
+      void file.close()
+    }
+    return 'done'
+  })
   routes.read('promise alias', async (path) => {
     const file = await open(path, 'r') // saved-close
     const close = file.close()
@@ -158,6 +167,7 @@ test('exact file release checks source and authentic driver completion independe
     missing: 'missing-close',
     'finally-throw': 'joined-close',
     detached: 'detached-close',
+    'nested-finally-detached': 'detached-close',
     'saved-close': 'joined-close',
     wrong: 'wrong-handle',
     other: 'joined-close',
@@ -178,7 +188,7 @@ test('exact file release checks source and authentic driver completion independe
   assert.equal(releases.managed.conditionalOn, 'managed-file-admitted')
   assert.equal(releases.managed.evidence.ownership, 'managed-driver')
   assert.equal(releases['managed-detached'].evidence.physicalClose, undefined)
-  assert.equal(report.diagnostics.filter(({ stableCode }) => stableCode === 'CL6010').length, 4)
+  assert.equal(report.diagnostics.filter(({ stableCode }) => stableCode === 'CL6010').length, 5)
 
   const payload = join(root, 'report.txt')
   writeFileSync(payload, 'real file')

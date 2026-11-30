@@ -10,6 +10,7 @@ import {
 import type { NativeProvenance } from './native-provenance.js'
 import { localFileWorkCompletion } from './native-file-work.js'
 import { type PlainRecordSyntax, simpleBindings } from './plain-record.js'
+import { finiteCompletion } from './structured-control.js'
 
 export type FileRelease =
   | { readonly disposition: 'unresolved' | 'missing-close'; readonly boundary: ts.Node }
@@ -198,18 +199,6 @@ export function fileReleaseAfter(
     return { disposition: 'detached-close', boundary, close: attempt.call }
   }
 
-  // A refusal inferred through finally requires a known path into it. An
-  // opaque protected body may diverge, so its finalizer alone is no witness.
-  const reachesFinally = (block: ts.Block): boolean => {
-    for (const statement of block.statements) {
-      if (ts.isReturnStatement(statement) || ts.isThrowStatement(statement)) {
-        return !statement.expression || resolve(statement.expression) === 'literal'
-      }
-      if (!ts.isEmptyStatement(statement)) return false
-    }
-    return true
-  }
-
   const find = (
     statements: readonly ts.Statement[],
     prefix: readonly ts.Node[],
@@ -270,7 +259,7 @@ export function fileReleaseAfter(
         if (release.disposition === 'joined-close' || release.disposition === 'unresolved')
           return release
         if (
-          reachesFinally(statement.tryBlock) &&
+          finiteCompletion(statement.tryBlock, (input) => resolve(input) === 'literal') &&
           !statement.catchClause &&
           after.every(
             (item) =>

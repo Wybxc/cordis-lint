@@ -4,6 +4,7 @@ import type { Callback } from './effects-fragment.js'
 import { nativeEsm, staticMember, valueSymbol } from './lifecycle-value-flow.js'
 import type { NativeProvenance } from './native-provenance.js'
 import { simpleBindings } from './plain-record.js'
+import { finiteCompletion } from './structured-control.js'
 
 /** Authenticate the value import. Its behavior assumes the standard Node builtin. */
 export function nativeFileOpen(reference: ts.Identifier, provenance: NativeProvenance): boolean {
@@ -135,50 +136,66 @@ export function localFileWorkCompletion(
   const awaited = (node: ts.Expression) =>
     ts.isAwaitExpression(node) && (isJob(node.expression) || forwards(node.expression))
 
-  for (const [index, statement] of tail.entries()) {
-    if (ts.isReturnStatement(statement)) {
-      const value = statement.expression && unwrap(statement.expression)
-      if (value && (isJob(value) || forwards(value))) return { kind: 'returned', at: statement }
-      if (value && awaited(value)) return { kind: 'awaited', at: value }
-      if (!value || read(value) === 'literal') return { kind: 'discarded', at: statement }
+  let remaining = 64
+  function scan(statements: readonly ts.Statement[]): LocalCompletion | undefined {
+    for (const [index, statement] of statements.entries()) {
+      if (--remaining < 0) return
       if (
-        ts.isCallExpression(value) &&
-        value.arguments.length === 1 &&
-        read(value.arguments[0]) === 'literal' &&
-        standardResolve(value)
+        ts.isTryStatement(statement) &&
+        !statement.catchClause &&
+        statement.finallyBlock &&
+        finiteCompletion(statement.tryBlock, (input) => read(input) === 'literal')
       ) {
-        return { kind: 'discarded', at: statement, promiseIntrinsic: true }
+        const completion = scan(statement.finallyBlock.statements)
+        // Only an actual await inside the finally body establishes a join here.
+        // A returned Promise or an open completion still needs external evidence.
+        return completion?.kind === 'awaited' ? completion : undefined
       }
-      return
-    }
-    if (ts.isExpressionStatement(statement)) {
-      const value = unwrap(statement.expression)
-      if (awaited(value)) return { kind: 'awaited', at: value }
-      const next = tail[index + 1]
+      if (ts.isReturnStatement(statement)) {
+        const value = statement.expression && unwrap(statement.expression)
+        if (value && (isJob(value) || forwards(value))) return { kind: 'returned', at: statement }
+        if (value && awaited(value)) return { kind: 'awaited', at: value }
+        if (!value || read(value) === 'literal') return { kind: 'discarded', at: statement }
+        if (
+          ts.isCallExpression(value) &&
+          value.arguments.length === 1 &&
+          read(value.arguments[0]) === 'literal' &&
+          standardResolve(value)
+        ) {
+          return { kind: 'discarded', at: statement, promiseIntrinsic: true }
+        }
+        return
+      }
+      if (ts.isExpressionStatement(statement)) {
+        const value = unwrap(statement.expression)
+        if (awaited(value)) return { kind: 'awaited', at: value }
+        const next = statements[index + 1]
+        if (
+          ts.isVoidExpression(value) &&
+          forwards(value.expression) &&
+          next &&
+          ts.isReturnStatement(next) &&
+          (!next.expression || read(next.expression) === 'literal')
+        ) {
+          return { kind: 'discarded', at: value }
+        }
+        return
+      }
       if (
-        ts.isVoidExpression(value) &&
-        forwards(value.expression) &&
-        next &&
-        ts.isReturnStatement(next) &&
-        (!next.expression || read(next.expression) === 'literal')
+        !ts.isVariableStatement(statement) ||
+        (statement.declarationList.flags & ts.NodeFlags.BlockScoped) !== ts.NodeFlags.Const
       ) {
-        return { kind: 'discarded', at: value }
+        return
       }
-      return
+      for (const binding of statement.declarationList.declarations) {
+        if (!binding.initializer) return
+        const value = unwrap(binding.initializer)
+        if (awaited(value)) return { kind: 'awaited', at: value }
+        const resolved = read(value)
+        if (!resolved || !bind(binding.name, resolved)) return
+      }
     }
-    if (
-      !ts.isVariableStatement(statement) ||
-      (statement.declarationList.flags & ts.NodeFlags.BlockScoped) !== ts.NodeFlags.Const
-    ) {
-      return
-    }
-    for (const binding of statement.declarationList.declarations) {
-      if (!binding.initializer) return
-      const value = unwrap(binding.initializer)
-      if (awaited(value)) return { kind: 'awaited', at: value }
-      const resolved = read(value)
-      if (!resolved || !bind(binding.name, resolved)) return
-    }
+    return { kind: 'discarded', at: statements.at(-1) ?? declaration }
   }
-  return { kind: 'discarded', at: tail.at(-1) ?? declaration }
+  return scan(tail)
 }

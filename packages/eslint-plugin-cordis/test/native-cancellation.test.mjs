@@ -55,6 +55,14 @@ export function openQueue(host: { ready(): Promise<string[]> }) {
   assert.ok(
     safe.every(({ assumptions }) => assumptions.includes('cancel-write-during-selected-suspension')),
   )
+  const nested = states("if (marker.status !== 'running') { if (false) {} else { return false } }")
+  assert.deepEqual(phases(nested), paths('fenced'))
+  const opaque = states("if (marker.status !== 'running') { if (entry.length === 0) return false }")
+  assert.deepEqual(phases(opaque), paths('unresolved'))
+  assert.ok(opaque.every(({ reason }) => reason.includes('opaque guard')))
+  for (const exit of ['break', 'continue']) {
+    assert.deepEqual(phases(states("if (marker.status !== 'running') " + exit)), paths('fenced'))
+  }
   assert.deepEqual(
     phases(states("if (marker.status !== 'running') return deliver(entry)")),
     paths('unresolved'),

@@ -17,6 +17,7 @@ async function wait(opening: Promise<FileHandle>, _after: unknown) {
   try { return await file.readFile('utf8') } finally { await file.close() }
 }
 function fail(): never { throw new Error('abrupt argument') }
+declare function observe(input: unknown): void
 
 defineComponent({ name: 'native file owner', requires: [Routes] }, ctx => {
   const routes = ctx.use(Routes)
@@ -53,6 +54,26 @@ defineComponent({ name: 'native file owner', requires: [Routes] }, ctx => {
     const file = await promise
     await file.close()
     return 'done'
+  })
+  routes.read('join after pending nested completion', async (path) => {
+    const pending = hostOpen(path, 'r') // finally-join
+    try {
+      { if (true) return 'from try' }
+    } finally {
+      const file = await pending
+      await file.close()
+    }
+    return 'done'
+  })
+  routes.read('opaque prefix before finalizer', async (path) => {
+    const pending = hostOpen(path, 'r') // finally-open
+    try {
+      observe(path)
+      return 'from try'
+    } finally {
+      const file = await pending
+      await file.close()
+    }
   })
   routes.read('detached through alias', (path) => {
     const pending = hostOpen(path, 'r') // dropped
@@ -105,6 +126,8 @@ test('native file completion follows its exact local job across only supported s
     ['earlier-owner', 'unknown', undefined, 'unresolved'],
     ['helper-owner', 'unknown', undefined, 'unresolved'],
     ['alias', 'verified', 'native-file-start', 'joined'],
+    ['finally-join', 'verified', 'native-file-start', 'joined'],
+    ['finally-open', 'unknown', undefined, 'unresolved'],
     ['dropped', 'refuted', 'native-file-start', 'detached'],
   ])
   const failures = report.diagnostics.filter(({ stableCode }) => stableCode === 'CL6009')
