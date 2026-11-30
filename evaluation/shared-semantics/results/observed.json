@@ -1,0 +1,70 @@
+[
+  {
+    "scenario": "complete",
+    "events": [
+      "open",
+      "prepare-start",
+      "prepare-finish",
+      "next",
+      "close-start",
+      "close-finish",
+      "return"
+    ],
+    "observed": {
+      "affine": true,
+      "resource": true,
+      "cleanupJoined": true,
+      "noNewWorkAfterCancellation": true
+    }
+  },
+  {
+    "scenario": "prepare throws",
+    "events": ["open", "close-start", "close-finish", "throw"],
+    "observed": {
+      "affine": true,
+      "resource": true,
+      "cleanupJoined": true,
+      "noNewWorkAfterCancellation": true
+    }
+  },
+  {
+    "scenario": "cancel while preparing",
+    "events": [
+      "open",
+      "prepare-start",
+      "cancel",
+      "prepare-finish",
+      "close-start",
+      "close-finish",
+      "throw"
+    ],
+    "observed": {
+      "affine": true,
+      "resource": true,
+      "cleanupJoined": true,
+      "noNewWorkAfterCancellation": true
+    }
+  },
+  {
+    "scenario": "repeat after cancellation",
+    "events": [
+      "open",
+      "prepare-start",
+      "cancel",
+      "prepare-finish",
+      "next-after-cancel",
+      "prepare-start",
+      "prepare-finish",
+      "next-after-cancel",
+      "close-start",
+      "return",
+      "close-finish"
+    ],
+    "observed": {
+      "affine": false,
+      "resource": true,
+      "cleanupJoined": false,
+      "noNewWorkAfterCancellation": false
+    }
+  }
+]

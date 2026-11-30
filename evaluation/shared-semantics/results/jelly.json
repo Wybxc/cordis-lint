@@ -1,0 +1,159 @@
+{
+  "engine": {
+    "revision": "62e60eb4fd5b991c5bf4cfc992f018984f560ea4",
+    "version": "0.13.0",
+    "packageLockSha256": "838af135ad811d64e4c12cbe3753e1227d97eb21ba38e827333c07d25d41c441",
+    "compiledJavaScriptSha256": "8543699d8b9f121c7248e0f39d45f692da9e3bae96eba9a2aff9b2c38cbe14f0"
+  },
+  "diagnostics": {
+    "errors": 0,
+    "warnings": 0,
+    "incomplete": false
+  },
+  "calls": [
+    {
+      "file": "fixture/workflow.ts",
+      "start": 266,
+      "end": 281,
+      "expression": "open(path, 'r')",
+      "status": "mapped",
+      "targets": [],
+      "external": true,
+      "native": false
+    },
+    {
+      "file": "fixture/workflow.ts",
+      "start": 307,
+      "end": 326,
+      "expression": "prepare(file, fail)",
+      "status": "mapped",
+      "targets": [
+        {
+          "file": "fixture/prepare.ts",
+          "start": 59,
+          "end": 192
+        }
+      ],
+      "external": false,
+      "native": false
+    },
+    {
+      "file": "fixture/workflow.ts",
+      "start": 346,
+      "end": 369,
+      "expression": "signal.throwIfAborted()",
+      "status": "mapped",
+      "targets": [],
+      "external": false,
+      "native": false
+    },
+    {
+      "file": "fixture/workflow.ts",
+      "start": 389,
+      "end": 413,
+      "expression": "bindNext({ next }, file)",
+      "status": "mapped",
+      "targets": [
+        {
+          "file": "fixture/prepare.ts",
+          "start": 201,
+          "end": 326
+        }
+      ],
+      "external": false,
+      "native": false
+    },
+    {
+      "file": "fixture/workflow.ts",
+      "start": 431,
+      "end": 439,
+      "expression": "invoke()",
+      "status": "mapped",
+      "targets": [
+        {
+          "file": "fixture/prepare.ts",
+          "start": 303,
+          "end": 324
+        }
+      ],
+      "external": false,
+      "native": false
+    },
+    {
+      "file": "fixture/workflow.ts",
+      "start": 500,
+      "end": 512,
+      "expression": "file.close()",
+      "status": "mapped",
+      "targets": [],
+      "external": true,
+      "native": false
+    },
+    {
+      "file": "fixture/workflow.ts",
+      "start": 680,
+      "end": 695,
+      "expression": "open(path, 'r')",
+      "status": "mapped",
+      "targets": [],
+      "external": true,
+      "native": false
+    },
+    {
+      "file": "fixture/workflow.ts",
+      "start": 754,
+      "end": 774,
+      "expression": "prepare(file, false)",
+      "status": "mapped",
+      "targets": [
+        {
+          "file": "fixture/prepare.ts",
+          "start": 59,
+          "end": 192
+        }
+      ],
+      "external": false,
+      "native": false
+    },
+    {
+      "file": "fixture/workflow.ts",
+      "start": 787,
+      "end": 797,
+      "expression": "next(file)",
+      "status": "mapped",
+      "targets": [],
+      "external": false,
+      "native": false
+    },
+    {
+      "file": "fixture/workflow.ts",
+      "start": 853,
+      "end": 865,
+      "expression": "file.close()",
+      "status": "mapped",
+      "targets": [],
+      "external": true,
+      "native": false
+    },
+    {
+      "file": "fixture/prepare.ts",
+      "start": 179,
+      "end": 190,
+      "expression": "file.stat()",
+      "status": "mapped",
+      "targets": [],
+      "external": true,
+      "native": false
+    },
+    {
+      "file": "fixture/prepare.ts",
+      "start": 309,
+      "end": 324,
+      "expression": "cell.next(file)",
+      "status": "mapped",
+      "targets": [],
+      "external": false,
+      "native": false
+    }
+  ]
+}

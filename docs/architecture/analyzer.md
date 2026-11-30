@@ -1,5 +1,12 @@
 # Analyzer
 
+The source checks share structured completion rules for sequential statements
+and finalizers. Each property still tracks its own domain facts, including
+continuation use, file identity and task ownership. The adaptation study
+replays one mixed TypeScript example across the candidate frontends and records
+the coverage requirements that remain.
+[Shared semantics study](../../evaluation/shared-semantics/README.md)
+
 The TypeScript frontend authenticates imported plan constructors against the built `cordis-safe` package. It lowers supported literal declarations to immutable data and invokes the same
 checker used by the runtime. Source ranges are retained for diagnostics.
 

@@ -1,0 +1,136 @@
+{
+  "environment": {
+    "node": "24.22.3",
+    "platform": "darwin",
+    "arch": "arm64",
+    "typescript": "5.9.3"
+  },
+  "fixtureSha256": {
+    "workflow.ts": "07e34a273fd0da949c10fa369ccd81055a3727ddd8f76e4553e24fc80c8a8e94",
+    "prepare.ts": "66a3afacdd411931dcd75990170d64c50aaf6ae145ab406e04fa8b1f9147286a"
+  },
+  "officialSource": {
+    "repository": "https://gitcode.com/openharmony-sig/arkanalyzer",
+    "revision": "8ac9038290c0a188299f79df6fc7b45892acfcea",
+    "manifestVersion": "2.0.0-beta.2",
+    "license": "Apache-2.0"
+  },
+  "methodology": "One native macOS Node process per earlier variant measured by /usr/bin/time -l, including startup. Install was npm install --ignore-scripts --no-audit --no-fund --save-exact; elapsed values are single runs including registry and cache effects. Installed sizes are du -sh, rounded. No fixture code was executed.",
+  "releases": {
+    "stable": {
+      "version": "1.0.96",
+      "integrity": "sha512-L4HJYWeja+oAki7P8pPpF4cknoLYspB4An7XoQmskX1fM5na7efSCk9cesgfD1xH6t9Ao8US3Tx9Tju1vzG85w==",
+      "declaredRuntimeDependencies": {
+        "commander": "13.1.0",
+        "log4js": "6.9.1"
+      },
+      "bundledTypeScript": "ohos-typescript 4.9.5-r4",
+      "installedPackages": 13,
+      "installedDiskSize": "15 MiB",
+      "install": {
+        "wallSeconds": 1.73,
+        "maxResidentBytes": 145096704
+      },
+      "rawNodeNext": {
+        "wallSeconds": 0.7,
+        "maxResidentBytes": 166281216
+      },
+      "emittedES2022": {
+        "wallSeconds": 0.58,
+        "maxResidentBytes": 156876800
+      },
+      "extensionlessControl": {
+        "wallSeconds": 0.5,
+        "maxResidentBytes": 151601152
+      }
+    },
+    "beta": {
+      "version": "2.0.0-beta.2",
+      "integrity": "sha512-/KMXXUu5645vfyQfDi5GnRc3ec27mNSiosSXMqbJWLCYbOcRP2Pz5OpZf1gjVQgawnBL2uPvMGuMrbd7Vs3ouA==",
+      "installedPackages": 13,
+      "installedDiskSize": "16 MiB",
+      "install": {
+        "wallSeconds": 9.01,
+        "maxResidentBytes": 135479296
+      },
+      "rawNodeNext": {
+        "wallSeconds": 0.77,
+        "maxResidentBytes": 171491328
+      },
+      "emittedES2022": {
+        "wallSeconds": 0.66,
+        "maxResidentBytes": 171016192
+      },
+      "rawEdges": {
+        "cha": 1,
+        "rta": 0
+      },
+      "emittedEdges": {
+        "cha": 5,
+        "rta": 5
+      }
+    }
+  },
+  "stableObservations": {
+    "rawNodeNext": {
+      "files": ["prepare.ts", "workflow.ts"],
+      "chaEdges": 1,
+      "rtaEdges": 0,
+      "esmCalls": "prepare, bindNext and the returned invoke target unresolved"
+    },
+    "emittedES2022": {
+      "cha": 5,
+      "rta": 5,
+      "localEdges": [
+        "execute -> prepare",
+        "execute -> bindNext",
+        "execute -> bindNext returned closure",
+        "repeated -> prepare"
+      ],
+      "otherEdge": "prepare -> TypeError constructor",
+      "unresolved": [
+        "Node fs/promises.open",
+        "FileHandle.close",
+        "AbortSignal.throwIfAborted",
+        "externally supplied cell.next"
+      ],
+      "mappedTsLines": {
+        "guard": 14,
+        "returnedClosure": 16,
+        "awaitedClose": 20,
+        "detachedClose": 38
+      }
+    },
+    "extensionlessControl": {
+      "cha": 7,
+      "rta": 5,
+      "diagnosticChange": "One staged import from './prepare.js' to './prepare'; original fixture bytes unchanged.",
+      "resolvesSameFourLocalEdges": true
+    },
+    "controlFlow": {
+      "executeTraps": [
+        {
+          "protected": [1],
+          "handlers": [4]
+        },
+        {
+          "protected": [4],
+          "handlers": [5]
+        }
+      ],
+      "repeatedTraps": [
+        {
+          "protected": [1, 2, 3],
+          "handlers": [6]
+        }
+      ],
+      "repeatedExplicitExceptionalEdges": [[3, 6]],
+      "explicitNormalEdgeFromPrepareThrow": [2],
+      "notes": [
+        "The IR preserves the aliased prepare Promise, await, cancellation guard, catch/rethrow, and two finally copies.",
+        "The repeated loop awaits prepare and next, then issues a close without an await. The loop body lies in a protected region but has no explicit exceptional edge in the BasicBlock view.",
+        "The closure has explicit captured file and cell fields. ArkAwaitExpr preserves the expression and source position. The observations do not establish async resumption, cancellation or resource ownership semantics."
+      ]
+    }
+  }
+}

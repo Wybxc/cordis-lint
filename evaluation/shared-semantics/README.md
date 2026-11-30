@@ -1,0 +1,175 @@
+# Shared control semantics for the lifecycle analyzer
+
+The analyzer needs to know whether a call returned, threw or suspended before
+it can reason about resources or permissions. This study tests which parts of
+that reasoning can be reused. It compares the exact analyzer at
+[`e596ca1`](https://github.com/Wybxc/cordis-lint/commit/e596ca14f2dfa6165af918995b57479791fdf54e)
+with the shared completion implementation and runs external tools on the same
+two TypeScript modules.
+
+## One program, four obligations
+
+[`execute`](fixture/workflow.ts) awaits a file, starts preparation in an
+imported helper, joins its promise and checks cancellation. A closure returned
+from a second helper calls the continuation through an object field. The
+protected body can return or throw. The finalizer awaits the exact handle's
+close. `repeated` calls the continuation in a loop without a cancellation
+fence and starts the same close without awaiting it.
+
+[`observe.mjs`](observe.mjs) executes TypeScript's ordinary ES2022 output on
+Node. It instruments one real FileHandle per scenario, schedules cancellation
+before preparation returns, and holds close settlement on a barrier. The
+instrumented host checks the handle identity. The following observations are
+lower evidence for those executions. They contribute no static certifications.
+
+| Execution                                     | Continuation attempts | Cleanup joined on exit | Work after the cancellation fence |
+| --------------------------------------------- | --------------------: | ---------------------- | --------------------------------- |
+| Successful `execute`                          |                     1 | Yes                    | No cancellation delivered         |
+| Preparation throws                            |                     0 | Yes                    | No cancellation delivered         |
+| Cancel while preparing                        |                     0 | Yes                    | None                              |
+| `repeated`, two iterations after cancellation |                     2 | No                     | Both continuation calls           |
+
+In every execution the observer eventually lets the exact handle close and
+checks its physical descriptor. The last row can settle the outer promise
+while the descriptor is still open, even though the later release succeeds.
+The observer also checks that the host work in preparation settles before the
+close starts. These facts distinguish close invocation, physical settlement,
+and whether the caller waits for settlement. The example covers the
+obligation before ownership transfer. Transfer to a managed driver is
+covered separately in the existing handoff tests.
+[FileHandle transfer cases](../../packages/eslint-plugin-cordis/test/native-file-handoff.test.mjs)
+[Observed events](results/observed.json)
+
+## Candidate tools
+
+| Candidate                           | Result on the shared input                                                                                                                                                                                                 | Evidence still required                                                                                                                                                                                                                                |
+| ----------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Jelly 0.13.0 at `62e60eb`           | Resolves all four authored local call edges from the original TypeScript, including the returned closure. Twelve call sites map to authenticated ranges.                                                                   | Feasible abrupt paths, Promise settlement, host cancellation and exact resource ownership.                                                                                                                                                             |
+| ArkAnalyzer 1.0.96 and 2.0.0-beta.2 | Produces CFG blocks, explicit await, captures and traps. The unmodified NodeNext input loses the `./prepare.js` to `prepare.ts` links. Standard ES2022 emission and source maps recover four local edges on both versions. | Even on emitted JavaScript, the normal graph includes a successor after an explicit throw in `prepare`. The explicit exceptional-successor API exposes fewer protected edges than the trap table. No suspension or resumption distinction was exposed. |
+| Google JSIR at `3647ea7`            | The native CLI rejects both raw TypeScript modules. Both emitted ESM modules lower and round-trip. The 37 checked pairs of endpoints map back to the authored TypeScript.                                                  | The constant-propagation result marks the `execute` catch region unreachable, although the independently executed failure enters it. Await nodes expose no settlement branches. These dataflow results cannot supply exception coverage.               |
+| Gillian at `9f4297c`                | The JS frontend is explicitly an ES5 instantiation. Its Flow AST adapter rejects `await`. The module adapter models CommonJS.                                                                                              | Running the shared ESM fixture requires a frontend and proof for async/ESM preservation. This is a source-level compatibility check. The tool was not built for this study.                                                                            |
+
+Jelly remains the candidate source. The TypeScript compiler already supplies
+authored symbol identity, NodeNext resolution and locations. Keep that frontend
+for the shared completion layer. ArkIR and JSIR are useful representations for
+exploratory queries. Both would require independently checked exception and
+suspension coverage before providing certification evidence. Gillian's
+separation of concrete, symbolic and abstract semantics informs the evidence
+interface. Its current JS frontend does not meet this input requirement.
+
+The measurements used Node 24.22.3 and workspace TypeScript 5.9.3. ArkAnalyzer
+installed in a separate directory with its own lockfile. Its stable raw probe
+ran in about 0.32 s and used a peak of 156 MiB. The beta raw probe ran in 0.77 s
+and used about 163 MiB. The official JSIR Docker image took about 514 s to build
+on Linux ARM64 and occupied 224 MB. These are environment-specific observations
+with distinct work scopes. ArkAnalyzer and JSIR use Apache-2.0. Jelly and
+Gillian use BSD-3-Clause. Gillian-JS depends on OCaml, Dune and a pinned Flow
+parser. The core implementation adds no engine dependency.
+[ArkAnalyzer measurements](results/ark.json) · [JSIR measurements](results/jsir.json) ·
+[Jelly observations](results/jelly.json) ·
+[JSIR implementation](https://github.com/google/jsir/blob/3647ea7b49fb37daab24ae887e3030ada1bbb35f/maldoca/js/ir/analyses/dataflow_analysis.h#L1475-L1500) ·
+[Gillian JavaScript lowering](https://github.com/GillianPlatform/Gillian/blob/9f4297c6fc9b4abb8f92d74308bb543bf392f642/Gillian-JS/JS_Parser/src/OfFlow.ml#L285-L298)
+
+## Production migration
+
+[`structured-control.ts`](../../packages/eslint-plugin-cordis/src/analyzer/structured-control.ts)
+now handles two pieces of control semantics.
+
+- Sequential evaluation advances normal paths and keeps pending returns and
+  throws. A normal finalizer resumes the pending completion with the new
+  state. A return or throw from the finalizer replaces the pending completion.
+  The affine continuation client delegates both operations to the shared code.
+- A finite completion query recognizes nested blocks, literal branches and
+  locally checked abrupt expressions. File release uses it to determine
+  whether a candidate failure reaches cleanup. Async work uses it to establish
+  a join in the finalizer. Cancellation uses the same query to recognize a
+  guard with a provable nested return.
+
+The clients retain separate facts about token use, file identity, task
+ownership and cancellation cells. In the new source regressions, a nested
+finite return makes a previously open FileHandle work site report a joined
+promise and lets the release checker refute a detached close. The opaque
+protected-body control stays Unknown. Two real DSH cancellation tests pass
+and the original unfenced paths stay Unknown.
+
+The baseline audit found additional duplication. Continuation, async work
+and resource release still represent lexical values and object aliases in
+separate domains. The cancellation matcher still resolves the mutable cell
+and identifies suspension locally. The generic resource handoff contracts and
+the FileHandle analyzer have separate protected-region checks. Jelly coverage
+can corroborate exact caller slots, as in the Agent Harness handoff, while
+the ordinary source analysis determines the obligation. On the baseline
+Agent Harness both modes returned 74 Verified and 148 Unknown out of 222.
+DSH's native cancellation report returned three Unknowns, including its two
+unfenced slices. These results identify where replacing source logic would
+matter. [Continuation walker](../../packages/eslint-plugin-cordis/src/analyzer/effects-continuation.ts) ·
+[Async ownership](../../packages/eslint-plugin-cordis/src/analyzer/effects-async.ts) ·
+[Generic handoff](../../packages/eslint-plugin-cordis/src/analyzer/resource-handoff-source.ts) ·
+[Jelly coverage](../../packages/eslint-plugin-cordis/src/analyzer/jelly-coverage.ts)
+
+| Frozen corpus             | Satisfying cases verified, baseline and candidate | Violating cases refuted, baseline and candidate |
+| ------------------------- | ------------------------------------------------: | ----------------------------------------------: |
+| Continuation relevance    |                                               7/8 |                                             3/8 |
+| Async ownership           |                                               6/6 |                                             1/5 |
+| Native FileHandle release |                                               0/3 |                                             0/3 |
+
+No false certifications or false refutations were measured in those corpus
+runs. Across three continuation workers per variant, median analysis time
+was 777 ms on the baseline and 791 ms on the candidate. Peak RSS medians were
+307 MiB and 306 MiB. A single native release worker on each version took
+769 ms and 739 ms, with 295 MiB and 293 MiB peak RSS. These samples establish a
+cost baseline and are too small for a performance conclusion. The observed
+precision gains are in the added source regressions. The frozen corpus labels
+were left intact.
+
+The [Rocq evidence model](../../verification/rocq/AnalysisEvidence.v) proves
+that feasible lower and covered upper relations compose through the same
+midpoint with compatible resumption guards. It also proves that a normal
+finalizer retains the pending completion and that an abrupt finalizer
+replaces it. Verified and Refuted cannot both hold under the stated
+inclusions. Constructing the inclusions from arbitrary source, including
+unknown calls and arbitrary Promise thenables, remains open. A candidate edge
+or successful runtime execution alone cannot establish an upper relation.
+
+## Reproduce
+
+Run from the repository root with the workspace packages built.
+
+```sh
+pnpm build
+node evaluation/shared-semantics/observe.mjs
+CORDIS_JELLY_ROOT=/path/to/pinned/jelly node evaluation/shared-semantics/jelly-probe.mjs
+
+ark_dir=$(mktemp -d)
+npm --prefix "$ark_dir" install --save-exact --ignore-scripts arkanalyzer@1.0.96
+node evaluation/shared-semantics/ark-probe.cjs --install "$ark_dir"
+
+node evaluation/shared-semantics/jsir.mjs /path/to/native/jsir_gen
+```
+
+Use the official `google/jsir` Dockerfile at the tested revision for the JSIR
+build. The probe accepts a wrapper around `jsir_gen` when the binary runs
+inside a container. The wrapper needs access to the scratch file paths used
+by the probe.
+
+To reproduce the frozen comparison with a single installed runtime and
+TypeScript, build the baseline analyzer from Git and point the existing
+corpus runners at it.
+
+```sh
+baseline=$(mktemp -d)
+git archive e596ca1 packages/eslint-plugin-cordis tsconfig.base.json | tar xf - -C "$baseline"
+ln -s "$PWD/node_modules" "$baseline/node_modules"
+ln -s "$PWD/packages/eslint-plugin-cordis/node_modules" \
+  "$baseline/packages/eslint-plugin-cordis/node_modules"
+node node_modules/typescript/bin/tsc -p "$baseline/packages/eslint-plugin-cordis/tsconfig.json"
+for corpus in continuation-relevance async-ownership native-file-release; do
+  node "benchmarks/corpora/$corpus/compare.mjs" \
+    --baseline "$baseline/packages/eslint-plugin-cordis/lib/analyzer/index.js"
+done
+```
+
+The next migration boundary is shared call, identity and suspension semantics
+for functions containing both owned resources and escaped callbacks. That work
+needs scoped concrete witnesses and a checked upper summary for external
+behavior. The four-property fixture remains a joint test of the semantics.

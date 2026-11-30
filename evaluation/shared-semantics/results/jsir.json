@@ -1,0 +1,64 @@
+{
+  "engine": "google/jsir",
+  "expectedRevision": "3647ea7b49fb37daab24ae887e3030ada1bbb35f",
+  "typescript": "5.9.3",
+  "modules": [
+    {
+      "module": "workflow.ts",
+      "sha256": "07e34a273fd0da949c10fa369ccd81055a3727ddd8f76e4553e24fc80c8a8e94",
+      "rawTypeScript": {
+        "exitCode": 1,
+        "diagnostic": "INTERNAL: MALDOCA_RET_CHECK failure (maldoca/js/ir/jsir_gen_lib.cc:360) RunPasses(pass_configs, pass_context, &babel, &mlir_context) returned INVALID_ARGUMENT: Unexpected token, expected \",\" (1:20) [pass='JsSourceToAstString']"
+      },
+      "emittedJavaScript": {
+        "irOperations": {
+          "jsir.import_declaration": 2,
+          "jsir.export_named_declaration": 2,
+          "jshir.try_statement": 2,
+          "jshir.catch_clause": 1,
+          "jsir.call_expression": 10,
+          "jsir.await_expression": 7,
+          "jsir.return_statement": 2,
+          "jsir.throw_statement": 1,
+          "jshir.for_statement": 1,
+          "jsir.unary_expression": 1
+        },
+        "roundTripSourceMap": {
+          "observed": 29,
+          "bothEndpoints": 29
+        },
+        "constantPropagation": {
+          "emittedOutput": true,
+          "catchEntryStates": ["not executable"]
+        }
+      }
+    },
+    {
+      "module": "prepare.ts",
+      "sha256": "66a3afacdd411931dcd75990170d64c50aaf6ae145ab406e04fa8b1f9147286a",
+      "rawTypeScript": {
+        "exitCode": 1,
+        "diagnostic": "INTERNAL: MALDOCA_RET_CHECK failure (maldoca/js/ir/jsir_gen_lib.cc:360) RunPasses(pass_configs, pass_context, &babel, &mlir_context) returned INVALID_ARGUMENT: Unexpected token, expected \"from\" (1:12) [pass='JsSourceToAstString']"
+      },
+      "emittedJavaScript": {
+        "irOperations": {
+          "jsir.export_named_declaration": 2,
+          "jsir.call_expression": 2,
+          "jsir.await_expression": 1,
+          "jsir.return_statement": 1,
+          "jsir.throw_statement": 1,
+          "jsir.arrow_function_expression": 1
+        },
+        "roundTripSourceMap": {
+          "observed": 8,
+          "bothEndpoints": 8
+        },
+        "constantPropagation": {
+          "emittedOutput": true,
+          "catchEntryStates": []
+        }
+      }
+    }
+  ],
+  "lifecycleVerdict": "unknown"
+}
