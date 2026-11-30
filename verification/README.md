@@ -1953,6 +1953,20 @@ runs, including runs with a fresh transpilation cache. The upstream
 Linux process and network-isolation checks were outside the macOS run.
 [Upstream Pet EDSL rewrite](https://github.com/alpha-beta-eta/cordis-rocq/commit/032379a3b125f183d25b74e6999f0673faa9f05c)
 
+The `a3b26a8` revision composes hygienic keys with three extensions
+separately. `KeysAsync.ka_step` identifies the core step under either
+order of key lifting and external-read unfolding for a fixed world.
+`KeysOptional.kowf_reachable` and `KeysIntersect.kiwf_reachable` preserve
+well-formedness for scoped optional capture and reaction-dependent
+intersection lifetimes. The core, errors and keys builds pass, and the
+Rocq kernel checks all three new libraries. The optional and intersection
+safety results are closed under the global context. The table equalities
+and conservativity lemmas use the existing dependent functional
+extensionality axiom. Combined progress, termination and confluence still
+require separate results. Relating a TypeScript publication to the fixed
+world requires exact generation, view and value correspondence.
+[Upstream hygienic-key compositions](https://github.com/alpha-beta-eta/cordis-rocq/commit/a3b26a8717f593dd26a03640e1814c8f4199ae86)
+
 ### Finite Jelly coverage
 
 `JellyCoverageCertificate.v` checks a finite set of source requirements
