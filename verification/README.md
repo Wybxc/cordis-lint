@@ -1943,6 +1943,16 @@ check stages the pinned upstream runtime directory so the reducer can load
 its sibling layer module in a clean checkout.
 [Upstream real-host DNS change](https://github.com/alpha-beta-eta/cordis-rocq/commit/d8936cab284c778c9a00eb94d2283f7d7bd99609)
 
+The `032379a` revision adds the upstream Pet EDSL rewrite. The Rocq
+libraries and project manifests, shared EDSL reducer, and Whale recorder
+match the preceding pin. All 18 portable generated outputs match the
+checked-in artifacts, and the native Cordis layer and Whale smoke tests
+pass. With published DSH dependencies, Pet produced one extra live
+Timeout on the first run and passed all seven checks on 26 successive
+runs, including runs with a fresh transpilation cache. The upstream
+Linux process and network-isolation checks were outside the macOS run.
+[Upstream Pet EDSL rewrite](https://github.com/alpha-beta-eta/cordis-rocq/commit/032379a3b125f183d25b74e6999f0673faa9f05c)
+
 ### Finite Jelly coverage
 
 `JellyCoverageCertificate.v` checks a finite set of source requirements
