@@ -2024,6 +2024,11 @@ states still needs a proof.
 [Upstream lockstep](https://github.com/alpha-beta-eta/cordis-rocq/commit/ea18b01617a1f6961f3f00692a0dbcb4f26986e0) ·
 [Downstream reentrant fixture](conformance/scoped-begin-evidence.mjs)
 
+The `d138f29` revision updates the research status and records the proposed
+retractable-fold algebra. Its Rocq theories, extraction and EDSL runtime
+match `ea18b01`.
+[Upstream research status](https://github.com/alpha-beta-eta/cordis-rocq/blob/d138f298c117ab4b0457111e9dcc4c9652c37ea3/research/README.md)
+
 ### Finite Jelly coverage
 
 `JellyCoverageCertificate.v` checks a finite set of source requirements
