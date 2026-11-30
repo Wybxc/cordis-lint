@@ -332,14 +332,15 @@ For the Agent Harness, select `examples/agent-harness/app.ts` with
 `--base-dir .` and its own tsconfig.
 [Reproduce the Agent middleware comparison](../../evaluation/jelly-lifecycle/README.md#agent-ordered-middleware)
 
-Add `--multicast` to audit a provider operation that emits on its own
-protocol. The supported source profile links the startup-provided operation,
-the service identity, and each authored listener registration. CL6022
-reports an incomplete route. A listener's coverage is conditional on the
-runtime selecting that exact physical subscription. Registering a listener
-alone never establishes a delivery. The Notebook experiment separately checks audience selection, generation
-holds, and retirement against its real runtime receipts.
-[Reproduce the Notebook comparison](../../evaluation/jelly-lifecycle/README.md)
+Add `--multicast` to link an authored broadcast to its listener
+registrations. The audit supports provider self-calls and selected invocation
+projections inside managed scopes. For the Agent Harness, it follows the
+published capability into the child scope and through an ordinary imported
+helper call. Each subscriber is checked against its activation projection.
+CL6022 reports incomplete coverage. A covered route is conditional on runtime
+admission of its exact subscription. For actual audience selection, generation
+holds, and retirement, the experiments check separate runtime receipts.
+[Notebook and Agent Harness experiments](../../evaluation/jelly-lifecycle/README.md)
 
 ## Inspect a direct-effects assembly
 

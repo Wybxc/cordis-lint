@@ -615,31 +615,65 @@ async function observe(request: JellyEngineRequest): Promise<JellyEngineResult> 
       next: registration.next && { ...registration.next, site: validSpan(registration.next.site) },
     })),
   }))
-  const multicastFlows = (request.multicastFlows ?? []).map((flow): JellyMulticastFlow => ({
-    ...flow,
-    site: validSpan(flow.site),
-    self: validSpan(flow.self),
-    service: validSpan(flow.service),
-    ...(flow.definition && { definition: validSpan(flow.definition) }),
-    provider: {
-      ...flow.provider,
-      component: validSpan(flow.provider.component),
-      activation: validSpan(flow.provider.activation),
-      startup: validSpan(flow.provider.startup),
-      startupEntry: validSpan(flow.provider.startupEntry),
-      provision: validSpan(flow.provider.provision),
-      implementation: validSpan(flow.provider.implementation),
-      entry: validSpan(flow.provider.entry),
-    },
-    registrations: flow.registrations.map((registration) => ({
-      ...registration,
-      component: validSpan(registration.component),
-      activation: validSpan(registration.activation),
-      use: validSpan(registration.use),
-      site: validSpan(registration.site),
-      entry: validSpan(registration.entry),
-    })),
-  }))
+  const multicastFlows = (request.multicastFlows ?? []).map((flow): JellyMulticastFlow => {
+    const registration = <T extends (typeof flow.registrations)[number]>(entry: T): T => ({
+      ...entry,
+      component: validSpan(entry.component),
+      activation: validSpan(entry.activation),
+      use: validSpan(entry.use),
+      site: validSpan(entry.site),
+      entry: validSpan(entry.entry),
+      ...(entry.projection && { projection: validSpan(entry.projection) }),
+    })
+    const common = {
+      site: validSpan(flow.site),
+      member: flow.member,
+      service: validSpan(flow.service),
+      ...(flow.definition && { definition: validSpan(flow.definition) }),
+      registrations: flow.registrations.map(registration),
+    }
+    if ('publisher' in flow) {
+      const { publisher } = flow
+      return {
+        ...common,
+        publisher: {
+          root: {
+            ...registration(publisher.root),
+            service: validSpan(publisher.root.service),
+            ...(publisher.root.definition && { definition: validSpan(publisher.root.definition) }),
+          },
+          scopes: publisher.scopes.map(({ site, entry }) => ({
+            site: validSpan(site),
+            entry: validSpan(entry),
+          })),
+          context: validSpan(publisher.context),
+          ...(publisher.port && {
+            port: {
+              call: validSpan(publisher.port.call),
+              helper: validSpan(publisher.port.helper),
+              methodCall: validSpan(publisher.port.methodCall),
+            },
+          }),
+          use: validSpan(publisher.use),
+          projection: validSpan(publisher.projection),
+        },
+      }
+    }
+    return {
+      ...common,
+      self: validSpan(flow.self),
+      provider: {
+        ...flow.provider,
+        component: validSpan(flow.provider.component),
+        activation: validSpan(flow.provider.activation),
+        startup: validSpan(flow.provider.startup),
+        startupEntry: validSpan(flow.provider.startupEntry),
+        provision: validSpan(flow.provider.provision),
+        implementation: validSpan(flow.provider.implementation),
+        entry: validSpan(flow.provider.entry),
+      },
+    }
+  })
   const endpointCalls = (endpoint: JellyReactionEndpoint) => [
     endpoint.install,
     endpoint.component,
@@ -662,19 +696,38 @@ async function observe(request: JellyEngineRequest): Promise<JellyEngineResult> 
         ]),
       ].map(spanKey),
     ),
-    ...multicastFlows.flatMap(({ site, self, service, definition, provider, registrations }) =>
-      [
+    ...multicastFlows.flatMap((flow) => {
+      const { site, service, definition, registrations } = flow
+      const registration = ({ component, site, use, projection }: (typeof registrations)[number]) =>
+        projection ? [component, site, use, projection] : [component, site, use]
+      const calls =
+        'publisher' in flow
+          ? [
+              flow.publisher.use,
+              flow.publisher.projection,
+              ...registration(flow.publisher.root),
+              flow.publisher.root.service,
+              flow.publisher.root.definition ?? flow.publisher.root.service,
+              ...flow.publisher.scopes.map(({ site }) => site),
+              ...(flow.publisher.port
+                ? [flow.publisher.port.call, flow.publisher.port.methodCall]
+                : []),
+            ]
+          : [
+              flow.self,
+              flow.provider.component,
+              flow.provider.startup,
+              flow.provider.provision,
+              flow.provider.implementation,
+            ]
+      return [
         site,
-        self,
         service,
         definition ?? service,
-        provider.component,
-        provider.startup,
-        provider.provision,
-        provider.implementation,
-        ...registrations.flatMap(({ component, site, use }) => [component, site, use]),
-      ].map(spanKey),
-    ),
+        ...calls,
+        ...registrations.flatMap(registration),
+      ].map(spanKey)
+    }),
     ...timerFlows.flatMap(({ site, component, operations }) =>
       [
         site,
@@ -815,6 +868,7 @@ async function observe(request: JellyEngineRequest): Promise<JellyEngineResult> 
     solver.addTokenConstraint(withScope, solver.varProducer.objPropVar(scope, 'withScope'))
     return scope
   }
+  const childScopeAt = (site: JellySourceSpan) => scopeAt('child:' + spanKey(site))
   const withScope = global.canonicalizeToken(
     new NativeObjectToken('cordis:withScope', undefined, ({ path, callArgs, op }) => {
       const [body] = callArgs
@@ -827,7 +881,7 @@ async function observe(request: JellyEngineRequest): Promise<JellyEngineResult> 
         if (!(token instanceof FunctionToken)) return
         const entry = nodeSpan(token.fun)
         if (!entry) return
-        const child = scopeAt('child:' + spanKey(site))
+        const child = childScopeAt(site)
         // The outer promise also covers scope cleanup. Leave its result opaque.
         op.callFunctionTokenBound(token, undefined, caller, [child], undefined, false, path, {
           native: true,
@@ -1291,6 +1345,7 @@ async function observe(request: JellyEngineRequest): Promise<JellyEngineResult> 
       native: (name, invoke) =>
         global.canonicalizeToken(new NativeObjectToken(name, undefined, invoke)),
       scope: scopeAt,
+      childScope: childScopeAt,
       callable: (node) => global.canonicalizeToken(new FunctionToken(node)),
       escapeMarker: (token) =>
         token instanceof AccessPathToken && token.ap === UnknownAccessPath.instance,

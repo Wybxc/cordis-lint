@@ -150,7 +150,27 @@ function group(facts: readonly JellyCoverageDemand[]) {
   return slots
 }
 
-export function multicastProviderPath(flow: JellyMulticastFlow): readonly JellySourceSpan[] {
+export function multicastPublisherPath(flow: JellyMulticastFlow): readonly JellySourceSpan[] {
+  if ('publisher' in flow) {
+    const { root, scopes, context, use, projection, port } = flow.publisher
+    return [
+      flow.site,
+      flow.service,
+      flow.definition ?? flow.service,
+      root.component,
+      root.activation,
+      root.site,
+      root.entry,
+      root.use,
+      root.service,
+      root.definition ?? root.service,
+      ...scopes.flatMap(({ site, entry }) => [site, entry]),
+      context,
+      use,
+      projection,
+      ...(port ? [port.call, port.helper, port.methodCall] : []),
+    ]
+  }
   const { component, activation, startup, startupEntry, provision, implementation, entry } =
     flow.provider
   return [
@@ -172,8 +192,16 @@ export function multicastCallerPath(
   flow: JellyMulticastFlow,
   registration: JellyMulticastRegistration,
 ): readonly JellySourceSpan[] {
-  const { component, activation, site, entry, use } = registration
-  return [...multicastProviderPath(flow), site, component, activation, use, entry]
+  const { component, activation, site, entry, use, projection } = registration
+  return [
+    ...multicastPublisherPath(flow),
+    site,
+    component,
+    activation,
+    use,
+    entry,
+    ...(projection ? [projection] : []),
+  ]
 }
 
 /** Lift context-insensitive evidence into each independently demanded source context. */

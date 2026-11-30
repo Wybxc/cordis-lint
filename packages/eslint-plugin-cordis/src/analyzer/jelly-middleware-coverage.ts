@@ -14,16 +14,18 @@ import {
 } from './jelly-coverage.js'
 import type { JellySourceSpan } from './jelly-engine.js'
 import type { JellyMiddlewareFlow, JellyMiddlewareRegistration } from './jelly-middleware-engine.js'
-import {
-  FixedSourceFunctions,
-  namedValueBinding,
-  runtimeClassBase,
-  staticMember,
-  valueSymbol,
-} from './lifecycle-value-flow.js'
+import { FixedSourceFunctions, staticMember, valueSymbol } from './lifecycle-value-flow.js'
 import { ordinaryParameters } from './native-file-release.js'
 import { NativeProvenance } from './native-provenance.js'
-import { propertyName } from './resource-driver-source.js'
+import {
+  childDispatchPaths,
+  dataFields,
+  declaresService,
+  directCall,
+  moduleClosure,
+  plainCall,
+  visitTree,
+} from './jelly-source-structure.js'
 
 type MiddlewareRelation = 'middleware-registration' | 'middleware-dispatch' | 'middleware-next'
 type MiddlewareDemand = JellyCoverageDemand & { readonly relation: MiddlewareRelation }
@@ -66,59 +68,9 @@ type Access = {
   readonly member: string
 }
 
-function visitTree(node: ts.Node, visit: (node: ts.Node) => void): void {
-  if (ts.isTypeNode(node)) {
-    const base = runtimeClassBase(node)
-    if (base) visitTree(base, visit)
-    return
-  }
-  visit(node)
-  ts.forEachChild(node, (child) => visitTree(child, visit))
-}
-
-function plainCall(call: ts.CallExpression): boolean {
-  return !ts.isOptionalChain(call) && !call.arguments.some(ts.isSpreadElement)
-}
-
-function directCall(input: ts.Expression): ts.CallExpression | undefined {
-  const value = unwrap(input)
-  if (ts.isCallExpression(value) && plainCall(value)) return value
-}
-
 function literalText(input: ts.Expression | undefined): string | undefined {
   const value = input && unwrap(input)
   if (value && ts.isStringLiteralLike(value)) return value.text
-}
-
-function dataFields(input: ts.Expression | undefined): ReadonlyMap<string, ts.Expression> | undefined {
-  const record = input && unwrap(input)
-  if (!record || !ts.isObjectLiteralExpression(record)) return
-  const fields = new Map<string, ts.Expression>()
-  for (const field of record.properties) {
-    const name = propertyName(field.name)
-    if (
-      !ts.isPropertyAssignment(field) ||
-      name === undefined ||
-      name === '__proto__' ||
-      fields.has(name)
-    )
-      return
-    fields.set(name, field.initializer)
-  }
-  return fields
-}
-
-function declared(component: Component, reference: ts.CallExpression, syntax: Syntax): boolean {
-  const metadata = dataFields(component.declaration.arguments[0])
-  return ['requires', 'optional'].some((phase) => {
-    const value = metadata?.get(phase)
-    const list = value && unwrap(value)
-    return (
-      !!list &&
-      ts.isArrayLiteralExpression(list) &&
-      list.elements.some((item) => syntax.singleton(item) === reference)
-    )
-  })
 }
 
 function memberAccess(
@@ -218,7 +170,7 @@ function registrationAt(
     !property ||
     directCall(property.base) !== access.use ||
     !access.projection ||
-    !declared(owner, access.reference, syntax) ||
+    !declaresService(owner.declaration, access.reference, syntax) ||
     syntax.protocolRegistration(site) !== 'executable' ||
     !plainCall(site) ||
     site.arguments.length !== 3 ||
@@ -248,113 +200,6 @@ function registrationAt(
     ...coordinate,
     ...(next && { next }),
   }
-}
-
-function fixedHelper(
-  call: ts.CallExpression,
-  functions: FixedSourceFunctions,
-): ts.FunctionDeclaration | undefined {
-  const input = unwrap(call.expression)
-  if (!ts.isIdentifier(input)) return functions.namespaceFunction(input)
-  const symbol = namedValueBinding(input, functions.provenance.checker, new Set())
-  const declaration = symbol?.valueDeclaration
-  if (
-    symbol &&
-    declaration &&
-    ts.isFunctionDeclaration(declaration) &&
-    !!declaration.body &&
-    !declaration.asteriskToken &&
-    functions.isFixed(symbol, declaration)
-  )
-    return declaration
-}
-
-function ownMethods(record: ts.ObjectLiteralExpression): Map<string, Callback> | undefined {
-  const result = new Map<string, Callback>()
-  for (const property of record.properties) {
-    const name = propertyName(property.name)
-    if (name === undefined || name === '__proto__' || result.has(name)) return
-    const value = ts.isPropertyAssignment(property) ? unwrap(property.initializer) : property
-    if (!ts.isMethodDeclaration(value) && !ts.isArrowFunction(value) && !ts.isFunctionExpression(value))
-      return
-    if (
-      !value.body ||
-      ('asteriskToken' in value && value.asteriskToken) ||
-      !ordinaryParameters(value.parameters)
-    )
-      return
-    result.set(name, value)
-  }
-  return result
-}
-
-function ownCalledMethods(
-  helper: ts.FunctionDeclaration,
-  parameter: ts.ParameterDeclaration,
-  methods: ReadonlyMap<string, Callback>,
-  provenance: NativeProvenance,
-): readonly Callback[] {
-  const body = helper.body
-  if (!body || !ts.isIdentifier(parameter.name) || !ordinaryParameters([parameter])) return []
-  const binding = valueSymbol(parameter.name, provenance)
-  if (
-    !binding ||
-    binding.valueDeclaration !== parameter ||
-    binding.declarations?.length !== 1 ||
-    !bindingsAreStable(body, new Set([binding]), provenance)
-  )
-    return []
-  const immediate = new Set<ts.Node>()
-  immediateNodes(body, (node) => immediate.add(node))
-  const selected = new Set<Callback>()
-  let escaped = false
-  visitTree(body, (node) => {
-    if (escaped || !ts.isIdentifier(node) || valueSymbol(node, provenance) !== binding) return
-    const property = node.parent
-    const member = ts.isExpression(property) && staticMember(property)
-    const call = property.parent
-    const method = member && member.base === node && methods.get(member.key)
-    if (
-      !method ||
-      !ts.isCallExpression(call) ||
-      call.expression !== property ||
-      !plainCall(call) ||
-      !immediate.has(call)
-    )
-      escaped = true
-    else selected.add(method)
-  })
-  return escaped ? [] : [...selected]
-}
-
-/** A helper port is carried only through immediate calls on an ordinary own record. */
-function childDispatchSites(
-  body: ts.ConciseBody,
-  functions: FixedSourceFunctions,
-): ReadonlySet<ts.Node> {
-  const immediate = new Set<ts.Node>()
-  immediateNodes(body, (node) => immediate.add(node))
-  const supported = new Set(immediate)
-  for (const node of immediate) {
-    if (
-      !ts.isCallExpression(node) ||
-      !plainCall(node) ||
-      !node.arguments.some(ts.isObjectLiteralExpression)
-    )
-      continue
-    const helper = fixedHelper(node, functions)
-    if (!helper) continue
-    for (const [index, argument] of node.arguments.entries()) {
-      const parameter = helper.parameters[index]
-      if (!parameter || !ts.isObjectLiteralExpression(argument)) continue
-      const methods = ownMethods(argument)
-      if (!methods) continue
-      for (const callback of ownCalledMethods(helper, parameter, methods, functions.provenance)) {
-        if (callback.body) immediateNodes(callback.body, (site) => supported.add(site))
-      }
-    }
-  }
-  return supported
 }
 
 function demandsFor(flow: JellyMiddlewareFlow): readonly MiddlewareDemand[] {
@@ -402,34 +247,6 @@ function demandsFor(flow: JellyMiddlewareFlow): readonly MiddlewareDemand[] {
     })
   }
   return demands
-}
-
-/** Follow authored loading edges within the same TypeScript Program. */
-function moduleClosure(
-  root: ts.SourceFile,
-  checker: ts.TypeChecker,
-  authored: ReadonlySet<ts.SourceFile>,
-): ReadonlySet<ts.SourceFile> {
-  const selected = new Set<ts.SourceFile>()
-  const pending = [root]
-  while (pending.length) {
-    const source = pending.pop()
-    if (!source || selected.has(source)) continue
-    selected.add(source)
-    for (const statement of source.statements) {
-      const reference =
-        ts.isImportDeclaration(statement) && !statement.importClause?.isTypeOnly
-          ? statement.moduleSpecifier
-          : ts.isExportDeclaration(statement) && !statement.isTypeOnly
-            ? statement.moduleSpecifier
-            : undefined
-      if (!reference) continue
-      const module = checker.getSymbolAtLocation(reference)
-      const imported = module?.valueDeclaration
-      if (imported && ts.isSourceFile(imported) && authored.has(imported)) pending.push(imported)
-    }
-  }
-  return selected
 }
 
 /** Discover the exact authored vector and its possible successor prefix without solver output. */
@@ -535,7 +352,7 @@ export function inspectMiddlewareCoverage(
     const scopeEntry = syntax.callback(scopeSite.arguments[0])
     const scope = scopeEntry?.parameters[0]
     if (!scopeEntry?.body || !scope || !scopeSite.arguments[0]) return
-    let supported: ReadonlySet<ts.Node> = new Set()
+    let supported: Pick<ReadonlyMap<ts.Node, unknown>, 'has'> = new Map()
     if (
       scopeEntry === unwrap(scopeSite.arguments[0]) &&
       scopeSite.arguments.length === 1 &&
@@ -544,7 +361,7 @@ export function inspectMiddlewareCoverage(
       !('asteriskToken' in scopeEntry && scopeEntry.asteriskToken)
     ) {
       try {
-        supported = childDispatchSites(scopeEntry.body, functions)
+        supported = childDispatchPaths(scopeEntry.body, functions)
       } catch (error) {
         if (error !== budgetExhausted) throw error
       }
@@ -561,7 +378,7 @@ export function inspectMiddlewareCoverage(
         !callee ||
         directCall(callee.base) !== access.use ||
         !access.projection ||
-        !declared(owner, access.reference, syntax) ||
+        !declaresService(owner.declaration, access.reference, syntax) ||
         !plainCall(node) ||
         node.arguments.length !== 2 ||
         key === undefined

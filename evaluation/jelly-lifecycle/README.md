@@ -330,6 +330,49 @@ node evaluation/jelly-lifecycle/middleware-compare.mjs \
   --candidate-output /tmp/jelly-agent-middleware-candidates.json
 ```
 
+## Agent multicast through projected permissions
+
+The Agent Harness creates separate projections from the same Tools protocol.
+The session driver may publish `completed` from a child invocation scope.
+The journal observer may register for that member. The experiment traces the
+projection used by the publisher, the driver callback and child scope, and
+the separately granted projection used by the subscriber. Both Jelly runs
+start from the same executable fixture that opens SQLite and reads a real
+workspace file. [Application](../../examples/agent-harness/app.ts)
+
+| Layer                  | Targets at the emission | Selected static result                              |
+| ---------------------- | ----------------------: | --------------------------------------------------- |
+| A · source analyzer    |             Unavailable | General handler obligations remain Unknown          |
+| B · raw Jelly          |                     0/1 | The observer appears at its passive registration    |
+| C · Cordis candidates  |                     1/1 | Adds the authored observer as a delivery candidate  |
+| D · audited refinement |              1/1 from C | Both roles covered conditional on runtime admission |
+
+The audit checks registration and delivery separately. Removing the typed
+delivery or changing either projection, the child scope, or the listener
+callback leaves the corresponding result Unknown. The ordinary candidate
+graph still contains the callback in each of these controls. A source-only
+control changes the driver's invocation to a separate projection with an
+identical mask and no declared grant. TypeScript accepts this source and
+the route remains Unknown.
+
+The runtime fixture installs a second subscriber and holds one of its
+calls open. The first completed turn reaches both subscribers. While the
+second subscriber retires, a fresh turn reaches only the journal observer.
+The held call keeps its original Tools generation until it acknowledges.
+The runtime rejects publication through the subscription-only projection
+and acquisition through an ungranted alias with the same declared member
+mask. The runtime trace is independent evidence for physical delivery and
+retirement. [Runtime fixture](./agent-multicast-entry.mjs)
+
+```sh
+pnpm build
+node evaluation/jelly-lifecycle/agent-multicast-compare.mjs \
+  --jelly /absolute/path/to/jelly --output /tmp/jelly-agent-multicast.json \
+  --candidate-output /tmp/jelly-agent-multicast-candidates.json
+opam exec -- node verification/conformance/jelly-coverage-audit.mjs \
+  --projected-multicast-capture /tmp/jelly-agent-multicast-candidates.json
+```
+
 ## Audit source call coverage
 
 ```sh

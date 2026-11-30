@@ -4,7 +4,7 @@ import { dirname, isAbsolute, relative, resolve, sep } from 'node:path'
 import ts from 'typescript'
 import { analyzeEffectsSource } from './effects-source.js'
 import { inspectFrameworkModel, type FrameworkSourceSpan } from './framework-model.js'
-import { auditJellyCoverage, multicastCallerPath, multicastProviderPath } from './jelly-coverage.js'
+import { auditJellyCoverage, multicastCallerPath, multicastPublisherPath } from './jelly-coverage.js'
 import { analyzeJelly, type JellyParsedInput, type JellySourceSpan } from './jelly-engine.js'
 import {
   inspectMiddlewareCoverage,
@@ -469,7 +469,7 @@ async function inspectProject(config: string, options: JellyProjectOptions) {
   }
   const timers = options.timers ? inspectTimerCoverage(program) : undefined
   const middleware = options.middleware ? inspectMiddlewareCoverage(program, entry) : undefined
-  const multicast = options.multicast ? inspectMulticastCoverage(program) : undefined
+  const multicast = options.multicast ? inspectMulticastCoverage(program, entry) : undefined
   const timerOperations = new Set(
     timers?.flows.flatMap(({ operations }) => operations.map(({ site }) => spanKey(site))),
   )
@@ -646,7 +646,7 @@ async function inspectProject(config: string, options: JellyProjectOptions) {
     ...(multicast && {
       multicastFlows: multicast.flows.filter(
         (flow) =>
-          multicastProviderPath(flow).every(queryable) &&
+          multicastPublisherPath(flow).every(queryable) &&
           flow.registrations.every((registration) =>
             multicastCallerPath(flow, registration).every(queryable),
           ),

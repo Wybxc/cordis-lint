@@ -51,6 +51,16 @@ Projection keeps one physical dependency. The guarantee covers direct named
 member access, with shared callback namespaces and user operation behavior governed
 by their own semantics.
 
+The Agent Harness completion experiment combines a publisher's invocation grant, a
+child scope, and a listener's activation grant. The direct checker validates the
+selected subscription tokens and holds through listener retirement. Its negative
+probes test swapped grants, a parent substituted for its child, a missing provider
+hold, a retired listener in the new audience, and early acknowledgment. The
+source audit binds the imported helper's two ordinary call edges and the resulting
+listener delivery, conditional on admission of the exact subscriber.
+[Runtime receipt check](../../verification/conformance/agent-projected-multicast.mjs) ·
+[Source and runtime experiment](../../evaluation/jelly-lifecycle/README.md#agent-multicast-through-projected-permissions)
+
 [PublishedObservation.v](../../verification/rocq/PublishedObservation.v) and
 [JointLifecycle.v](../../verification/rocq/JointLifecycle.v) check startup seals and
 reads against a staged provision, a complete publication, the current startup

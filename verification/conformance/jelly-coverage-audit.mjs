@@ -754,8 +754,7 @@ function reactionFixtures(capture) {
 
 const notebookSource = 'examples/lifecycle-effects/app.ts'
 
-function notebookProgram() {
-  const config = join(root, 'examples/lifecycle-effects/tsconfig.json')
+function checkedProgram(config) {
   const loaded = ts.readConfigFile(config, ts.sys.readFile)
   assert.equal(loaded.error, undefined)
   const parsed = ts.parseJsonConfigFileContent(
@@ -773,6 +772,10 @@ function notebookProgram() {
   })
   assert.deepEqual(ts.getPreEmitDiagnostics(program), [])
   return program
+}
+
+function notebookProgram() {
+  return checkedProgram(join(root, 'examples/lifecycle-effects/tsconfig.json'))
 }
 
 function authenticateNotebookDelivery(deliveries, role) {
@@ -1192,6 +1195,150 @@ function multicastFixtures(capture) {
   }))
 }
 
+function projectedMulticastFixtures(capture) {
+  assert.equal(capture.kind, 'jelly-candidates', 'Use a candidates --multicast JSON capture.')
+  assert.equal(capture.engine?.diagnostics?.incomplete, false, 'The Agent engine is incomplete.')
+  const directory = 'examples/agent-harness/'
+  const agent = directory + 'app.ts'
+  const domain = directory + 'domain.ts'
+  const program = checkedProgram(join(root, directory, 'tsconfig.json'))
+  const authored = inspectMulticastCoverage(program, realpathSync(join(root, agent)))
+  const sources = authored.multicasts.filter(({ flow }) => flow && 'publisher' in flow)
+  assert.equal(sources.length, 1, 'Expected one projected Agent route.')
+  const [{ flow, demands }] = sources
+  const dispatchRole = 'multicast-dispatch'
+  assert.deepEqual(
+    demands.map(({ relation }) => relation),
+    ['multicast-registration', dispatchRole],
+  )
+
+  const normalizePath = (file) => file.replaceAll('\\', '/')
+  const candidates = capture.engine.multicastDeliveries.filter(
+    ({ site, publisher }) => publisher && normalizePath(site.file).endsWith('/' + agent),
+  )
+  assert.equal(candidates.length, 1, 'Expected one projected Agent candidate.')
+  const [captured] = candidates
+  const prefix = normalizePath(captured.site.file).slice(0, -agent.length)
+  const sourceFiles = new Map(
+    [agent, domain].map((name) => {
+      const file = realpathSync(join(root, name))
+      const source = program.getSourceFile(file).text
+      const digest = createHash('sha256').update(source).digest('hex')
+      return [prefix + name, { file, length: source.length, digest }]
+    }),
+  )
+  assert.equal(capture.model.sources[captured.site.file], sourceFiles.get(prefix + agent).digest)
+
+  function authenticate(span) {
+    const stamped = sourceFiles.get(normalizePath(span.file))
+    assert.ok(stamped, 'A captured projected span is outside the Agent source closure.')
+    assert.equal(span.sha256, stamped.digest, 'The captured projected span has a stale hash.')
+    assert.ok(
+      Number.isSafeInteger(span.start) &&
+        Number.isSafeInteger(span.end) &&
+        0 <= span.start &&
+        span.start < span.end &&
+        span.end <= stamped.length,
+      'The captured projected span is outside the authored source.',
+    )
+    return { ...span, file: stamped.file }
+  }
+
+  function stampFields(row, fields) {
+    return {
+      ...row,
+      ...Object.fromEntries(
+        fields
+          .filter((field) => row[field] !== undefined)
+          .map((field) => [field, authenticate(row[field])]),
+      ),
+    }
+  }
+
+  const registrationFields = ['component', 'activation', 'site', 'entry', 'use', 'projection']
+  const delivery = {
+    ...stampFields(captured, ['site', 'service', 'definition']),
+    registrations: captured.registrations.map((row) => stampFields(row, registrationFields)),
+    publisher: {
+      ...stampFields(captured.publisher, ['use', 'context', 'projection']),
+      root: stampFields(captured.publisher.root, [...registrationFields, 'service', 'definition']),
+      scopes: captured.publisher.scopes.map((row) => stampFields(row, ['site', 'entry'])),
+      port: stampFields(captured.publisher.port, ['call', 'helper', 'methodCall']),
+    },
+  }
+  const { publisher } = delivery
+  const { port } = publisher
+  assert.equal(port.call.file, flow.site.file)
+  assert.equal(port.helper.file, realpathSync(join(root, domain)))
+  assert.equal(port.methodCall.file, port.helper.file)
+  assert.notEqual(targetKey(port.helper), targetKey(port.methodCall))
+  assert.equal(publisher.scopes.length, 1)
+  assert.equal(delivery.registrations.length, 1)
+  const [listener] = delivery.registrations
+  assert.ok(listener.projection)
+  assert.notEqual(targetKey(listener.projection), targetKey(publisher.projection))
+
+  const atDispatch = ({ site }) => targetKey(site) === targetKey(captured.site)
+  const engine = {
+    ...rebaseCandidateCalls(
+      {
+        ...capture.engine,
+        augmented: capture.engine.augmented.filter(atDispatch),
+        modeledCalls: capture.engine.modeledCalls.filter(
+          (row) => row.kind === dispatchRole && atDispatch(row),
+        ),
+      },
+      authenticate,
+    ),
+    multicastDeliveries: [delivery],
+  }
+  assert.equal(engine.augmented.length, 1)
+  assert.equal(engine.modeledCalls.length, 1)
+  assert.equal(targetKey(engine.modeledCalls[0].entry), targetKey(listener.entry))
+
+  const route = (changes) => ({ multicastDeliveries: [{ ...delivery, ...changes }] })
+  return [
+    { name: 'exact projected publisher and imported helper', overlay: {}, expected: 'covered' },
+    {
+      name: 'raw call edge without a typed delivery',
+      overlay: { modeledCalls: [] },
+      expected: 'unknown',
+      diagnostic: /^MissingFact 1 [0-9]+$/,
+    },
+    ...[
+      [
+        'swap publish and subscribe projections',
+        route({
+          publisher: { ...publisher, projection: listener.projection },
+          registrations: [{ ...listener, projection: publisher.projection }],
+        }),
+      ],
+      [
+        'substitute a different CallScope site for the port call',
+        route({ publisher: { ...publisher, port: { ...port, call: publisher.scopes[0].site } } }),
+      ],
+      [
+        'substitute a different range in the imported helper',
+        route({ publisher: { ...publisher, port: { ...port, helper: port.methodCall } } }),
+      ],
+      [
+        'substitute a different range for the imported port invocation',
+        route({ publisher: { ...publisher, port: { ...port, methodCall: port.helper } } }),
+      ],
+    ].map(([name, overlay]) => ({
+      name,
+      overlay,
+      expected: 'unknown',
+      diagnostic: /^MissingFact 0 [0-9]+$/,
+    })),
+  ].map(({ name, overlay, ...testCase }) => ({
+    ...testCase,
+    name: 'Agent captured multicast ' + name,
+    demands,
+    proposed: projectJellyCoverage(demands, { ...engine, ...overlay }),
+  }))
+}
+
 /**
  * Compare finite ground audits and the source handoff decision using authored spans.
  * Build the packages first with pnpm build. No Rocq submodule is required.
@@ -1205,6 +1352,7 @@ function multicastFixtures(capture) {
  * Pass --startup-capture with candidates --startups JSON for the Notebook startup roles.
  * Pass --timer-capture with candidates --timers JSON for the Notebook timer roles.
  * Pass --multicast-capture with candidates --multicast JSON for the Notebook listener routes.
+ * Pass --projected-multicast-capture with Agent candidates --multicast JSON for the projected route.
  */
 export function runJellyCoverageAudit({
   capture,
@@ -1213,6 +1361,7 @@ export function runJellyCoverageAudit({
   startupCapture,
   timerCapture,
   multicastCapture,
+  projectedMulticastCapture,
 } = {}) {
   const observed = capture === undefined ? undefined : JSON.parse(readFileSync(capture, 'utf8'))
   const { coverageCases, handoffCases } = fixtures(observed)
@@ -1229,6 +1378,9 @@ export function runJellyCoverageAudit({
   const multicasts = multicastCapture
     ? multicastFixtures(JSON.parse(readFileSync(multicastCapture, 'utf8')))
     : []
+  const projectedMulticasts = projectedMulticastCapture
+    ? projectedMulticastFixtures(JSON.parse(readFileSync(projectedMulticastCapture, 'utf8')))
+    : []
   const scratch = mkdtempSync(join(tmpdir(), 'cordis-jelly-coverage-'))
   try {
     const executable = buildReference(scratch)
@@ -1240,6 +1392,7 @@ export function runJellyCoverageAudit({
       ...startups.map((testCase) => compareCoverage(executable, testCase)),
       ...timers.map((testCase) => compareCoverage(executable, testCase)),
       ...multicasts.map((testCase) => compareCoverage(executable, testCase)),
+      ...projectedMulticasts.map((testCase) => compareCoverage(executable, testCase)),
     ]
   } finally {
     rmSync(scratch, { recursive: true, force: true })
@@ -1255,6 +1408,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1]
       'startup-capture': { type: 'string' },
       'timer-capture': { type: 'string' },
       'multicast-capture': { type: 'string' },
+      'projected-multicast-capture': { type: 'string' },
     },
   })
   for (const { name, status } of runJellyCoverageAudit({
@@ -1264,6 +1418,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1]
     startupCapture: values['startup-capture'],
     timerCapture: values['timer-capture'],
     multicastCapture: values['multicast-capture'],
+    projectedMulticastCapture: values['projected-multicast-capture'],
   }))
     console.log(status + ' · ' + name)
 }
