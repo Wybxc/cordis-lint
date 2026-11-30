@@ -877,10 +877,11 @@ one physical child's ordinary starts by one in accepted Direct and projected Joi
 [JointRankedGenerationBound.v](rocq/JointRankedGenerationBound.v) bounds the physical starts
 and the attempts of each grouped watch in every accepted joint prefix with one fixed,
 ranked declaration catalog. Let `I` bound the number of accepted root installations and
-restart requests, `E` be the maximum declared effect budget, `D` the maximum number of
-declared dependencies, and `L` one plus the length of the catalog's checked order.
-The bound on starts is `I × (1 + 2I + E(D + 1))^L`. It counts requests issued from callbacks.
+restart requests, `E` be the maximum declared effect budget, and `L` one plus the length
+of the catalog's checked order. Each recorded ordinary spawn funds at most one child
+start. The bound on starts is `I × (1 + 2I + E)^L`. It counts requests issued from callbacks.
 The bound on a watch's attempts is twice that value and applies before completion.
+[Per-rank child count](rocq/RankedChildLevelBudget.v)
 
 [RankedComputationProgress.v](rocq/RankedComputationProgress.v) gives accessibility
 for the accepted continuation relation that spends work on a physical start or a

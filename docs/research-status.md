@@ -400,8 +400,9 @@ has separate lifetime rules.
 [Close coverage and single-start theorem](../verification/rocq/DirectRetirementTopology.v)
 
 From admitted root installations and restarts, joint replay derives a bound on total starts
-using a fixed catalog's rank, effect budgets, and dependency limit. The bound applies to
-incomplete prefixes and also bounds attempts for each reactive watcher. External driver
+using a fixed catalog's rank and effect budgets. Each ordinary spawn supplies at most one
+child start, so the aggregate bound has no dependency-count multiplier. The bound applies
+to incomplete prefixes and also bounds attempts for each reactive watcher. External driver
 and call termination, scheduling fairness, and refinement of arbitrary TypeScript trace
 production remain separate.
 [Joint counting theorem](../verification/rocq/JointRankedGenerationBound.v)

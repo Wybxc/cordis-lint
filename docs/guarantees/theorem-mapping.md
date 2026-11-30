@@ -238,8 +238,9 @@ active lexical ancestors. At any depth, a fixed parent determines the same ordin
 and private capture for the same physical child. The unchanged-capture rule gives at most
 one accepted start of that child in Direct and projected Joint runs.
 [JointRankedGenerationBound.v](../../verification/rocq/JointRankedGenerationBound.v)
-combines these facts into uniform physical-generation and per-watch attempt bounds across
-accepted prefixes. The bounds use one checked ranked catalog and a finite budget for actual
+combines these facts with the bound of one child start per ordinary spawn at each rank.
+This yields uniform physical-generation and per-watch attempt bounds across accepted prefixes
+without a dependency-count multiplier. The bounds use one checked ranked catalog and a finite budget for actual
 root installations and restart receipts, including requests from callbacks. General host
 settlement, scheduler fairness, and arbitrary TypeScript trace emission remain open.
 [RankedComputationProgress.v](../../verification/rocq/RankedComputationProgress.v)

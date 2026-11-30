@@ -1,10 +1,10 @@
 (** The actual child starts at a rank are funded by accepted Spawn receipts
-    at the same target rank. The roster and requirement cap come from the
-    checked word and the final catalog. *)
+    at the same target rank. Each physical Spawn receipt gives one startup
+    credit in the checked word. *)
 From Stdlib Require Import List Bool PeanoNat Lia.
 Require DirectLifecycle DirectOwnership DirectAttemptFrames
   DirectSpawnBudget DirectChildBeginBudget RankedRootBudget RankedRootCatalogBudget
-  FixedChildViews FixedChildBudget DirectBeginTallies RankedSpawnAllocation.
+  DirectRetirementTopology DirectBeginTallies RankedSpawnAllocation.
 Import ListNotations.
 Import DirectSpawnBudget.SpawnBudget RankedRootBudget.RootBudget.
 
@@ -221,13 +221,11 @@ Proof.
       [now apply IH|apply Nat.le_max_r].
 Qed.
 
-Theorem each_spawn_receipt_funds_begins_with_final_catalog_cap word last max_requirements receipt :
+Theorem each_spawn_receipt_funds_at_most_one_begin word last receipt :
   D.run_checked D.initial word = Some last ->
-  (forall component declaration, D.get (D.declarations last) component = Some declaration ->
-    length (D.requirements declaration) <= max_requirements) ->
-  In receipt (spawn_roster word) -> root_begins (child_instance receipt) word <= S max_requirements.
+  In receipt (spawn_roster word) -> root_begins (child_instance receipt) word <= 1.
 Proof.
-  intros Accepted FinalCatalog Recorded.
+  intros Accepted Recorded.
   destruct receipt as [id component parent slot]. cbn [child_instance].
   apply spawn_receipt_is_an_actual_command in Recorded. cbn [child_parent child_instance child_component child_slot] in Recorded.
   destruct (first_matching_begin id word) as [Empty|(prefix & generation & view & suffix & Shape & NoEarlier)]; [lia|].
@@ -235,7 +233,7 @@ Proof.
   destruct (accepted_prefix_splits _ _ _ _ Accepted) as (before & Before & FromBefore).
   pose proof FromBefore as FullSuffix. cbn [D.run_checked] in FromBefore.
   destruct (D.next before (D.Begin id generation view)) as [started|] eqn:Begin; [|discriminate].
-  pose proof (D.accepted_begin _ _ _ _ _ Begin) as (row & declaration & At & Declared & _).
+  pose proof (D.accepted_begin _ _ _ _ _ Begin) as (row & _ & At & _).
   pose proof (O.accepted_run_has_exact_ownership _ _ Before) as Inv.
   pose proof (O.instance_history _ Inv _ _ At) as Used.
   apply in_app_or in Recorded as [Earlier|Impossible].
@@ -243,36 +241,55 @@ Proof.
   destruct (allocated_spawn_still_identifies_same_child_at_later_lookup _ _ _ _ _ _ _ Before Earlier At)
     as [_ Place].
   assert (Parent : D.parent_generation row = Some parent) by (unfold D.parent_generation; now rewrite Place).
-  pose proof (FixedChildBudget.FixedChildStartBudget.first_fixed_child_capture_bounds_accepted_starts
-    word last prefix generation view suffix before started id row parent declaration) as Bound.
-  assert (Whole : D.run_checked D.initial word = Some last) by (now rewrite Shape).
-  destruct (Bound Whole Shape (no_matching_begin_means_no_captures _ _ NoEarlier) Before Begin At Parent Declared)
-    as [Count CaptureSize].
-  unfold D.definition_of in Declared.
-  pose proof (FixedChildViews.ChildView.accepted_run_preserves_catalog_row _ _ _ _ _ FullSuffix Declared) as AtFinal.
-  pose proof (FinalCatalog _ _ AtFinal) as Cap.
-  rewrite child_begin_count_is_length_of_captures. lia.
+  rewrite child_begin_count_is_length_of_captures.
+  eapply (DirectRetirementTopology.RetirementTopology.ordinary_physical_child_starts_at_most_once
+    word last prefix generation view suffix before started id row parent);
+    [now rewrite Shape|exact Shape|now apply no_matching_begin_means_no_captures|
+     exact Before|exact Begin|exact At|exact Parent].
+Qed.
+
+Corollary each_spawn_receipt_funds_begins_with_final_catalog_cap word last max_requirements receipt :
+  D.run_checked D.initial word = Some last ->
+  (forall component declaration, D.get (D.declarations last) component = Some declaration ->
+    length (D.requirements declaration) <= max_requirements) ->
+  In receipt (spawn_roster word) -> root_begins (child_instance receipt) word <= S max_requirements.
+Proof.
+  intros Run _ Recorded.
+  pose proof (each_spawn_receipt_funds_at_most_one_begin _ _ _ Run Recorded). lia.
 Qed.
 
 Lemma constant_roster_credits {T : Type} (items : list T) credit :
   sum_by (fun _ => credit) items = length items * credit.
 Proof. induction items; cbn [sum_by length Nat.mul]; congruence. Qed.
 
-Theorem accepted_prefix_child_starts_at_rank_funded_by_ranked_spawns rank level word last max_requirements :
+Theorem accepted_prefix_child_starts_at_rank_at_most_spawns rank level word last :
+  D.run_checked D.initial word = Some last ->
+  count_steps (child_begin_at rank level) D.initial word <=
+    count_steps (child_spawn_at rank level) D.initial word.
+Proof.
+  intro Run.
+  assert (Recognized : incl (spawned_at_rank rank level ([] ++ word)) (spawned_at_rank rank level word))
+    by (cbn [app]; apply incl_refl).
+  pose proof (accepted_child_begins_are_covered_by_spawn_roster rank level _ [] _ word last eq_refl Run Recognized) as Count.
+  eapply Nat.le_trans; [exact Count|].
+  assert (Credits : sum_by (fun _ : ChildReceipt => 1) (spawned_at_rank rank level word) =
+    count_steps (child_spawn_at rank level) D.initial word).
+  { rewrite constant_roster_credits, Nat.mul_1_r.
+    exact (child_roster_size_is_exact_spawn_count _ _ _ _ Run). }
+  rewrite <- Credits. unfold roster_begins.
+  apply sum_by_le. intros receipt Member. unfold spawned_at_rank in Member. apply filter_In in Member as [Recorded _].
+  exact (each_spawn_receipt_funds_at_most_one_begin _ _ _ Run Recorded).
+Qed.
+
+Corollary accepted_prefix_child_starts_at_rank_funded_by_ranked_spawns rank level word last max_requirements :
   D.run_checked D.initial word = Some last ->
   (forall component declaration, D.get (D.declarations last) component = Some declaration ->
     length (D.requirements declaration) <= max_requirements) ->
   count_steps (child_begin_at rank level) D.initial word <=
     S max_requirements * count_steps (child_spawn_at rank level) D.initial word.
 Proof.
-  intros Run FinalCatalog.
-  assert (Recognized : incl (spawned_at_rank rank level ([] ++ word)) (spawned_at_rank rank level word))
-    by (cbn [app]; apply incl_refl).
-  pose proof (accepted_child_begins_are_covered_by_spawn_roster rank level _ [] _ word last eq_refl Run Recognized) as Count.
-  eapply Nat.le_trans; [exact Count|]. unfold roster_begins.
-  rewrite <- (child_roster_size_is_exact_spawn_count _ _ _ _ Run), Nat.mul_comm, <- constant_roster_credits.
-  apply sum_by_le. intros receipt Member. unfold spawned_at_rank in Member. apply filter_In in Member as [Recorded _].
-  eapply each_spawn_receipt_funds_begins_with_final_catalog_cap; eassumption.
+  intros Run _.
+  pose proof (accepted_prefix_child_starts_at_rank_at_most_spawns rank level word last Run). nia.
 Qed.
 
 Corollary accepted_final_child_starts_at_rank_use_the_actual_catalog rank level word last :
@@ -294,6 +311,16 @@ Proof.
   cbn [D.then_check] in Run. rewrite (IH _ Run). f_equal. destruct command; reflexivity.
 Qed.
 
+Theorem accepted_prefix_children_at_rank_at_most_spawn_tally rank level word last :
+  D.run_checked D.initial word = Some last ->
+  count_steps (DirectBeginTallies.BeginTallies.child_begin_at rank level) D.initial word <=
+    sum_by (RankedSpawnAllocation.SpawnRankAllocation.spawn_at_rank rank level) word.
+Proof.
+  intro Run.
+  rewrite <- (spawn_label_count_is_exact_shared_ranked_spawn_tally _ _ _ _ _ Run).
+  exact (accepted_prefix_child_starts_at_rank_at_most_spawns _ _ _ _ Run).
+Qed.
+
 Theorem accepted_prefix_children_at_rank_within_spawn_budget rank level word last max_requirements :
   D.run_checked D.initial word = Some last ->
   (forall component declaration, D.get (D.declarations last) component = Some declaration ->
@@ -313,3 +340,6 @@ Print Assumptions ChildLevelBudget.each_spawn_receipt_funds_begins_with_final_ca
 Print Assumptions ChildLevelBudget.accepted_prefix_child_starts_at_rank_funded_by_ranked_spawns.
 Print Assumptions ChildLevelBudget.accepted_final_child_starts_at_rank_use_the_actual_catalog.
 Print Assumptions ChildLevelBudget.accepted_prefix_children_at_rank_within_spawn_budget.
+Print Assumptions ChildLevelBudget.each_spawn_receipt_funds_at_most_one_begin.
+Print Assumptions ChildLevelBudget.accepted_prefix_child_starts_at_rank_at_most_spawns.
+Print Assumptions ChildLevelBudget.accepted_prefix_children_at_rank_at_most_spawn_tally.

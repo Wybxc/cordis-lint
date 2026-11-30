@@ -49,8 +49,7 @@ Proof.
 Qed.
 
 Definition catalog_generation_limit catalog (order : list nat) inputs :=
-  generation_limit inputs (catalog_cap D.max_effects catalog)
-    (catalog_cap (fun row => length (D.requirements row)) catalog) (S (length order)).
+  generation_limit inputs (catalog_cap D.max_effects catalog) 0 (S (length order)).
 
 Theorem accepted_chronological_prefix_bounds_physical_begins word after catalog order inputs :
   X.run Joined.adapter Joined.initial word = Some after ->
@@ -63,7 +62,7 @@ Proof.
   destruct (RankedRootViews.RootViewRank.fixed_catalog_supplies_root_view_rank _ _ Order)
     as (rank & Bound & Ranked).
   rewrite <- JointGenerationBudget.ChronologicalGenerationBudget.direct_births_match_actual_begins.
-  eapply (RankedGenerationBound.RankedGeneration.accepted_prefix_generations_within_ranked_budget
+  eapply (RankedGenerationBound.RankedGeneration.accepted_prefix_generations_within_single_start_budget
     rank (S (length order)) inputs catalog (only_direct word) (direct_state after)).
   - exact (accepted_chronology_projects_exact_direct_run _ _ _ Run).
   - exact Catalog.
