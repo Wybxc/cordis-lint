@@ -1827,7 +1827,7 @@ service. The Rocq libraries and project manifests used by downstream extraction
 match the preceding pin.
 [Upstream `4431e3f`](https://github.com/alpha-beta-eta/cordis-rocq/commit/4431e3fc1fdb72ae79cdb95dadd9b55271f40713)
 
-The current `dcee91f` pin includes the contribution-key EDSL and adapter
+The `dcee91f` revision includes the contribution-key EDSL and adapter
 changes in `4359721` and the explicit external-read operation in `dcee91f`.
 The contribution lockstep matched 720,000 queries, and both frontends and
 the native Cordis adapter passed the new external-read checks.
@@ -1835,6 +1835,14 @@ The Rocq libraries and project manifests used by downstream extraction match
 the preceding pin.
 [Contribution keys](https://github.com/alpha-beta-eta/cordis-rocq/commit/4359721752f2256f7b1a9037a7e3f57b77348115) ·
 [External reads](https://github.com/alpha-beta-eta/cordis-rocq/commit/dcee91f888b10ef03eb9277c840ef9343d7ccfdd)
+
+The current `a669478` pin includes the external-read differential suite from
+`482fd8f` and the upstream documentation of its longer run. The locally
+re-extracted length-three suite matched 74,352 traces in four fixed worlds.
+The core and intersection suites also matched. The Rocq library manifests and
+the native adapter match the preceding pin.
+[External-read lockstep suite](https://github.com/alpha-beta-eta/cordis-rocq/commit/482fd8f15c1032b5e98220c826896b722de2044d) ·
+[Upstream longer run](https://github.com/alpha-beta-eta/cordis-rocq/commit/a66947812e93fb6ca9a5e55c2a1453975c5a8779)
 
 ### Finite Jelly coverage
 
