@@ -344,6 +344,7 @@ export class LifecycleTrace {
   #nextDefinition = 0
   #nextProjection = 0
   #events: LifecycleTraceEvent[] = []
+  #recorded = 0
 
   constructor(readonly observe?: (event: ChronologicalLifecycleEvent) => void) {}
 
@@ -610,9 +611,14 @@ export class LifecycleTrace {
     return placed.get(reference)!
   }
 
+  get recorded(): number {
+    return this.#recorded
+  }
+
   /** Record the ordinary projection of an atomic chronological receipt. */
   record(event: LifecycleTraceEvent): void {
     this.#events.push(event)
+    this.#recorded++
   }
 
   emit(event: LifecycleTraceEvent): void

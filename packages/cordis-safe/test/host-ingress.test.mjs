@@ -44,7 +44,7 @@ test('an ingress snapshots its key and follows only the same selected registrati
 })
 
 test('closing a host ingress refuses new work and waits for all admitted work', async () => {
-  const runtime = createLifecycleRuntime({ roots: [Provider, Worker], traceLifecycle: true })
+  const runtime = createLifecycleRuntime({ roots: [Provider, Worker], traceIngress: true })
   runtime.install(Provider)
   const release = Promise.withResolvers()
   const started = Promise.withResolvers()
@@ -59,13 +59,17 @@ test('closing a host ingress refuses new work and waits for all admitted work', 
     },
   })
   const ingress = selected(runtime.captureCallback(Service, 'run', ['tool']))
-  runtime.takeLifecycleTrace()
+  const prefix = runtime.takeLifecycleTrace().length
+  const [captured] = runtime.takeIngressTrace()
+  assert.equal(captured.kind, 'capture')
+  assert.equal(captured.before, prefix)
   const cause = new Error('already cancelled')
   await assert.rejects(
     ingress.invoke('unstarted', AbortSignal.abort(cause)),
     (error) => error === cause,
   )
   assert.deepEqual(runtime.takeLifecycleTrace(), [])
+  assert.deepEqual(runtime.takeIngressTrace(), [])
 
   const first = ingress.invoke('first')
   const second = ingress.invoke('second')
@@ -73,7 +77,23 @@ test('closing a host ingress refuses new work and waits for all admitted work', 
   let drained = false
   const closing = ingress.close().then(() => {
     drained = true
-    assert.equal(runtime.takeLifecycleTrace().filter(({ kind }) => kind === 'ack').length, 2)
+    const lifecycle = runtime.takeLifecycleTrace()
+    const [firstDispatch, secondDispatch, close, drain] = runtime.takeIngressTrace()
+    assert.deepEqual(
+      [firstDispatch.kind, secondDispatch.kind, close.kind, drain.kind],
+      ['dispatch', 'dispatch', 'close', 'drained'],
+    )
+    for (const dispatch of [firstDispatch, secondDispatch]) {
+      const route = lifecycle[dispatch.before - prefix - 1]
+      assert.equal(route.kind, 'route')
+      assert.equal(route.request, dispatch.request)
+      assert.equal(dispatch.ingress, captured.ingress)
+    }
+    const acks = lifecycle.flatMap(({ kind }, index) => (kind === 'ack' ? [index] : []))
+    assert.equal(acks.length, 2)
+    assert.ok(close.before <= prefix + acks[0])
+    assert.ok(prefix + acks[1] < drain.before)
+    assert.deepEqual(runtime.takeIngressTrace(), [])
   })
   try {
     assert.deepEqual(await ingress.invoke('late'), absent)

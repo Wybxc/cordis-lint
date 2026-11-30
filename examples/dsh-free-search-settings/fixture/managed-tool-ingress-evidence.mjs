@@ -27,7 +27,7 @@ function bounded(promise, stage) {
 }
 
 export async function runNativeToolIngressEvidence() {
-  const runtime = createLifecycleRuntime({ roots: [ToolProvider, ToolWorker], traceLifecycle: true })
+  const runtime = createLifecycleRuntime({ roots: [ToolProvider, ToolWorker], traceIngress: true })
   const trace = []
   const checkpoints = {}
   function checkpoint(name) {
@@ -61,14 +61,12 @@ export async function runNativeToolIngressEvidence() {
   })
   const ingress = captureTool(runtime)
   const cached = captureTool(runtime)
-  const wrap = (side, captured) => {
-    const execute = forwardManagedTool(captured)
-    return (args, execution) => {
-      assert.equal(native[side], undefined, side + ' executes once')
-      const { token, callId, agent: scope, signal } = execution
-      native[side] = { token, callId, scope, signal }
-      return execute(args, execution)
-    }
+  const forward = forwardManagedTool(ingress)
+  const wrap = (side, execute) => (args, execution) => {
+    assert.equal(native[side], undefined, side + ' executes once')
+    const { token, callId, agent: scope, signal } = execution
+    native[side] = { token, callId, scope, signal }
+    return execute(args, execution)
   }
 
   let host
@@ -78,7 +76,7 @@ export async function runNativeToolIngressEvidence() {
   let closing
   let retiring
   try {
-    host = await openNativeToolHost({ execute: wrap('old', ingress) })
+    host = await openNativeToolHost({ execute: wrap('old', forward) })
     host.scope.ctx.on('tools/execute', async (execution, next) => {
       const callerSignal = execution.signal
       execution.signal = wrapper.signal
@@ -126,8 +124,10 @@ export async function runNativeToolIngressEvidence() {
         throw new Error('Fresh request did not ask for a process.')
       },
     })
-    freshIngress = captureTool(runtime)
-    host.register(wrap('fresh', freshIngress))
+    const replacement = captureTool(runtime)
+    freshIngress = replacement
+    const forwardFresh = forwardManagedTool(replacement)
+    host.register(wrap('fresh', forwardFresh))
     const stale = await host.invoke({}, new AbortController().signal, requestId, oldSet)
     assert.equal(stale.error?.info.code, 'UNKNOWN_TOOL')
     assert.equal(native.fresh, undefined)
@@ -167,5 +167,5 @@ export async function runNativeToolIngressEvidence() {
     trace.push(...runtime.takeLifecycleTrace())
   }
   assert.deepEqual(runtime.inspect().cleanupFailures, [])
-  return { trace, checkpoints, native }
+  return { trace, ingressTrace: runtime.takeIngressTrace(), checkpoints, native }
 }

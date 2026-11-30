@@ -189,6 +189,11 @@ old and fresh requests reuse one wire call ID and have distinct native
 execution tokens. An old resolved tool set cannot call the replacement,
 and an open cached managed ingress cannot select a different registration.
 
+A second test keeps the native registration and resolved tool set unchanged.
+It pauses native execution, restarts the managed provider, then releases the
+request. The cached ingress refuses admission. With live dispatch as the
+control, the same request enters the replacement provider.
+
 The old native batch and managed ingress close remain pending until the
 old child has been reaped and the exact managed invocation has
 acknowledged. The captured ingress owns admission and drainage. The host
@@ -200,8 +205,21 @@ npm --prefix examples/dsh-free-search-settings/fixture ci --ignore-scripts --leg
 npm --prefix examples/dsh-free-search-settings/fixture run test:tool-ingress
 ```
 
-The source check follows the authored adapter's selected binding, signal
-and returned promise. The runtime fixture supplies the native executor and
-physical process evidence. Set `CORDIS_VERIFY_DSH=1` for the additional
-replay. [Runtime API](../../docs/reference/runtime.md#capture-a-callback-for-a-host-registration) ·
+With the pinned Jelly engine available, inspect the two authored adapters
+from the repository root.
+
+```sh
+node packages/eslint-plugin-cordis/bin/cordis-lint.mjs candidates \
+  --strict --format json --jelly "$CORDIS_JELLY_ROOT" --base-dir . \
+  --project examples/dsh-free-search-settings/fixture/tsconfig.tool-ingress.json \
+  --entry examples/dsh-free-search-settings/fixture/managed-tool-ingress-evidence.mjs
+```
+
+Each `hostForwardings` row describes an authored capture, signal argument,
+and returned invocation. Strict mode reports `Unknown` for the native
+boundary. The runtime fixture supplies the native executor and physical
+process evidence. Set `CORDIS_VERIFY_DSH=1` to replay both the
+ordinary lifecycle and the ingress receipts. The extracted Rocq checker
+rechecks selection at capture and dispatch. The receipt checks join drain
+completion with acknowledgement of the captured calls. [Runtime API](../../docs/reference/runtime.md#capture-a-callback-for-a-host-registration) ·
 [Conformance checker](../../verification/conformance/native-tool-ingress.mjs)

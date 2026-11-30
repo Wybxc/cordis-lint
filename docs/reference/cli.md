@@ -223,6 +223,17 @@ matches or a local guard is recognized. Its source evidence identifies the
 phase record, suspension, attempt, and assumptions about normal completion
 and reentry. [Published updater comparison](../../evaluation/jelly-lifecycle/README.md#published-dsh-windows-mcp-baseline)
 
+### Captured host callbacks
+
+With a Jelly-backed `candidates --format json` run, `hostForwardings`
+identifies supported adapters built from a successful `captureCallback`
+result. Each entry points to the authored capture and adapter and records
+whether the adapter passes the execution signal and
+returns the managed invocation. The Jelly factory edges are candidate
+evidence. Native admission, the origin of the caller's signal, and native
+settlement remain `Unknown`.
+[DSH example](../../examples/dsh-free-search-settings#native-tool-ingress)
+
 ## Inspect Jelly candidates
 
 Use `candidates` to see possible framework calls in a TypeScript project. Supply

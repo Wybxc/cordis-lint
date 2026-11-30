@@ -315,6 +315,14 @@ let run_joint () =
   let state = ref JointReplay.initial in
   let candidates = Hashtbl.create 16 in
   let replay state = function
+      | ["ingress-capture"; realm; lane; key; provider; owner; registration] ->
+          (ExactIngress.check_capture state (optional nat realm) (nat lane) (nat key)
+            (nat provider) (nat owner) (nat registration), state)
+      | ["ingress-dispatch"; realm; lane; key; provider; owner; registration; opened; live;
+         request; call; pins] ->
+          (ExactIngress.check_dispatch state (optional nat realm) (nat lane) (nat key)
+            (nat provider) (nat owner) (nat registration) (boolean opened) (boolean live)
+            (nat request) (nat call) (csv nat pins), state)
       | ("source-repeat-candidate" | "source-mark-first" | "source-mark-refused") :: _ as words ->
           replay_source_mark candidates state words
       | ["source-fork"; parent; ticket; child; owner; registry; registration; receiver; bindings] ->

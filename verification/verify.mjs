@@ -96,6 +96,7 @@ import {
   runScopedOptionalFailureEvidence,
   runScopedOptionalSupersededFailureEvidence,
 } from './conformance/scoped-optional-failure-evidence.mjs'
+import { verifyQualifiedCallbackIngress } from './conformance/callback-ingress.mjs'
 import { verifyDirectEffects } from './conformance/direct-effects.mjs'
 import { runAgentOrderedMiddlewareEvidence } from './conformance/agent-ordered-middleware-evidence.mjs'
 import { verifyNotebookSqliteHandoffParity } from './conformance/native-resource-handoff-parity.mjs'
@@ -523,6 +524,10 @@ await withRocqReference(
       reactionRetirementReplay,
       await runPublicationLeaseEvidence(api, { attached: true }),
     )
+    const qualifiedIngress = await verifyQualifiedCallbackIngress(api, directReplay)
+    console.log(
+      `Rocq Realm callback ingress: ${qualifiedIngress.lifecycle} lifecycle and ${qualifiedIngress.ingress} ingress receipts, one refused Realm substitution.`,
+    )
     if (process.env.CORDIS_VERIFY_DSH === '1') {
       const { verifyCoupledChronology } =
         await import('../examples/dsh-free-search-settings/fixture/verify-coupled.mjs')
@@ -532,7 +537,7 @@ await withRocqReference(
         await import('../examples/dsh-free-search-settings/fixture/managed-tool-ingress-evidence.mjs')
       const ingress = verifyNativeToolIngress(directReplay, await runNativeToolIngressEvidence())
       console.log(
-        `Rocq DSH native tool ingress: ${ingress.receipts} receipts, ${ingress.replayRefusals} refused replay probes and ${ingress.hostRefusals} refused host evidence probes.`,
+        `Rocq DSH native tool ingress: ${ingress.receipts} lifecycle and ${ingress.ingressReceipts} ingress receipts, ${ingress.replayRefusals} refused replay probes and ${ingress.hostRefusals} refused host evidence probes.`,
       )
       const { runScopedReactionEvidence } =
         await import('../examples/dsh-free-search-settings/fixture/scoped-reactions.mjs')

@@ -1,0 +1,11 @@
+{
+  "extends": "../../../tsconfig.base.json",
+  "compilerOptions": {
+    "allowJs": true,
+    "checkJs": false,
+    "noEmit": true,
+    "declaration": false,
+    "declarationMap": false
+  },
+  "files": ["managed-tool-ingress-evidence.mjs", "managed-tool-ingress.ts"]
+}

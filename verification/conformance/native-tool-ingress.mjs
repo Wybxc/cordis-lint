@@ -1,5 +1,10 @@
 import assert from 'node:assert/strict'
 import { checkReplay, wireDirectLifecycle } from './direct-lifecycle.mjs'
+import {
+  ingressCaptureCommand,
+  ingressDispatchCommand,
+  verifyCallbackIngress,
+} from './callback-ingress.mjs'
 
 function one(trace, predicate, label) {
   const matches = trace.flatMap((event, index) => (predicate(event) ? [{ event, index }] : []))
@@ -117,7 +122,7 @@ function validateNativeToolIngress({ trace, checkpoints, native }) {
 }
 
 export function verifyNativeToolIngress(replay, evidence) {
-  const { trace, checkpoints, native } = evidence
+  const { trace, ingressTrace, checkpoints, native } = evidence
   const { oldRoot, freshRoot, child, reserve, release, rootAck } = validateNativeToolIngress(evidence)
   const { claimed } = checkpoints
   const replace = (role, fields) => ({ ...native, [role]: { ...native[role], ...fields } })
@@ -130,6 +135,44 @@ export function verifyNativeToolIngress(replay, evidence) {
   ]
   for (const control of foreignControls)
     assert.throws(() => validateNativeToolIngress(control), { name: 'AssertionError' })
+
+  verifyCallbackIngress(replay, trace, ingressTrace)
+  const dispatches = ingressTrace.filter(({ kind }) => kind === 'dispatch')
+  assert.deepEqual(
+    dispatches.map(({ request }) => request),
+    [oldRoot.event.request, freshRoot.event.request],
+    'The captured ingresses account for both native calls.',
+  )
+  const [oldDispatch, freshDispatch] = dispatches
+  const captureOf = (dispatch) =>
+    one(
+      ingressTrace,
+      (event) => event.kind === 'capture' && event.ingress === dispatch.ingress,
+      'Each native call has an independent ingress identity.',
+    ).event
+  const oldCapture = captureOf(oldDispatch)
+  const freshCapture = captureOf(freshDispatch)
+  const hostDrain = one(
+    ingressTrace,
+    (event) => event.kind === 'drained' && event.ingress === oldDispatch.ingress,
+    'The old captured ingress drains once.',
+  )
+  assert.ok(hostDrain.event.before <= checkpoints.drained, 'The native checkpoint follows drainage.')
+  const without = (entry) => ingressTrace.filter((receipt) => receipt !== entry)
+  const detachedFromAck = [
+    ...without(hostDrain.event),
+    { ...hostDrain.event, before: rootAck.index },
+  ].sort((left, right) => left.before - right.before)
+  const ingressControls = [
+    detachedFromAck,
+    ingressTrace.map((event) =>
+      event === freshDispatch ? { ...event, ingress: oldDispatch.ingress } : event,
+    ),
+  ]
+  for (const control of ingressControls) {
+    const invalid = () => verifyCallbackIngress(replay, trace, control)
+    assert.throws(invalid, { name: 'AssertionError' })
+  }
 
   const { ticket } = reserve.event.action
   const receipt = (call, action) => ({ kind: 'invocation', call, action })
@@ -165,11 +208,34 @@ export function verifyNativeToolIngress(replay, evidence) {
     ...trace.map((event) => ({ command: wireDirectLifecycle(event) })),
     { command: 'joint-complete' },
   ]
+  const ingressProbes = [
+    {
+      index: oldCapture.before,
+      command: ingressCaptureCommand({ ...oldCapture, provider: oldCapture.owner }),
+      probe: 'substitute the registration owner for its provider',
+    },
+    {
+      index: freshDispatch.before - 1,
+      command: ingressDispatchCommand(oldCapture, freshRoot.event),
+      probe: 'use a retired captured registration against a fresh route',
+    },
+    {
+      index: freshDispatch.before - 1,
+      command: ingressDispatchCommand(freshCapture, freshRoot.event, false),
+      probe: 'admit a call on a closed ingress',
+    },
+    {
+      index: freshDispatch.before - 1,
+      command: ingressDispatchCommand(freshCapture, freshRoot.event, true, false),
+      probe: 'admit a call with a revoked signal',
+    },
+  ]
   const expected = checkReplay(replay, commands, 'foreign tool ingress')
   const mutated = commands.flatMap((command, index) => [
     ...probes
       .filter(([at]) => at === index)
       .map(([, event, probe]) => ({ command: wireDirectLifecycle(event), probe })),
+    ...ingressProbes.filter((probe) => probe.index === index),
     command,
   ])
   const tested = checkReplay(replay, mutated, 'foreign tool ingress controls')
@@ -177,5 +243,10 @@ export function verifyNativeToolIngress(replay, evidence) {
     tested.filter((_, index) => mutated[index].probe === undefined),
     expected,
   )
-  return { receipts: trace.length, replayRefusals: probes.length, hostRefusals: foreignControls.length }
+  return {
+    receipts: trace.length,
+    ingressReceipts: ingressTrace.length,
+    replayRefusals: probes.length + ingressProbes.length,
+    hostRefusals: foreignControls.length + ingressControls.length,
+  }
 }

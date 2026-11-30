@@ -51,6 +51,7 @@ import {
 } from './jelly-startup-coverage.js'
 import { inspectTimerCoverage, refineTimers, type TimerRefinement } from './jelly-timer-coverage.js'
 import { nativeCancellationSlices, type NativeCancellationSlice } from './native-cancellation.js'
+import { inspectCapturedHostForwardings } from './native-host-capture.js'
 import { analyzePreparedEffectsProject, position } from './project.js'
 import {
   report,
@@ -625,9 +626,23 @@ async function inspectProject(config: string, options: JellyProjectOptions) {
       return { cut, site, target }
     }),
   )
+  const hostPaths = [...sources.values()].flatMap((source) =>
+    inspectCapturedHostForwardings(program, source).map((path) => ({
+      source: path.source,
+      forwarding: path.forwarding,
+      capture: {
+        site: jellySourceSpan(path.captureCall),
+        target: jellySourceSpan(path.captureFactory),
+      },
+      adapter: { site: jellySourceSpan(path.adapterCall), target: jellySourceSpan(path.adapter) },
+    })),
+  )
   const sites = [
     ...candidates.map(({ site }) => site),
     ...cancellationCuts.flatMap(({ site }) => (site ? [site] : [])),
+    ...hostPaths.flatMap(({ capture, adapter }) =>
+      [capture, adapter].flatMap(({ site, target }) => (queryable(target) ? [site] : [])),
+    ),
     ...selected.map(({ site }) => site),
     ...(reactions?.flows.flatMap(({ caller, owner, subject }) => [
       caller,
@@ -777,6 +792,21 @@ async function inspectProject(config: string, options: JellyProjectOptions) {
   }
   const coverage = auditJellyCoverage(selected, engine)
   const ordinaryCalls = new Map(engine.raw.map((row) => [jellySpanKey(row.site), row]))
+  const exactOrdinaryCall = (
+    site: JellySourceSpan | undefined,
+    target: JellySourceSpan | undefined,
+  ) => {
+    const observed = site && ordinaryCalls.get(jellySpanKey(site))
+    return !engine.diagnostics.incomplete &&
+      target &&
+      observed?.status === 'mapped' &&
+      !observed.native &&
+      !observed.external &&
+      observed.targets.length === 1 &&
+      jellySpanKey(observed.targets[0]) === jellySpanKey(target)
+      ? 'exact'
+      : 'unknown'
+  }
   const nativeCancellation = cancellationCuts.map(
     ({
       cut,
@@ -786,24 +816,32 @@ async function inspectProject(config: string, options: JellyProjectOptions) {
       readonly source: NativeCancellationSlice
       readonly helperCandidate: 'exact' | 'unknown'
       readonly verdict: 'unknown'
-    } => {
-      const observed = site && ordinaryCalls.get(jellySpanKey(site))
-      const matching =
-        !engine.diagnostics.incomplete &&
-        target &&
-        observed &&
-        observed.status === 'mapped' &&
-        !observed.native &&
-        !observed.external &&
-        observed.targets.length === 1 &&
-        jellySpanKey(observed.targets[0]) === jellySpanKey(target)
-      return {
-        source: cut,
-        helperCandidate: matching ? 'exact' : 'unknown',
-        verdict: 'unknown',
-      } as const
-    },
+    } => ({
+      source: cut,
+      helperCandidate: exactOrdinaryCall(site, target),
+      verdict: 'unknown',
+    }),
   )
+  const compilerCurrent = snapshot.current()
+  const hostForwardings = hostPaths.map(({ source, forwarding, capture, adapter }) => ({
+    source,
+    forwarding: compilerCurrent
+      ? forwarding
+      : {
+          status: 'unknown' as const,
+          reason: 'The saved compiler inputs changed during Jelly analysis.',
+        },
+    candidates: {
+      capture: exactOrdinaryCall(capture.site, capture.target),
+      adapter: exactOrdinaryCall(adapter.site, adapter.target),
+    },
+    boundary: {
+      nativeAdmission: 'unknown',
+      callerSignalLineage: 'unknown',
+      nativeSettlement: 'unknown',
+    } as const,
+    verdict: 'unknown' as const,
+  }))
   const digest = createHash('sha256')
     .update(
       JSON.stringify([
@@ -835,6 +873,7 @@ async function inspectProject(config: string, options: JellyProjectOptions) {
       refinements,
       coverage,
       ...(nativeCancellation.length && { nativeCancellation }),
+      ...(hostForwardings.length && { hostForwardings }),
       handoffs: refineNativeHandoffs(handoffs, coverage),
       builtInResources: refineBuiltInResources(builtInResources.resources, coverage),
       publications: refinePublications(publications?.publications ?? [], coverage),

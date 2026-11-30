@@ -1796,6 +1796,20 @@ export function effectDeclarations(program: ts.Program) {
         ? callbackOf(call.arguments[1], provenance, undefined, false)
         : undefined,
     runtimeMethod: (call: ts.CallExpression, name: string) => knownRuntimeCall(call, name, provenance),
+    runtimeMethodOnArgument: (
+      call: ts.CallExpression,
+      name: string,
+      parameter: ts.ParameterDeclaration,
+      actual: ts.Expression,
+    ) => {
+      const symbol = ts.isIdentifier(parameter.name) && provenance.symbol(parameter.name)
+      if (
+        symbol &&
+        authenticRuntime(actual, provenance) &&
+        knownRuntimeCall(call, name, provenance, new Map([[symbol, 'runtime']]))
+      )
+        return knownCall(actual, provenance)
+    },
     fromScope: (call: ts.CallExpression, scope: ts.ParameterDeclaration, phase: string) => {
       if (ts.isOptionalChain(call)) return
       const name =

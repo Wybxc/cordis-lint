@@ -205,6 +205,7 @@ export { createLifecycleRuntime } from './effects/runtime.js'
 export type {
   ComponentHandle,
   CallbackIngress,
+  CallbackIngressTraceEvent,
   DispatchOptions,
   DispatchResult,
   InstallOptions,

@@ -157,6 +157,22 @@ export interface CallbackIngress<Request, Response> {
   close(): Promise<void>
 }
 
+/** An opt-in host receipt at an absolute prefix of the ordinary lifecycle trace. */
+export type CallbackIngressTraceEvent = { readonly before: number; readonly ingress: number } & (
+  | {
+      readonly kind: 'capture'
+      readonly realm?: number
+      readonly service: number
+      readonly position: number
+      readonly provider: number
+      readonly owner: number
+      readonly registration: number
+    }
+  | { readonly kind: 'dispatch'; readonly request: number }
+  | { readonly kind: 'close' }
+  | { readonly kind: 'drained' }
+)
+
 type CallbackSelection<
   Protocol extends AnyServiceProtocol,
   Member extends keyof ProtocolCallbacks<Protocol>,
@@ -173,6 +189,7 @@ export interface LifecycleOptions {
   readonly traceInvocations?: boolean
   readonly traceStartup?: boolean
   readonly traceLifecycle?: boolean
+  readonly traceIngress?: boolean
   readonly traceReactive?: boolean
   readonly traceChronological?: boolean
   /** Includes cleanup enqueues, pump boundaries and live drain completions. */
@@ -383,6 +400,7 @@ export interface LifecycleRuntime {
   /** Reads an already-issued trace ordinal using the original references. */
   lifecycleTraceIdentity(probe: LifecycleTraceIdentityProbe): number | undefined
   takeLifecycleTrace(): readonly LifecycleTraceEvent[]
+  takeIngressTrace(): readonly CallbackIngressTraceEvent[]
   takeReactiveTrace(): readonly ReactiveTraceEvent[]
   takeChronologicalTrace(): readonly ChronologicalTraceEvent[]
 }
@@ -404,6 +422,8 @@ class DirectRuntime implements LifecycleRuntime {
   #admissions: ReturnType<typeof admitRealms>
   readonly #trace?: InvocationTrace
   readonly #lifecycle?: LifecycleTrace
+  #ingressTrace?: CallbackIngressTraceEvent[]
+  #nextIngress = 0
   readonly #chronological?: ChronologicalTrace
   readonly #retirementScheduling?: ChronologicalTrace
   #startupTrace?: StartupTraceEvent[]
@@ -452,6 +472,7 @@ class DirectRuntime implements LifecycleRuntime {
     traceInvocations,
     traceStartup,
     traceLifecycle,
+    traceIngress,
     traceReactive,
     traceChronological,
     traceRetirementScheduling,
@@ -465,12 +486,20 @@ class DirectRuntime implements LifecycleRuntime {
     this.#chronological = chronological
     if (traceRetirementScheduling) this.#retirementScheduling = chronological
     if (traceReactive || chronological) this.#reactiveTrace = []
-    if (traceLifecycle || chronological) {
+    if (traceIngress) this.#ingressTrace = []
+    if (traceLifecycle || traceIngress || chronological) {
       this.#lifecycle = new LifecycleTrace(
         chronological && ((event) => chronological.emit({ kind: 'lifecycle', event })),
       )
       this.#lifecycle.admit(placements)
     }
+  }
+
+  takeIngressTrace(): readonly CallbackIngressTraceEvent[] {
+    const events = this.#ingressTrace
+    if (!events) return []
+    this.#ingressTrace = []
+    return events
   }
 
   takeInvocationTrace(): readonly InvocationTraceEvent[] {
@@ -803,6 +832,27 @@ class DirectRuntime implements LifecycleRuntime {
     const entry = registry.selectAt(position, this.#registrationEligibility(selected.value))
     if (entry.kind !== 'value') return entry
 
+    const trace = this.#ingressTrace && this.#lifecycle
+    const ingressId = trace ? this.#nextIngress++ : 0
+    if (trace) {
+      const tracedRealm = trace.realm(realm)
+      const service = trace.service(lane)
+      this.#ingressTrace?.push({
+        kind: 'capture',
+        before: trace.recorded,
+        ingress: ingressId,
+        ...(tracedRealm !== undefined && { realm: tracedRealm }),
+        service,
+        position: trace.position(registry, position),
+        provider: selected.value.episode.id,
+        owner: entry.value.owner.id,
+        registration: entry.value.registration!,
+      })
+    }
+    const traceClose = (kind: 'close' | 'drained') => {
+      if (trace) this.#ingressTrace?.push({ kind, before: trace.recorded, ingress: ingressId })
+    }
+
     // A cached host callback must not keep a retired generation or handler alive.
     const provider = new WeakRef(selected.value)
     const registration = new WeakRef(entry.value)
@@ -828,6 +878,14 @@ class DirectRuntime implements LifecycleRuntime {
         pending++
         try {
           const request = this.#traceHostRoute(lane, 'selection', current, realm)
+          if (trace && request !== undefined) {
+            this.#ingressTrace?.push({
+              kind: 'dispatch',
+              before: trace.recorded,
+              ingress: ingressId,
+              request,
+            })
+          }
           return await this.#dispatchSelection(
             binding,
             eligible,
@@ -842,12 +900,20 @@ class DirectRuntime implements LifecycleRuntime {
       },
       close: async () => {
         this.#assertLifecycleWait()
-        closing ??=
-          pending === 0
-            ? Promise.resolve()
-            : new Promise<void>((resolve) => {
-                finishClose = resolve
-              })
+        if (!closing) {
+          traceClose('close')
+          if (pending === 0) {
+            closing = Promise.resolve()
+            traceClose('drained')
+          } else {
+            closing = new Promise<void>((resolve) => {
+              finishClose = () => {
+                traceClose('drained')
+                resolve()
+              }
+            })
+          }
+        }
         await closing
       },
     }

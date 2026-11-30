@@ -130,8 +130,14 @@ runtime.
 | `traceInvocations`   | `takeInvocationTrace()`    | Invocation admission, pins, managed work and resource cleanup                                                                           |
 | `traceStartup`       | `takeStartupTrace()`       | Standalone driver reservation, acquisition, publication and cleanup                                                                     |
 | `traceLifecycle`     | `takeLifecycleTrace()`     | Ordered lifecycle, authority, routing, startup and invocation events                                                                    |
+| `traceIngress`       | `takeIngressTrace()`       | Host capture identities, dispatch request IDs, close and drain receipts                                                                 |
 | `traceReactive`      | `takeReactiveTrace()`      | Derivation revisions, attempts, draft leases and publications                                                                           |
 | `traceChronological` | `takeChronologicalTrace()` | Lifecycle and reactive events in emission order, including visibility cuts, normalized contribution data and publication-lease receipts |
+
+`traceIngress` also enables the ordinary lifecycle stream. Each ingress receipt
+has an absolute `before` offset in that stream, even when you retrieve the
+two streams in batches. A dispatch receipt follows its route event. A drain
+receipt follows acknowledgement of every call admitted through the ingress.
 
 `lifecycleTraceIdentity(probe)` reads an already-issued trace ID using an
 original Realm, component placement or service-lane reference. See

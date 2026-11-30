@@ -1,5 +1,6 @@
 (** Extract the joint checker and its source-authority transition together. *)
 Require Import JointLifecycle.
+Require HostIngress.
 Require SourceScopeRefinement ReactionReplay ReactionStartupReplay ReactionPublication ReactionRetirement.
 Require OrderedContinuationHistory OrderedSourceMarks.
 Require Import RetirementScheduling.
@@ -42,6 +43,7 @@ Extraction Language OCaml.
 Set Extraction Output Directory ".".
 Extraction "joint_reference.ml" JointReplay.initial JointReplay.replay_one JointReplay.R.make_import
   JointReplay.R.fixed_catalog_order
+  HostIngress.ExactIngress.check_capture HostIngress.ExactIngress.check_dispatch
   OrderedContinuationHistory.OrderedHistory.observed_redemption
   SourceAttemptWire.site SourceAttemptWire.path SourceAttemptWire.candidate SourceAttemptWire.mark
   SourceAttemptWire.first SourceAttemptWire.refusal
