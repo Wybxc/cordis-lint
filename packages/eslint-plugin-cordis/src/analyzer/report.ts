@@ -42,6 +42,7 @@ const sourceCodes = {
   EFFECTS_JELLY_MULTICAST_COVERAGE: 'CL6022',
   EFFECTS_JELLY_ENGINE_INCOMPLETE: 'CL6023',
   EFFECTS_RESOURCE_DRIVER_CONTRACT: 'CL6024',
+  EFFECTS_JELLY_RESOURCE_DRIVER_COVERAGE: 'CL6025',
 } as const
 
 export const sourceDiagnosticCatalog: Readonly<Record<string, { title: string; description: string }>> =
@@ -226,6 +227,11 @@ export const sourceDiagnosticCatalog: Readonly<Record<string, { title: string; d
       title: 'The managed resource driver contract is unproved',
       description:
         'Use the installed processDriver with ProcessResource or establish the custom driver contract separately.',
+    },
+    CL6025: {
+      title: 'Incomplete Jelly coverage for the installed process driver',
+      description:
+        'Check the selected program entry and dependency resolution for the installed factory, acquire callback, and private lease transfer.',
     },
   }
 

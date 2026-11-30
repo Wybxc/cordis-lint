@@ -229,9 +229,10 @@ selected provider generation and transfer of an acquired lease require
 independent evidence. Missing or unmapped calls can leave coverage open.
 Callback options may share a namespace across members. The report keeps
 those lookups open until it can establish the namespace identity.
-The JSON report includes a `coverage` result for a finite set of source call
-requirements. It currently recognizes private FileHandle lease handoffs.
-The analyzer API also accepts explicitly selected Provider entry paths.
+The JSON report includes a `coverage` result for the source call requirements
+the analyzer can identify. Those include private resource leases and calls
+to the installed Node process driver. The analyzer API also accepts
+explicitly selected Provider entry paths.
 For an inline resource driver, Jelly can pass the supported fulfilled
 record to its paired release callback. The private release requirement
 matches the acquisition callback, release callback and authored lease
@@ -317,6 +318,14 @@ Both resource profiles are conditional on successful allocation and their
 native contracts. A reported compensation route identifies the exact
 resource and its close call. Actual release depends on the host call
 succeeding. [Compare the SQLite and FileHandle experiments](../../evaluation/jelly-lifecycle/README.md#native-resource-handoff)
+
+For the installed `processDriver`, Jelly tracks which factory result reaches
+the acquire call and which private lease reaches the paired release method.
+The report records this coverage as `jellyCoverage` alongside the
+conditional source ownership verdict. When coverage is Unknown, CL6025
+identifies the missing route at the acquire call. Strict CLI and ESLint
+checks report this lack of evidence. Actual process exit and pipe closure
+are host observations. [Run the process comparison](../../evaluation/jelly-lifecycle/README.md#built-in-process-driver)
 
 Add `--publications` to `candidates` or a Jelly-backed `check --effects` to
 select publication leases. The audit checks the derivation builder, lease

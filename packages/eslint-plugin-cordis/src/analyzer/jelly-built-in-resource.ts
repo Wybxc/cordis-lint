@@ -2,11 +2,21 @@ import { readFileSync, realpathSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import ts from 'typescript'
 import { effectDeclarations } from './effects-source.js'
-import { jellySourceSpan, type JellyCoverageDemand } from './jelly-coverage.js'
+import {
+  jellySlotKey,
+  jellySourceSpan,
+  type JellyCoverageAudit,
+  type JellyCoverageDemand,
+} from './jelly-coverage.js'
 import type { JellyResourcePair } from './jelly-engine.js'
 import { locate } from './jelly-source-location.js'
 import { inInstalledPackage } from './model-origin.js'
-import type { AnalysisObligation } from './report.js'
+import type { AnalysisObligation, DirectEffectObligation } from './report.js'
+
+type BuiltInResourceSource = {
+  readonly source: DirectEffectObligation
+  readonly demands: readonly JellyCoverageDemand[]
+}
 
 function frozenRecord(expression: ts.Expression | undefined) {
   if (
@@ -77,7 +87,7 @@ export function inspectBuiltInResources(
   obligations: readonly AnalysisObligation[],
 ) {
   const pairs: JellyResourcePair[] = []
-  const demands: JellyCoverageDemand[] = []
+  const resources: BuiltInResourceSource[] = []
   const declarations = effectDeclarations(program)
   const implementation = installedProcessDriver()
   for (const item of obligations) {
@@ -88,6 +98,8 @@ export function inspectBuiltInResources(
       !item.evidence.builtInDriver
     )
       continue
+    const demands: JellyCoverageDemand[] = []
+    resources.push({ source: item, demands })
     const { site: location, builtInDriver } = item.evidence
     const call = locate(sources, location, ts.isCallExpression)
     const factory = locate(sources, builtInDriver.factory, ts.isCallExpression)
@@ -133,5 +145,23 @@ export function inspectBuiltInResources(
       },
     )
   }
-  return { pairs, demands }
+  return { pairs, resources, demands: resources.flatMap(({ demands }) => demands) }
+}
+
+export function refineBuiltInResources(
+  sources: readonly BuiltInResourceSource[],
+  coverage: JellyCoverageAudit,
+) {
+  const rows = new Map(coverage.slots.map((row) => [jellySlotKey(row), row]))
+  return sources.map(({ source, demands }) => {
+    if (demands.length !== 3 || demands.some(({ evidence }) => evidence.kind === 'open')) {
+      return { source, jellyCoverage: { verdict: 'unknown', missing: 'source' } } as const
+    }
+    const missing = demands.findIndex((demand) => rows.get(jellySlotKey(demand))?.status !== 'covered')
+    const role = (['factory', 'acquire', 'private-release'] as const)[missing]
+    const jellyCoverage: NonNullable<DirectEffectObligation['jellyCoverage']> = role
+      ? { verdict: 'unknown', missing: role }
+      : { verdict: 'covered' }
+    return { source, jellyCoverage }
+  })
 }

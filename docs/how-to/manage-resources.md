@@ -97,8 +97,11 @@ node packages/eslint-plugin-cordis/bin/cordis-lint.mjs check --effects --strict 
 ```
 
 The strict report includes conditional ownership evidence for the installed
-driver. Other application obligations can remain Unknown.
+driver. Other application obligations can remain Unknown. To inspect coverage
+of the driver factory and private lease, run the same check with Jelly.
+
 [Example](../../examples/managed-process/app.ts) ·
+[Checking direct effects with Jelly](../reference/cli.md#check-direct-effects-with-jelly-coverage) ·
 [Managed process integration test](../../tests/integration/managed-process.test.mjs)
 
 ## Share an overwrite-style setting

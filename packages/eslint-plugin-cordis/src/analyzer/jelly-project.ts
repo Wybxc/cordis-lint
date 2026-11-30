@@ -4,7 +4,7 @@ import { dirname, isAbsolute, relative, resolve, sep } from 'node:path'
 import ts from 'typescript'
 import { analyzeEffectsSource } from './effects-source.js'
 import { inspectFrameworkModel, type FrameworkSourceSpan } from './framework-model.js'
-import { inspectBuiltInResources } from './jelly-built-in-resource.js'
+import { inspectBuiltInResources, refineBuiltInResources } from './jelly-built-in-resource.js'
 import { auditJellyCoverage, multicastCallerPath, multicastPublisherPath } from './jelly-coverage.js'
 import { analyzeJelly, type JellyParsedInput, type JellySourceSpan } from './jelly-engine.js'
 import {
@@ -193,6 +193,9 @@ export async function prepareJellyEffectsProject(
   const resourceHandoffs = new Map(
     inspection.resourceHandoffs.map((decision) => [decision.source, decision]),
   )
+  const builtInResources = new Map(
+    inspection.builtInResources.map(({ source, jellyCoverage }) => [source, jellyCoverage]),
+  )
   const publications = new Map(
     inspection.publications.map((decision) => [decision.source.ownership, decision]),
   )
@@ -227,6 +230,29 @@ export async function prepareJellyEffectsProject(
     const obligations: AnalysisObligation[] = local.obligations.map((obligation) => {
       if (obligation.kind !== 'direct-effects' || obligation.verdict !== 'verified') {
         return obligation
+      }
+      const builtInResource = builtInResources.get(obligation)
+      if (builtInResource) {
+        changed = true
+        if (builtInResource.verdict === 'unknown') {
+          diagnostics.push(
+            sourceIssue(
+              {
+                code: 'EFFECTS_JELLY_RESOURCE_DRIVER_COVERAGE',
+                path: [],
+                message:
+                  builtInResource.missing === 'source'
+                    ? 'The installed process driver has no bound candidate coverage in this compiler program.'
+                    : 'Candidate coverage of the installed process driver is incomplete at ' +
+                      builtInResource.missing +
+                      '.',
+              },
+              'unknown',
+              obligation,
+            ),
+          )
+        }
+        return { ...obligation, jellyCoverage: builtInResource }
       }
       const handoff = isNativeHandoff(obligation)
       const resource = isNativeResourceHandoff(obligation)
@@ -760,6 +786,7 @@ async function inspectProject(config: string, options: JellyProjectOptions) {
       refinements,
       coverage,
       handoffs: refineNativeHandoffs(handoffs, coverage),
+      builtInResources: refineBuiltInResources(builtInResources.resources, coverage),
       publications: refinePublications(publications?.publications ?? [], coverage),
       reactions: refineReactions(reactions?.reactions ?? [], coverage),
       startups: refineStartups(options.startups ? (startups?.startups ?? []) : [], coverage),

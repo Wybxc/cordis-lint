@@ -313,3 +313,62 @@ test(
     assert.match(nextIssue?.message, /0\.002/)
   },
 )
+
+test(
+  'pinned Jelly shares process handoff coverage between strict CLI and typed ESLint',
+  pinned,
+  async () => {
+    const application = 'examples/managed-process/app.ts'
+    const project = join(root, 'examples/managed-process/tsconfig.json')
+    const options = { project, files: [application], entry: application }
+    const builtIn = ({ obligations }) => {
+      const matches = obligations.filter(({ evidence }) => evidence.builtInDriver)
+      assert.equal(matches.length, 1)
+      return matches[0]
+    }
+    const complete = runCli(application, [], project)
+    const { jellyCoverage: covered, ...sourceFact } = builtIn(complete)
+    assert.deepEqual(covered, { verdict: 'covered' })
+    assert.equal(sourceFact.verdict, 'verified')
+    assert.equal(sourceFact.conditionalOn, 'admitted-invocation')
+    assert.equal(sourceFact.evidence.builtInDriver.kind, 'node-child-process')
+    assert.ok(!complete.diagnostics.some(({ code }) => code === 'CL6025'))
+
+    const prepared = await guarded(options)
+    const [healthy] = await prepared.lintFiles([application])
+    assert.deepEqual(messages(healthy, 'CL6025'), [])
+    const saved = await readFile(join(root, application), 'utf8')
+    const [edited] = await prepared.lintText(saved + '\n// unsaved edit\n', { filePath: application })
+    assert.equal(messages(edited, 'CL6019').length, 1)
+    assert.deepEqual(messages(edited, 'CL6025'), [])
+
+    const incomplete = runCli(unrelated, [], project)
+    const { jellyCoverage: withheld, ...independentSourceFact } = builtIn(incomplete)
+    assert.deepEqual(independentSourceFact, sourceFact)
+    assert.deepEqual(withheld, { verdict: 'unknown', missing: 'factory' })
+    const [issue] = incomplete.diagnostics.filter(({ code }) => code === 'CL6025')
+    assert.equal(issue.category, 'unknown')
+    assert.equal(issue.file, application)
+    assert.equal(issue.line, sourceFact.evidence.site.line)
+    assert.equal(issue.column, sourceFact.evidence.site.column)
+
+    const fallback = await guarded({ ...options, entry: unrelated })
+    const [inspected] = await fallback.lintFiles([application])
+    assert.deepEqual(
+      messages(inspected, 'CL6025').map(({ message, line, column, severity }) => ({
+        message,
+        line,
+        column,
+        severity,
+      })),
+      [
+        {
+          message: renderDiagnostic({ ...issue, stableCode: issue.code }),
+          line: issue.line,
+          column: issue.column,
+          severity: 2,
+        },
+      ],
+    )
+  },
+)
