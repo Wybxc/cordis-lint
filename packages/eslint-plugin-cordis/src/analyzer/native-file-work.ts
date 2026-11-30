@@ -1,9 +1,14 @@
 import ts from 'typescript'
 import { literalTruth, unwrap } from './effects-reachability.js'
 import type { Callback } from './effects-fragment.js'
-import { nativeEsm, staticMember, valueSymbol } from './lifecycle-value-flow.js'
+import { nativeEsm, valueSymbol } from './lifecycle-value-flow.js'
 import type { NativeProvenance } from './native-provenance.js'
-import { simpleBindings } from './plain-record.js'
+import {
+  readOwnPath,
+  bindLocalValues,
+  type PlainRecord,
+  type PlainRecordSyntax,
+} from './plain-record.js'
 import { finiteCompletion } from './structured-control.js'
 
 /** Authenticate the value import. Its behavior assumes the standard Node builtin. */
@@ -70,7 +75,7 @@ export function firstAwaitedFormal(
 }
 
 export type FileCompletionValue = 'job' | 'literal' | FileCompletionRecord
-interface FileCompletionRecord extends ReadonlyMap<string, FileCompletionValue> {}
+interface FileCompletionRecord extends PlainRecord<FileCompletionValue> {}
 
 export type LocalCompletion = {
   readonly kind: 'awaited' | 'returned' | 'discarded'
@@ -86,44 +91,34 @@ export function localFileWorkCompletion(
   declaration: ts.VariableDeclaration,
   initial: FileCompletionValue,
   tail: readonly ts.Statement[],
-  provenance: NativeProvenance,
+  records: PlainRecordSyntax,
   awaitedFormal: (call: ts.CallExpression, positionIsJob: (input: ts.Expression) => boolean) => boolean,
   standardResolve: (call: ts.CallExpression) => boolean,
 ): LocalCompletion | undefined {
   if (!ts.isIdentifier(declaration.name) || tail.length > 64) return
+  const { provenance } = records
   const root = valueSymbol(declaration.name, provenance)
   if (!root || root.valueDeclaration !== declaration) return
   const bindings = new Map([[root, initial]])
 
-  const read = (input: ts.Expression, depth = 0): FileCompletionValue | undefined => {
-    if (depth > 16) return
-    const node = unwrap(input)
-    if (literalTruth(node) !== undefined) return 'literal'
-    if (ts.isIdentifier(node)) {
-      const symbol = valueSymbol(node, provenance)
-      return symbol && bindings.get(symbol)
-    }
-    const access = staticMember(node)
-    if (access) {
-      const source = read(access.base, depth + 1)
-      if (typeof source === 'object') return source.get(access.key)
-    }
+  let valueFuel = 2048
+  const asRecord = (value: FileCompletionValue) => (typeof value === 'object' ? value : undefined)
+  const path = {
+    enter: () => --valueFuel >= 0,
+    fields: (value: FileCompletionValue) => asRecord(value)?.fields,
+    root: (node: ts.Expression, level: number): FileCompletionValue | undefined => {
+      if (literalTruth(node) !== undefined) return 'literal'
+      if (ts.isIdentifier(node)) {
+        const symbol = valueSymbol(node, provenance)
+        return symbol && bindings.get(symbol)
+      }
+      if (ts.isObjectLiteralExpression(node)) {
+        return records.value(node, (field) => readOwnPath(field, path, level + 1))
+      }
+    },
   }
+  const read = (input: ts.Expression) => readOwnPath(input, path)
   const isJob = (input: ts.Expression) => read(input) === 'job'
-  const bind = (name: ts.BindingName, value: FileCompletionValue): boolean => {
-    if (ts.isIdentifier(name)) {
-      const symbol = valueSymbol(name, provenance)
-      if (!symbol || bindings.has(symbol)) return false
-      bindings.set(symbol, value)
-      return true
-    }
-    if (typeof value !== 'object') return false
-    const projections = simpleBindings(name)
-    return !!projections?.every(({ key, name }) => {
-      const field = value.get(key)
-      return field !== undefined && bind(name, field)
-    })
-  }
   const forwards = (input: ts.Expression): boolean => {
     const call = unwrap(input)
     return (
@@ -192,7 +187,8 @@ export function localFileWorkCompletion(
         const value = unwrap(binding.initializer)
         if (awaited(value)) return { kind: 'awaited', at: value }
         const resolved = read(value)
-        if (!resolved || !bind(binding.name, resolved)) return
+        if (!resolved || !bindLocalValues(bindings, binding.name, resolved, asRecord, provenance))
+          return
       }
     }
     return { kind: 'discarded', at: statements.at(-1) ?? declaration }

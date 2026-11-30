@@ -470,8 +470,14 @@ export async function withRocqReference(
           'ocamlc',
         )
       : undefined
+    const checkOwnPaths = (source) => {
+      const proof = 'OwnPathSourceWitness.v'
+      writeFileSync(join(scratch, proof), source)
+      run('rocq', ['compile', '-Q', '.', '', ...namespaces, proof], { cwd: scratch })
+    }
     return await verify((input) => run(executable, [], { input }), {
       executable,
+      checkOwnPaths,
       queueReplay,
       lexicalBindingReplay,
       layeredValueReplay,

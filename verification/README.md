@@ -296,6 +296,18 @@ remains open.
 [Source adapter](conformance/lexical-binding-evidence.mjs) ·
 [Runtime fixture](conformance/fixtures/lexical-guarded-program.ts)
 
+[AnalysisEvidence.v](rocq/AnalysisEvidence.v) proves exact own-field projection
+and the transport of initialized values through aliases and flat destructuring.
+The source gate independently checks the authored FileHandle regression fixture
+with the TypeScript checker. It builds exact source-occurrence and lexical-slot
+identities for the open Promise, the close receiver and the close Promise. Rocq
+checks the three paths and rejects four substitutions, including the inner
+same-name handle as evidence about the outer one. The source gate covers this
+finite callback structure. Successful native opening, Promise settlement and
+physical release continue to depend on the corresponding host contracts.
+[Own-field source gate](conformance/own-path-evidence.mjs) ·
+[Authored fixture](../packages/eslint-plugin-cordis/test/shared-own-values.fixture.ts)
+
 [OrderedContinuationHistory.v](rocq/OrderedContinuationHistory.v) proves that a
 sealed request retains the exact work ticket of a successful continuation use
 through all accepted later steps, including acknowledgment. Every further

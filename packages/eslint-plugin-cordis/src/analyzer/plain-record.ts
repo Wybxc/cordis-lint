@@ -42,6 +42,74 @@ export function simpleBindings(pattern: ts.BindingName): readonly Binding[] | un
   return result
 }
 
+/** Project a supported binding pattern before any aliases are installed. */
+export function ownFieldBindings<Value>(
+  name: ts.BindingName,
+  record: PlainRecord<Value>,
+): readonly { readonly name: ts.Identifier; readonly value: Value }[] | undefined {
+  const pattern = simpleBindings(name)
+  if (!pattern) return
+  const bindings = []
+  for (const part of pattern) {
+    const value = record.fields.get(part.key)
+    if (value === undefined) return
+    bindings.push({ name: part.name, value })
+  }
+  return bindings
+}
+
+/** Install fresh local bindings together after the complete pattern is checked. */
+export function bindLocalValues<Value>(
+  environment: Map<ts.Symbol, Value>,
+  name: ts.BindingName,
+  value: Value,
+  asRecord: (value: Value) => PlainRecord<Value> | undefined,
+  provenance: NativeProvenance,
+  accepts?: (symbol: ts.Symbol, value: Value) => boolean,
+): boolean {
+  const record = asRecord(value)
+  const values = ts.isIdentifier(name) ? [{ name, value }] : record && ownFieldBindings(name, record)
+  if (!values) return false
+  const pending = new Map<ts.Symbol, Value>()
+  for (const binding of values) {
+    const symbol = valueSymbol(binding.name, provenance)
+    if (
+      !symbol ||
+      symbol.declarations?.length !== 1 ||
+      symbol.valueDeclaration !== binding.name.parent ||
+      environment.has(symbol) ||
+      pending.has(symbol) ||
+      accepts?.(symbol, binding.value) === false
+    )
+      return false
+    pending.set(symbol, binding.value)
+  }
+  for (const [symbol, value] of pending) environment.set(symbol, value)
+  return true
+}
+
+interface OwnPath<Value> {
+  readonly root: (node: ts.Expression, depth: number) => Value | undefined
+  readonly fields: (value: Value) => ReadonlyMap<string, Value> | undefined
+  readonly unwrap?: (input: ts.Expression) => ts.Expression
+  readonly enter?: () => boolean
+  readonly limit?: number
+}
+
+/** Read a static chain through already checked own-data values. */
+export function readOwnPath<Value>(
+  input: ts.Expression,
+  semantics: OwnPath<Value>,
+  depth = 0,
+): Value | undefined {
+  if (depth > (semantics.limit ?? 16) || semantics.enter?.() === false) return
+  const node = (semantics.unwrap ?? unwrap)(input)
+  const access = staticMember(node)
+  if (!access) return semantics.root(node, depth)
+  const receiver = readOwnPath(access.base, semantics, depth + 1)
+  if (receiver !== undefined) return semantics.fields(receiver)?.get(access.key)
+}
+
 function outerExpression(node: ts.Expression): ts.Expression {
   const inner = unwrap(node)
   while (node.parent && ts.isExpression(node.parent) && unwrap(node.parent) === inner)
@@ -116,6 +184,21 @@ export class PlainRecordSyntax {
     }
     for (const record of records) this.#cache.set(record.literal, record.fields)
     return this.#cache.get(literal) ?? undefined
+  }
+
+  value<Value>(
+    literal: ts.ObjectLiteralExpression,
+    read: (expression: ts.Expression) => Value | undefined,
+  ): PlainRecord<Value> | undefined {
+    const properties = this.fields(literal)
+    if (!properties) return
+    const fields = new Map<string, Value>()
+    for (const { key, input } of properties) {
+      const value = read(input)
+      if (value === undefined) return
+      fields.set(key, value)
+    }
+    return { kind: 'record', fields }
   }
 
   #shape(

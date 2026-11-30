@@ -9,7 +9,12 @@ import {
 } from './lifecycle-value-flow.js'
 import type { NativeProvenance } from './native-provenance.js'
 import { localFileWorkCompletion } from './native-file-work.js'
-import { type PlainRecordSyntax, simpleBindings } from './plain-record.js'
+import {
+  bindLocalValues,
+  readOwnPath,
+  type PlainRecord,
+  type PlainRecordSyntax,
+} from './plain-record.js'
 import { finiteCompletion } from './structured-control.js'
 
 export type FileRelease =
@@ -33,10 +38,7 @@ interface ReleaseSyntax {
 }
 
 type FileValue = 'literal' | { readonly kind: 'file'; readonly open: ts.CallExpression } | FileRecord
-interface FileRecord {
-  readonly kind: 'record'
-  readonly fields: ReadonlyMap<string, FileValue>
-}
+interface FileRecord extends PlainRecord<FileValue> {}
 
 type Attempt = {
   readonly call: ts.CallExpression
@@ -117,46 +119,33 @@ export function fileReleaseAfter(
     return ts.forEachChild(node, (child) => unsupportedUse(child, localBorrow, depth + 1))
   }
 
-  function resolve(input: ts.Expression, depth = 0): FileValue | undefined {
-    if (--fuel < 0 || depth > 16) return
-    const node = unwrap(input)
-    if (literalTruth(node) !== undefined) return 'literal'
-    if (ts.isIdentifier(node)) {
-      const symbol = valueSymbol(node, provenance)
-      return symbol && aliases.get(symbol)
-    }
-    const field = staticMember(node)
-    if (field) {
-      const object = resolve(field.base, depth + 1)
-      if (object !== 'literal' && object?.kind === 'record') return object.fields.get(field.key)
-    }
-    const discovered = ts.isObjectLiteralExpression(node) && records.fields(node)
-    if (discovered) {
-      const fields = new Map<string, FileValue>()
-      for (const { key, input } of discovered) {
-        const value = resolve(input, depth + 1)
-        if (!value) return
-        fields.set(key, value)
+  const asRecord = (value: FileValue) =>
+    value !== 'literal' && value.kind === 'record' ? value : undefined
+  const path = {
+    enter: () => --fuel >= 0,
+    fields: (value: FileValue) => asRecord(value)?.fields,
+    root: (node: ts.Expression, level: number): FileValue | undefined => {
+      if (literalTruth(node) !== undefined) return 'literal'
+      if (ts.isIdentifier(node)) {
+        const symbol = valueSymbol(node, provenance)
+        return symbol && aliases.get(symbol)
       }
-      return { kind: 'record', fields }
-    }
+      if (ts.isObjectLiteralExpression(node)) {
+        return records.value(node, (field) => readOwnPath(field, path, level + 1))
+      }
+    },
   }
-
-  const bind = (name: ts.BindingName, value: FileValue, prefix: readonly ts.Node[]): boolean => {
-    if (ts.isIdentifier(name)) {
-      const symbol = valueSymbol(name, provenance)
-      if (!symbol || aliases.has(symbol)) return false
-      aliases.set(symbol, value)
-      return value === 'literal' || prefix.every((node) => !unsupportedUseOnly(node, symbol))
-    }
-    if (value === 'literal' || value.kind !== 'record') return false
-    return (
-      simpleBindings(name)?.every(({ key, name }) => {
-        const field = value.fields.get(key)
-        return field !== undefined && bind(name, field, prefix)
-      }) === true
+  const resolve = (input: ts.Expression) => readOwnPath(input, path)
+  const bind = (name: ts.BindingName, value: FileValue, prefix: readonly ts.Node[]): boolean =>
+    bindLocalValues(
+      aliases,
+      name,
+      value,
+      asRecord,
+      provenance,
+      (symbol, value) =>
+        value === 'literal' || prefix.every((node) => !unsupportedUseOnly(node, symbol)),
     )
-  }
 
   function unsupportedUseOnly(node: ts.Node, target: ts.Symbol, depth = 0): boolean {
     if (--fuel < 0 || depth > 96 || ts.isWithStatement(node)) return true
@@ -235,7 +224,7 @@ export function fileReleaseAfter(
                 declaration,
                 'job',
                 after,
-                provenance,
+                records,
                 () => false,
                 () => false,
               )

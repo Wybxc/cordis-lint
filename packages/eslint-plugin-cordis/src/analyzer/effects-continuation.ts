@@ -19,7 +19,7 @@ import {
   staticMember,
   valueSymbol,
 } from './lifecycle-value-flow.js'
-import { PlainRecordSyntax, simpleBindings, type PlainRecord } from './plain-record.js'
+import { PlainRecordSyntax, ownFieldBindings, readOwnPath, type PlainRecord } from './plain-record.js'
 import { advanceNormal, throughFinally } from './structured-control.js'
 
 export type ContinuationAnalysis =
@@ -427,32 +427,21 @@ class AffineAnalysis {
   }
 
   #literalRecord(node: ts.ObjectLiteralExpression, state: State): RecordValue | undefined {
-    const properties = this.#records.fields(node)
-    if (!properties) return
-    const fields = new Map<string, Value>()
-    for (const { key, input } of properties) {
+    return this.#records.value<Value>(node, (input) => {
       const initializer = this.unwrap(input)
       this.#tick(initializer)
       this.#guard(initializer)
-      if (ts.isObjectLiteralExpression(initializer)) {
-        const record = this.#literalRecord(initializer, state)
-        if (!record) return
-        fields.set(key, record)
-      } else if (ts.isIdentifier(initializer)) {
+      if (ts.isObjectLiteralExpression(initializer)) return this.#literalRecord(initializer, state)
+      if (ts.isIdentifier(initializer)) {
         const symbol = this.#symbol(initializer)
         const value = symbol && this.#lookup(symbol, state)
-        if (value?.kind !== 'next' && !(value?.kind === 'closure' && ts.isArrowFunction(value.body)))
-          return
-        fields.set(key, value)
-      } else if (ts.isArrowFunction(initializer)) {
-        fields.set(key, this.#closure(initializer, state))
-      } else {
-        const value = literalValue(initializer)
-        if (!value) return
-        fields.set(key, value)
+        if (value?.kind === 'next' || (value?.kind === 'closure' && ts.isArrowFunction(value.body)))
+          return value
+        return
       }
-    }
-    return { kind: 'record', fields }
+      if (ts.isArrowFunction(initializer)) return this.#closure(initializer, state)
+      return literalValue(initializer)
+    })
   }
 
   #closedLiteralRecord(node: ts.ObjectLiteralExpression): boolean {
@@ -476,33 +465,29 @@ class AffineAnalysis {
     )
   }
 
-  #recordProjection(node: ts.Expression, state: State, depth = 0): Value | undefined {
-    const access = staticMember(node)
-    if (!access || depth > 128) return
-    const receiver = this.unwrap(access.base)
-    let value: Value | undefined
-    if (ts.isObjectLiteralExpression(receiver)) {
-      value = this.#literalRecord(receiver, state)
-    } else if (ts.isIdentifier(receiver)) {
-      const symbol = this.#symbol(receiver)
-      value = symbol && this.#lookup(symbol, state)
-    } else {
-      value = this.#recordProjection(receiver, state, depth + 1)
-    }
-    if (value?.kind === 'record') return value.fields.get(access.key)
+  #recordProjection(node: ts.Expression, state: State): Value | undefined {
+    if (!staticMember(node)) return
+    return readOwnPath<Value>(node, {
+      limit: 129,
+      unwrap: (expression) => this.unwrap(expression),
+      fields: (value) => (value.kind === 'record' ? value.fields : undefined),
+      root: (receiver) => {
+        if (ts.isObjectLiteralExpression(receiver)) return this.#literalRecord(receiver, state)
+        if (ts.isIdentifier(receiver)) {
+          const symbol = this.#symbol(receiver)
+          return symbol && this.#lookup(symbol, state)
+        }
+      },
+    })
   }
 
   #constBinding(name: ts.BindingName, value: Value, state: State): State {
     if (ts.isIdentifier(name)) {
       return this.#bind(state, name, value.kind === 'ordinary' && !value.knowledge ? subject() : value)
     }
-    const parts = simpleBindings(name)
-    if (!parts || value.kind !== 'record') throw new Unknown(name)
-    for (const part of parts) {
-      const field = value.fields.get(part.key)
-      if (!field) throw new Unknown(name)
-      state = this.#bind(state, part.name, field)
-    }
+    const parts = value.kind === 'record' && ownFieldBindings(name, value)
+    if (!parts) throw new Unknown(name)
+    for (const part of parts) state = this.#bind(state, part.name, part.value)
     return state
   }
 

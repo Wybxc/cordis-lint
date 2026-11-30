@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import { verifyGuardedSourceBindings } from './conformance/lexical-binding-evidence.mjs'
+import { verifyOwnPathSource } from './conformance/own-path-evidence.mjs'
 import { verifyOrderedSourceEvidence } from './conformance/ordered-source-evidence.mjs'
 import { runAgentHarnessEvidence } from '../examples/agent-harness/acceptance.ts'
 import {
@@ -221,6 +222,7 @@ await withRocqReference(
   async (
     run,
     {
+      checkOwnPaths,
       queueReplay,
       lexicalBindingReplay,
       scopedReplay,
@@ -463,6 +465,10 @@ await withRocqReference(
     const observedContinuations = await runCorpusContinuationEvidence(api)
     verifyOrderedSourceEvidence(directReplay)
     const guardedSource = await verifyGuardedSourceBindings(lexicalBindingReplay)
+    const ownPaths = await verifyOwnPathSource(checkOwnPaths)
+    console.log(
+      `Rocq own-field source evidence: ${ownPaths.positive} exact paths, ${ownPaths.refused} refused source or identity substitutions.`,
+    )
     const agentHarness = await runAgentHarnessEvidence()
     const startupPolicy = await runAgentStartupPolicyEvidence()
     const realmEvidence = await runAgentRealmEvidence()

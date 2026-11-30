@@ -406,15 +406,11 @@ class OwnershipSites {
     node: ts.ObjectLiteralExpression,
     environment: Environment,
   ): InvocationRecord | undefined {
-    const properties = this.#records.fields(node)
-    if (!properties) return
-    const fields = new Map<string, RecordField>()
-    for (const { key, input } of properties) {
+    return this.#records.value<RecordField>(node, (input) => {
       const initializer = unwrap(input)
       if (--this.#fuel < 0) throw new AnalysisLimit()
       if (literalTruth(initializer) !== undefined) {
-        fields.set(key, { kind: 'literal' })
-        continue
+        return { kind: 'literal' }
       }
       let authority
       if (
@@ -439,9 +435,8 @@ class OwnershipSites {
         authority.kind === 'facade'
       )
         return
-      fields.set(key, authority)
-    }
-    return { kind: 'record', fields }
+      return authority
+    })
   }
 
   #value(input: ts.Expression, environment: Environment): Value | undefined {
@@ -839,15 +834,9 @@ class OwnershipSites {
         task = node
         return 'job'
       }
-      const fields = ts.isObjectLiteralExpression(node) && this.#records.fields(node)
-      if (!fields) return
-      const result = new Map<string, FileCompletionValue>()
-      for (const { key, input } of fields) {
-        const value = visit(input, depth + 1)
-        if (!value) return
-        result.set(key, value)
+      if (ts.isObjectLiteralExpression(node)) {
+        return this.#records.value(node, (field) => visit(field, depth + 1))
       }
-      return result
     }
     const abstractValue = visit(input, 0)
     if (task && abstractValue) return { task, abstractValue }
@@ -1162,7 +1151,7 @@ class OwnershipSites {
               item,
               initialized.abstractValue,
               block.statements.slice(index + 1),
-              this.syntax.provenance,
+              this.#records,
               (call, isJob) => this.#joinsFormal(call, isJob, environment),
               (call) => this.#standardResolve(call),
             )

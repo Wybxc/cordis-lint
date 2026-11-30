@@ -92,10 +92,32 @@ promise and lets the release checker refute a detached close. The opaque
 protected-body control stays Unknown. Two real DSH cancellation tests pass
 and the original unfenced paths stay Unknown.
 
-The baseline audit found additional duplication. Continuation, async work
-and resource release still represent lexical values and object aliases in
-separate domains. The cancellation matcher still resolves the mutable cell
-and identifies suspension locally. The generic resource handoff contracts and
+Continuation, async work and native file release now share confined own-data
+record construction and projection. A destructure resolves every selected
+field against the same record before installing any aliases. The clients
+still establish the meaning of the leaves, including the exact initialized
+lexical slot, the native allocation site and the continuation's defining
+frame.
+
+The same authored test runs these checks through the production analyzer.
+A native open Promise stored in a nested record can be joined through a
+destructured alias. The corresponding close Promise can be joined through
+the same syntax. Both cases were Unknown at the previous revision. Optional
+access, an absent field, a getter and a write through another alias stay
+open. A same-name inner declaration still points to its own allocation.
+[Shared regression](../../packages/eslint-plugin-cordis/test/shared-own-values.test.mjs)
+
+The verification gate independently authenticates the open Promise, close
+receiver and close Promise at the original source positions. Rocq checks their
+projections and rejects substituted Promise or handle identities. Its model
+takes successful native operation semantics and physical settlement as
+separate host premises.
+[Source gate](../../verification/conformance/own-path-evidence.mjs) ·
+[Projection proof](../../verification/rocq/AnalysisEvidence.v)
+
+The clients still use distinct abstract domains for closure, file and task
+identities. The cancellation matcher resolves its mutable cell and identifies
+suspension locally. The generic resource handoff contracts and
 the FileHandle analyzer have separate protected-region checks. Jelly coverage
 can corroborate exact caller slots, as in the Agent Harness handoff, while
 the ordinary source analysis determines the obligation. On the baseline

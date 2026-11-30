@@ -7,6 +7,13 @@ replays one mixed TypeScript example across the candidate frontends and records
 the coverage requirements that remain.
 [Shared semantics study](../../evaluation/shared-semantics/README.md)
 
+Local field tracking accepts fresh own-data records after checking how their
+aliases are used. Continuation, async work and native file release share the
+record construction and field bindings. Each client supplies the identity of
+the underlying leaf. This lets the file checks follow the same native Promise
+through a record and pin its completion to the exact await.
+[Own-field implementation](../../packages/eslint-plugin-cordis/src/analyzer/plain-record.ts)
+
 The TypeScript frontend authenticates imported plan constructors against the built `cordis-safe` package. It lowers supported literal declarations to immutable data and invokes the same
 checker used by the runtime. Source ranges are retained for diagnostics.
 
