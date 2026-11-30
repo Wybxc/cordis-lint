@@ -65,6 +65,29 @@ defineComponent({ name: 'native file owner', requires: [Routes] }, ctx => {
     }
     return 'done'
   })
+  routes.read('join after a caught failure', async (path) => {
+    const pending = hostOpen(path, 'r') // catch-join
+    try {
+      throw 0
+    } catch (caught) {
+      return 'handled'
+    } finally {
+      const file = await pending // catch-join-boundary
+      await file.close()
+    }
+  })
+  routes.read('unknown catch before finalizer', async (path) => {
+    const pending = hostOpen(path, 'r') // catch-opaque
+    try {
+      throw 0
+    } catch {
+      observe(path)
+      return 'handled'
+    } finally {
+      const file = await pending
+      await file.close()
+    }
+  })
   routes.read('opaque prefix before finalizer', async (path) => {
     const pending = hostOpen(path, 'r') // finally-open
     try {
@@ -127,9 +150,17 @@ test('native file completion follows its exact local job across only supported s
     ['helper-owner', 'unknown', undefined, 'unresolved'],
     ['alias', 'verified', 'native-file-start', 'joined'],
     ['finally-join', 'verified', 'native-file-start', 'joined'],
+    ['catch-join', 'verified', 'native-file-start', 'joined'],
+    ['catch-opaque', 'unknown', undefined, 'unresolved'],
     ['finally-open', 'unknown', undefined, 'unresolved'],
     ['dropped', 'refuted', 'native-file-start', 'detached'],
   ])
+  const caught = native.find(({ evidence }) =>
+    definition.split('\n')[evidence.site.line - 1].endsWith('// catch-join'),
+  )
+  assert.ok(
+    definition.split('\n')[caught.evidence.boundary.line - 1].endsWith('// catch-join-boundary'),
+  )
   const failures = report.diagnostics.filter(({ stableCode }) => stableCode === 'CL6009')
   assert.equal(failures.length, 1)
   assert.match(definition.split('\n')[failures[0].line - 1], /dropped/)

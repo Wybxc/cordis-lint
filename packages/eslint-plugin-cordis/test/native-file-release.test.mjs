@@ -38,6 +38,18 @@ const Client = defineComponent({ name: 'file release boundary', requires: [Route
     const file = await open(path, 'r') // finally-throw
     try { throw 'report failed' } finally { await file.close() }
   })
+  routes.read('caught error and awaited close', async (path) => {
+    const file = await open(path, 'r') // caught-finally-close
+    try { throw 0 } catch { return 'handled' } finally {
+      await file.close() // caught-close
+    }
+  })
+  routes.read('caught error leaves close detached', async (path) => {
+    const file = await open(path, 'r') // caught-finally-detached
+    try { throw 0 } catch (caught) { return 'handled' } finally {
+      void file.close() // detached-caught-close
+    }
+  })
   routes.read('close without waiting', async (path) => {
     const file = await open(path, 'r') // detached
     void file.close()
@@ -166,6 +178,8 @@ test('exact file release checks source and authentic driver completion independe
     finally: 'joined-close',
     missing: 'missing-close',
     'finally-throw': 'joined-close',
+    'caught-finally-close': 'joined-close',
+    'caught-finally-detached': 'detached-close',
     detached: 'detached-close',
     'nested-finally-detached': 'detached-close',
     'saved-close': 'joined-close',
@@ -184,11 +198,16 @@ test('exact file release checks source and authentic driver completion independe
   )
   assert.equal(releases.finally.conditionalOn, 'native-file-opened')
   assert.equal(releases.finally.evidence.physicalClose, 'if-close-fulfills')
+  assert.equal(site(releases['caught-finally-close'].evidence.close), 'caught-close')
+  assert.equal(releases['caught-finally-detached'].verdict, 'refuted')
+  assert.equal(site(releases['caught-finally-detached'].evidence.close), 'detached-caught-close')
   assert.equal(site(releases.wrong.evidence.otherAcquisition), 'other')
   assert.equal(releases.managed.conditionalOn, 'managed-file-admitted')
   assert.equal(releases.managed.evidence.ownership, 'managed-driver')
   assert.equal(releases['managed-detached'].evidence.physicalClose, undefined)
-  assert.equal(report.diagnostics.filter(({ stableCode }) => stableCode === 'CL6010').length, 5)
+  const releaseRefusals = report.diagnostics.filter(({ stableCode }) => stableCode === 'CL6010')
+  assert.equal(releaseRefusals.length, 6)
+  assert.ok(releaseRefusals.some((diagnostic) => site(diagnostic) === 'detached-caught-close'))
 
   const payload = join(root, 'report.txt')
   writeFileSync(payload, 'real file')

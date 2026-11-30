@@ -8,7 +8,7 @@ import {
   type LocalValue,
   type PlainRecordSyntax,
 } from './plain-record.js'
-import { finiteCompletion } from './structured-control.js'
+import { finiteProtectedCompletion } from './structured-control.js'
 import {
   joinsPromise,
   nativePromiseSettlement,
@@ -120,9 +120,8 @@ export function localFileWorkCompletion(
       if (--remaining < 0) return
       if (
         ts.isTryStatement(statement) &&
-        !statement.catchClause &&
         statement.finallyBlock &&
-        finiteCompletion(statement.tryBlock, (input) => read(input) === 'literal')
+        finiteProtectedCompletion(statement, (input) => read(input) === 'literal')
       ) {
         const completion = scan(statement.finallyBlock.statements)
         // Only an actual await inside the finally body establishes a join here.

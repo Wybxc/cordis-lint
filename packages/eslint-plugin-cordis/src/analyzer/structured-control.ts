@@ -12,15 +12,29 @@ export function advanceNormal<Path extends Completion>(
   return paths.flatMap((path) => (path.exit === 'continue' ? step(path) : [path]))
 }
 
-export function throughFinally<Path extends Completion & { readonly state: unknown }>(
+export function completeProtected<Path extends Completion & { readonly state: unknown }>(
   incoming: readonly Path[],
-  run: (state: Path['state']) => readonly Path[],
+  handlers: {
+    readonly catch?: (thrown: Path) => readonly Path[]
+    readonly finally?: (state: Path['state']) => readonly Path[]
+  },
 ): Path[] {
-  return incoming.flatMap((pending) =>
-    run(pending.state).map((finalizer) =>
-      finalizer.exit === 'continue' ? { ...pending, state: finalizer.state } : finalizer,
+  const { catch: recover, finally: finalize } = handlers
+  const pending = incoming.flatMap((path) =>
+    path.exit === 'throw' && recover ? recover(path) : [path],
+  )
+  if (!finalize) return pending
+  return pending.flatMap((path) =>
+    finalize(path.state).map((finalizer) =>
+      finalizer.exit === 'continue' ? { ...path, state: finalizer.state } : finalizer,
     ),
   )
+}
+
+/** Undefined means no binding, while null marks unsupported destructuring. */
+export function simpleCatchBinding(clause: ts.CatchClause): ts.Identifier | null | undefined {
+  const binding = clause.variableDeclaration?.name
+  return !binding || ts.isIdentifier(binding) ? binding : null
 }
 
 /**
@@ -32,31 +46,85 @@ export function finiteCompletion(
   statement: ts.Statement,
   evaluates: (expression: ts.Expression) => boolean,
 ): CompletionKind | undefined {
-  let remaining = 64
+  return finiteEvaluator(evaluates).statement(statement)?.exit
+}
 
-  const inspect = (statement: ts.Statement): CompletionKind | undefined => {
+/** A particular throw is reachable along a closed finite path. */
+export function finiteThrow(
+  statement: ts.Statement | undefined,
+  evaluates: (expression: ts.Expression) => boolean,
+): ts.ThrowStatement | undefined {
+  const outcome = statement && finiteEvaluator(evaluates).statement(statement)
+  if (outcome?.exit === 'throw') return outcome.at
+}
+
+export function preservesPendingReturn(
+  finalizer: ts.Block | undefined,
+  evaluates: (expression: ts.Expression) => boolean,
+): boolean {
+  return !finalizer || finiteCompletion(finalizer, evaluates) === 'continue'
+}
+
+/** Check entry to the finalizer, including any selected catch handler. */
+export function finiteProtectedCompletion(
+  statement: ts.TryStatement,
+  evaluates: (expression: ts.Expression) => boolean,
+): CompletionKind | undefined {
+  return finiteEvaluator(evaluates).protectedBody(statement, false)?.exit
+}
+
+function finiteEvaluator(evaluates: (expression: ts.Expression) => boolean) {
+  let remaining = 64
+  type Result = { readonly state: undefined } & (
+    | { readonly exit: 'continue' | 'return'; readonly at: ts.Statement }
+    | { readonly exit: 'throw'; readonly at: ts.ThrowStatement }
+  )
+  const path = (result: Result | undefined): Result[] => (result ? [result] : [])
+
+  function protectedBody(statement: ts.TryStatement, includeFinalizer: boolean) {
+    const body = inspect(statement.tryBlock)
+    if (body === undefined) return
+    const { catchClause, finallyBlock } = statement
+    return completeProtected(path(body), {
+      ...(catchClause && {
+        catch: () =>
+          path(simpleCatchBinding(catchClause) !== null ? inspect(catchClause.block) : undefined),
+      }),
+      ...(includeFinalizer && finallyBlock && { finally: () => path(inspect(finallyBlock)) }),
+    })[0]
+  }
+
+  function inspect(statement: ts.Statement): Result | undefined {
     if (--remaining < 0) return
+    const normal: Result = { exit: 'continue', at: statement, state: undefined }
     if (ts.isBlock(statement)) {
       for (const child of statement.statements) {
         const completion = inspect(child)
-        if (completion !== 'continue') return completion
+        if (completion?.exit !== 'continue') return completion
       }
-      return 'continue'
+      return normal
     }
-    if (ts.isEmptyStatement(statement)) return 'continue'
+    if (ts.isEmptyStatement(statement)) return normal
+    if (ts.isExpressionStatement(statement)) {
+      return evaluates(statement.expression) ? normal : undefined
+    }
     if (ts.isIfStatement(statement)) {
       const known = literalTruth(statement.expression)
       if (known === undefined) return
       const selected = known ? statement.thenStatement : statement.elseStatement
-      return selected ? inspect(selected) : 'continue'
+      return selected ? inspect(selected) : normal
     }
     if (ts.isReturnStatement(statement)) {
-      return !statement.expression || evaluates(statement.expression) ? 'return' : undefined
+      if (!statement.expression || evaluates(statement.expression))
+        return { exit: 'return', at: statement, state: undefined }
+      return
     }
     if (ts.isThrowStatement(statement)) {
-      return evaluates(statement.expression) ? 'throw' : undefined
+      if (evaluates(statement.expression)) return { exit: 'throw', at: statement, state: undefined }
+      return
     }
+    if (ts.isTryStatement(statement)) return protectedBody(statement, true)
   }
 
-  return inspect(statement)
+  return { statement: inspect, protectedBody }
 }

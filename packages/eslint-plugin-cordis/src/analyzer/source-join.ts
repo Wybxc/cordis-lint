@@ -8,6 +8,7 @@ import {
   type LocalValue,
   type PlainRecordSyntax,
 } from './plain-record.js'
+import { finiteCompletion, preservesPendingReturn, simpleCatchBinding } from './structured-control.js'
 
 type EntryLeaf = number | 'literal'
 type EntryValue = LocalValue<EntryLeaf>
@@ -94,7 +95,16 @@ export function summarizeSourceJoin(
       }
       if (ts.isExpressionStatement(statement)) return inspect(statement.expression, false, mayAdopt)
       if (ts.isTryStatement(statement)) {
-        return scan(statement.tryBlock, mayAdopt && !statement.finallyBlock, depth + 1)
+        const { tryBlock, catchClause, finallyBlock } = statement
+        const inert = (input: ts.Expression) => read(input) === 'literal'
+        const adopt = mayAdopt && preservesPendingReturn(finallyBlock, inert)
+        const selected =
+          catchClause &&
+          simpleCatchBinding(catchClause) !== null &&
+          finiteCompletion(tryBlock, inert) === 'throw'
+            ? catchClause.block
+            : tryBlock
+        return scan(selected, adopt, depth + 1)
       }
       if (
         !ts.isVariableStatement(statement) ||

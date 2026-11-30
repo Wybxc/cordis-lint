@@ -57,6 +57,14 @@ export function openQueue(host: { ready(): Promise<string[]> }) {
   )
   const nested = states("if (marker.status !== 'running') { if (false) {} else { return false } }")
   assert.deepEqual(phases(nested), paths('fenced'))
+  const caught = states(
+    "if (marker.status !== 'running') { try { throw 0 } catch (caught) { return false } finally {} }",
+  )
+  assert.deepEqual(phases(caught), paths('fenced'))
+  const overridden = states(
+    "if (marker.status !== 'running') { try { return false } finally { return deliver(entry) } }",
+  )
+  assert.deepEqual(phases(overridden), paths('unresolved'))
   const opaque = states("if (marker.status !== 'running') { if (entry.length === 0) return false }")
   assert.deepEqual(phases(opaque), paths('unresolved'))
   assert.ok(opaque.every(({ reason }) => reason.includes('opaque guard')))

@@ -50,6 +50,20 @@ export async function obtain(
 const controls = {
   exact: factory,
   'literal-throw': throwing,
+  'nested-replacement-throw': throwing.replace(
+    "throw 'setup failed'",
+    [
+      'try {',
+      "    try { throw 'initial failure' } finally {}",
+      '  } finally {',
+      "    throw 'replacement failure'",
+      '  }',
+    ].join('\n'),
+  ),
+  'opaque-catch-before-throw': throwing.replace(
+    "throw 'setup failed'",
+    "try { throw 'initial failure' } catch { audit(handle) } finally { throw 'replacement failure' }",
+  ),
   'computed-throw': throwing.replace("throw 'setup failed'", "throw audit('setup failed')"),
   'intervening-work': throwing.replace("throw 'setup failed'", "audit(handle)\n  throw 'setup failed'"),
   'finally-closes': throwing.replace(
@@ -81,6 +95,7 @@ test('managed file handoff requires same-handle compensation, a fresh lease and 
   const folder = mkdtempSync(join(fileURLToPath(new URL('.', import.meta.url)), '.handoff-'))
   context.after(() => rmSync(folder, { recursive: true, force: true }))
   const variants = Object.keys(controls)
+  const rejected = new Set(['literal-throw', 'nested-replacement-throw'])
   for (const name of variants) {
     writeFileSync(join(folder, name + '.ts'), controls[name])
   }
@@ -137,11 +152,7 @@ ${variants
       'standard-js-intrinsics',
     ])
     const expected =
-      variants[index] === 'exact'
-        ? 'verified'
-        : variants[index] === 'literal-throw'
-          ? 'refuted'
-          : 'unknown'
+      variants[index] === 'exact' ? 'verified' : rejected.has(variants[index]) ? 'refuted' : 'unknown'
     assert.equal(handoff.verdict, expected, variants[index])
   }
   const [checked] = handoffs
@@ -159,11 +170,29 @@ ${variants
   assert.equal(abandoned.evidence.thrown.column, abandoned.evidence.boundary.column + 'throw '.length)
   assert.equal(abandoned.evidence.boundary.file, abandoned.evidence.acquisition.file)
   assert.ok(Object.isFrozen(abandoned.evidence.thrown))
+  const replacement = handoffs[variants.indexOf('nested-replacement-throw')]
+  const thrown = "'replacement failure'"
+  const boundary = 'throw ' + thrown
+  const lines = controls['nested-replacement-throw'].split('\n')
+  const line = lines.findIndex((row) => row.includes(boundary)) + 1
+  assert.ok(line > 0)
+  const column = lines[line - 1].indexOf(boundary) + 1
+  const file = replacement.evidence.acquisition.file
+  const endColumn = column + boundary.length
+  assert.equal(replacement.evidence.disposition, 'abandoned-before-transfer')
+  assert.deepEqual(replacement.evidence.boundary, { file, line, column, endLine: line, endColumn })
+  assert.deepEqual(replacement.evidence.thrown, {
+    file,
+    line,
+    column: column + 'throw '.length,
+    endLine: line,
+    endColumn,
+  })
   const handoffDiagnostics = report.diagnostics.filter(({ stableCode }) => stableCode === 'CL6011')
-  assert.equal(handoffDiagnostics.length, 1)
-  assert.equal(handoffDiagnostics[0].category, 'refusal')
-  assert.equal(handoffDiagnostics[0].file, filename)
-  assert.equal(handoffDiagnostics[0].line, abandoned.evidence.scopeCall.line)
+  assert.deepEqual(
+    handoffDiagnostics.map(({ category, file, line }) => [category, file, line]),
+    [abandoned, replacement].map(({ evidence }) => ['refusal', filename, evidence.scopeCall.line]),
+  )
 
   const linter = new Linter({ cwd: fileURLToPath(new URL('..', import.meta.url)) })
   const eslint = linter.verify(
@@ -177,11 +206,12 @@ ${variants
     ],
     filename,
   )
-  const [finding, ...duplicates] = eslint.filter(({ message }) => message.startsWith('CL6011 '))
-  assert.deepEqual(duplicates, [])
-  assert.equal(finding.ruleId, 'cordis/direct-effects')
-  assert.equal(finding.line, handoffDiagnostics[0].line)
-  assert.equal(finding.column, handoffDiagnostics[0].column)
+  assert.deepEqual(
+    eslint
+      .filter(({ message }) => message.startsWith('CL6011 '))
+      .map(({ ruleId, line, column }) => [ruleId, line, column]),
+    handoffDiagnostics.map(({ line, column }) => ['cordis/direct-effects', line, column]),
+  )
 
   for (const handoff of handoffs.filter(({ verdict }) => verdict === 'unknown')) {
     assert.equal(handoff.evidence.disposition, 'unresolved')

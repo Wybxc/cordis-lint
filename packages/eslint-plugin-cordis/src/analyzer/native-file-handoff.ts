@@ -12,7 +12,7 @@ import {
 
 import {
   exactResourceClose,
-  literalThrow,
+  handoffThrow,
   resourceAllocationAt,
   type NativeResourceContract,
 } from './resource-handoff-source.js'
@@ -274,8 +274,9 @@ export function protectedFileHandoff(
       return { ...origin, disposition: 'unresolved', boundary: statement }
     }
     const [setup, transfer] = statements.slice(index + 1)
-    if (literalThrow(setup)) {
-      return { ...origin, disposition: 'abandoned-before-transfer', boundary: setup }
+    const beforeTransfer = handoffThrow(setup)
+    if (beforeTransfer) {
+      return { ...origin, disposition: 'abandoned-before-transfer', boundary: beforeTransfer }
     }
     if (
       !setup ||

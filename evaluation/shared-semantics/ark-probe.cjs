@@ -14,7 +14,9 @@ const pins = {
   '2.0.0-beta.2':
     'sha512-/KMXXUu5645vfyQfDi5GnRc3ec27mNSiosSXMqbJWLCYbOcRP2Pz5OpZf1gjVQgawnBL2uPvMGuMrbd7Vs3ouA==',
 }
-const { values } = parseArgs({ options: { install: { type: 'string' } } })
+const { values } = parseArgs({
+  options: { install: { type: 'string' }, 'agent-harness': { type: 'boolean' } },
+})
 assert.ok(
   values.install,
   'Pass --install <directory containing npm-installed arkanalyzer and package-lock.json>.',
@@ -31,10 +33,35 @@ const start = performance.now()
 const { Scene, SceneConfig } = engineRequire('arkanalyzer')
 const importMs = performance.now() - start
 
+const corpus = values['agent-harness']
+  ? {
+      directory: '../../examples/agent-harness',
+      files: [
+        'app',
+        'domain',
+        'grouped-observation-evidence',
+        'grouped-settlement-evidence',
+        'native',
+        'policy-startup-evidence',
+        'prompt-publication-domain',
+      ],
+      entries: ['runGroupedSettlementEvidence'],
+      methods:
+        /^(observe|buildIndex|releaseIndex|runGroupedSettlementEvidence|%AM\d+\$runGroupedSettlementEvidence)$/,
+      variants: ['raw-nodenext'],
+    }
+  : {
+      directory: 'fixture',
+      files: ['workflow', 'prepare'],
+      entries: ['execute', 'repeated'],
+      methods: /^(execute|repeated|prepare|bindNext|%AM0\$bindNext)$/,
+      variants: ['raw-nodenext', 'emitted-es2022', 'extensionless-control'],
+    }
+
 const source = Object.fromEntries(
-  ['workflow', 'prepare'].map((name) => [
+  corpus.files.map((name) => [
     name,
-    readFileSync(join(__dirname, 'fixture', name + '.ts'), 'utf8'),
+    readFileSync(join(__dirname, corpus.directory, name + '.ts'), 'utf8'),
   ]),
 )
 const fixtureSha256 = Object.fromEntries(
@@ -136,14 +163,10 @@ function inspect(directory, maps) {
   scene.buildSceneFromProjectDir(config)
   scene.inferTypes()
   const declared = scene.getMethods()
-  const entry = declared.filter((method) => ['execute', 'repeated'].includes(method.getName()))
-  assert.equal(entry.length, 2)
+  const entry = declared.filter((method) => corpus.entries.includes(method.getName()))
+  assert.equal(entry.length, corpus.entries.length)
   const methods = declared
-    .filter(
-      (method) =>
-        method.getBody() &&
-        /^(execute|repeated|prepare|bindNext|%AM0\$bindNext)$/.test(method.getName()),
-    )
+    .filter((method) => method.getBody() && corpus.methods.test(method.getName()))
     .map((method) => inspectMethod(method, maps))
   const callGraph = Object.fromEntries(
     ['CHA', 'RTA'].map((mode) => {
@@ -171,7 +194,7 @@ const previous = process.cwd()
 try {
   process.chdir(scratch)
   const variants = Object.fromEntries(
-    ['raw-nodenext', 'emitted-es2022', 'extensionless-control'].map((variant) => {
+    corpus.variants.map((variant) => {
       const directory = join(scratch, variant)
       return [variant, inspect(directory, stage(directory, variant))]
     }),

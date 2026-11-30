@@ -48,6 +48,8 @@ test('call completion follows each exact wrapper result and keeps distinct autho
   const opening = (marker) => nativeAt('native-file-work', 'site', marker)
   const wrapped = opening('wrapped-open')
   const adopted = opening('adopted-open')
+  const adoptedThroughFinally = opening('adopt-finally-open')
+  const adoptedAfterCatch = opening('adopt-catch-open')
   const closing = nativeAt('native-file-release', 'acquisition', 'wrapped-close-handle')
   const closedBeforeOverride = nativeAt('native-file-release', 'acquisition', 'override-close-handle')
   const borrowed = obligations.find(
@@ -61,6 +63,16 @@ test('call completion follows each exact wrapper result and keeps distinct autho
     [
       [wrapped.verdict, wrapped.conditionalOn, wrapped.evidence.completion],
       [adopted.verdict, adopted.conditionalOn, adopted.evidence.completion],
+      [
+        adoptedThroughFinally.verdict,
+        adoptedThroughFinally.conditionalOn,
+        adoptedThroughFinally.evidence.completion,
+      ],
+      [
+        adoptedAfterCatch.verdict,
+        adoptedAfterCatch.conditionalOn,
+        adoptedAfterCatch.evidence.completion,
+      ],
       [closing.verdict, closing.conditionalOn, closing.evidence.disposition],
       [
         closedBeforeOverride.verdict,
@@ -72,6 +84,8 @@ test('call completion follows each exact wrapper result and keeps distinct autho
     [
       ['verified', 'native-file-start', 'joined'],
       ['verified', 'native-file-start', 'joined'],
+      ['verified', 'native-file-start', 'joined'],
+      ['verified', 'native-file-start', 'joined'],
       ['verified', 'native-file-opened', 'joined-close'],
       ['verified', 'native-file-opened', 'joined-close'],
       ['verified', 'source-joined'],
@@ -81,6 +95,8 @@ test('call completion follows each exact wrapper result and keeps distinct autho
   assertSpan(wrapped.evidence.site, 'wrapped-open', "open(path, 'r')")
   assertSpan(wrapped.evidence.boundary, 'awaited-open-wrapper', 'await wrapper')
   assertSpan(adopted.evidence.boundary, 'awaited-adopted-wrapper', 'await wrapper')
+  assertSpan(adoptedThroughFinally.evidence.boundary, 'adopt-finally-boundary', 'await wrapper')
+  assertSpan(adoptedAfterCatch.evidence.boundary, 'adopt-catch-boundary', 'await wrapper')
   assertSpan(closing.evidence.close, 'wrapped-close', 'file.close()')
   assertSpan(closing.evidence.boundary, 'awaited-close-wrapper', 'await wrapper')
   assert.equal(closing.evidence.physicalClose, 'if-close-fulfills')
@@ -101,7 +117,14 @@ test('call completion follows each exact wrapper result and keeps distinct autho
     },
   ])
 
-  for (const marker of ['abrupt-open', 'shadowed-open', 'overridden-open', 'unrelated-open']) {
+  for (const marker of [
+    'abrupt-open',
+    'shadowed-open',
+    'overridden-open',
+    'opaque-catch-open',
+    'opaque-finally-open',
+    'unrelated-open',
+  ]) {
     const fact = opening(marker)
     assert.equal(fact.verdict, 'unknown', marker)
     assert.equal(fact.evidence.completion, 'unresolved', marker)

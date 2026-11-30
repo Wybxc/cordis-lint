@@ -31,10 +31,14 @@ export function corroborateReactionAuthority(answer, observed, filename, source)
   assert.equal(attachedSource.file, observed.file)
   assert.equal(attachedSource.sourceDigest, observed.sourceDigest)
 
-  function exact(position, expected) {
+  function exact({ end, ...position }, expected) {
     assert.equal(realpathSync(position.file), filename)
     const normalized = { ...position, file: observed.file }
     assert.deepEqual(normalized, expected)
+    // The runtime oracle records a call's starting point. An analyzer range
+    // can extend that point, but has no runtime endpoint to corroborate.
+    if (end !== undefined)
+      assert.ok(Number.isSafeInteger(end) && end > expected.offset && end <= source.length)
     return normalized
   }
   const get = (anchor, token = anchor) => occurrence(source, observed.file, anchor, token)

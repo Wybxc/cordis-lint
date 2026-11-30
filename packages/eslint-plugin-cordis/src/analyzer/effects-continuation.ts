@@ -20,7 +20,12 @@ import {
   valueSymbol,
 } from './lifecycle-value-flow.js'
 import { PlainRecordSyntax, ownFieldBindings, readOwnPath, type PlainRecord } from './plain-record.js'
-import { advanceNormal, throughFinally } from './structured-control.js'
+import {
+  advanceNormal,
+  completeProtected,
+  preservesPendingReturn,
+  simpleCatchBinding,
+} from './structured-control.js'
 
 export type ContinuationAnalysis =
   | { readonly verdict: 'verified'; readonly upperBound: 0 | 1; readonly helperCalls: number }
@@ -922,13 +927,30 @@ class AffineAnalysis {
       }
       return paths
     }
-    if (ts.isTryStatement(node) && !node.catchClause && node.finallyBlock) {
+    if (ts.isTryStatement(node)) {
       this.certificate?.reject()
-      const finallyBlock = node.finallyBlock
-      if (this.#containsAuthority(finallyBlock, state)) throw new Unknown(finallyBlock)
-      return throughFinally(this.#block(node.tryBlock.statements, state, joined), (pending) =>
-        this.#block(finallyBlock.statements, pending, joined),
-      )
+      const { catchClause, finallyBlock } = node
+      const protectedJoin =
+        joined && preservesPendingReturn(finallyBlock, (input) => !!literalValue(this.unwrap(input)))
+      const enterCatch = (clause: ts.CatchClause, thrown: Exit): Exit[] => {
+        const binding = simpleCatchBinding(clause)
+        if (binding === null) throw new Unknown(clause)
+        if (!binding) return this.#block(clause.block.statements, thrown.state, protectedJoin)
+        const symbol = this.#symbol(binding)
+        if (!symbol || !bindingsAreStable(clause.block, new Set([symbol]), this.provenance))
+          throw new Unknown(clause)
+        return this.#block(
+          clause.block.statements,
+          this.#constBinding(binding, thrown.value, thrown.state),
+          protectedJoin,
+        )
+      }
+      return completeProtected(this.#block(node.tryBlock.statements, state, protectedJoin), {
+        ...(catchClause && { catch: (thrown) => enterCatch(catchClause, thrown) }),
+        ...(finallyBlock && {
+          finally: (pending) => this.#block(finallyBlock.statements, pending, joined),
+        }),
+      })
     }
     if (
       ts.isEmptyStatement(node) ||

@@ -70,6 +70,20 @@ parser. The core implementation adds no engine dependency.
 [JSIR implementation](https://github.com/google/jsir/blob/3647ea7b49fb37daab24ae887e3030ada1bbb35f/maldoca/js/ir/analyses/dataflow_analysis.h#L1475-L1500) ·
 [Gillian JavaScript lowering](https://github.com/GillianPlatform/Gillian/blob/9f4297c6fc9b4abb8f92d74308bb543bf392f642/Gillian-JS/JS_Parser/src/OfFlow.ml#L285-L298)
 
+The Agent Harness probes repeat the comparison on unmodified application
+modules. Both ArkAnalyzer releases resolve the authored cross-module
+`withGroupedPrompt` call. Their CFG records a normal return and an
+exceptional rethrow around the same authored finalizer, with duplicate
+source spans for the two lowered paths. The possible `.then` callback
+edge is indirect and carries no settlement or scheduling fact. JSIR again
+requires ordinary TypeScript emission. On the startup module, it preserves
+eight protected regions and 66 await expressions. Its constant propagation
+marks all three catch entries non-executable, including a cleanup region
+that ArkAnalyzer represents with a protected edge and a rethrow. The two
+tools provide structural observations. TypeScript and shared source semantics
+continue to supply identity and coverage in the production analyzer.
+[Agent Harness probe results](results/agent-harness.json)
+
 ## Production migration
 
 [`structured-control.ts`](../../packages/eslint-plugin-cordis/src/analyzer/structured-control.ts)
@@ -191,6 +205,65 @@ inclusions. Constructing the inclusions from arbitrary source, including
 unknown calls and arbitrary Promise thenables, remains open. A candidate edge
 or successful runtime execution alone cannot establish an upper relation.
 
+## Shared protected regions
+
+A protected region now uses the same control transfer for an affine
+continuation state and for a finite source query. A throw selects the catch
+and carries its error into that handler. The finalizer sees the
+post-handler state. A normal finalizer leaves the pending completion in
+place. A return or throw from the finalizer replaces it. The finite-source
+checks use these rules when each relevant operation is known to finish.
+An opaque operation or a destructuring catch leaves that query open.
+
+| Client                 | Use of the shared semantics                                                      | Property-specific evidence                                      |
+| ---------------------- | -------------------------------------------------------------------------------- | --------------------------------------------------------------- |
+| Affine continuation    | Propagate normal, return and throw states through the catch and finalizer        | Exact continuation identity, call history and feasible guards   |
+| Native async work      | Establish entry to a finalizer that awaits the original work                     | Exact Promise and outcome dependency                            |
+| Native file release    | Establish a feasible path to a detached close or a reachable repair              | Handle identity, matched inverse and host settlement            |
+| Resource handoff       | Retain the exact escaping throw after protected setup and finalization           | Authenticated allocation, lease ownership and resource contract |
+| Cancellation           | Establish that the selected guard exits, including across a finalizer            | Exact mutable phase cell and selected suspension                |
+| Async source summaries | Resolve a statically selected catch and test whether its pending return survives | Exact formal, alias or callback identity                        |
+
+One regression uses a normal catch and finalizer to adopt the original
+FileHandle Promise. Early return from a finalizer or opaque evaluation
+leaves adoption open. Another identifies an omitted await on the same
+FileHandle after an explicit caught throw. The cancellation regression
+requires the cancelled path to leave the callback before it can resume the
+selected work. The shared semantic lemmas compile and pass the Rocq kernel
+check with no axioms. The checker still needs source coverage evidence to
+lift these laws to arbitrary JavaScript.
+[Async source regression](../../packages/eslint-plugin-cordis/test/shared-call-joins.test.mjs) ·
+[File release regression](../../packages/eslint-plugin-cordis/test/native-file-release.test.mjs) ·
+[Cancellation regression](../../packages/eslint-plugin-cordis/test/native-cancellation.test.mjs)
+
+The combined middleware regression checks the exact two attempts at the
+continuation and the open and close of the same FileHandle in one invocation.
+The native execution independently observes the second-attempt failure and
+the physically closed descriptor. The analyzer derives its source verdicts
+from the authored callback.
+[Combined middleware regression](../../packages/eslint-plugin-cordis/test/affine-continuation.test.mjs)
+
+The production changes replace the continuation-specific finalizer transfer
+and the native work and release restrictions to catch-free regions. A
+repair to the shared completion rules applies to all their consumers.
+Continuation guards, resource identities, cancellation cells and host
+contracts retain distinct domains. FileHandle and SQLite already use the
+same record-lease handoff contract. Both now use the shared finite
+completion query to locate the throw that leaves a resource unowned
+before transfer. An overriding finalizer reports the replacement site.
+Process and Worker settlement still require their own lifecycle contracts
+and currently use separate source paths.
+[Record resource contracts](../../packages/eslint-plugin-cordis/src/analyzer/resource-handoff-source.ts)
+
+Five frozen comparisons against `e596ca1` used the same installed runtime
+and TypeScript 5.9.3. Across 51 labeled rows, both analyzers verified 20 and
+refuted seven, with no changed verdict or observed false result. The new
+protected-region regression sites previously returned Unknown. A real
+application comparison includes the Agent Harness and DSH. The application
+runtime oracle supplies case labels and observations. Only source verdicts
+enter the static counts.
+[Frozen application corpus](../../benchmarks/corpora/application-lifetime)
+
 ## Reproduce
 
 Run from the repository root with the workspace packages built.
@@ -204,8 +277,10 @@ CORDIS_JELLY_ROOT=/path/to/pinned/jelly node evaluation/shared-semantics/jelly-p
 ark_dir=$(mktemp -d)
 npm --prefix "$ark_dir" install --save-exact --ignore-scripts arkanalyzer@1.0.96
 node evaluation/shared-semantics/ark-probe.cjs --install "$ark_dir"
+node evaluation/shared-semantics/ark-probe.cjs --install "$ark_dir" --agent-harness
 
 node evaluation/shared-semantics/jsir.mjs /path/to/native/jsir_gen
+node evaluation/shared-semantics/jsir.mjs /path/to/native/jsir_gen --agent-harness
 ```
 
 Use the official `google/jsir` Dockerfile at the tested revision for the JSIR
@@ -224,7 +299,7 @@ ln -s "$PWD/node_modules" "$baseline/node_modules"
 ln -s "$PWD/packages/eslint-plugin-cordis/node_modules" \
   "$baseline/packages/eslint-plugin-cordis/node_modules"
 node node_modules/typescript/bin/tsc -p "$baseline/packages/eslint-plugin-cordis/tsconfig.json"
-for corpus in continuation-relevance async-ownership native-file-release; do
+for corpus in continuation-relevance async-ownership native-file-work native-file-release application-lifetime; do
   node "benchmarks/corpora/$corpus/compare.mjs" \
     --baseline "$baseline/packages/eslint-plugin-cordis/lib/analyzer/index.js"
 done

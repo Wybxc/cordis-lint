@@ -1,5 +1,6 @@
 import ts from 'typescript'
 import type { Callback } from './effects-fragment.js'
+import { literalPrimitive } from './effects-primitives.js'
 import { bindingsAreStable, unwrap } from './effects-reachability.js'
 import {
   immutableDeclaration,
@@ -9,6 +10,7 @@ import {
 } from './lifecycle-value-flow.js'
 import { precedingConst, type NativeProvenance } from './native-provenance.js'
 import { ownDriver, propertyName, sameRelease } from './resource-driver-source.js'
+import { finiteThrow } from './structured-control.js'
 
 /** Contract operations are authenticated by source identity before inspecting control flow. */
 export interface NativeResourceContract<Acquisition extends ts.Expression> {
@@ -29,17 +31,11 @@ export function resourceAllocationAt<Acquisition extends ts.Expression>(
   if (acquisition) return { name: binding.name, acquisition }
 }
 
-export function literalThrow(statement: ts.Statement | undefined): statement is ts.ThrowStatement {
-  if (!statement || !ts.isThrowStatement(statement)) return false
-  const thrown = unwrap(statement.expression)
-  return (
-    ts.isStringLiteralLike(thrown) ||
-    ts.isNumericLiteral(thrown) ||
-    ts.isBigIntLiteral(thrown) ||
-    thrown.kind === ts.SyntaxKind.TrueKeyword ||
-    thrown.kind === ts.SyntaxKind.FalseKeyword ||
-    thrown.kind === ts.SyntaxKind.NullKeyword
-  )
+export function handoffThrow(statement: ts.Statement | undefined): ts.ThrowStatement | undefined {
+  return finiteThrow(statement, (input) => {
+    const node = unwrap(input)
+    return !!literalPrimitive(node) || ts.isBigIntLiteral(node)
+  })
 }
 
 export function exactResourceClose(
@@ -225,8 +221,9 @@ export function inspectRecordResourceHandoff<A extends ts.Expression>(
       )
     )
       return { ...origin, disposition: 'unresolved', boundary: statement }
-    if (literalThrow(leaseStatement))
-      return { ...origin, disposition: 'abandoned-before-transfer', boundary: leaseStatement }
+    const beforeLease = handoffThrow(leaseStatement)
+    if (beforeLease)
+      return { ...origin, disposition: 'abandoned-before-transfer', boundary: beforeLease }
     const leaseDecl = singleConst(leaseStatement)
     const lease = leaseDecl && ownedLease(leaseDecl, sameResource, provenance)
     const leaseBinding =
@@ -239,8 +236,9 @@ export function inspectRecordResourceHandoff<A extends ts.Expression>(
         .every((node) => noReferences(node, [reference(leaseBinding, provenance)]))
     )
       return { ...origin, disposition: 'unresolved', boundary: leaseStatement ?? statement }
-    if (literalThrow(setup))
-      return { ...origin, disposition: 'abandoned-before-transfer', boundary: setup }
+    const beforeTransfer = handoffThrow(setup)
+    if (beforeTransfer)
+      return { ...origin, disposition: 'abandoned-before-transfer', boundary: beforeTransfer }
     if (
       !setup ||
       !ts.isTryStatement(setup) ||
@@ -275,14 +273,10 @@ export function inspectRecordResourceHandoff<A extends ts.Expression>(
       ts.isThrowStatement(rethrow) &&
       sameCause(rethrow.expression)
     const release = exactLeaseRelease(releaseEntry, lease.field, contract, provenance)
-    if (
-      !compensation &&
-      literalThrow(trySteps[0]) &&
-      catchBlock.statements.length === 1 &&
-      ts.isThrowStatement(cleanup) &&
-      sameCause(cleanup.expression)
-    )
-      return { ...origin, disposition: 'abandoned-before-transfer', boundary: trySteps[0] }
+    if (!compensation && catchBlock.statements.length === 1 && ts.isThrowStatement(cleanup)) {
+      const reached = sameCause(cleanup.expression) && handoffThrow(trySteps[0])
+      if (reached) return { ...origin, disposition: 'abandoned-before-transfer', boundary: reached }
+    }
     if (
       !transfer ||
       !ts.isReturnStatement(transfer) ||

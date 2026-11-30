@@ -1270,3 +1270,83 @@ export function receiver(this: unknown, next: Next) {
     await close()
   }
 })
+
+test('a real invocation retains the affine witness through catch and joins its file close in finally', (context) => {
+  const source =
+    setup +
+    `
+import { open } from 'node:fs/promises'
+const Host = defineComponent({ name: 'host', exports: [Pipeline] }, ctx => ctx.provide(Pipeline))
+let violation = ''
+let fd = -2
+const Layer = defineComponent({ name: 'layer', requires: [Register] }, ctx => {
+  ctx.use(Register).route({ key: 'protected-file' }, async (path, next) => {
+    const attempt = () => {
+      try {
+        void next() // first-attempt
+        throw 0
+      } catch {
+        void next() // caught-attempt
+      }
+    }
+    try {
+      attempt()
+    } catch (error) {
+      violation = String(error)
+    }
+    const file = await open(path, 'r') // native-open
+    try {
+      throw 0
+    } catch {
+      return empty
+    } finally {
+      await file.close() // native-close
+      fd = file.fd
+    }
+  })
+})
+const runtime = createLifecycleRuntime({ roots: [Host, Layer] })
+const host = runtime.install(Host, undefined)
+const client = runtime.install(Layer, undefined)
+try {
+  await runtime.settle()
+  const result = await runtime.bind(Pipeline).route(process.argv[2])
+  console.log(JSON.stringify({ result, violation, fd }))
+} finally {
+  await runtime.dispose(client)
+  await runtime.dispose(host)
+}
+`
+  const { report, obligations, root, file } = fixture(context, source)
+  const site = ({ line }) => source.split('\n')[line - 1].split('//').at(-1).trim()
+  assert.equal(obligations.length, 1)
+  const affine = obligations[0]
+  assert.equal(affine.verdict, 'refuted')
+  assert.equal(affine.conditionalOn, 'admitted-invocation')
+  assert.deepEqual(affine.evidence.sites.map(site), ['first-attempt', 'caught-attempt'])
+
+  const work = report.obligations.find(({ evidence }) => evidence.kind === 'native-file-work')
+  assert.equal(work?.verdict, 'verified')
+  assert.equal(work.evidence.completion, 'joined')
+  assert.equal(site(work.evidence.site), 'native-open')
+  const release = report.obligations.find(({ evidence }) => evidence.kind === 'native-file-release')
+  assert.equal(release?.verdict, 'verified')
+  assert.equal(release.evidence.disposition, 'joined-close')
+  assert.deepEqual(release.evidence.acquisition, work.evidence.site)
+  assert.equal(site(release.evidence.close), 'native-close')
+  assert.equal(release.evidence.physicalClose, 'if-close-fulfills')
+
+  const payload = join(root, 'payload.txt')
+  writeFileSync(payload, 'real file')
+  const observed = spawnSync(process.execPath, [file, payload], {
+    cwd: root,
+    encoding: 'utf8',
+    timeout: 5000,
+  })
+  assert.ifError(observed.error)
+  assert.equal(observed.status, 0, observed.stderr)
+  const { result, violation, fd } = JSON.parse(observed.stdout)
+  assert.deepEqual(result, { kind: 'absent' })
+  assert.match(violation, /Continuation has already been used/)
+  assert.equal(fd, -1)
+})

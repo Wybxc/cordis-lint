@@ -31,6 +31,42 @@ Lemma finally_abrupt {Value} (pending finalizer : Completion Value) :
   finalizer <> Normal -> finish_finally pending finalizer = finalizer.
 Proof. destruct finalizer; cbn; congruence. Qed.
 
+(** A catch runs only for a thrown completion. The marker records the exact
+    exception delivered to the selected authored catch. Its completion is
+    supplied by that catch's evidence, before the finalizer can override it. *)
+Definition select_catch {Value} (handler : option (Value -> Completion Value))
+    (pending : Completion Value) : option Value * Completion Value :=
+  match pending, handler with
+  | Thrown error, Some run => (Some error, run error)
+  | _, _ => (None, pending)
+  end.
+
+Theorem selected_catch_uses_exact_throw {Value} handler pending error completed :
+  @select_catch Value handler pending = (Some error, completed) <->
+  pending = Thrown error /\
+  exists run, handler = Some run /\ completed = run error.
+Proof.
+  destruct pending as [|value|raised], handler as [run|]; cbn [select_catch];
+    try (split; [discriminate|intros [Impossible _]; discriminate]).
+  - split.
+    + intros [= <- <-]. split; [reflexivity|now exists run].
+    + intros [[= <-] [other [[= <-] ->]]]. reflexivity.
+  - split; [discriminate|intros [_ [other [Impossible _]]]; discriminate].
+Qed.
+
+Definition finish_protected {Value} (handler : option (Value -> Completion Value))
+    (pending finalizer : Completion Value) :=
+  finish_finally (snd (select_catch handler pending)) finalizer.
+
+Corollary normal_finally_preserves_after_catch {Value} handler (pending : Completion Value) :
+  finish_protected handler pending Normal = snd (select_catch handler pending).
+Proof. apply finally_normal. Qed.
+
+Corollary abrupt_finally_replaces_after_catch {Value} handler
+    (pending finalizer : Completion Value) :
+  finalizer <> Normal -> finish_protected handler pending finalizer = finalizer.
+Proof. apply finally_abrupt. Qed.
+
 Definition entails (low high : Transition) :=
   forall start events finish, low start events finish -> high start events finish.
 Definition covers_guard (low high : State -> Prop) := forall point, low point -> high point.
@@ -105,6 +141,9 @@ End Bounds.
 
 Print Assumptions finally_normal.
 Print Assumptions finally_abrupt.
+Print Assumptions selected_catch_uses_exact_throw.
+Print Assumptions normal_finally_preserves_after_catch.
+Print Assumptions abrupt_finally_replaces_after_catch.
 Print Assumptions serial_brackets.
 Print Assumptions alternative_brackets.
 Print Assumptions verdicts_are_sound_and_exclusive.
@@ -447,6 +486,17 @@ End Host.
 Example normal_finally_preserves_the_returned_promise :
   check_join 4 7 (Returning (Returned (Promise 4)) Normal) ReturnResult = true.
 Proof. reflexivity. Qed.
+
+Example caught_throw_forwards_exact_promise_until_finally_overrides :
+  let handler := Some (fun _ => Returned (Promise 4)) in
+  let pending := Thrown (Ordinary 12) in
+  let handled := snd (select_catch handler pending) in
+  fst (select_catch handler pending) = Some (Ordinary 12) /\
+  finish_protected handler pending Normal = Returned (Promise 4) /\
+  finish_protected handler pending (Returned (Ordinary 0)) = Returned (Ordinary 0) /\
+  check_join 4 7 (Returning handled Normal) ReturnResult = true /\
+  check_join 4 7 (Returning handled (Returned (Ordinary 0))) ReturnResult = false.
+Proof. repeat split; reflexivity. Qed.
 
 Example overriding_finally_removes_the_returned_promise :
   check_join 4 7 (Returning (Returned (Promise 4)) (Returned (Ordinary 0))) AwaitResult = false.

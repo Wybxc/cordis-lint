@@ -1,10 +1,15 @@
 # Analyzer
 
 The source checks share structured completion rules for sequential statements
-and finalizers. Each property still tracks its own domain facts, including
-continuation use, file identity and task ownership. The adaptation study
-replays one mixed TypeScript example across the candidate frontends and records
-the coverage requirements that remain.
+and protected regions. A throw enters the selected catch. The finalizer runs
+with the resulting state. If it completes normally, the pending return or
+throw survives. A return or throw from the finalizer replaces that result.
+Continuation analysis uses these transfers on its states. Native file work,
+file release and cancellation use the same rules to check finite regions.
+Each property tracks its own domain facts, including continuation use, file
+identity and task ownership. The adaptation study runs the same authored
+TypeScript across the candidate frontends and records the coverage
+requirements that remain.
 [Shared semantics study](../../evaluation/shared-semantics/README.md)
 
 Local field tracking accepts fresh own-data records after checking how their
@@ -17,9 +22,10 @@ through a record and pin its completion to the exact await.
 The file-work, file-release and callback-wrapper checks share an async
 source summary. It follows exact formals and closed aliases up to the
 first consuming operation. A checked await makes the result depend on the
-input's settlement. A bare return can adopt the input when control reaches
-the async exit without a finalizer replacing that return. Awaiting the
-distinct wrapper then supplies the corresponding completion dependency.
+input's settlement. A bare return can adopt the input after a selected catch
+and through a finalizer whose normal completion is established. An opaque or
+overriding finalizer leaves adoption open. Awaiting the distinct wrapper then
+supplies the corresponding completion dependency.
 Successful native settlement remains a host premise.
 [Source summary](../../packages/eslint-plugin-cordis/src/analyzer/source-join.ts)
 

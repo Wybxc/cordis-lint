@@ -17,6 +17,41 @@ async function adopt<T>(pending: Promise<T>) {
   return job
 }
 
+async function unchangedThroughFinally<T>(pending: Promise<T>) {
+  try {
+    return pending
+  } finally {
+    if (false) return undefined
+  }
+}
+
+async function adoptedAfterCatch<T>(pending: Promise<T>) {
+  try {
+    throw 12
+  } catch {
+    return pending
+  } finally {
+  }
+}
+
+async function opaqueCatch<T>(pending: Promise<T>) {
+  try {
+    throw 12
+  } catch {
+    void halt()
+    return pending
+  } finally {
+  }
+}
+
+async function opaqueFinally<T>(pending: Promise<T>) {
+  try {
+    return pending
+  } finally {
+    void halt()
+  }
+}
+
 async function overridden<T>(pending: Promise<T>) {
   try {
     return pending
@@ -64,6 +99,36 @@ defineComponent({ name: 'shared call joins', requires: [Routes] }, (ctx) => {
     const wrapper = adopt(pending)
     const file = await wrapper // awaited-adopted-wrapper
     await file.close()
+    return 'done'
+  })
+
+  routes.read('normal finalizer preserves exact return adoption', async (path) => {
+    const pending = open(path, 'r') // adopt-finally-open
+    const wrapper = unchangedThroughFinally(pending)
+    const file = await wrapper // adopt-finally-boundary
+    await file?.close()
+    return 'done'
+  })
+
+  routes.read('selected catch preserves adoption through a normal finalizer', async (path) => {
+    const pending = open(path, 'r') // adopt-catch-open
+    const wrapper = adoptedAfterCatch(pending)
+    const file = await wrapper // adopt-catch-boundary
+    await file.close()
+    return 'done'
+  })
+
+  routes.read('opaque catch cannot prove adoption', async (path) => {
+    const pending = open(path, 'r') // opaque-catch-open
+    const wrapper = opaqueCatch(pending)
+    await wrapper
+    return 'done'
+  })
+
+  routes.read('opaque finalizer cannot prove return adoption', async (path) => {
+    const pending = open(path, 'r') // opaque-finally-open
+    const wrapper = opaqueFinally(pending)
+    await wrapper
     return 'done'
   })
 

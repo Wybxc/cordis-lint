@@ -129,6 +129,32 @@ test('SQLite source distinguishes a feasible abandoned allocation from uncovered
       'const lease = { connection, generation }',
       'throw "failure"\n          const lease = { connection, generation }',
       'refuted',
+      'throw "failure"',
+    ],
+    [
+      'const lease = { connection, generation }',
+      [
+        'try {',
+        '            try { throw "initial" } finally {}',
+        '          } finally {',
+        '            throw "replacement"',
+        '          }',
+        '          const lease = { connection, generation }',
+      ].join('\n'),
+      'refuted',
+      'throw "replacement"',
+    ],
+    [
+      'const lease = { connection, generation }',
+      [
+        'try { throw "initial" } catch {',
+        '            release({ connection, generation })',
+        '          } finally {',
+        '            throw "replacement"',
+        '          }',
+        '          const lease = { connection, generation }',
+      ].join('\n'),
+      'unknown',
     ],
     ['release(lease)', 'void lease', 'unknown'],
     [
@@ -137,20 +163,32 @@ test('SQLite source distinguishes a feasible abandoned allocation from uncovered
       'unknown',
     ],
   ]
-  for (const [before, after, expected] of variants) {
+  for (const [before, after, expected, witness] of variants) {
     const { obligations, source, program } = notebook((bytes) => {
       assert.ok(bytes.includes(before))
       return bytes.replace(before, after)
     })
     const [result] = obligations.filter(({ check }) => check === 'native-resource-handoff')
     assert.equal(result.verdict, expected)
+    const diagnostics = analyzeEffectsSource(program, source).diagnostics
+    assert.equal(
+      diagnostics.some(({ stableCode }) => stableCode === 'CL6017'),
+      expected === 'refuted',
+    )
     if (expected === 'refuted') {
       assert.equal(result.conditionalOn, 'native-resource-opened')
-      assert.ok(
-        analyzeEffectsSource(program, source).diagnostics.some(
-          ({ stableCode }) => stableCode === 'CL6017',
-        ),
-      )
+      const offset = source.text.indexOf(witness)
+      assert.ok(offset >= 0, witness)
+      const { line, character } = source.getLineAndCharacterOfPosition(offset)
+      assert.deepEqual(result.evidence.boundary, {
+        file: source.fileName,
+        line: line + 1,
+        column: character + 1,
+        endLine: line + 1,
+        endColumn: character + witness.length + 1,
+      })
+    } else {
+      assert.equal(result.evidence.disposition, 'unresolved')
     }
   }
 })

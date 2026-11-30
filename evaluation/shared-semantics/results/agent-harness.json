@@ -1,0 +1,79 @@
+{
+  "environment": {
+    "node": "24.22.3",
+    "platform": "darwin",
+    "arch": "arm64",
+    "typescript": "5.9.3"
+  },
+  "sourceSha256": {
+    "grouped-settlement-evidence.ts": "448b306a17ecd5ee198ea69e766dc2564a55474d38a6e3cf9083de63bc335c8c",
+    "policy-startup-evidence.ts": "2e46d49a098b93f46584c9e8f3655bf1cabd7a350d27a9ca149f8e5369dcbe97"
+  },
+  "arkAnalyzer": {
+    "repository": "https://gitcode.com/openharmony-sig/arkanalyzer",
+    "betaSourceRevision": "8ac9038290c0a188299f79df6fc7b45892acfcea",
+    "license": "Apache-2.0",
+    "input": "Seven byte-preserved Agent Harness TypeScript modules with their original .ts imports",
+    "versions": [
+      {
+        "version": "1.0.96",
+        "npmIntegrity": "sha512-L4HJYWeja+oAki7P8pPpF4cknoLYspB4An7XoQmskX1fM5na7efSCk9cesgfD1xH6t9Ao8US3Tx9Tju1vzG85w==",
+        "chaEdges": 60,
+        "rtaEdges": 117
+      },
+      {
+        "version": "2.0.0-beta.2",
+        "npmIntegrity": "sha512-/KMXXUu5645vfyQfDi5GnRc3ec27mNSiosSXMqbJWLCYbOcRP2Pz5OpZf1gjVQgawnBL2uPvMGuMrbd7Vs3ouA==",
+        "chaEdges": 59,
+        "rtaEdges": 116
+      }
+    ],
+    "observations": [
+      {
+        "site": "grouped-settlement-evidence.ts:8",
+        "fact": "The CFG records a Promise.then invocation. The registered callback appears as an indirect candidate edge without an outcome or scheduling guard."
+      },
+      {
+        "site": "grouped-settlement-evidence.ts:16",
+        "fact": "The original relative .ts import resolves the call to withGroupedPrompt across modules."
+      },
+      {
+        "site": "grouped-settlement-evidence.ts:134",
+        "fact": "The two own-field loads, aggregate call and await share a protected basic block. The dispose and settle calls supplying the fields remain opaque in this slice."
+      },
+      {
+        "site": "grouped-settlement-evidence.ts:146",
+        "fact": "Both copies of the finalizer contain allSettled and await at the same authored location. The normal path resumes the pending return. The exceptional path ends with a synthetic rethrow. The awaits expose no separate suspension and settlement edges."
+      },
+      {
+        "site": "policy-startup-evidence.ts:126",
+        "fact": "The FileHandle allocation precedes the protected region. The exceptional successor contains the awaited close, removal and rethrow at lines 134 through 136. Native resource and signal calls remain opaque."
+      }
+    ]
+  },
+  "jsir": {
+    "repository": "https://github.com/google/jsir",
+    "revision": "3647ea7b49fb37daab24ae887e3030ada1bbb35f",
+    "license": "Apache-2.0",
+    "input": "Stock TypeScript ES2022 emission with source maps from the same two authored modules",
+    "modules": [
+      {
+        "file": "grouped-settlement-evidence.ts",
+        "rawTypeScriptExitCode": 1,
+        "tryOperations": 1,
+        "awaitOperations": 27,
+        "roundTripSourceEndpoints": { "bothMatched": 194, "examined": 194 },
+        "constantPropagationCatchEntryStates": []
+      },
+      {
+        "file": "policy-startup-evidence.ts",
+        "rawTypeScriptExitCode": 1,
+        "tryOperations": 8,
+        "awaitOperations": 66,
+        "roundTripSourceEndpoints": { "bothMatched": 418, "examined": 430 },
+        "constantPropagationCatchEntryStates": ["not executable", "not executable", "not executable"]
+      }
+    ]
+  },
+  "lifecycleVerdict": "unknown"
+}

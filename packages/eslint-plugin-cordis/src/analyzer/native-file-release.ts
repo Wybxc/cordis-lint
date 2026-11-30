@@ -20,7 +20,7 @@ import {
   type LocalValue,
   type PlainRecordSyntax,
 } from './plain-record.js'
-import { finiteCompletion } from './structured-control.js'
+import { finiteProtectedCompletion } from './structured-control.js'
 
 export type FileRelease = { readonly promiseIntrinsic?: true } & (
   | { readonly disposition: 'unresolved' | 'missing-close'; readonly boundary: ts.Node }
@@ -257,14 +257,18 @@ export function fileReleaseAfter(
         const release = find(statement.finallyBlock.statements, before, mayExitBeforeClose)
         if (release.disposition === 'joined-close' || release.disposition === 'unresolved')
           return release
+        const protectedExit = finiteProtectedCompletion(
+          statement,
+          (input) => resolve(input) === 'literal',
+        )
         if (
-          finiteCompletion(statement.tryBlock, (input) => resolve(input) === 'literal') &&
-          !statement.catchClause &&
-          after.every(
-            (item) =>
-              ts.isReturnStatement(item) &&
-              (!item.expression || resolve(item.expression) === 'literal'),
-          )
+          protectedExit &&
+          (protectedExit !== 'continue' ||
+            after.every(
+              (item) =>
+                ts.isReturnStatement(item) &&
+                (!item.expression || resolve(item.expression) === 'literal'),
+            ))
         ) {
           return release
         }

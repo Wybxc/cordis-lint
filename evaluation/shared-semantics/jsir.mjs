@@ -5,10 +5,25 @@ import { SourceMap } from 'node:module'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { parseArgs } from 'node:util'
 import ts from 'typescript'
 
-const executable = process.argv[2]
-if (!executable) throw new Error('Usage: node evaluation/shared-semantics/jsir.mjs /path/to/jsir_gen')
+const { positionals, values } = parseArgs({
+  options: { 'agent-harness': { type: 'boolean' } },
+  allowPositionals: true,
+})
+const [executable] = positionals
+if (positionals.length !== 1) {
+  throw new Error(
+    'Usage: node evaluation/shared-semantics/jsir.mjs /path/to/jsir_gen [--agent-harness]',
+  )
+}
+const corpus = values['agent-harness']
+  ? {
+      directory: '../../examples/agent-harness/',
+      files: ['grouped-settlement-evidence', 'policy-startup-evidence'],
+    }
+  : { directory: 'fixture/', files: ['workflow', 'prepare'] }
 
 const revision = '3647ea7b49fb37daab24ae887e3030ada1bbb35f'
 const kinds = {
@@ -93,8 +108,8 @@ function sourceCoverage(ast, source, sourceMap) {
 const directory = mkdtempSync(join(tmpdir(), 'cordis-jsir-'))
 try {
   const modules = []
-  for (const name of ['workflow', 'prepare']) {
-    const authored = fileURLToPath(new URL('fixture/' + name + '.ts', import.meta.url))
+  for (const name of corpus.files) {
+    const authored = fileURLToPath(new URL(corpus.directory + name + '.ts', import.meta.url))
     const original = readFileSync(authored, 'utf8')
     const raw = run(authored, 'source2ast,ast2jsir')
     const emission = ts.transpileModule(original, {
