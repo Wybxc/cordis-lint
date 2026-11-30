@@ -28,7 +28,7 @@ export function publishedWindowsMcpRoot() {
   return dirname(realpathSync(require.resolve(pkg + '/package.json')))
 }
 
-function authenticate(directory) {
+export function authenticatePublishedWindowsMcp(directory) {
   const manifest = JSON.parse(readFileSync(join(directory, 'package.json'), 'utf8'))
   assert.equal(manifest.name, pkg)
   assert.equal(manifest.version, version)
@@ -108,7 +108,11 @@ function launchWorker(home, label, onLine) {
   }
 }
 
-async function observeCancellation(createUpdater, duringProbe) {
+export async function observeCancellation(
+  createUpdater,
+  duringProbe,
+  { expectFence = false, inspectInstallState } = {},
+) {
   const home = mkdtempSync(join(tmpdir(), 'cordis-dsh-windows-updater-'))
   const labels = duringProbe ? ['probe-late'] : ['active-cancel-first', 'active-cancel-retry']
   const enteredProbe = Promise.withResolvers()
@@ -118,6 +122,7 @@ async function observeCancellation(createUpdater, duringProbe) {
   let closing = false
   const updater = createUpdater({
     home,
+    inspectInstallState,
     resolver(name) {
       assert.equal(name, 'uv')
       return process.execPath
@@ -147,6 +152,17 @@ async function observeCancellation(createUpdater, duringProbe) {
   })
 
   const install = updater.installVersion(requested)
+  async function requireNoMoreAttempts(index) {
+    await bounded(
+      Promise.race([
+        install,
+        launched[index].promise.then(() => assert.fail('The cancellation guard launched a child.')),
+      ]),
+      'cancellation without another child',
+    )
+    assert.equal(workers.length, index)
+  }
+
   try {
     await bounded(enteredProbe.promise, 'published mirror probe')
     let result
@@ -156,16 +172,20 @@ async function observeCancellation(createUpdater, duringProbe) {
       assert.equal(cancelled.cancelled, true)
       assert.equal(cancelled.state.install.phase, 'cancelled')
       releaseProbe.resolve()
-      const { worker, indexUrl } = await bounded(launched[0].promise, 'late attempt after cancel')
-      const pid = await worker.reached('ready')
-      const phaseAtLateLaunch = updater.view().install.phase
-      assert.equal(phaseAtLateLaunch, 'cancelled')
-      const exit = await worker.finish('finish-fatal')
       result = {
         cancelled: cancelled.cancelled,
         phaseAtCancelReply: cancelled.state.install.phase,
         childrenBeforeCancel: 0,
-        late: { pid, indexUrl, phaseAtLaunch: phaseAtLateLaunch, exit },
+      }
+      if (expectFence) {
+        await requireNoMoreAttempts(0)
+      } else {
+        const { worker, indexUrl } = await bounded(launched[0].promise, 'late attempt after cancel')
+        const pid = await worker.reached('ready')
+        const phaseAtLateLaunch = updater.view().install.phase
+        assert.equal(phaseAtLateLaunch, 'cancelled')
+        const exit = await worker.finish('finish-fatal')
+        result.late = { pid, indexUrl, phaseAtLaunch: phaseAtLateLaunch, exit }
       }
     } else {
       releaseProbe.resolve()
@@ -179,29 +199,33 @@ async function observeCancellation(createUpdater, duringProbe) {
       assert.equal(process.kill(firstPid, 0), true)
       assert.equal(workers.length, 1)
       const firstExit = await first.worker.finish('finish')
-      const retry = await bounded(launched[1].promise, 'retry after cancelling the first child')
-      const retryPid = await retry.worker.reached('ready')
-      assert.notEqual(retryPid, firstPid)
-      assert.notEqual(retry.indexUrl, first.indexUrl)
-      const phaseAtRetryLaunch = updater.view().install.phase
-      assert.equal(phaseAtRetryLaunch, 'cancelled')
-      assert.equal(process.kill(retryPid, 0), true)
-      const retryExit = await retry.worker.finish('finish-fatal')
       result = {
         cancelled: cancelled.cancelled,
         phaseAtCancelReply: cancelled.state.install.phase,
         first: { pid: firstPid, indexUrl: first.indexUrl, aliveAfterCancel: true, exit: firstExit },
-        retry: {
+      }
+      if (expectFence) {
+        await requireNoMoreAttempts(1)
+      } else {
+        const retry = await bounded(launched[1].promise, 'retry after cancelling the first child')
+        const retryPid = await retry.worker.reached('ready')
+        assert.notEqual(retryPid, firstPid)
+        assert.notEqual(retry.indexUrl, first.indexUrl)
+        const phaseAtRetryLaunch = updater.view().install.phase
+        assert.equal(phaseAtRetryLaunch, 'cancelled')
+        assert.equal(process.kill(retryPid, 0), true)
+        const retryExit = await retry.worker.finish('finish-fatal')
+        result.retry = {
           pid: retryPid,
           indexUrl: retry.indexUrl,
           phaseAtLaunch: phaseAtRetryLaunch,
           exit: retryExit,
-        },
+        }
       }
     }
     const outcome = await bounded(install, 'published updater completion')
     assert.equal(outcome.ok, false)
-    assert.equal(outcome.view.install.phase, 'failed')
+    assert.equal(outcome.view.install.phase, expectFence ? 'cancelled' : 'failed')
     assert.equal(outcome.view.versions.active, null)
     for (const { child, closed } of workers) {
       assert.equal(closed, true)
@@ -229,7 +253,7 @@ export async function runPublishedUpdaterBaseline() {
     'The local controlled worker comparison uses POSIX signal delivery.',
   )
   const directory = publishedWindowsMcpRoot()
-  authenticate(directory)
+  authenticatePublishedWindowsMcp(directory)
   const { createUpdater } = await import(pathToFileURL(join(directory, 'lib', 'updater.js')).href)
   return {
     package: { name: pkg, version, sha256: authored },
