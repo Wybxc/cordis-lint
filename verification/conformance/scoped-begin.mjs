@@ -796,7 +796,8 @@ export function verifyScopedSupersededFailure(replay, { trace, attempts }) {
   )
 }
 
-export function verifyScopedOptional(replay, root, inherited, reentrant) {
+export function verifyScopedOptional(replay, root, inherited, choices, reentrantRuns) {
+  let refusals = 0
   for (const { trace, begins, searchService } of [root, inherited]) {
     const present = begins[1]
     const tied = begins[3]
@@ -812,27 +813,24 @@ export function verifyScopedOptional(replay, root, inherited, reentrant) {
       ...commands,
       { command: 'endpoint', expected: { certified: false, roots: [] } },
     ])
+    refusals += probes.size
   }
-  const spawn = reentrant.find(({ kind }) => kind === 'spawn')
-  const child = reentrant.find((event) => event.kind === 'begin' && event.instance === spawn.instance)
-  const parent = reentrant.find(
-    (event) => event.kind === 'begin' && event.generation === spawn.generation,
+  const choiceSchedule = shadowSchedule(choices.trace, new Map())
+  checkedReplies(
+    replay,
+    [...structuralRows(choices.trace).values()].map(rowWire),
+    choiceSchedule.commands,
   )
-  const [clock] = reentrant.find(
-    (event) => event.kind === 'declare' && event.component === spawn.component,
-  ).dependencies[0]
-  const captured = parent.view.find(([name]) => name === clock)
-  const alternative = reentrant.find(
-    (event) => event.kind === 'provide' && event.service === clock && event.generation !== captured[1],
-  )
-  assert.ok(alternative)
-  const { commands } = shadowSchedule(
-    reentrant,
-    new Map([[child, [{ ...child, view: [[clock, alternative.generation]] }]]]),
-  )
-  checkedReplies(replay, [...structuralRows(reentrant).values()].map(rowWire), commands)
+  let reentrantEvents = 0
+  for (const { trace, refusedBefore, refusedBegins } of reentrantRuns) {
+    assert.ok(trace.includes(refusedBefore) && refusedBegins.length > 0)
+    const { commands } = shadowSchedule(trace, new Map([[refusedBefore, refusedBegins]]))
+    checkedReplies(replay, [...structuralRows(trace).values()].map(rowWire), commands)
+    reentrantEvents += trace.length
+    refusals += refusedBegins.length
+  }
   console.log(
-    `Rocq Scoped optional replay: ${root.trace.length + inherited.trace.length + reentrant.length} direct events; HTTP and inherited captures, reentrant absence despite a live alternative, 5 refused view probes.`,
+    `Rocq Scoped optional replay: ${root.trace.length + inherited.trace.length + choices.trace.length + reentrantEvents} direct events, including fresh inherited captures and blocked stale starts; ${refusals} refused view probes.`,
   )
 }
 

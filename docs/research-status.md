@@ -380,13 +380,12 @@ bound counts one first start per installed root and each accepted restart. It ch
 physical visibility cuts to root instances that a lower-ranked source can affect.
 [Root restart causality](../verification/rocq/JointRootAttempt.v)
 
-A named-Realm SQLite comparison shows that cancellation notification can trigger another
-start of the same physical child before its parent generation closes. The child loses
-an optional inherited binding and retains the parent's private Workspace and the
-grandparent's private Archive. The grandparent also declares Workspace. Replay refuses
-the farther Workspace provider, the parent substituted for Archive, a premature retry,
-and retention of the withdrawn binding. In the ordinary host withdrawal case, rebuilding
-the parent generation recreates the child instance.
+A named-Realm SQLite comparison withdraws an inherited Index during a cancellation
+notification. The old child cannot retry while the parent's capture is stale. A rebuilt
+parent starts a replacement child with absent Index or its new standby capture.
+The replacement inherits the nearest private Workspace and the distinct grandparent
+Archive. Replay refuses the old child Begin and both private-provider substitutions.
+The fixture checks that every opened SQLite handle closes exactly once.
 [Child capture regression](../tests/integration/child-capture-causality.test.mjs)
 
 A parent generation remains present until its child instance is removed. The full

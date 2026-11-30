@@ -290,38 +290,156 @@ export async function runOptionalInheritedBegin(api, { withFallback = false } = 
     install(Watcher)
     install(TriggerRoot)
     assert.ok(retirement, 'The watcher must retire the clock from its activation abort listener.')
-    assert.deepEqual(childViews, [false])
+    assert.deepEqual(childViews, [])
     await retirement
+    await runtime.settle()
+    assert.deepEqual(childViews, withFallback ? [true] : [])
     while (live.length) await runtime.dispose(live.pop())
     assert.deepEqual(runtime.inspect(), { instances: [], cleanupFailures: [] })
 
     const trace = runtime.takeLifecycleTrace()
-    const spawn = trace.find(({ kind }) => kind === 'spawn')
-    assert.ok(spawn)
-    const child = trace.find((event) => event.kind === 'begin' && event.instance === spawn.instance)
-    assert.ok(child)
-    assert.deepEqual(child.view, [])
+    const spawns = trace.filter(({ kind }) => kind === 'spawn')
+    const [original] = spawns
+    assert.ok(original)
+    const declaration = trace.find(
+      ({ kind, component }) => kind === 'declare' && component === original.component,
+    )
+    assert.ok(declaration)
+    const [[clockLane]] = declaration.dependencies
+    const childBegins = trace.filter(
+      ({ kind, instance }) => kind === 'begin' && spawns.some((spawn) => spawn.instance === instance),
+    )
+    assert.ok(childBegins.every(({ instance }) => instance !== original.instance))
     const clockClose = trace.findIndex(
       (event) => event.kind === 'close' && event.generation === clockGeneration,
     )
     const parentClose = trace.findIndex(
-      (event) => event.kind === 'close' && event.generation === spawn.generation,
+      (event) => event.kind === 'close' && event.generation === original.generation,
     )
-    assert.ok(0 <= clockClose && clockClose < trace.indexOf(child))
+    assert.ok(0 <= clockClose && clockClose < parentClose)
+    assert.deepEqual(trace[parentClose].generations, [original.generation])
+
+    const generation =
+      1 +
+      Math.max(
+        ...trace
+          .slice(0, parentClose)
+          .flatMap((event) => (event.kind === 'begin' ? [event.generation] : [])),
+      )
+    const absent = { kind: 'begin', instance: original.instance, generation, view: [] }
+    const refusedBegins = [absent]
+    const [replacement] = childBegins
     if (withFallback) {
+      assert.equal(childBegins.length, 1)
       assert.ok(fallback?.generation !== undefined)
+      const fallbackCapture = [[clockLane, fallback.generation]]
+      const replacementSpawn = spawns.find(({ instance }) => instance === replacement.instance)
+      assert.ok(replacementSpawn && replacementSpawn.generation !== original.generation)
+      assert.ok(parentClose < trace.indexOf(replacementSpawn))
+      assert.ok(trace.indexOf(replacementSpawn) < trace.indexOf(replacement))
+      assert.deepEqual(replacement.view, fallbackCapture)
       const fallbackClose = trace.findIndex(
         (event) => event.kind === 'close' && event.generation === fallback.generation,
       )
-      assert.ok(
-        trace.indexOf(child) < fallbackClose,
-        'A different clock remains visible at child Begin.',
-      )
+      assert.ok(trace.indexOf(replacement) < fallbackClose)
+      refusedBegins.push({ ...absent, view: fallbackCapture })
+    } else {
+      assert.deepEqual(childBegins, [])
     }
-    assert.ok(trace.indexOf(child) < parentClose)
-    assert.ok(trace[parentClose].generations.includes(child.generation))
-    return trace
+    return { trace, refusedBefore: trace[parentClose], refusedBegins, replacement }
   } finally {
     while (live.length) await runtime.dispose(live.pop())
   }
+}
+
+/** A stable assembly preserves absence and chooses one shared physical winner. */
+export async function runInheritedChoiceEvidence(api) {
+  const { createLifecycleRuntime, defineComponent, defineRegistryService } = api
+  const Clock = defineRegistryService('inherited choice clock')
+  const observations = []
+  const Child = defineComponent({ name: 'inherited choice child', optional: [Clock] }, (ctx) => {
+    observations.push(ctx.has(Clock))
+  })
+  const Parent = defineComponent(
+    { name: 'inherited choice parent', optional: [Clock], children: [Child] },
+    (ctx) => {
+      ctx.spawn(Child, undefined)
+    },
+  )
+  function provider(name, priority) {
+    return defineComponent({ name, exports: [{ service: Clock, priority }] }, (ctx) =>
+      ctx.provide(Clock),
+    )
+  }
+  const Original = provider('inherited choice original', 1)
+  const Higher = provider('inherited choice higher', 2)
+  const Peer = provider('inherited choice peer', 2)
+  const runtime = createLifecycleRuntime({
+    roots: [Parent, Original, Higher, Peer],
+    traceLifecycle: true,
+  })
+  const live = new Set()
+  function install(component) {
+    const handle = runtime.install(component, undefined)
+    live.add(handle)
+    return handle
+  }
+  async function dispose(handle) {
+    live.delete(handle)
+    await runtime.dispose(handle)
+  }
+  const parentName = 'inherited choice parent'
+  const childName = 'inherited choice child'
+  const checkpoints = []
+  async function check(clock, providers) {
+    await runtime.settle()
+    const { instances } = runtime.inspect()
+    const parent = instances.find(({ component }) => component === parentName)
+    const child = instances.find(({ component }) => component === childName)
+    assert.equal(parent?.phase, 'active')
+    assert.equal(child?.phase, 'active')
+    assert.deepEqual(child.dependencies, parent.dependencies)
+    const online = providers.map((provider) => {
+      const row = instances.find(({ component }) => component === provider)
+      assert.equal(row?.phase, 'active')
+      return row
+    })
+    if (clock) {
+      const selected = online.find(({ component }) => component === clock)
+      assert.ok(selected)
+      assert.deepEqual(child.dependencies, [
+        {
+          service: 'inherited choice clock',
+          generation: selected.generation,
+        },
+      ])
+    } else {
+      assert.deepEqual(child.dependencies, [])
+    }
+    checkpoints.push({ parent, child, online })
+    assert.equal(observations.at(-1), clock !== undefined)
+  }
+  try {
+    install(Parent)
+    await check(undefined, [])
+    install(Original)
+    await check('inherited choice original', ['inherited choice original'])
+    install(Higher)
+    await check('inherited choice higher', ['inherited choice original', 'inherited choice higher'])
+    const peer = install(Peer)
+    await check(undefined, [
+      'inherited choice original',
+      'inherited choice higher',
+      'inherited choice peer',
+    ])
+    await dispose(peer)
+    await check('inherited choice higher', ['inherited choice original', 'inherited choice higher'])
+    assert.deepEqual(observations, [false, true, true, false, true])
+    assert.equal(new Set(checkpoints.map(({ child }) => child.instance)).size, checkpoints.length)
+    assert.equal(new Set(checkpoints.map(({ parent }) => parent.generation)).size, checkpoints.length)
+  } finally {
+    for (const handle of [...live].reverse()) await dispose(handle)
+  }
+  assert.deepEqual(runtime.inspect(), { instances: [], cleanupFailures: [] })
+  return { trace: runtime.takeLifecycleTrace(), checkpoints }
 }

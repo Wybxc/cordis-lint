@@ -26,7 +26,11 @@ function instanceByName(runtime, name) {
   return found
 }
 
-export async function runChildCaptureCausalityEvidence(api, mode, { deepAncestry = false } = {}) {
+export async function runChildCaptureCausalityEvidence(
+  api,
+  mode,
+  { deepAncestry = false, withStandby = false } = {},
+) {
   const {
     callback,
     createLifecycleRuntime,
@@ -39,6 +43,7 @@ export async function runChildCaptureCausalityEvidence(api, mode, { deepAncestry
     select,
   } = api
   assert.ok(mode === 'host' || mode === 'notification')
+  assert.ok(!withStandby || mode === 'notification')
   const Routes = defineService('document routes', { get: callback() })
   const Workspace = defineService('private document database', { find: operation() })
   const Archive = defineService('private ancestor archive', { find: operation() })
@@ -52,20 +57,24 @@ export async function runChildCaptureCausalityEvidence(api, mode, { deepAncestry
   const workspaces = []
   const epochs = { archive: 0, workspace: 0 }
   const released = []
-  const IndexOwner = defineComponent({ name: 'legacy SQLite index', exports: [Index] }, (ctx) => {
-    const db = ctx.acquire({
-      acquire() {
-        const db = openDatabase((opened) => opened.exec('PRAGMA user_version = 1'))
-        indexConnections.push(db)
-        return db
-      },
-      release(db) {
-        db.close()
-        released.push('index')
-      },
+  function indexOwner(name, schema, priority) {
+    return defineComponent({ name, exports: [{ service: Index, priority }] }, (ctx) => {
+      const db = ctx.acquire({
+        acquire() {
+          const db = openDatabase((opened) => opened.exec(`PRAGMA user_version = ${schema}`))
+          indexConnections.push(db)
+          return db
+        },
+        release(db) {
+          db.close()
+          released.push('index:' + schema)
+        },
+      })
+      ctx.provide(Index, { schema: db.prepare('PRAGMA user_version').get().user_version })
     })
-    ctx.provide(Index, { schema: db.prepare('PRAGMA user_version').get().user_version })
-  })
+  }
+  const IndexOwner = indexOwner('legacy SQLite index', 1, 1)
+  const StandbyIndex = indexOwner('standby SQLite index', 2, 0)
   const schemaMismatch = new Error('The page requires index schema 2.')
   const schemaReads = []
   const Child = defineComponent(
@@ -168,7 +177,7 @@ export async function runChildCaptureCausalityEvidence(api, mode, { deepAncestry
 
   const realm = defineRealm('document search')
   const runtime = createLifecycleRuntime({
-    roots: [Router, IndexOwner, familyRoot, Notification, Rotation].map((component) => ({
+    roots: [Router, IndexOwner, StandbyIndex, familyRoot, Notification, Rotation].map((component) => ({
       component,
       realm,
     })),
@@ -190,9 +199,11 @@ export async function runChildCaptureCausalityEvidence(api, mode, { deepAncestry
   const endpoint = runtime.bind(Routes, { realm })
   let before
   let rebuilt
+  let fallback
   try {
     install(Router)
     index = install(IndexOwner)
+    if (withStandby) install(StandbyIndex)
     install(familyRoot)
     install(Notification)
     await runtime.settle()
@@ -201,6 +212,10 @@ export async function runChildCaptureCausalityEvidence(api, mode, { deepAncestry
       ...family(),
     }
     assert.equal(before.index.phase, 'active')
+    if (withStandby) {
+      fallback = instanceByName(runtime, 'standby SQLite index')
+      assert.equal(fallback.phase, 'active')
+    }
     if (deepAncestry) assert.equal(before.ancestor.phase, 'active')
     assert.equal(before.parent.phase, 'active')
     assert.equal(before.child.phase, 'failed')
@@ -227,7 +242,10 @@ export async function runChildCaptureCausalityEvidence(api, mode, { deepAncestry
     assert.notEqual(rebuilt.parent.generation, before.parent.generation)
     assert.notEqual(rebuilt.child.instance, before.child.instance)
     assert.deepEqual(rebuilt.child.scope, before.child.scope)
-    assert.deepEqual(schemaReads, [1])
+    if (fallback) {
+      assert.equal(instanceByName(runtime, 'standby SQLite index').generation, fallback.generation)
+    }
+    assert.deepEqual(schemaReads, fallback ? [1, 2] : [1])
     const workspace = { epoch: 2, matches: ['scoped lifecycle'] }
     const expected = deepAncestry
       ? { workspace, archive: { epoch: 2, matches: ['archived lifecycle'] } }
@@ -239,7 +257,8 @@ export async function runChildCaptureCausalityEvidence(api, mode, { deepAncestry
   }
 
   assert.deepEqual(runtime.inspect(), { instances: [], cleanupFailures: [] })
-  const expectedReleases = ['index', 'workspace:1', 'workspace:2']
+  const expectedReleases = ['index:1', 'workspace:1', 'workspace:2']
+  if (fallback) expectedReleases.splice(1, 0, 'index:2')
   if (deepAncestry) expectedReleases.unshift('archive:1', 'archive:2')
   assert.deepEqual([...released].sort(), expectedReleases)
   for (const connection of [...indexConnections, ...workspaces]) {
@@ -261,8 +280,12 @@ export async function runChildCaptureCausalityEvidence(api, mode, { deepAncestry
   const oldBegins = events.filter(
     ({ kind, instance }) => kind === 'begin' && instance === before.child.instance,
   )
+  assert.equal(oldBegins.length, 1)
   const oldParent = events.find(
     ({ kind, generation }) => kind === 'begin' && generation === before.parent.generation,
+  )
+  const newParent = events.find(
+    ({ kind, generation }) => kind === 'begin' && generation === rebuilt.parent.generation,
   )
   const replacement = events.find(
     ({ kind, generation }) => kind === 'begin' && generation === rebuilt.child.generation,
@@ -271,6 +294,10 @@ export async function runChildCaptureCausalityEvidence(api, mode, { deepAncestry
     ({ kind, instance }) => kind === 'spawn' && instance === before.child.instance,
   )
   assert.equal(owner.generation, oldParent.generation)
+  const newOwner = events.find(
+    ({ kind, instance }) => kind === 'spawn' && instance === replacement.instance,
+  )
+  assert.equal(newOwner.generation, newParent.generation)
   const row = events.find(({ kind, component }) => kind === 'declare' && component === owner.component)
   const optionalIndex = row.dependencies.find(([, local, optional]) => !local && optional)
   const privateRequirements = row.dependencies.filter(([, local, optional]) => local && optional)
@@ -293,8 +320,16 @@ export async function runChildCaptureCausalityEvidence(api, mode, { deepAncestry
     assert.ok(providedWorkspace.includes(before.parent.generation))
     assert.ok(providedWorkspace.includes(before.ancestor.generation))
   }
-  assert.deepEqual(rejected.view, [...withPrivateCapture(before), [indexLane, before.index.generation]])
-  assert.deepEqual(replacement.view, withPrivateCapture(rebuilt))
+  const oldIndex = [indexLane, before.index.generation]
+  assert.deepEqual(oldParent.view, [routes, oldIndex])
+  const absentView = withPrivateCapture(before)
+  assert.deepEqual(rejected.view, [...absentView, oldIndex])
+  const publicReplacement = fallback && [indexLane, fallback.generation]
+  assert.deepEqual(replacement.view, [
+    ...withPrivateCapture(rebuilt),
+    ...(publicReplacement ? [publicReplacement] : []),
+  ])
+  assert.deepEqual(newParent.view, [routes, ...(publicReplacement ? [publicReplacement] : [])])
   const fault = events.find(
     ({ kind, generation }) => kind === 'fault' && generation === rejected.generation,
   )
@@ -315,19 +350,28 @@ export async function runChildCaptureCausalityEvidence(api, mode, { deepAncestry
     events.every(({ kind, instance }) => kind !== 'request' || instance !== before.child.instance),
   )
 
-  if (mode === 'notification') {
-    assert.equal(oldBegins.length, 2)
-    const transient = oldBegins[1]
-    assert.deepEqual(transient.view, withPrivateCapture(before))
-    assert.ok(events.indexOf(indexClose) < events.indexOf(transient))
-    assert.ok(events.indexOf(transient) < events.indexOf(parentClose))
-    assert.deepEqual(parentClose.generations, [...lineage, transient.generation])
-    assert.ok(
-      events.some(({ kind, generation }) => kind === 'publish' && generation === transient.generation),
+  assert.deepEqual(parentClose.generations, lineage)
+  assert.ok(events.indexOf(parentClose) < events.indexOf(newParent))
+  assert.ok(events.indexOf(newParent) < events.indexOf(replacement))
+
+  // At the end of this cut, Index is closed and the old lexical parent is still active.
+  const indexCut = trace.findIndex(({ event }) => event === indexClose)
+  const indexCutEnd = trace.findIndex(
+    ({ kind }, position) => position > indexCut && kind === 'visibility-end',
+  )
+  const parentCloseAt = trace.findIndex(({ event }) => event === parentClose)
+  assert.ok(0 <= indexCut && indexCut < indexCutEnd && indexCutEnd < parentCloseAt)
+  const nextBegin = events.slice(events.indexOf(indexClose) + 1).find(({ kind }) => kind === 'begin')
+  assert.ok(nextBegin)
+  if (fallback) {
+    const publishedAt = events.findIndex(
+      ({ kind, generation }) => kind === 'publish' && generation === fallback.generation,
     )
-  } else {
-    assert.equal(oldBegins.length, 1)
-    assert.deepEqual(parentClose.generations, lineage)
+    const closedAt = events.findIndex(
+      ({ kind, generation }) => kind === 'close' && generation === fallback.generation,
+    )
+    assert.ok(0 <= publishedAt && publishedAt < events.indexOf(rejected))
+    assert.ok(events.indexOf(replacement) < closedAt)
   }
 
   return {
@@ -335,13 +379,21 @@ export async function runChildCaptureCausalityEvidence(api, mode, { deepAncestry
     trace,
     oldBegins,
     parentClose,
-    indexInstance: before.index.instance,
+    replacement,
+    refusal: {
+      afterIndexCut: indexCutEnd + 1,
+      staleBegin: { ...rejected, generation: nextBegin.generation },
+      absentView,
+      fallbackView: publicReplacement && [...absentView, publicReplacement],
+    },
     ...(deepAncestry && {
       privateAncestry: {
         workspaceLane,
         archiveLane,
         grandparent: before.ancestor.generation,
         parent: before.parent.generation,
+        replacementGrandparent: rebuilt.ancestor.generation,
+        replacementParent: rebuilt.parent.generation,
       },
     }),
   }
@@ -363,59 +415,71 @@ function expectTape(replay, commands, description, terminal = true) {
   assert.equal(receipts.at(-1).accepted, terminal, description)
 }
 
-export function verifyChildCaptureCausalityEvidence(replay, host, notification) {
-  for (const { mode, trace } of [host, notification]) {
-    expectTape(replay, [...trace.map(wireChronological), 'joint-complete'], mode + ' retirement')
+export function verifyChildCaptureCausalityEvidence(replay, host, notification, standby) {
+  for (const [evidence, description] of [
+    [host, 'Host retirement'],
+    [notification, 'Notification retirement'],
+    [standby, 'Notification retirement with a standby Index'],
+  ]) {
+    expectTape(replay, [...evidence.trace.map(wireChronological), 'joint-complete'], description)
   }
 
-  const { trace, oldBegins, indexInstance, privateAncestry } = notification
-  const [rejected, retry] = oldBegins
-  const withdrawal = trace.findIndex(
-    ({ kind, event }) =>
-      kind === 'lifecycle' &&
-      event.kind === 'request' &&
-      event.action === 'dispose' &&
-      event.instance === indexInstance,
-  )
-  const begin = trace.findIndex(({ kind, event }) => kind === 'lifecycle' && event === retry)
-  assert.ok(0 < withdrawal && withdrawal < begin)
-  expectTape(
-    replay,
-    [...trace.slice(0, withdrawal).map(wireChronological), wireChronological(trace[begin])],
-    'The same child cannot start with the new view before inherited provider withdrawal',
-    false,
-  )
-  expectTape(
-    replay,
-    [
-      ...trace.slice(0, begin).map(wireChronological),
-      wireChronological({ kind: 'lifecycle', event: { ...retry, view: rejected.view } }),
-    ],
-    'The same child cannot retain the withdrawn provider in its retry view',
-    false,
-  )
-  if (privateAncestry) {
-    const { workspaceLane, archiveLane, grandparent, parent } = privateAncestry
-    const substitutions = [
-      [workspaceLane, grandparent, 'A live farther Workspace cannot bypass its nearer shadow'],
-      [archiveLane, parent, 'The parent cannot supply the private Archive owned by the grandparent'],
+  let refused = 0
+  for (const { trace, refusal } of [notification, standby]) {
+    const { afterIndexCut, staleBegin, absentView, fallbackView } = refusal
+    const prefix = trace.slice(0, afterIndexCut).map(wireChronological)
+    const probes = [
+      [absentView, 'The old child cannot drop its withdrawn inherited Index'],
+      [staleBegin.view, 'The old child cannot retain its withdrawn Index'],
     ]
+    if (fallbackView) probes.push([fallbackView, 'The old child cannot adopt the active standby Index'])
+    for (const [view, description] of probes) {
+      expectTape(
+        replay,
+        [...prefix, wireChronological({ kind: 'lifecycle', event: { ...staleBegin, view } })],
+        description,
+        false,
+      )
+      refused++
+    }
+  }
+
+  const { trace, replacement, privateAncestry } = standby
+  if (privateAncestry) {
+    const { workspaceLane, archiveLane, replacementGrandparent, replacementParent } = privateAncestry
+    const substitutions = [
+      [
+        workspaceLane,
+        replacementGrandparent,
+        'A live farther Workspace cannot bypass its nearer shadow',
+      ],
+      [
+        archiveLane,
+        replacementParent,
+        'The parent cannot supply the private Archive owned by the grandparent',
+      ],
+    ]
+    const begin = trace.findIndex(({ event }) => event === replacement)
+    assert.ok(0 <= begin)
     for (const [lane, reported, description] of substitutions) {
-      const view = retry.view.map(([name, provider]) => [name, name === lane ? reported : provider])
+      const view = replacement.view.map(([name, provider]) => [
+        name,
+        name === lane ? reported : provider,
+      ])
       expectTape(
         replay,
         [
           ...trace.slice(0, begin).map(wireChronological),
-          wireChronological({ kind: 'lifecycle', event: { ...retry, view } }),
+          wireChronological({ kind: 'lifecycle', event: { ...replacement, view } }),
         ],
         description,
         false,
       )
+      refused++
     }
   }
   const scope = privateAncestry ? 'deep child-capture' : 'child-capture'
-  const refused = privateAncestry ? 4 : 2
   console.log(
-    `Rocq ${scope} evidence: ${host.oldBegins.length} original child Begin in host retirement, ${oldBegins.length} under one unchanged parent in notification retirement, ${refused} causal probes refused.`,
+    `Rocq ${scope} evidence: replacement children start under fresh parents after withdrawal, with an absent or standby Index. ${refused} stale capture or private ancestry probes refused.`,
   )
 }

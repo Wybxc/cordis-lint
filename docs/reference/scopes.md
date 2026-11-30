@@ -32,6 +32,14 @@ The runtime also provides `ctx.signal`. Activation authority expires when the
 synchronous activation finishes. Successful acquisitions stay owned until
 the generation's cleanup.
 
+Before a startup child begins, its inherited public captures must still
+be active and uniquely selected. A captured provider that retires,
+loses to a higher priority, or ties prevents that start. The child uses
+an absent optional view when its parent committed absence. Replacement
+bindings come from the next parent's committed view. Private dependencies
+resolve along lexical ancestry. A reaction's explicit subject stays
+pinned through descendants that inherit that exact capture.
+
 ### Managed timers
 
 `ctx.timeout(delay, body, options?)` registers one firing. `ctx.interval(delay,

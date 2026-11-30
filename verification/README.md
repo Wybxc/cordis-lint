@@ -231,9 +231,9 @@ exact subject's optional view. In both cases the attachment stays unbegun,
 opens no database, and disappears before the affected endpoint cleans up.
 Chronological replay rejects a forged Begin in the interrupted sweep. With an
 unrelated settings retirement, the attachment instead begins once, reads `42`
-from SQLite, and releases its database exactly once. Only subject-bound
-attachments wait for the fresh sweep after reentrant host work. Ordinary
-startup spawns keep their existing readiness rule.
+from SQLite, and releases its database exactly once. Subject-bound attachments wait for the fresh sweep after reentrant host
+work. Ordinary startup spawns check the freshness of their inherited
+public captures before Begin.
 [SQLite pre-Begin fixture](conformance/reaction-pending-evidence.mjs) ·
 [Runtime regression](../packages/cordis-safe/test/reaction-prebegin.test.mjs)
 
@@ -844,12 +844,14 @@ the retry with its restart removed and a spawn with its frame budget reduced.
 
 [The child capture comparison](conformance/child-capture-causality-evidence.mjs) uses a named
 Realm and actual SQLite work. A withdrawal inside a cancellation notification leaves the
-parent active long enough for the same physical child to start again. It loses an optional
-inherited binding before the parent's atomic close. The deeper configuration retains both
-the immediate parent's Workspace and the grandparent's distinct Archive. The grandparent
-also declares Workspace, and the checker rejects a substitution of its farther provider.
-The checker also rejects a substituted nearer Archive, an early retry, and retention of the
-withdrawn binding. Ordinary host withdrawal starts a new child under a new parent.
+old parent active while its captured Index closes. The old child stays closed to retries.
+Replay refuses the former empty Index view and retention of the withdrawn Index.
+With a live standby, replay also refuses substituting it directly in the old child's
+view. The new parent captures the standby and starts a new child. Withdrawal without
+a standby rebuilds the parent and child with a genuinely absent Index.
+The deeper configuration verifies the replacement child's nearest Workspace and
+distinct grandparent Archive. The checker refuses a farther Workspace and a
+nearer Archive substitution. The fixture checks the closure of each SQLite handle.
 
 [DirectChildAncestry.v](rocq/DirectChildAncestry.v) keeps a live child's exact parent
 present until the child is removed. [OrderedLexicalAncestry.v](rocq/OrderedLexicalAncestry.v)
@@ -1448,8 +1450,13 @@ parent's committed optional selection. The checker stores the exact full capture
 it checks the changed optional capture with an actual Optional leave or divert before performing a
 Scoped restart of the required projection. The HTTP and nested-child fixtures check presence,
 replacement, ties, private ancestry, and invocation pins. [Optional transition proofs](rocq/ScopedOptionalLabels.v) · [Optional replay fixtures](conformance/scoped-optional-evidence.mjs)
-The reentrant child fixture verifies absence when the parent's captured provider drains,
-even with a different provider still visible. [Inherited view regression](conformance/scoped-begin-evidence.mjs)
+The reentrant child fixture retires the parent's captured provider before
+the child begins. It checks that the original child stays unbegun. The
+checker refuses both the former empty capture and a forged direct fallback.
+With a fallback, the replacement child starts under a rebuilt parent and
+receives that parent's exact capture. Another fixture exercises committed
+absence, replacement by a higher priority, a tie, and recovery after the tie.
+[Inherited view regressions](conformance/scoped-begin-evidence.mjs)
 
 A direct `Close` is atomic at host observation boundaries. The bridge unfolds it into
 reference disposal and close steps in the order derived from the direct state. It gives an
@@ -1540,9 +1547,14 @@ local transition witnesses. The whole-manifest endpoint certificate requires req
 Full Optional trace refinement, required child bindings inherited from a parent's optional
 declaration, failure composition for optional consumers, and branches with different terminal
 outcomes remain separate obligations. Joint replay and end-to-end
-assertions provide evidence for managed callbacks and resource cleanup. Direct replay accepts a
-reentrant optional child beginning with an empty view and refuses a required inherited service
-whose winner has changed.
+assertions provide evidence for managed callbacks and resource cleanup. The
+direct and reaction Begin guards check that a parent's ordinary inherited
+public capture is still active and uniquely selected. Genuine optional
+absence remains available. Private ancestry and a reaction's exact captured
+subject follow their own resolution rules. A descendant can use the
+reaction subject exception when each intervening ancestor retains the
+same capture and the descendant has the exact subject grant.
+[Begin refusal theorem](rocq/DirectLifecycle.v) · [Reaction subject check](rocq/ReactionReplay.v)
 
 [JointLifecycle.v](rocq/JointLifecycle.v) checks the base transitions and invocation effects in
 one event stream. It derives the invocation snapshot from the admitted handler's owner, provider
@@ -2000,12 +2012,15 @@ intersection executions of length three across four schedules. Using
 the previous adapter with the new oracle reproduced 76 divergences.
 The keys build, kernel replay and downstream native timer probe pass.
 
-The downstream reentrant-retirement fixture records a child Begin with
-an empty optional view while its parent's captured Clock is closing.
-This also occurs when a different Clock remains available. The existing
-downstream receipt check covers that behavior. A correspondence to the
-new upstream stale-inheritance rule requires a change to the direct
-runtime's Begin guard and its checked semantics.
+The direct runtime, direct checker, and reaction checker now apply the
+stale-inheritance guard at Begin. A previously captured Clock that is
+closing or has lost selection blocks the old child. A live fallback
+becomes available to the replacement child after its parent captures it.
+The reentrant trace checks rejection of the old Begin with and without
+a fallback. Computed checker cases also cover an active losing capture
+and a tie. This comparison covers the ordinary inherited public binding
+rule. A general relation between the complete downstream and upstream
+states still needs a proof.
 [Upstream lockstep](https://github.com/alpha-beta-eta/cordis-rocq/commit/ea18b01617a1f6961f3f00692a0dbcb4f26986e0) ·
 [Downstream reentrant fixture](conformance/scoped-begin-evidence.mjs)
 

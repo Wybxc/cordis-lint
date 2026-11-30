@@ -14,7 +14,7 @@ test('retirement reentry sweeps a newly stale provider before starting its consu
   await runReentrantSweepEvidence(api)
 })
 
-test('unchanged settled captures can surround an automatic optional-provider rebuild', async () => {
+test('root optional captures can match across a transient winner and automatic rebuild', async () => {
   const { previous, rebuilt, providerGenerations, survivorAtObserverClose } = observeTransientCandidate(
     await runSchedulerOriginEvidence(api),
   )

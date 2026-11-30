@@ -548,9 +548,17 @@ the next `LBegin`.
 
 Optional dependencies use a local `Optional.xstep` witness over physical bindings selected
 by the scoped model. The bridge checks the captured PID suffix and retains it through close.
-For optional-only changes, a checked Optional leave or divert authorizes a restart of the
-required projection. The direct model separately checks provider holds and invocation drain.
-[Optional proof](../../verification/rocq/ScopedOptionalLabels.v) · [HTTP and inherited optional cases](../../verification/conformance/scoped-optional-evidence.mjs)
+Before a child begins, the direct and reaction checkers require an inherited
+ordinary public capture to match an active unique winner. They accept optional
+absence from the parent and retain separate checks for private ancestry and
+exact reaction subjects. The reentrant fixture rejects the old empty view
+and direct fallback substitution. A new child can start with the fallback
+after its parent rebuilds. For optional-only changes, a checked Optional leave
+or divert authorizes a restart of the required projection. The direct model
+also checks provider holds and invocation drain.
+[Optional proof](../../verification/rocq/ScopedOptionalLabels.v) ·
+[Direct Begin checker](../../verification/rocq/DirectLifecycle.v) ·
+[Inherited view regression](../../verification/conformance/scoped-begin-evidence.mjs)
 
 For a fixed terminal failure, the optional witness checks actual `Optional.PFail` and
 `LUnloaded` before storing the complete physical capture with `ViewFail`. A refreshed

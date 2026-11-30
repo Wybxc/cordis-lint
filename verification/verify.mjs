@@ -62,6 +62,7 @@ import {
   wireDirectLifecycle,
 } from './conformance/direct-lifecycle.mjs'
 import {
+  runInheritedChoiceEvidence,
   runOptionalInheritedBegin,
   runScopedBeginEvidence,
 } from './conformance/scoped-begin-evidence.mjs'
@@ -287,8 +288,17 @@ await withRocqReference(
     verifyScopedSupersededFailure(directScopedReplay, obsoleteFailure)
     const optional = await runScopedOptionalEvidence(api)
     const inheritedOptional = await runScopedOptionalChildEvidence(api)
-    const reentrantOptional = await runOptionalInheritedBegin(api, { withFallback: true })
-    verifyScopedOptional(directScopedReplay, optional, inheritedOptional, reentrantOptional)
+    const inheritedChoices = await runInheritedChoiceEvidence(api)
+    const reentrantOptional = await Promise.all(
+      [false, true].map((withFallback) => runOptionalInheritedBegin(api, { withFallback })),
+    )
+    verifyScopedOptional(
+      directScopedReplay,
+      optional,
+      inheritedOptional,
+      inheritedChoices,
+      reentrantOptional,
+    )
     const optionalFailure = await runScopedOptionalFailureEvidence(api)
     verifyScopedOptionalFailure(directScopedReplay, optionalFailure)
     const optionalSupersededFailure = await runScopedOptionalSupersededFailureEvidence(api)
@@ -609,6 +619,10 @@ await withRocqReference(
         chronologicalReplay,
         await runChildCaptureCausalityEvidence(api, 'host', { deepAncestry }),
         await runChildCaptureCausalityEvidence(api, 'notification', { deepAncestry }),
+        await runChildCaptureCausalityEvidence(api, 'notification', {
+          deepAncestry,
+          withStandby: true,
+        }),
       )
     }
     const publicationCuts = await Promise.all(
@@ -732,16 +746,23 @@ await withRocqReference(
         note: 'captured optional service inherited by scoped children',
       },
       {
-        trace: reentrantOptional,
-        note: 'reentrant inherited optional remains absent despite a live fallback',
+        trace: inheritedChoices.trace,
+        note: 'child inherits the current parent selection through absence, replacement and tie',
       },
+      ...reentrantOptional.map(({ trace, refusedBefore, refusedBegins, replacement }) => ({
+        trace,
+        probes: refusedBegins.map((event) => ({
+          index: trace.indexOf(refusedBefore),
+          event,
+          reason: 'begin a child from a stale inherited optional selection',
+        })),
+        note: replacement
+          ? 'replacement child inherits the live fallback from its new parent'
+          : 'stale inherited optional prevents the original child from beginning',
+      })),
       { trace: optionalFailure.trace, note: 'optional selection scopes failure and retry' },
       { trace: optionalSupersededFailure.trace, note: 'optional publication diverts obsolete startup' },
       { trace: pendingFailureRestart.trace, note: 'restart waits through failed cleanup' },
-      {
-        trace: await runOptionalInheritedBegin(api),
-        note: 'optional view during reentrant retirement',
-      },
     ])
     console.log(
       `Rocq scoped token erasure: ${scopedStates + compiledStates} matching concrete and erased observations.`,

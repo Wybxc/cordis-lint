@@ -1891,6 +1891,29 @@ class DirectRuntime implements LifecycleRuntime {
     return view
   }
 
+  #inheritedGlobalsFresh(instance: Instance): boolean {
+    const { parent, subject, definition } = instance
+    if (!parent) return true
+    for (const { service, local, optional } of definition.dependencies) {
+      if (local || subject?.service === service) continue
+      const captured = parent.view.get(service)
+      if (!captured) {
+        if (!optional) return false
+        continue
+      }
+      if (captured.episode.phase !== 'active') return false
+      // An explicit reaction subject remains pinned in descendants that inherit it.
+      let owner: Episode | undefined = parent
+      while (owner?.view.get(service) === captured && owner.instance.subject !== captured) {
+        owner = owner.instance.parent
+      }
+      if (owner?.view.get(service) === captured && owner.instance.subject === captured) continue
+      const selected = this.#selectExport(captured.lane)
+      if (selected.kind !== 'value' || selected.value !== captured) return false
+    }
+    return true
+  }
+
   #current(episode: Episode): boolean {
     if (!episode.instance.wanted) return false
     const view = this.#view(episode.instance)
@@ -2965,7 +2988,11 @@ class DirectRuntime implements LifecycleRuntime {
           } else if ((instance.parent || rootsReady) && (!instance.subject || !this.#pumpRequested)) {
             // An attachment waits for a fresh sweep after a reentrant host action.
             const view = this.#view(instance)
-            if (view && (!instance.failure || !sameView(view, instance.failure.view))) {
+            if (
+              view &&
+              this.#inheritedGlobalsFresh(instance) &&
+              (!instance.failure || !sameView(view, instance.failure.view))
+            ) {
               delete instance.failure
               this.#activate(instance, view)
               changed = true

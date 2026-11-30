@@ -311,24 +311,30 @@ Definition compute_view s x :=
     resolve_requirements s parent (requirements row)
   else None.
 
-(** A child inherits required exported bindings from its generation parent.
-    Before admitting Begin, confirm that each is still the unique export
-    winner. Optional dependencies may be absent in the direct runtime's
-    extension and are checked separately by compute_view. *)
+Definition inherited_export_current s lane inherited :=
+  active_id s inherited &&
+  match select_export s lane with
+  | Some selected => Nat.eqb inherited selected
+  | None => false
+  end.
+
+Definition ordinary_inherited_allowed s captured dep :=
+  if local dep then true
+  else match get captured (service dep) with
+  | Some inherited => inherited_export_current s (service dep) inherited
+  | None => optional dep
+  end.
+
+(** A child uses its generation parent's public capture. An absent optional
+    entry is admissible. A captured entry must still be active and be the
+    unique current export, even when the child declared it optional. *)
 Definition inherited_globals_fresh s x d :=
   match parent_generation x with
   | None => true
   | Some parent =>
       match episode_at s parent with
       | None => false
-      | Some e =>
-          forallb (fun dep =>
-            if local dep || optional dep then true
-            else
-              match get (view e) (service dep), select_export s (service dep) with
-              | Some inherited, Some selected => Nat.eqb inherited selected
-              | _, _ => false
-              end) (requirements d)
+      | Some e => forallb (ordinary_inherited_allowed s (view e)) (requirements d)
       end
   end.
 
@@ -1023,21 +1029,43 @@ Proof.
   now exists x, d.
 Qed.
 
-Lemma inherited_globals_fresh_required s x d parent dep :
+Lemma inherited_export_current_spec s lane provider :
+  inherited_export_current s lane provider = true <->
+  active_id s provider = true /\ select_export s lane = Some provider.
+Proof.
+  unfold inherited_export_current. rewrite andb_true_iff.
+  destruct (select_export s lane) as [winner|]; [rewrite Nat.eqb_eq|]; intuition congruence.
+Qed.
+
+Lemma inherited_globals_fresh_export s x d parent dep :
   inherited_globals_fresh s x d = true ->
   parent_generation x = Some parent ->
-  In dep (requirements d) -> local dep = false -> optional dep = false ->
+  In dep (requirements d) -> local dep = false ->
+  exists e, episode_at s parent = Some e /\
+    match get (view e) (service dep) with
+    | Some provider => active_id s provider = true /\ select_export s (service dep) = Some provider
+    | None => optional dep = true
+    end.
+Proof.
+  unfold inherited_globals_fresh. intros Fresh Parent Member Local. rewrite Parent in Fresh.
+  destruct (episode_at s parent) as [e|] eqn:At; [|discriminate].
+  rewrite forallb_forall in Fresh. specialize (Fresh dep Member).
+  unfold ordinary_inherited_allowed in Fresh. rewrite Local in Fresh.
+  exists e. split; [reflexivity|].
+  destruct (get (view e) (service dep)); [now apply inherited_export_current_spec|exact Fresh].
+Qed.
+
+Lemma inherited_globals_fresh_required s x d parent dep :
+  inherited_globals_fresh s x d = true ->
+  parent_generation x = Some parent -> In dep (requirements d) ->
+  local dep = false -> optional dep = false ->
   exists e g, episode_at s parent = Some e /\ get (view e) (service dep) = Some g /\
     select_export s (service dep) = Some g.
 Proof.
-  unfold inherited_globals_fresh.
-  intros Fresh Parent Member Local Required. rewrite Parent in Fresh.
-  destruct (episode_at s parent) as [e|] eqn:At; [|discriminate].
-  rewrite forallb_forall in Fresh. specialize (Fresh dep Member).
-  rewrite Local, Required in Fresh. cbn [orb] in Fresh.
-  destruct (get (view e) (service dep)) as [inherited|] eqn:Inherited; [|discriminate].
-  destruct (select_export s (service dep)) as [selected|] eqn:Selected; [|discriminate].
-  apply Nat.eqb_eq in Fresh. subst selected. now exists e, inherited.
+  intros Fresh Parent Member Local Required.
+  destruct (inherited_globals_fresh_export s x d parent dep Fresh Parent Member Local) as (e & At & Capture).
+  destruct (get (view e) (service dep)) as [provider|] eqn:Inherited; [|congruence].
+  exists e, provider. tauto.
 Qed.
 
 Theorem begin_inherits_current_required_globals s after i g captured :
@@ -1052,6 +1080,46 @@ Proof.
   exists x, d. repeat split; try assumption.
   intros. eapply inherited_globals_fresh_required; eassumption.
 Qed.
+
+Theorem begin_refuses_stale_inherited_export s i g captured x d parent e dep provider :
+  get (instances s) i = Some x -> definition_of s x = Some d ->
+  parent_generation x = Some parent -> episode_at s parent = Some e ->
+  In dep (requirements d) -> local dep = false -> get (view e) (service dep) = Some provider ->
+  (active_id s provider = false \/ select_export s (service dep) <> Some provider) ->
+  next s (Begin i g captured) = None.
+Proof.
+  intros At Declared Parent Episode Member Local Inherited Stale.
+  destruct (next s (Begin i g captured)) as [after|] eqn:Accepted; [|reflexivity].
+  apply accepted_begin in Accepted as (x' & d' & SameInstance & SameDeclaration & _ & _ & Fresh & _).
+  rewrite At in SameInstance. injection SameInstance as <-.
+  rewrite Declared in SameDeclaration. injection SameDeclaration as <-.
+  destruct (inherited_globals_fresh_export s x d parent dep Fresh Parent Member Local) as (e' & SameEpisode & Current).
+  rewrite Episode in SameEpisode. injection SameEpisode as <-.
+  rewrite Inherited in Current. destruct Current as [Active Winner].
+  destruct Stale as [Inactive|Losing]; congruence.
+Qed.
+
+Local Definition optional_inheritance_probe (parent_view : View) (old_phase : Phase)
+    (other_priority : option nat) : State :=
+  state [(1, declaration 0 [] [] [4]); (2, declaration 0 [] [(9, Some 1)] []);
+         (3, declaration 0 [] [(9, other_priority)] []); (4, declaration 0 [dependency 9 false true] [] [])]
+    [(1, instance 1 (AtRoot 1) true (Some 1) None); (2, instance 2 (AtRoot 2) true (Some 2) None);
+     (3, instance 3 (AtRoot 3) true (Some 3) None); (4, new_instance 4 (AtSpawn 1 0))]
+    [(1, set_phase (new_episode 1 parent_view 0) Active false);
+     (2, set_phase (provide (new_episode 2 [] 0) 9 false) old_phase false);
+     (3, set_phase (provide (new_episode 3 [] 0) 9 false) Active false)]
+    [] [1; 2; 3; 4] [1; 2; 3] [] [] initial_routing.
+
+Example optional_child_begin_distinguishes_absence_from_stale_capture :
+  let begin_accepted before captured :=
+    match next before (Begin 4 4 captured) with Some _ => true | None => false end in
+  begin_accepted (optional_inheritance_probe [] Active (Some 2)) [] = true /\
+  begin_accepted (optional_inheritance_probe [(9, 2)] Active None) [(9, 2)] = true /\
+  begin_accepted (optional_inheritance_probe [(9, 2)] Draining (Some 2)) [] = false /\
+  begin_accepted (optional_inheritance_probe [(9, 2)] Draining (Some 2)) [(9, 3)] = false /\
+  begin_accepted (optional_inheritance_probe [(9, 2)] Active (Some 2)) [(9, 2)] = false /\
+  begin_accepted (optional_inheritance_probe [(9, 2)] Active (Some 1)) [(9, 2)] = false.
+Proof. repeat split; reflexivity. Qed.
 
 Theorem root_retains_scope_slot s after i c slot :
   next s (Root i c slot) = Some after ->
@@ -1766,6 +1834,9 @@ Proof.
 Qed.
 
 End DirectReplay.
+
+Print Assumptions DirectReplay.inherited_globals_fresh_export.
+Print Assumptions DirectReplay.begin_refuses_stale_inherited_export.
 From Stdlib Require Extraction ExtrOcamlBasic ExtrOcamlNatInt.
 Extraction Language OCaml.
 Set Extraction Output Directory ".".

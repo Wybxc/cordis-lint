@@ -24,6 +24,10 @@ export function observeTransientCandidate({
 }) {
   const oldIndex = lifecycleIndex(trace, 'begin', ({ generation }) => generation === observerGeneration)
   const previous = trace[oldIndex].event
+  assert.ok(
+    lifecycle(trace, 'root').some(({ instance }) => instance === previous.instance),
+    'The observer resolves its optional provider as a root.',
+  )
   const rebuiltIndex =
     cut +
     1 +
@@ -318,6 +322,6 @@ export function verifyCausalGenerationEvidence(replay, scheduler, sqlite) {
 
   const spawned = [...budgetUses.values()].reduce((total, row) => total + row.spawned, 0)
   console.log(
-    `Rocq causal generation evidence: equal optional captures across a transient winner, ${spawned} spawns from ${budgetUses.size} generations, ${failedChildren} unbegun children, 2 causal probes refused.`,
+    `Rocq causal generation evidence: equal root optional captures across a transient winner, ${spawned} spawns from ${budgetUses.size} generations, ${failedChildren} unbegun children, 2 causal probes refused.`,
   )
 }

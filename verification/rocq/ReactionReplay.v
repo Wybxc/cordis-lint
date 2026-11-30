@@ -185,14 +185,32 @@ Fixpoint nearest_subject s lane inherited ancestors : option Attachment :=
   | [] => None
   | g :: rest =>
       match D.episode_at (direct s) g with
-      | Some e => match attached_episode s e with
-        | Some a => if Nat.eqb lane (attached_service a) && Nat.eqb inherited (subject_generation a)
-            then Some a else nearest_subject s lane inherited rest
-        | None => nearest_subject s lane inherited rest
-        end
-      | None => nearest_subject s lane inherited rest
+      | Some e =>
+          match D.get (D.view e) lane with
+          | Some captured =>
+              if Nat.eqb captured inherited then
+                match attached_episode s e with
+                | Some a => if Nat.eqb lane (attached_service a) && Nat.eqb inherited (subject_generation a)
+                    then Some a else nearest_subject s lane inherited rest
+                | None => nearest_subject s lane inherited rest
+                end
+              else None
+          | None => None
+          end
+      | None => None
       end
   end.
+
+Lemma nearest_subject_requires_retained_capture s lane inherited holder rest a :
+  nearest_subject s lane inherited (holder :: rest) = Some a ->
+  exists e, D.episode_at (direct s) holder = Some e /\ D.get (D.view e) lane = Some inherited.
+Proof.
+  cbn [nearest_subject].
+  destruct (D.episode_at (direct s) holder) as [e|]; [|discriminate].
+  destruct (D.get (D.view e) lane) as [captured|] eqn:Capture; [|discriminate].
+  destruct (Nat.eqb captured inherited) eqn:Same; [|discriminate].
+  apply Nat.eqb_eq in Same. intros _. exists e. split; [reflexivity|now rewrite <- Same].
+Qed.
 
 Definition inherited_subject s parent lane inherited :=
   let d := direct s in
@@ -211,13 +229,10 @@ Definition inherited_dependency_allowed s instance child parent e dep :=
   | Some a => permitted a
   | None => match D.get (D.view e) lane with
     | Some inherited =>
-        if D.active_id d inherited then
-          match inherited_subject s parent lane inherited with
-          | Some a => permitted a
-          | None => if D.optional dep then true else
-              match D.select_export d lane with Some selected => Nat.eqb inherited selected | None => false end
-          end
-        else D.optional dep
+        match inherited_subject s parent lane inherited with
+        | Some a => D.active_id d inherited && permitted a
+        | None => D.inherited_export_current d lane inherited
+        end
     | None => D.optional dep
     end
   end.
@@ -525,6 +540,17 @@ Qed.
 
 (** The inherited capability test is independent of optionality whenever
     that very subject is actually captured. *)
+Lemma active_inherited_subject_uses_exact_projection s instance child parent e dep inherited a :
+  D.local dep = false -> own_subject s instance (D.service dep) = None ->
+  D.get (D.view e) (D.service dep) = Some inherited -> D.active_id (direct s) inherited = true ->
+  inherited_subject s parent (D.service dep) inherited = Some a ->
+  inherited_dependency_allowed s instance child parent e dep =
+    unshadowed_subject_grant s child (D.service dep) (attached_projection a).
+Proof.
+  unfold inherited_dependency_allowed. intros Local Own Captured Active Nearest.
+  now rewrite Local, Own, Captured, Nearest, Active.
+Qed.
+
 Lemma captured_inherited_subject_needs_exact_projection s instance child parent e dep inherited a :
   D.local dep = false -> own_subject s instance (D.service dep) = None ->
   D.get (D.view e) (D.service dep) = Some inherited -> D.active_id (direct s) inherited = true ->
@@ -534,11 +560,25 @@ Lemma captured_inherited_subject_needs_exact_projection s instance child parent 
     D.has (D.provisions row) (D.service dep) = false /\
     subject_grant (projection_book (joined s)) child (D.service dep) (attached_projection a) = true.
 Proof.
-  unfold inherited_dependency_allowed. intros Local Own Captured Active Nearest.
-  rewrite Local, Own, Captured, Active, Nearest. unfold unshadowed_subject_grant.
+  intros Local Own Captured Active Nearest.
+  rewrite (active_inherited_subject_uses_exact_projection s instance child parent e dep inherited a
+    Local Own Captured Active Nearest). unfold unshadowed_subject_grant.
   destruct (D.get (D.declarations (direct s)) child) as [row|]; [|discriminate].
   intros Accepted. apply andb_true_iff in Accepted as [Unshadowed Grant].
   apply negb_true_iff in Unshadowed. now exists row.
+Qed.
+
+Lemma ordinary_reaction_capture_uses_direct_freshness s instance child parent e dep :
+  D.local dep = false -> own_subject s instance (D.service dep) = None ->
+  (forall inherited, D.get (D.view e) (D.service dep) = Some inherited ->
+    inherited_subject s parent (D.service dep) inherited = None) ->
+  inherited_dependency_allowed s instance child parent e dep =
+    D.ordinary_inherited_allowed (direct s) (D.view e) dep.
+Proof.
+  unfold inherited_dependency_allowed, D.ordinary_inherited_allowed.
+  intros Local Own NoSubject. rewrite Local, Own.
+  destruct (D.get (D.view e) (D.service dep)) as [inherited|]; [|reflexivity].
+  now rewrite (NoSubject inherited eq_refl).
 Qed.
 
 Lemma recorded_attachment_holds_both_endpoints s instance a :
@@ -612,6 +652,9 @@ End ReactionCheck.
 Print Assumptions ReactionCheck.accepted_attachment_records_exact_subject_and_owner.
 Print Assumptions ReactionCheck.accepted_reaction_begin_uses_exact_subject.
 Print Assumptions ReactionCheck.captured_inherited_subject_needs_exact_projection.
+Print Assumptions ReactionCheck.active_inherited_subject_uses_exact_projection.
+Print Assumptions ReactionCheck.ordinary_reaction_capture_uses_direct_freshness.
+Print Assumptions ReactionCheck.nearest_subject_requires_retained_capture.
 Print Assumptions ReactionCheck.recorded_attachment_refuses_endpoint_cleanup_and_finish.
 Print Assumptions ReactionCheck.accepted_close_marks_attachment_unwanted.
 Print Assumptions ReactionCheck.accepted_reaction_begin_requires_current_endpoints.

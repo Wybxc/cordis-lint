@@ -8,6 +8,8 @@
 - Exercise actual HTTP, provider replacement, payload reactions and native Cordis integration.
 - Inherit scoped global service choices across startup and reaction child edges. Admission reports
   missing parent dependencies as `CL1033`. Eligible plan metadata reports `spawnConfluence.declarationEligible`.
+- Block child activation when an inherited public binding retires, loses to a higher priority,
+  or ties. A child can still inherit a genuinely absent optional binding.
 
 - Execute typed TypeScript components directly, including registered async handlers, generation-pinned
   calls, optional and private service views, and owned resource cleanup.
