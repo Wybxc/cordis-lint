@@ -12,3 +12,10 @@ The Rocq submodule fixes the reference semantics used by Cordis Lint. The reposi
 Examples of the current evidence include exact contribution withdrawal, retained generations for checked invocations, and checked ordering for resource cleanup. Bounds on physical starts and derivation attempts use a ranked catalog and finite management inputs. Swept retirement reaches a drained boundary when the required host work can settle at successive frontiers. General progress also needs fairness and completion of application work. [Theorem and evidence matrix](../guarantees/theorem-mapping.md)
 
 Confluence and static assembly concern the observations and endpoint conditions in each theorem. Application callbacks can read clocks, update databases, or perform other host operations whose results require separate contracts. The runtime's receipts, along with the reference projectors and conformance tests, provide evidence for selected TypeScript execution paths. A general refinement of unrestricted JavaScript and all extension compositions remains open. [Limitations and report-driven tests](../guarantees/limitations.md)
+
+Overwrite-style settings have a separate host boundary. The layered-value proof
+uses the upstream contribution algebra for exact withdrawal and order-independent
+observation. The DNS conformance test compares real Node reads with the extracted
+observation function. Physical restoration requires a single writer and successful
+synchronous readback. The runtime stops writing when it detects drift or an adapter
+failure. [Rocq proof](../../verification/rocq/LayeredValue.v) · [Resource guide](../how-to/manage-resources.md#share-an-overwrite-style-setting)

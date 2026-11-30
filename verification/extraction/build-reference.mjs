@@ -83,6 +83,7 @@ export async function withRocqReference(
     chronological = false,
     direct = false,
     lexicalBinding = false,
+    layeredValue = false,
   } = {},
 ) {
   const checkoutRoot = resolve(checkout)
@@ -207,6 +208,14 @@ export async function withRocqReference(
       )
       return (input, args = []) => run(binary, args, { input })
     }
+    const layeredValueReplay = layeredValue
+      ? extensionReplay(
+          ['LayeredValue.v', 'LayeredValueExtract.v'],
+          'layered-value-replay.ml',
+          'layered_value_reference',
+          'layered_value_replay',
+        )
+      : undefined
     const lexicalBindingReplay = lexicalBinding
       ? extensionReplay(
           ['LexicalBindingFrames.v', 'LexicalBindingExtract.v'],
@@ -459,6 +468,7 @@ export async function withRocqReference(
       executable,
       queueReplay,
       lexicalBindingReplay,
+      layeredValueReplay,
       scopedReplay,
       invocationReplay,
       timerReplay,

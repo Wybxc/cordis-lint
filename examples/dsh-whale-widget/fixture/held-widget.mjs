@@ -1,10 +1,18 @@
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
+import { getDefaultResultOrder, setDefaultResultOrder } from 'node:dns'
 import { mkdir, readFile, writeFile } from 'node:fs/promises'
 import { createRequire } from 'node:module'
 import { join } from 'node:path'
 
-import { callback, createLifecycleRuntime, defineComponent, defineService } from 'cordis-safe'
+import {
+  callback,
+  createLayeredValue,
+  createLifecycleRuntime,
+  defineComponent,
+  defineIdentityKey,
+  defineService,
+} from 'cordis-safe'
 import { createHost } from '../../dsh-free-search-settings/fixture/published-host.mjs'
 
 const work = process.env.DSH_HOME
@@ -32,8 +40,6 @@ for (const [file, expected] of Object.entries(recorderHashes)) {
   await writeFile(join(recorder, file), bytes)
 }
 process.env.WHALE_ORIG = pluginPath
-const plugin = require(pluginPath)
-const native = plugin.default ?? plugin
 const recordRoot = require(join(recorder, 'root.cjs'))
 const recordCore = require(join(recorder, 'core.cjs'))
 const indexEvent = 'webserver/index-inject'
@@ -107,11 +113,17 @@ function indexRows(host) {
   return table.filter(({ text, src }) => text?.includes(widget) || src === widget)
 }
 
+const dnsBase = 'verbatim'
+const whaleDnsOrder = 'ipv4first'
 const stock = await createHost(work, 'whale-stock')
 let baseline
 let stockRow
+let nativeDnsAfterUnload
 try {
-  await stock.root.plugin(native)
+  setDefaultResultOrder(dnsBase)
+  const plugin = require(pluginPath)
+  assert.equal(getDefaultResultOrder(), whaleDnsOrder)
+  const native = await stock.root.plugin(plugin.default ?? plugin)
   const request = await client(stock)
   baseline = await within(request())
   assert.equal(baseline.status, 200)
@@ -119,11 +131,23 @@ try {
   const stockRows = indexRows(stock)
   assert.equal(stockRows.length, 1)
   stockRow = stockRows[0]
+  await native.dispose()
+  nativeDnsAfterUnload = getDefaultResultOrder()
+  assert.equal(nativeDnsAfterUnload, whaleDnsOrder)
 } finally {
   await stock.close()
+  // The recorder reuses the cached plugin below. Reset its one-time load effect
+  // before the managed owner captures its own baseline.
+  setDefaultResultOrder(dnsBase)
 }
 
 const host = await createHost(work, 'whale-managed')
+assert.equal(getDefaultResultOrder(), dnsBase)
+const dnsOrder = createLayeredValue({
+  key: defineIdentityKey('Whale DNS result order'),
+  read: getDefaultResultOrder,
+  write: setDefaultResultOrder,
+})
 const Routes = defineService('Whale HTTP', { get: callback() })
 const OuterAlive = defineService('Whale index listener', {})
 const Router = defineComponent({ name: 'Whale ingress', exports: [Routes] }, (ctx) =>
@@ -133,6 +157,7 @@ const started = Promise.withResolvers()
 const finish = Promise.withResolvers()
 const effects = []
 const Outer = defineComponent({ name: 'Whale outer resource', exports: [OuterAlive] }, (ctx) => {
+  ctx.acquire(dnsOrder.layer({ value: whaleDnsOrder, priority: 0 }))
   const recording = ctx.acquire({
     acquire: () => recordRoot.acquire([indexEvent]),
     release: (value) => recordRoot.release(value),
@@ -188,6 +213,7 @@ let fresh
 let ingress
 let held
 try {
+  assert.equal(getDefaultResultOrder(), whaleDnsOrder)
   ingress = await host.root.plugin((ctx) => {
     ctx.effect(() =>
       host.root.webServer.register({
@@ -211,6 +237,7 @@ try {
   assert.deepEqual(effects, ['enter:old'])
   assert.deepEqual(indexRows(host), [stockRow])
   assert.equal((await within(request())).status, 404)
+  assert.equal(getDefaultResultOrder(), whaleDnsOrder)
   fresh = runtime.install(Core, 'fresh')
   assert.deepEqual(await within(request()), baseline)
   assert.deepEqual(effects, ['enter:old', 'enter:fresh', 'leave:fresh'])
@@ -239,12 +266,24 @@ try {
     'release:fresh',
   ])
   assert.deepEqual(indexRows(host), [stockRow])
+  assert.equal(getDefaultResultOrder(), whaleDnsOrder)
   await runtime.dispose(outer)
   assert.equal(indexRows(host).length, 0)
+  const managedDnsAfterUnload = getDefaultResultOrder()
+  assert.equal(managedDnsAfterUnload, dnsBase)
   assert.deepEqual(runtime.inspect().cleanupFailures, [])
   console.log(
     JSON.stringify(
-      { widgetBytes: baseline.bytes.length, sha256: sha(baseline.bytes), effects },
+      {
+        widgetBytes: baseline.bytes.length,
+        sha256: sha(baseline.bytes),
+        effects,
+        dnsOrder: {
+          baseline: dnsBase,
+          nativeAfterUnload: nativeDnsAfterUnload,
+          managedAfterUnload: managedDnsAfterUnload,
+        },
+      },
       null,
       2,
     ),

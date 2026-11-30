@@ -5,6 +5,7 @@ This comparison runs `dsh-whale-widget@0.4.2` on two temporary DSH
 managed profile uses the published `/dsh-whale/widget.js` handler and the
 published desktop index listener, with their lifetimes managed by Cordis Safe.
 The native HTTP listener stays open during replacement of the managed core.
+The managed outer component also owns Whale's DNS result order.
 
 ## Run the comparison
 
@@ -40,18 +41,24 @@ After the package caches and submodule are present, the setup can use
    and returns those same bytes before the old core releases.
 5. The original desktop index row is present throughout core replacement. Its
    owner removes it when the outer component retires.
+6. In the native profile, loading Whale changes Node's DNS result order from
+   `verbatim` to `ipv4first`. The setting survives plugin disposal. The
+   managed profile acquires the same setting as an owned layer, keeps it during
+   core replacement, and restores `verbatim` when the outer component retires.
 
-The fixture prints the script length and hash and the observed handler and release
-order. It covers one route and the desktop index row. The other routes, event
-listeners, and index HTML tap remain outside this comparison. The test uses temporary
-local credentials and invokes no account or search endpoint.
+The fixture prints the script length and hash, the observed handler and release
+order, and both profiles' final DNS settings. It covers one route, the desktop
+index row, and Node's DNS setting. The test uses temporary local credentials
+and invokes no account or search endpoint.
 
 The published script and handler are loaded from the locked npm artifact, and the
 fixture checks the SHA-256 of its entry module, served widget asset, and upstream
 recorder sources.
-The root and core recorders recreate their own published closures using the pinned
-upstream API. The fixture supplies the expected registration shapes and runs the
-original cleanup callback for each installed core.
+The fixture resets the DNS setting between profiles. The root and core recorders
+reuse the already loaded published module, so its load-time setter runs once,
+during the native comparison. They recreate their own published closures using
+the pinned upstream API. The fixture supplies the expected registration shapes
+and runs the original cleanup callback for each installed core.
 The fixture wraps the handler only to add the barrier and record its completion.
 The managed profile supplies the pinned DSH credentials and connection services
 to the adapter. The host is responsible for their behavior.

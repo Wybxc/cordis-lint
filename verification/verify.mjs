@@ -53,6 +53,7 @@ import {
 } from './conformance/child-capture-causality-evidence.mjs'
 import { runReactiveProgressEvidence } from './conformance/reactive-progress-evidence.mjs'
 import { verifyDataMembers } from './conformance/data-members.mjs'
+import { verifyLayeredValue } from './conformance/layered-value.mjs'
 import { verifyDirectLifecycle } from './conformance/direct-lifecycle.mjs'
 import {
   runOptionalInheritedBegin,
@@ -208,6 +209,7 @@ await withRocqReference(
       timerReplay,
       upstreamTimerRuntime,
       dataReplay,
+      layeredValueReplay,
       startupReplay,
       directReplay,
       directScopedReplay,
@@ -225,6 +227,8 @@ await withRocqReference(
       throw new Error('The extracted kernel version disagrees with verification/rocq.lock.json.')
     }
     verifyRuntime(api, run)
+    const layeredObservations = await verifyLayeredValue(api, layeredValueReplay)
+    console.log(`Rocq layered DNS value: ${layeredObservations} matching host observations.`)
     verifyConstructedEffects(api, run)
     verifyCompiledEffects(api, compileProject, run)
     verifyPreparedReads(api, run)
@@ -661,6 +665,7 @@ await withRocqReference(
     scoped: true,
     invocation: true,
     data: true,
+    layeredValue: true,
     startup: true,
     direct: true,
     managedUpdate: true,

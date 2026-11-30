@@ -194,6 +194,13 @@ export type {
   PriorityContribution,
   PriorityObservation,
 } from './effects/data-catalog.js'
+export { createLayeredValue } from './effects/layered-value.js'
+export type {
+  LayeredValue,
+  LayeredValueInspection,
+  LayeredValueLease,
+  LayeredValueTarget,
+} from './effects/layered-value.js'
 export { createLifecycleRuntime } from './effects/runtime.js'
 export type {
   ComponentHandle,

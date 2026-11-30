@@ -1,5 +1,5 @@
-import { types } from 'node:util'
 import { callbackPosition, lastHandler, type Register } from './capability.js'
+import { priorityInput } from './data-catalog.js'
 import type { EmissionResult } from './definitions.js'
 import { executableOrder, type ExecutableHandler } from './executable.js'
 import { canonicalJson, normalizeJson } from './json-data.js'
@@ -61,33 +61,6 @@ type ManagedMember = Exclude<ProtocolMember, { kind: 'operation' | 'published' }
 export function dataPosition(namespace: IdentityKey, args: readonly unknown[]): RegistryKey {
   // RegistryKeySpace validates and snapshots the tuple before it reaches the store.
   return [namespace, args as readonly RegistryKey[]]
-}
-
-function priorityInput(input: unknown): { value: unknown; priority?: number } {
-  if (typeof input !== 'object' || input === null || types.isProxy(input)) {
-    throw new TypeError('Expected a priority contribution with a value.')
-  }
-  const prototype: unknown = Object.getPrototypeOf(input)
-  if (prototype !== null && prototype !== Object.prototype) {
-    throw new TypeError('Expected a plain priority contribution.')
-  }
-  const keys = Reflect.ownKeys(input)
-  if (keys.some((key) => key !== 'value' && key !== 'priority')) {
-    throw new TypeError('Expected only value and priority fields.')
-  }
-  const value = Object.getOwnPropertyDescriptor(input, 'value')
-  const priority = Object.getOwnPropertyDescriptor(input, 'priority')
-  if (
-    !value?.enumerable ||
-    !Object.hasOwn(value, 'value') ||
-    (priority &&
-      (!priority.enumerable ||
-        !Object.hasOwn(priority, 'value') ||
-        (priority.value !== undefined && typeof priority.value !== 'number')))
-  ) {
-    throw new TypeError('Expected a data value and an optional numeric priority.')
-  }
-  return { value: value.value, priority: priority?.value }
 }
 
 function callbackAlgebra(member: Extract<ManagedMember, { kind: 'callback' }>): MemberAlgebra {

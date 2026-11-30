@@ -1,3 +1,4 @@
+import { types } from 'node:util'
 import type { JsonValue } from '../model/program.js'
 import { ContributionStore } from './contributions.js'
 import { priorityOf } from './definitions.js'
@@ -31,12 +32,15 @@ export interface MultisetEntry<Value> {
 
 export type MultisetObservation<Value> = Selection<readonly MultisetEntry<ImmutableData<Value>>[]>
 
-interface Entry<Owner> {
-  readonly token: number
-  readonly owner: Owner
+export interface RankedData {
   readonly priority: number
   readonly value: JsonValue
   readonly code: string
+}
+
+interface Entry<Owner> extends RankedData {
+  readonly token: number
+  readonly owner: Owner
 }
 
 const absent = Object.freeze({ kind: 'absent' } as const)
@@ -98,19 +102,10 @@ export class DataCatalog<Owner> {
     entries: Iterable<Entry<Owner>>,
     isActive: (owner: Owner) => boolean,
   ): PriorityObservation<JsonValue> {
-    let top: Entry<Owner> | undefined
-    let tied = false
-    for (const entry of entries) {
-      if (!isActive(entry.owner)) continue
-      if (!top || entry.priority > top.priority) {
-        top = entry
-        tied = false
-      } else if (entry.priority === top.priority && entry.code !== top.code) {
-        tied = true
-      }
-    }
-    if (!top) return absent
-    return tied ? conflict : Object.freeze({ kind: 'value', value: top.value })
+    const leaders = priorityLeaders(entries, ({ owner }) => isActive(owner))
+    if (!leaders.size) return absent
+    if (leaders.size > 1) return conflict
+    return Object.freeze({ kind: 'value', value: leaders.values().next().value! })
   }
 
   observeMultiset(
@@ -137,4 +132,49 @@ export function observeMultisetEntries<
   }
   const value = [...groups.keys()].sort().map((code) => Object.freeze(groups.get(code)!))
   return Object.freeze({ kind: 'value', value: Object.freeze(value) })
+}
+
+/** Groups the highest-priority entries by canonical data equality. */
+export function priorityLeaders<Entry extends RankedData>(
+  entries: Iterable<Entry>,
+  isActive: (entry: Entry) => boolean = () => true,
+): ReadonlyMap<string, JsonValue> {
+  let priority = -1
+  const leaders = new Map<string, JsonValue>()
+  for (const entry of entries) {
+    if (!isActive(entry) || entry.priority < priority) continue
+    if (entry.priority > priority) {
+      leaders.clear()
+      priority = entry.priority
+    }
+    leaders.set(entry.code, entry.value)
+  }
+  return leaders
+}
+
+export function priorityInput(input: unknown): { value: unknown; priority?: number } {
+  if (typeof input !== 'object' || input === null || types.isProxy(input)) {
+    throw new TypeError('Expected a priority contribution with a value.')
+  }
+  const prototype: unknown = Object.getPrototypeOf(input)
+  if (prototype !== null && prototype !== Object.prototype) {
+    throw new TypeError('Expected a plain priority contribution.')
+  }
+  const keys = Reflect.ownKeys(input)
+  if (keys.some((key) => key !== 'value' && key !== 'priority')) {
+    throw new TypeError('Expected only value and priority fields.')
+  }
+  const value = Object.getOwnPropertyDescriptor(input, 'value')
+  const priority = Object.getOwnPropertyDescriptor(input, 'priority')
+  if (
+    !value?.enumerable ||
+    !Object.hasOwn(value, 'value') ||
+    (priority &&
+      (!priority.enumerable ||
+        !Object.hasOwn(priority, 'value') ||
+        (priority.value !== undefined && typeof priority.value !== 'number')))
+  ) {
+    throw new TypeError('Expected a data value and an optional numeric priority.')
+  }
+  return { value: value.value, priority: priority?.value }
 }

@@ -51,3 +51,48 @@ node --test tests/integration/lifecycle-effects.test.mjs
 ```
 
 [Scope reference](../reference/scopes.md)
+
+## Share an overwrite-style setting
+
+When several plugins need to override one host setting, give them layers on a
+shared target. Each plugin owns its own layer. Saving and restoring the
+previous setting separately in each plugin can overwrite a still-active
+plugin's value during unload.
+
+```ts
+import { getDefaultResultOrder, setDefaultResultOrder } from 'node:dns'
+import { createLayeredValue, defineComponent, defineIdentityKey } from 'cordis-safe'
+
+const dnsOrder = createLayeredValue({
+  key: defineIdentityKey('DNS result order'),
+  read: getDefaultResultOrder,
+  write: setDefaultResultOrder,
+})
+
+const PreferIPv4 = defineComponent({ name: 'prefer IPv4' }, (ctx) => {
+  ctx.acquire(dnsOrder.layer({ value: 'ipv4first', priority: 10 }))
+})
+```
+
+The first acquisition reads the base value. The highest priority wins. Equal
+values at that priority agree and can be withdrawn independently. If distinct
+values tie for highest priority, the setting uses the base until the tie clears.
+The last release restores the base.
+
+Define the target in host code. Share its controller or its identity across all
+adapters for that setting within the same JavaScript runtime. The reader and
+writer must be synchronous, and managed writes must round-trip through the
+reader. While layers are live, route all writes through that controller.
+A detected outside write or adapter failure blocks further writes from the
+controller. Cleanup still retires each lease, and the runtime records the failure.
+After every lease has retired, a fresh controller may capture the host setting
+again. An activation can materialize a layer before the component publishes its
+services, so keep the setting out of startup decisions that require stable input.
+
+Use `dnsOrder.inspect()` for the last managed observation. Run the DNS
+integration test to compare against native save-and-restore and see how a
+conflict, a withdrawal, or an outside write affects the real host setting.
+
+```sh
+node --test tests/integration/report-dns.test.mjs
+```
