@@ -63,7 +63,7 @@ The fixture wraps the handler only to add the barrier and record its completion.
 The managed profile supplies the pinned DSH credentials and connection services
 to the adapter. The host is responsible for their behavior.
 [Dependency lock](fixture/package-lock.json) ·
-[Upstream Whale adapter](https://github.com/alpha-beta-eta/cordis-rocq/tree/f4874d33c8fc21db15afa709bbe4119fa2bb6f05/edsl/dsh/whale) ·
+[Upstream Whale adapter](https://github.com/alpha-beta-eta/cordis-rocq/tree/c7c69077f40021ad19ded9449a8c3f5f65ca11f7/edsl/dsh/whale) ·
 [Comparison source](fixture/held-widget.mjs)
 
 ## Check the recorded retirement

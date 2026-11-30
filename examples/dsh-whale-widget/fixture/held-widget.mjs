@@ -24,11 +24,12 @@ assert.equal(
   sha(await readFile(pluginPath)),
   '9f7ec013f56fc4f102ad4f739bd254ad247c66f023ae6f7e00bb0ff425c79485',
 )
-// Read the exact f4874d3 recorder sources. The fixture supplies its own
+// Read the exact pinned upstream recorder sources. The fixture supplies its own
 // declaration of the registration shapes that the real plugin must produce.
+const recorderRevision = 'c7c69077f40021ad19ded9449a8c3f5f65ca11f7'
 const recorderSources = new URL('../../../formal/cordis-rocq/edsl/dsh/whale/', import.meta.url)
 const recorderHashes = {
-  'engine.cjs': 'd430376f85757fbae5fca960827c582c7f55702405b2a38ff6f01d0e20d3326a',
+  'engine.cjs': '230dd140fd3f8756be536820d7d568fced199a203eae35b9b581e82ccea17c3a',
   'root.cjs': '4492fca5de2588c2632f3b0840e46439ca17fa55827d3dbd1cf6edf86a529e51',
   'core.cjs': '2bf74dba1791cb69070b49957b1f49e64fac3e61fd7b504cbf853ef33e158f3b',
 }
@@ -36,7 +37,11 @@ const recorder = join(work, 'whale-recorder')
 await mkdir(recorder)
 for (const [file, expected] of Object.entries(recorderHashes)) {
   const bytes = await readFile(new URL(file, recorderSources))
-  assert.equal(sha(bytes), expected, `Unexpected upstream Whale recorder ${file}; expected f4874d3.`)
+  assert.equal(
+    sha(bytes),
+    expected,
+    `Unexpected upstream Whale recorder ${file}; expected ${recorderRevision}.`,
+  )
   await writeFile(join(recorder, file), bytes)
 }
 process.env.WHALE_ORIG = pluginPath
