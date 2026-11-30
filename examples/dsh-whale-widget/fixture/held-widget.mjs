@@ -26,10 +26,10 @@ assert.equal(
 )
 // Read the exact pinned upstream recorder sources. The fixture supplies its own
 // declaration of the registration shapes that the real plugin must produce.
-const recorderRevision = 'c7c69077f40021ad19ded9449a8c3f5f65ca11f7'
+const recorderRevision = 'd8936cab284c778c9a00eb94d2283f7d7bd99609'
 const recorderSources = new URL('../../../formal/cordis-rocq/edsl/dsh/whale/', import.meta.url)
 const recorderHashes = {
-  'engine.cjs': '230dd140fd3f8756be536820d7d568fced199a203eae35b9b581e82ccea17c3a',
+  'engine.cjs': '260049a99be009b8d1b7b4dc61ac9f7aca2a9bd1bfdc2176e0e13181916b9ba3',
   'root.cjs': '4492fca5de2588c2632f3b0840e46439ca17fa55827d3dbd1cf6edf86a529e51',
   'core.cjs': '2bf74dba1791cb69070b49957b1f49e64fac3e61fd7b504cbf853ef33e158f3b',
 }

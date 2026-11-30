@@ -102,7 +102,7 @@ export async function withRocqReference(
         'theories',
         'errors',
         'keys',
-        ...(invocation ? ['edsl/runtime/rt.js'] : []),
+        ...(invocation ? ['edsl/runtime'] : []),
       ])
     } catch (error) {
       throw new Error(
@@ -246,10 +246,7 @@ export async function withRocqReference(
         )
       : undefined
     const invocationWire = 'invocation_wire.ml'
-    const upstreamTimerRuntime = invocation ? join(scratch, 'upstream-timer-runtime.cjs') : undefined
-    if (upstreamTimerRuntime) {
-      copyFileSync(join(scratch, 'edsl/runtime/rt.js'), upstreamTimerRuntime)
-    }
+    const upstreamTimerRuntime = invocation ? join(scratch, 'edsl/runtime/rt.js') : undefined
     if (invocation) {
       copyFileSync(
         join(verification, 'conformance', 'invocation-wire.ml'),

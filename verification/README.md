@@ -1894,11 +1894,26 @@ model and its coverage and endpoint premises. The native EDSL adapter
 and differential fixtures match the preceding pin.
 [Upstream Layer.v](https://github.com/alpha-beta-eta/cordis-rocq/blob/64d018b46160fb24c49dbd81483a36f6b6d86a22/theories/Services/Layer.v)
 
-The current `0a81e7c` pin also includes the upstream layer owner and host
+The `0a81e7c` revision adds the upstream layer owner and host
 adapter. The stock layer tests pass with Racket and OCaml artifacts and
 with the native Cordis adapter. The Rocq library and project manifests
 match `64d018b`.
 [Upstream layer adapter](https://github.com/alpha-beta-eta/cordis-rocq/commit/0a81e7c04d6882e37fd1a4bd27b4bef2e9a91b04)
+
+The `54f1af5` revision checks upstream layer-owner observations in lockstep
+with `Layer.v`. The committed and locally re-extracted oracles both match
+635,996 snapshots in the 20,000-scenario run with seed 1. The upstream
+runtime and native Cordis layer tests pass. The Rocq theory and project
+manifests, native adapter, and Whale recorder match the preceding pin.
+[Upstream layer lockstep](https://github.com/alpha-beta-eta/cordis-rocq/commit/54f1af545a7e11f4c6af3bf0530eadb063595350)
+
+The `d8936ca` revision models Whale's DNS order as a value layer on the
+real host. It also changes the recorder to restore DNS order after importing
+the published plugin. The held-widget fixture authenticates the updated
+recorder with a fixed digest and uses the same published package. The timer
+check stages the pinned upstream runtime directory so the reducer can load
+its sibling layer module in a clean checkout.
+[Upstream real-host DNS change](https://github.com/alpha-beta-eta/cordis-rocq/commit/d8936cab284c778c9a00eb94d2283f7d7bd99609)
 
 ### Finite Jelly coverage
 
