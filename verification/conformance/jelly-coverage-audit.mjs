@@ -15,6 +15,7 @@ import {
   projectJellyCoverage,
   refineNativeHandoffs,
 } from '../../packages/eslint-plugin-cordis/lib/analyzer/index.js'
+import { inspectMulticastCoverage } from '../../packages/eslint-plugin-cordis/lib/analyzer/jelly-multicast-coverage.js'
 import { inspectReactionCoverage } from '../../packages/eslint-plugin-cordis/lib/analyzer/jelly-reaction-coverage.js'
 import { inspectStartupCoverage } from '../../packages/eslint-plugin-cordis/lib/analyzer/jelly-startup-coverage.js'
 import { inspectTimerCoverage } from '../../packages/eslint-plugin-cordis/lib/analyzer/jelly-timer-coverage.js'
@@ -1071,6 +1072,126 @@ function timerFixtures(capture) {
   }))
 }
 
+function multicastFixtures(capture) {
+  assert.equal(capture.kind, 'jelly-candidates', 'Use a candidates --multicast JSON capture.')
+  assert.equal(capture.engine?.diagnostics?.incomplete, false, 'The Notebook engine is incomplete.')
+  const { multicasts } = inspectMulticastCoverage(notebookProgram())
+  const [{ flow, demands }] = multicasts
+  const registrationRole = 'multicast-registration'
+  const dispatchRole = 'multicast-dispatch'
+  assert.equal(multicasts.length, 1)
+  assert.ok(flow)
+  assert.deepEqual(
+    demands.map(({ relation }) => relation),
+    [registrationRole, dispatchRole, registrationRole, dispatchRole],
+  )
+  assert.equal(new Set(demands.map(slotKey)).size, demands.length)
+
+  const { delivery: captured, authenticate } = authenticateNotebookDelivery(
+    capture.engine.multicastDeliveries,
+    'multicast',
+  )
+  assert.equal(capture.model.sources[captured.site.file], captured.site.sha256)
+  const { member, ...providerSpans } = captured.provider
+  const delivery = {
+    ...captured,
+    site: authenticate(captured.site),
+    self: authenticate(captured.self),
+    service: authenticate(captured.service),
+    definition: captured.definition && authenticate(captured.definition),
+    provider: {
+      member,
+      ...Object.fromEntries(
+        Object.entries(providerSpans).map(([key, span]) => [key, authenticate(span)]),
+      ),
+    },
+    registrations: captured.registrations.map((registration) => ({
+      ...registration,
+      component: authenticate(registration.component),
+      activation: authenticate(registration.activation),
+      site: authenticate(registration.site),
+      use: authenticate(registration.use),
+      entry: authenticate(registration.entry),
+    })),
+  }
+  assert.equal(targetKey(delivery.site), targetKey(flow.site))
+  assert.equal(delivery.provider.member, flow.provider.member)
+  assert.equal(delivery.registrations.length, 2)
+  const [first, second] = delivery.registrations
+  const engine = {
+    ...rebaseCandidateCalls(capture.engine, (span) =>
+      span.file === captured.site.file ? authenticate(span) : span,
+    ),
+    multicastDeliveries: [delivery],
+  }
+
+  const isDispatch = (row) => row.kind === dispatchRole && targetKey(row.site) === targetKey(flow.site)
+  const typedTo = (registration) => (row) =>
+    isDispatch(row) && targetKey(row.entry) === targetKey(registration.entry)
+  for (const registration of delivery.registrations) {
+    assert.equal(engine.modeledCalls.filter(typedTo(registration)).length, 1)
+    assert.ok(
+      engine.augmented.some(
+        (row) =>
+          targetKey(row.site) === targetKey(flow.site) &&
+          row.targets.some((target) => targetKey(target) === targetKey(registration.entry)),
+      ),
+    )
+  }
+
+  return [
+    { name: 'exact provider and both listener routes', overlay: {}, expected: 'covered' },
+    ...[
+      [
+        'only untyped call edges',
+        {
+          modeledCalls: engine.modeledCalls.filter((row) => !isDispatch(row)),
+        },
+        1,
+      ],
+      [
+        'missing typed delivery for the second listener',
+        {
+          modeledCalls: engine.modeledCalls.filter((row) => !typedTo(second)(row)),
+        },
+        3,
+      ],
+      [
+        'a different provider provision',
+        {
+          multicastDeliveries: [
+            {
+              ...delivery,
+              provider: {
+                ...delivery.provider,
+                provision: delivery.provider.implementation,
+              },
+            },
+          ],
+        },
+        0,
+      ],
+      [
+        'the second listener uses a different capability acquisition',
+        {
+          multicastDeliveries: [{ ...delivery, registrations: [first, { ...second, use: first.use }] }],
+        },
+        2,
+      ],
+    ].map(([name, overlay, slot]) => ({
+      name,
+      overlay,
+      expected: 'unknown',
+      diagnostic: new RegExp('^MissingFact ' + slot + ' [0-9]+$'),
+    })),
+  ].map(({ name, overlay, ...testCase }) => ({
+    ...testCase,
+    name: 'Notebook captured multicast ' + name,
+    demands,
+    proposed: projectJellyCoverage(demands, { ...engine, ...overlay }),
+  }))
+}
+
 /**
  * Compare finite ground audits and the source handoff decision using authored spans.
  * Build the packages first with pnpm build. No Rocq submodule is required.
@@ -1083,6 +1204,7 @@ function timerFixtures(capture) {
  * Pass --reaction-capture with candidates --reactions JSON for the DSH attachment roles.
  * Pass --startup-capture with candidates --startups JSON for the Notebook startup roles.
  * Pass --timer-capture with candidates --timers JSON for the Notebook timer roles.
+ * Pass --multicast-capture with candidates --multicast JSON for the Notebook listener routes.
  */
 export function runJellyCoverageAudit({
   capture,
@@ -1090,6 +1212,7 @@ export function runJellyCoverageAudit({
   reactionCapture,
   startupCapture,
   timerCapture,
+  multicastCapture,
 } = {}) {
   const observed = capture === undefined ? undefined : JSON.parse(readFileSync(capture, 'utf8'))
   const { coverageCases, handoffCases } = fixtures(observed)
@@ -1103,6 +1226,9 @@ export function runJellyCoverageAudit({
     ? startupFixtures(JSON.parse(readFileSync(startupCapture, 'utf8')))
     : []
   const timers = timerCapture ? timerFixtures(JSON.parse(readFileSync(timerCapture, 'utf8'))) : []
+  const multicasts = multicastCapture
+    ? multicastFixtures(JSON.parse(readFileSync(multicastCapture, 'utf8')))
+    : []
   const scratch = mkdtempSync(join(tmpdir(), 'cordis-jelly-coverage-'))
   try {
     const executable = buildReference(scratch)
@@ -1113,6 +1239,7 @@ export function runJellyCoverageAudit({
       ...reactions.map((testCase) => compareCoverage(executable, testCase)),
       ...startups.map((testCase) => compareCoverage(executable, testCase)),
       ...timers.map((testCase) => compareCoverage(executable, testCase)),
+      ...multicasts.map((testCase) => compareCoverage(executable, testCase)),
     ]
   } finally {
     rmSync(scratch, { recursive: true, force: true })
@@ -1127,6 +1254,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1]
       'reaction-capture': { type: 'string' },
       'startup-capture': { type: 'string' },
       'timer-capture': { type: 'string' },
+      'multicast-capture': { type: 'string' },
     },
   })
   for (const { name, status } of runJellyCoverageAudit({
@@ -1135,6 +1263,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1]
     reactionCapture: values['reaction-capture'],
     startupCapture: values['startup-capture'],
     timerCapture: values['timer-capture'],
+    multicastCapture: values['multicast-capture'],
   }))
     console.log(status + ' · ' + name)
 }

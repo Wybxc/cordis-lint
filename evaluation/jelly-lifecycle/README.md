@@ -206,6 +206,54 @@ node evaluation/jelly-lifecycle/timer-compare.mjs \
   --candidate-output /tmp/jelly-cordis-notebook-timer-candidates.json
 ```
 
+## Notebook multicast delivery
+
+A Notebook HTTP request inserts a note into SQLite. The database's scoped
+provider operation emits `Notes.created` to the built-in observer and an
+independently installed audit component. The comparison runs the unchanged
+[application](../../examples/lifecycle-effects/app.ts) with both listeners.
+
+| Layer                  | Targets at the emission | Selected static result                                        |
+| ---------------------- | ----------------------: | ------------------------------------------------------------- |
+| A · source analyzer    |             Unavailable | General handler scope ownership remains Unknown               |
+| B · raw Jelly          |                     0/2 | Both listener arguments appear at their passive registrations |
+| C · Cordis candidates  |                     2/2 | Two framework-modeled dispatch candidates                     |
+| D · audited refinement |              2/2 from C | Verified conditional on exact runtime admission               |
+
+D checks each exact registration and its dispatch separately. Removing either
+listener's typed evidence, or replacing its callback with the other listener's,
+leaves the audited result Unknown while the ordinary candidate graph still
+lists both targets. The conditional claim concerns the identified callbacks
+when the runtime admits them. The full dynamic audience, callback termination,
+and the effects of application-supplied callback bodies remain outside it.
+
+A separate runtime process performs two real HTTP posts. The first admits both
+listeners. The audit holds its invocation open while retirement begins and the
+second post reaches only the observer. The retired audit retains access to its
+SQLite generation until it acknowledges, even though it rejects its first
+delivery. Both inserts persist, and the audit finishes retiring after its
+acknowledgment. The comparison records the runtime observations separately from
+the four static configurations.
+
+```sh
+pnpm build
+node evaluation/jelly-lifecycle/multicast-compare.mjs \
+  --jelly /absolute/path/to/jelly --output /tmp/jelly-cordis-notebook-multicast.json
+```
+
+To check the recorded candidate evidence with the extracted Rocq coverage
+auditor, capture the same project through the CLI. The audit reconstructs the
+demands from the current source and compares the TypeScript and Rocq decisions.
+
+```sh
+node packages/eslint-plugin-cordis/bin/cordis-lint.mjs candidates \
+  --jelly /absolute/path/to/jelly --project examples/lifecycle-effects/tsconfig.json \
+  --entry evaluation/jelly-lifecycle/multicast-entry.mjs --base-dir . \
+  --multicast --format json > /tmp/notebook-multicast-candidates.json
+opam exec -- node verification/conformance/jelly-coverage-audit.mjs \
+  --multicast-capture /tmp/notebook-multicast-candidates.json
+```
+
 ## Native resource handoff
 
 The unchanged Notebook opens SQLite in a startup driver. If preparation fails

@@ -186,3 +186,8 @@ export type {
   JellyMiddlewareDelivery,
   JellyMiddlewareRegistration,
 } from './jelly-middleware-engine.js'
+export {
+  inspectMulticastCoverage,
+  refineMulticasts,
+  type MulticastRefinement,
+} from './jelly-multicast-coverage.js'

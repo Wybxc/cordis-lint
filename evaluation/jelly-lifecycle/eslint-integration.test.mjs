@@ -20,7 +20,7 @@ const entry = join(notebook, 'main.ts')
 const unrelated = 'evaluation/jelly-lifecycle/provider-entry.mjs'
 const guardedRule = 'cordis-jelly/effects'
 
-function runCli(entrypoint) {
+function runCli(entrypoint, flags = []) {
   const result = spawnSync(
     process.execPath,
     [
@@ -38,6 +38,7 @@ function runCli(entrypoint) {
       root,
       '--entry',
       entrypoint,
+      ...flags,
     ],
     { cwd: root, encoding: 'utf8' },
   )
@@ -215,5 +216,47 @@ test(
     const [after] = await refreshed.lintFiles([app])
     assert.deepEqual(messages(after, 'CL6019'), [])
     assert.equal(messages(after, 'CL6018').length, 1)
+  },
+)
+
+test(
+  'ESLint and the CLI keep a missing multicast route open at the same source range',
+  pinned,
+  async () => {
+    const selected = 'evaluation/jelly-lifecycle/multicast-entry.mjs'
+    const flags = ['--multicast']
+    const [covered] = runCli(selected, flags).obligations.filter(
+      ({ kind }) => kind === 'multicast-routing',
+    )
+    assert.equal(covered.verdict, 'verified')
+    assert.equal(covered.evidence.conditionalOn, 'runtime-admits-exact-multicast-listeners')
+    assert.equal(covered.evidence.coveredSlots, 4)
+
+    const incomplete = runCli(unrelated, flags)
+    const [open] = incomplete.obligations.filter(({ kind }) => kind === 'multicast-routing')
+    assert.equal(open.verdict, 'unknown')
+    const [issue] = incomplete.diagnostics.filter(({ code }) => code === 'CL6022')
+    assert.equal(issue.file, application)
+
+    const lint = await guarded({ entry: unrelated, multicast: true })
+    const [result] = await lint.lintFiles([application])
+    assert.deepEqual(
+      messages(result, 'CL6022').map(({ line, column, endLine, endColumn, severity }) => ({
+        line,
+        column,
+        endLine,
+        endColumn,
+        severity,
+      })),
+      [
+        {
+          line: issue.line,
+          column: issue.column,
+          endLine: issue.endLine,
+          endColumn: issue.endColumn,
+          severity: 2,
+        },
+      ],
+    )
   },
 )

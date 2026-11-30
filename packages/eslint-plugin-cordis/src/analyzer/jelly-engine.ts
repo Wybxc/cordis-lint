@@ -9,6 +9,11 @@ import {
   type JellyMiddlewareFlow,
 } from './jelly-middleware-engine.js'
 import {
+  prepareJellyMulticast,
+  type JellyMulticastDelivery,
+  type JellyMulticastFlow,
+} from './jelly-multicast-engine.js'
+import {
   prepareJellyReactions,
   type JellyReactionDelivery,
   type JellyReactionEndpoint,
@@ -30,6 +35,7 @@ import {
 } from './jelly-timer-engine.js'
 
 export type { JellyMiddlewareDelivery, JellyMiddlewareFlow }
+export type { JellyMulticastDelivery, JellyMulticastFlow }
 export type { JellyReactionDelivery, JellyReactionEndpoint, JellyReactionFlow }
 export type { JellyTimerDelivery, JellyTimerFlow }
 export type { JellyStartupDelivery, JellyStartupFlow }
@@ -96,6 +102,7 @@ export interface JellyEngineRequest {
   readonly startupFlows?: readonly JellyStartupFlow[]
   readonly timerFlows?: readonly JellyTimerFlow[]
   readonly middlewareFlows?: readonly JellyMiddlewareFlow[]
+  readonly multicastFlows?: readonly JellyMulticastFlow[]
   readonly ignoreDependencies?: boolean
   readonly spread?: boolean
   readonly timeoutSeconds?: number
@@ -121,6 +128,7 @@ export interface JellyModeledCall extends Partial<PublicationLink> {
     | 'timer-operation'
     | 'middleware-dispatch'
     | 'middleware-next'
+    | 'multicast-dispatch'
   readonly site: JellySourceSpan
   readonly entry: JellySourceSpan
 }
@@ -151,6 +159,7 @@ export interface JellyEngineResult {
   readonly startupDeliveries: readonly JellyStartupDelivery[]
   readonly timerDeliveries: readonly JellyTimerDelivery[]
   readonly middlewareDeliveries: readonly JellyMiddlewareDelivery[]
+  readonly multicastDeliveries: readonly JellyMulticastDelivery[]
   readonly unresolved: readonly { readonly site: JellySourceSpan; readonly reason: string }[]
 }
 
@@ -606,6 +615,31 @@ async function observe(request: JellyEngineRequest): Promise<JellyEngineResult> 
       next: registration.next && { ...registration.next, site: validSpan(registration.next.site) },
     })),
   }))
+  const multicastFlows = (request.multicastFlows ?? []).map((flow): JellyMulticastFlow => ({
+    ...flow,
+    site: validSpan(flow.site),
+    self: validSpan(flow.self),
+    service: validSpan(flow.service),
+    ...(flow.definition && { definition: validSpan(flow.definition) }),
+    provider: {
+      ...flow.provider,
+      component: validSpan(flow.provider.component),
+      activation: validSpan(flow.provider.activation),
+      startup: validSpan(flow.provider.startup),
+      startupEntry: validSpan(flow.provider.startupEntry),
+      provision: validSpan(flow.provider.provision),
+      implementation: validSpan(flow.provider.implementation),
+      entry: validSpan(flow.provider.entry),
+    },
+    registrations: flow.registrations.map((registration) => ({
+      ...registration,
+      component: validSpan(registration.component),
+      activation: validSpan(registration.activation),
+      use: validSpan(registration.use),
+      site: validSpan(registration.site),
+      entry: validSpan(registration.entry),
+    })),
+  }))
   const endpointCalls = (endpoint: JellyReactionEndpoint) => [
     endpoint.install,
     endpoint.component,
@@ -626,6 +660,19 @@ async function observe(request: JellyEngineRequest): Promise<JellyEngineResult> 
           component,
           projection,
         ]),
+      ].map(spanKey),
+    ),
+    ...multicastFlows.flatMap(({ site, self, service, definition, provider, registrations }) =>
+      [
+        site,
+        self,
+        service,
+        definition ?? service,
+        provider.component,
+        provider.startup,
+        provider.provision,
+        provider.implementation,
+        ...registrations.flatMap(({ component, site, use }) => [component, site, use]),
       ].map(spanKey),
     ),
     ...timerFlows.flatMap(({ site, component, operations }) =>
@@ -1234,6 +1281,24 @@ async function observe(request: JellyEngineRequest): Promise<JellyEngineResult> 
     },
     middlewareFlows,
   )
+  const multicast = prepareJellyMulticast(
+    {
+      solver,
+      paths,
+      functions,
+      key: spanKey,
+      span: nodeSpan,
+      native: (name, invoke) =>
+        global.canonicalizeToken(new NativeObjectToken(name, undefined, invoke)),
+      scope: scopeAt,
+      callable: (node) => global.canonicalizeToken(new FunctionToken(node)),
+      escapeMarker: (token) =>
+        token instanceof AccessPathToken && token.ap === UnknownAccessPath.instance,
+      fields: ownDataProperties,
+      modeled: addModeled,
+    },
+    multicastFlows,
+  )
   async function propagate(): Promise<void> {
     try {
       await solver.propagate('Analyzing')
@@ -1250,7 +1315,8 @@ async function observe(request: JellyEngineRequest): Promise<JellyEngineResult> 
     reactions.hasConstraints ||
     startups.hasConstraints ||
     timers.hasConstraints ||
-    middleware.hasConstraints
+    middleware.hasConstraints ||
+    multicast.hasConstraints
   )
     await propagate()
   const previousCalls = modeledCalls.length
@@ -1297,6 +1363,7 @@ async function observe(request: JellyEngineRequest): Promise<JellyEngineResult> 
     startupDeliveries: startups.deliveries(),
     timerDeliveries: timers.deliveries(),
     middlewareDeliveries: middleware.deliveries(),
+    multicastDeliveries: multicast.deliveries(),
     unresolved,
   }
 }

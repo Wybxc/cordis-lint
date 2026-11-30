@@ -39,6 +39,7 @@ const sourceCodes = {
   EFFECTS_JELLY_SNAPSHOT: 'CL6019',
   EFFECTS_JELLY_UNPROVEN: 'CL6020',
   EFFECTS_JELLY_MIDDLEWARE_COVERAGE: 'CL6021',
+  EFFECTS_JELLY_MULTICAST_COVERAGE: 'CL6022',
 } as const
 
 export const sourceDiagnosticCatalog: Readonly<Record<string, { title: string; description: string }>> =
@@ -208,6 +209,11 @@ export const sourceDiagnosticCatalog: Readonly<Record<string, { title: string; d
       title: 'Incomplete Jelly coverage for an ordered middleware route',
       description:
         'Establish the exact registration operands, the first invocation, and the authored successor routes within the selected plan.',
+    },
+    CL6022: {
+      title: 'Incomplete Jelly coverage for a multicast route',
+      description:
+        'Establish the exact listener registration and dispatch separately. Registration alone does not admit a listener.',
     },
   }
 
@@ -625,6 +631,24 @@ export interface MiddlewareRoutingObligation extends AnalysisLocation {
   readonly evidence: MiddlewareSourceRouteEvidence
 }
 
+type MulticastSourceRouteEvidence = {
+  readonly kind: 'multicast-source-route'
+  readonly coveredSlots: number
+  readonly requiredSlots: number
+} & (
+  | {
+      readonly conditionalOn: 'runtime-admits-exact-multicast-listeners'
+      readonly assumptions: readonly ['exact-cordis-api', 'runtime-admits-exact-multicast-listeners']
+    }
+  | { readonly missing: 'source' | 'multicast-registration' | 'multicast-dispatch' }
+)
+
+export interface MulticastRoutingObligation extends AnalysisLocation {
+  readonly kind: 'multicast-routing'
+  readonly verdict: 'verified' | 'unknown'
+  readonly evidence: MulticastSourceRouteEvidence
+}
+
 type TimerSourceRouteEvidence = {
   readonly kind: 'timer-source-route'
   readonly coveredSlots: number
@@ -655,6 +679,7 @@ export interface StartupOwnershipObligation extends AnalysisLocation {
 
 export type AnalysisObligation =
   | MiddlewareRoutingObligation
+  | MulticastRoutingObligation
   | TimerOwnershipObligation
   | StartupOwnershipObligation
   | ReactionAttachmentObligation
@@ -810,7 +835,8 @@ function freezeObligation(item: AnalysisObligation): AnalysisObligation {
     item.kind === 'reaction-attachment' ||
     item.kind === 'startup-ownership' ||
     item.kind === 'timer-ownership' ||
-    item.kind === 'middleware-routing'
+    item.kind === 'middleware-routing' ||
+    item.kind === 'multicast-routing'
   ) {
     Object.freeze(item.evidence)
     return Object.freeze(item)

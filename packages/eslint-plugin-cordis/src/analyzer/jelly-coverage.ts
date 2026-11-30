@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto'
 import { realpathSync } from 'node:fs'
 import ts from 'typescript'
 import type { JellyEngineResult, JellySourceSpan } from './jelly-engine.js'
+import type { JellyMulticastFlow, JellyMulticastRegistration } from './jelly-multicast-engine.js'
 import { reactionCallerPath } from './jelly-reaction-engine.js'
 
 export type JellyCoverageRelation =
@@ -26,6 +27,8 @@ export type JellyCoverageRelation =
   | 'middleware-registration'
   | 'middleware-dispatch'
   | 'middleware-next'
+  | 'multicast-registration'
+  | 'multicast-dispatch'
 
 export interface JellyCoverageSlot {
   readonly site: JellySourceSpan
@@ -147,6 +150,32 @@ function group(facts: readonly JellyCoverageDemand[]) {
   return slots
 }
 
+export function multicastProviderPath(flow: JellyMulticastFlow): readonly JellySourceSpan[] {
+  const { component, activation, startup, startupEntry, provision, implementation, entry } =
+    flow.provider
+  return [
+    flow.site,
+    flow.self,
+    flow.service,
+    flow.definition ?? flow.service,
+    component,
+    activation,
+    startup,
+    startupEntry,
+    provision,
+    implementation,
+    entry,
+  ]
+}
+
+export function multicastCallerPath(
+  flow: JellyMulticastFlow,
+  registration: JellyMulticastRegistration,
+): readonly JellySourceSpan[] {
+  const { component, activation, site, entry, use } = registration
+  return [...multicastProviderPath(flow), site, component, activation, use, entry]
+}
+
 /** Lift context-insensitive evidence into each independently demanded source context. */
 export function projectJellyCoverage(
   demands: readonly JellyCoverageDemand[],
@@ -211,6 +240,36 @@ export function projectJellyCoverage(
             relation === kind && jellySpanKey(source) === site && jellySpanKey(entry) === targetKey,
         )
       )
+    }
+    if (slot.relation === 'multicast-registration' || slot.relation === 'multicast-dispatch') {
+      const dispatch = slot.relation === 'multicast-dispatch'
+      for (const delivery of engine.multicastDeliveries ?? []) {
+        for (const registration of delivery.registrations) {
+          if (
+            !same(
+              dispatch ? delivery.site : registration.site,
+              multicastCallerPath(delivery, registration),
+            )
+          )
+            continue
+          const covered =
+            registration.status === 'flowed' &&
+            (!dispatch ||
+              (delivery.status === 'flowed' &&
+                registration.deliveryStatus === 'flowed' &&
+                typedCall('multicast-dispatch', registration.entry)))
+          result.push({
+            ...slot,
+            evidence: covered
+              ? { kind: 'known', target: registration.entry, member: delivery.member }
+              : {
+                  kind: 'open',
+                  reason: delivery.reason ?? 'The exact multicast operand or delivery is open.',
+                },
+          })
+        }
+      }
+      continue
     }
     if (
       slot.relation === 'middleware-registration' ||

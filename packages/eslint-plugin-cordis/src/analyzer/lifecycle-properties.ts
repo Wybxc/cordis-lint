@@ -258,6 +258,12 @@ export const lifecyclePropertyCatalog = Object.freeze({
     'invocation',
     'continuation',
   ),
+  'multicast-routing': property(
+    'theorem-certification',
+    'One authored multicast dispatch and exact listener registration sites',
+    'The payload and invocation scope flow to each reported listener conditional on the runtime admitting that listener.',
+    'invocation',
+  ),
   'timer-ownership': property(
     'theorem-certification',
     'One authored managed timer callback and its scoped operation sites',
@@ -327,6 +333,7 @@ export interface ClassifiedLifecycleObligation {
     | 'admitted-startup-source-routes'
     | 'admitted-timer-source-routes'
     | 'admitted-middleware-source-routes'
+    | 'admitted-multicast-source-routes'
     | 'abandoned-file-handoff-witness'
     | 'native-release-witness'
     | 'source-joined-work-at-site'
@@ -370,6 +377,8 @@ function claimOf(obligation: AnalysisObligation): ClassifiedLifecycleObligation[
       return 'admitted-reaction-source-routes'
     case 'middleware-source-route':
       return 'admitted-middleware-source-routes'
+    case 'multicast-source-route':
+      return 'admitted-multicast-source-routes'
     case 'timer-source-route':
       return 'admitted-timer-source-routes'
     case 'startup-source-route':

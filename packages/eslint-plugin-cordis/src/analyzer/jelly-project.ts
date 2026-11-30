@@ -4,13 +4,18 @@ import { dirname, isAbsolute, relative, resolve, sep } from 'node:path'
 import ts from 'typescript'
 import { analyzeEffectsSource } from './effects-source.js'
 import { inspectFrameworkModel, type FrameworkSourceSpan } from './framework-model.js'
-import { auditJellyCoverage } from './jelly-coverage.js'
+import { auditJellyCoverage, multicastCallerPath, multicastProviderPath } from './jelly-coverage.js'
 import { analyzeJelly, type JellyParsedInput, type JellySourceSpan } from './jelly-engine.js'
 import {
   inspectMiddlewareCoverage,
   refineMiddleware,
   type MiddlewareRefinement,
 } from './jelly-middleware-coverage.js'
+import {
+  inspectMulticastCoverage,
+  refineMulticasts,
+  type MulticastRefinement,
+} from './jelly-multicast-coverage.js'
 import {
   inspectNativeHandoffCoverage,
   isNativeHandoff,
@@ -57,6 +62,7 @@ export interface JellyProjectOptions {
   readonly startups?: boolean
   readonly timers?: boolean
   readonly middleware?: boolean
+  readonly multicast?: boolean
   readonly providers?: readonly {
     readonly source: string
     readonly component: string
@@ -185,12 +191,14 @@ export async function prepareJellyEffectsProject(
     | { readonly kind: 'startup'; readonly decision: StartupRefinement }
     | { readonly kind: 'timer'; readonly decision: TimerRefinement }
     | { readonly kind: 'middleware'; readonly decision: MiddlewareRefinement }
+    | { readonly kind: 'multicast'; readonly decision: MulticastRefinement }
   const sourceRoutes = new Map<string, Route[]>()
   const routes: readonly Route[] = [
     ...inspection.reactions.map((decision) => ({ kind: 'reaction', decision }) as const),
     ...inspection.startups.map((decision) => ({ kind: 'startup', decision }) as const),
     ...inspection.timers.map((decision) => ({ kind: 'timer', decision }) as const),
     ...inspection.middleware.map((decision) => ({ kind: 'middleware', decision }) as const),
+    ...inspection.multicast.map((decision) => ({ kind: 'multicast', decision }) as const),
   ]
   for (const route of routes) {
     const path = route.decision.source.site.file
@@ -315,6 +323,19 @@ export async function prepareJellyEffectsProject(
                 : { missing: decision.missing }),
             },
           })
+        } else if (kind === 'multicast') {
+          obligations.push({
+            ...location,
+            kind: 'multicast-routing',
+            verdict: decision.verdict,
+            evidence: {
+              ...summary,
+              kind: 'multicast-source-route',
+              ...(decision.verdict === 'verified'
+                ? { conditionalOn: decision.conditionalOn, assumptions: decision.assumptions }
+                : { missing: decision.missing }),
+            },
+          })
         } else {
           obligations.push({
             ...location,
@@ -340,7 +361,9 @@ export async function prepareJellyEffectsProject(
                       ? 'EFFECTS_JELLY_STARTUP_COVERAGE'
                       : kind === 'timer'
                         ? 'EFFECTS_JELLY_TIMER_COVERAGE'
-                        : 'EFFECTS_JELLY_MIDDLEWARE_COVERAGE',
+                        : kind === 'multicast'
+                          ? 'EFFECTS_JELLY_MULTICAST_COVERAGE'
+                          : 'EFFECTS_JELLY_MIDDLEWARE_COVERAGE',
                 path: [],
                 message:
                   'reason' in decision.source
@@ -446,6 +469,7 @@ async function inspectProject(config: string, options: JellyProjectOptions) {
   }
   const timers = options.timers ? inspectTimerCoverage(program) : undefined
   const middleware = options.middleware ? inspectMiddlewareCoverage(program, entry) : undefined
+  const multicast = options.multicast ? inspectMulticastCoverage(program) : undefined
   const timerOperations = new Set(
     timers?.flows.flatMap(({ operations }) => operations.map(({ site }) => spanKey(site))),
   )
@@ -518,6 +542,7 @@ async function inspectProject(config: string, options: JellyProjectOptions) {
     ...resourceHandoffs.demands,
     ...(timers?.demands ?? []),
     ...(middleware?.demands ?? []),
+    ...(multicast?.demands ?? []),
   ]
   const sites = [
     ...candidates.map(({ site }) => site),
@@ -618,6 +643,15 @@ async function inspectProject(config: string, options: JellyProjectOptions) {
           ].every(queryable),
       ),
     }),
+    ...(multicast && {
+      multicastFlows: multicast.flows.filter(
+        (flow) =>
+          multicastProviderPath(flow).every(queryable) &&
+          flow.registrations.every((registration) =>
+            multicastCallerPath(flow, registration).every(queryable),
+          ),
+      ),
+    }),
     ...(options.timeoutSeconds !== undefined && { timeoutSeconds: options.timeoutSeconds }),
   })
   const currentInputs = observeParsedInputs(inputs ?? [])
@@ -679,6 +713,7 @@ async function inspectProject(config: string, options: JellyProjectOptions) {
       resourceHandoffs: refineResourceHandoffs(resourceHandoffs.handoffs, coverage),
       timers: refineTimers(timers?.timers ?? [], coverage),
       middleware: refineMiddleware(middleware?.middleware ?? [], coverage),
+      multicast: refineMulticasts(multicast?.multicasts ?? [], coverage),
     },
   }
 }
