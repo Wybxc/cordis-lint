@@ -1,8 +1,8 @@
 # Cordis Rocq upstream review status
 
-This record follows contributions across eight research topics from `Wybxc/cordis-lint` to `alpha-beta-eta/cordis-rocq`. It records the reviewed branch, the response, the evidence available for that revision, and any downstream reuse. GitHub statuses reflect the 2026-11-29 review round. [Upstream pull requests](https://github.com/alpha-beta-eta/cordis-rocq/pulls) · [Downstream theorem mapping](guarantees/theorem-mapping.md)
+This record follows contributions across eight research topics from `Wybxc/cordis-lint` to `alpha-beta-eta/cordis-rocq`. It records the reviewed branch, the response, the evidence available for that revision, and any downstream reuse. GitHub statuses were checked on 2026-11-30 after the latest replies to #6 and #8. [Upstream pull requests](https://github.com/alpha-beta-eta/cordis-rocq/pulls) · [Downstream theorem mapping](guarantees/theorem-mapping.md)
 
-The original submissions branched from `4c4726c4976ad8b6399b82e594d6a8b07803112d`. Upstream `main` had reached `87c8ef0e7fd2f97076a8c393ed1778bad206dd39` when checked. The downstream verification lock identifies the exact upstream revision used for downstream proofs. [Upstream main at review time](https://github.com/alpha-beta-eta/cordis-rocq/commit/87c8ef0e7fd2f97076a8c393ed1778bad206dd39) · [Downstream lock](../verification/rocq.lock.json)
+The original submissions branched from `4c4726c4976ad8b6399b82e594d6a8b07803112d`. Upstream `main` had reached `87c8ef0e7fd2f97076a8c393ed1778bad206dd39` at the first review. The current pin is `ea18b01`. The downstream verification lock identifies the exact upstream revision used for downstream proofs. [Upstream main at review time](https://github.com/alpha-beta-eta/cordis-rocq/commit/87c8ef0e7fd2f97076a8c393ed1778bad206dd39) · [Downstream lock](../verification/rocq.lock.json)
 
 | PR                                                                                        | Fork branch under `Wybxc/cordis-rocq` | Revision                                           | Status                                         |
 | ----------------------------------------------------------------------------------------- | ------------------------------------- | -------------------------------------------------- | ---------------------------------------------- |
@@ -11,10 +11,10 @@ The original submissions branched from `4c4726c4976ad8b6399b82e594d6a8b07803112d
 | [#3 Lexical dependency rank](https://github.com/alpha-beta-eta/cordis-rocq/pull/3)        | `scoped-lexical-rank`                 | `2637ad4bcd1ef365f29378224a6d86f24fbc36de` (merge) | Merged                                         |
 | [#4 Conservative catalog extension](https://github.com/alpha-beta-eta/cordis-rocq/pull/4) | `conservative-core-catalogs`          | `8c4d2d487af01bfa85b23a4f4f29dbeea90b1e82` (merge) | Merged                                         |
 | [#5 Observation revisions](https://github.com/alpha-beta-eta/cordis-rocq/pull/5)          | `observation-revisions`               | `fb988fdab2b0e00128d57d6494e3946c4903f4ba`         | Closed without merge. Retained downstream      |
-| [#6 Asynchronous acquisition](https://github.com/alpha-beta-eta/cordis-rocq/pull/6)       | `async-resource-ledger`               | `3e648a2f058953ddbd0c5d24bf9ec022d297cb3d`         | Draft. Native reservation and compensation     |
+| [#6 Asynchronous acquisition](https://github.com/alpha-beta-eta/cordis-rocq/pull/6)       | `async-resource-ledger`               | `c77f155cf794771b9dfe873bdf7b3121e34a4930`         | Draft. Quiet retirement and outcome accounting |
 | [#7 Optional view failure](https://github.com/alpha-beta-eta/cordis-rocq/pull/7)          | `optional-view-failure`               | `4c9c199b8f2f33149b84a76a589d9f5dd43d2e82` (merge) | Merged. Downstream proof reuse described below |
-| [#8 Invocation lifetime](https://github.com/alpha-beta-eta/cordis-rocq/pull/8)            | `invocation-admission-drain`          | `7999cf85bd63dcb3f4641bddb11acbef2ba362f2`         | Draft. Guarded Intersect expiry                |
-| [#11 Exact resource outcomes](https://github.com/alpha-beta-eta/cordis-rocq/pull/11)      | `exact-resource-outcomes`             | `3a09e5fbd72c1c7f175fbabfcbd6f55720d5170f`         | Open. Native exact outcome theorem             |
+| [#8 Invocation lifetime](https://github.com/alpha-beta-eta/cordis-rocq/pull/8)            | `invocation-admission-drain`          | `0f1c1e7d66f5a7ae8c35db26382826d948bcb786`         | Draft. Self-retirement and guarded expiry      |
+| [#11 Exact resource outcomes](https://github.com/alpha-beta-eta/cordis-rocq/pull/11)      | `exact-resource-outcomes`             | `32b80ab560a3aac1ad99b2a874617f2dc0b89b74` (merge) | Merged. Native exact outcome theorem           |
 
 The merged contributions above are included in the current downstream pin. The maintainer built the
 merged lexical change against Rocq 9.1 with all 25 audit commands closed and asked
@@ -94,7 +94,7 @@ closed audits.
 
 An accepted native run that uninstalls every fiber has exactly one release or leak record per journaled `IsAcq` token. The proof excludes duplicate outcomes and revival of a consumed undo token. It uses bounded bodies, total provisioning, well-behaved operations, uniform inverses and the contextual inverse compatibility of `StateInv.sinv_step`. This result establishes accounting for committed operations. [Exact outcome theorem](https://github.com/Wybxc/cordis-rocq/blob/faeb7e94abdc872cdb6f2e4bdf502528c4dde64f/errors/theories/ResourceExactness.v)
 
-The current draft attaches a fresh reservation ordinal to the original native Loading
+An earlier draft revision attached a fresh reservation ordinal to the original native Loading
 episode. A matching live result still lands through the real `LStep` and records its
 journal token. An accepted `LDivert` or `ORestart` detaches the old reservation. A late
 success on that ordinal enables a compensation claim and a unique release or leak receipt,
@@ -105,6 +105,20 @@ on Rocq 9.1.1, both native draft modules passed an independent kernel check, and
 joint progress remain open.
 [Reservation proof](https://github.com/Wybxc/cordis-rocq/blob/3e648a2f058953ddbd0c5d24bf9ec022d297cb3d/errors/theories/AsyncResourceReservation.v) ·
 [Compensation follow-up](https://github.com/alpha-beta-eta/cordis-rocq/pull/6#issuecomment-7252160663)
+
+The latest review accepts the native outcome accounting and asks for a
+direct link to quiet retirement. In `c77f155`,
+`autonomous_retirement_accounts_for_reservations` establishes accessibility
+of the autonomous scheduler from an accepted prefix. At a reachable quiet
+endpoint with retirement requested for every still-installed fiber, the
+corollary derives that every fiber is uninstalled and applies
+`settled_reservation_outcome` to the complete history. The documentation
+states the host compensation premise for `Owed` and `Releasing`.
+Core, errors, and keys compiled with Rocq 9.1.1 on integration with
+`a3b26a8`. The new audit is closed and the module passed the kernel check.
+The merge tree with `ea18b01` preserves the tested Core and errors inputs.
+[Latest review](https://github.com/alpha-beta-eta/cordis-rocq/pull/6#issuecomment-7267706770) ·
+[Revision and reply](https://github.com/alpha-beta-eta/cordis-rocq/pull/6#issuecomment-7275565864)
 
 Downstream already checks the startup journal and late cleanup over admitted runtime traces. It projects a host cleanup outcome to `Resource.rstep` when the corresponding acquisition is the exact enabled managed undo. It also checks real SQLite and file acquisition order, stale completion, release, and old-request drain. These are step-level bridges and engineering evidence while the upstream calculus integration is open. [Startup accounting](../verification/rocq/StartupLifetime.v) · [Structured startup fixtures](../verification/conformance/structured-startup-evidence.mjs)
 
@@ -123,7 +137,7 @@ outcome to the calculus.
 [Original review](https://github.com/alpha-beta-eta/cordis-rocq/pull/8#issuecomment-7250108156) ·
 [Expiry review](https://github.com/alpha-beta-eta/cordis-rocq/pull/8#issuecomment-7251431330)
 
-The updated draft records `Confirm` and `Expire` separately. Both perform the same
+An earlier draft revision recorded `Confirm` and `Expire` separately. Both perform the same
 checked native `ODispose`. Expiry needs a closing reaction owner or an exact captured
 provider that is closing. Atomic admission also checks those endpoints, including a
 provider that has received `ODispose` while native Core still exposes it as Active.
@@ -146,6 +160,21 @@ must arrange revocation or fencing of application work. General dispatch and nes
 remain open.
 [Upstream validation reply](https://github.com/alpha-beta-eta/cordis-rocq/pull/8#issuecomment-7251760427)
 
+The latest review found a pending scope whose native body fails while
+its owner and captured providers remain open. In `0f1c1e7`, the scope's
+own closing lifetime enables `Expire`. The executable example reaches
+`LUnloaded` and `LRemove` without `Confirm`. The schedule corollary
+`lifecycle_and_expiry_drain` proves accessibility and excludes disposed
+and Unloading fibers at any reachable quiet endpoint. The scheduler
+relation excludes external inputs. Nested examples accept a current
+outer capture and refuse a stale one. The docs describe immediate expiry
+and graceful confirmation and retain the host's obligation to revoke or
+fence work when using expiry. The branch integrated with `ea18b01` builds
+Core, errors, and keys on Rocq 9.1.1 and 9.3.0. Recursive kernel checks
+passed and all 44 invocation audits closed.
+[Latest review](https://github.com/alpha-beta-eta/cordis-rocq/pull/8#issuecomment-7267707269) ·
+[Revision and reply](https://github.com/alpha-beta-eta/cordis-rocq/pull/8#issuecomment-7275588752)
+
 Downstream invocation and joint replay check actual call tokens, pinned generations,
 child work, acknowledgments and cleanup. The `represented_pin_blocks_intersect_unload`
 bridge covers a distinct installed fiber that retains the pinned binding under the
@@ -158,6 +187,6 @@ Intersect ownership premises.
 
 The #6 and #8 studies should use the same ownership story. An Intersect invocation keeps its actual captured bindings until acknowledgment. An acquisition must attach its pending outcome and cleanup obligation to that lifetime, including when close or cancellation arrives first. Core recovery should account for managed effects that actually occurred. The host conditions for progress should state which jobs and drivers settle, how much input and nested work can be admitted, and which enabled cleanup steps the scheduler eventually takes.
 
-The #1 documentation cites #2 as an alternative for direct recovery. No open PR imports a module introduced by another open PR. All six branch tips have clean merge trees with upstream `87c8ef0` and with one another. The cumulative merge of those revisions compiled all 90 entries in the Core, keys, and errors project lists with Rocq 9.3.0. The initial #1 and #2 tips added modules at the same point in `_CoqProject`. The #2 follow-up places its registration after `ContribOrder.v`. The combined #1 and #2 tree keeps both registrations and passed Core, keys and errors builds, the 16 TokenContrib audits, and the TokenContrib kernel check.
+The #1 documentation cites #2 as an alternative for direct recovery. PR #6 uses the outcome theorem from merged PR #11. PR #8 adds no dependency on PR #6. The current #6 and #8 revisions merge together with `ea18b01` without conflicts. At the earlier review, all six branch tips had clean merge trees with upstream `87c8ef0` and with one another. The cumulative merge of those revisions compiled all 90 entries in the Core, keys, and errors project lists with Rocq 9.3.0. The initial #1 and #2 tips added modules at the same point in `_CoqProject`. The #2 follow-up places its registration after `ContribOrder.v`. The combined #1 and #2 tree keeps both registrations and passed Core, keys and errors builds, the 16 TokenContrib audits, and the TokenContrib kernel check.
 
 When a PR merges, check the new upstream pin against the downstream theorem mapping and regression suite before reusing its result. [Research status](research-status.md) · [Verification guide](../verification/README.md)
