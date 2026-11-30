@@ -1991,6 +1991,24 @@ require separate results. Relating a TypeScript publication to the fixed
 world requires exact generation, view and value correspondence.
 [Upstream hygienic-key compositions](https://github.com/alpha-beta-eta/cordis-rocq/commit/a3b26a8717f593dd26a03640e1814c8f4199ae86)
 
+The `ea18b01` revision adds differential execution of the upstream EDSL
+against extracted `KeysOptional` and `KeysIntersect`. A child now uses
+the parent's optional selection. If the selected binding has become
+stale, the upstream runtime blocks Begin until the child can inherit a
+current view. A fresh Rocq extraction matched 29,612 optional and 9,552
+intersection executions of length three across four schedules. Using
+the previous adapter with the new oracle reproduced 76 divergences.
+The keys build, kernel replay and downstream native timer probe pass.
+
+The downstream reentrant-retirement fixture records a child Begin with
+an empty optional view while its parent's captured Clock is closing.
+This also occurs when a different Clock remains available. The existing
+downstream receipt check covers that behavior. A correspondence to the
+new upstream stale-inheritance rule requires a change to the direct
+runtime's Begin guard and its checked semantics.
+[Upstream lockstep](https://github.com/alpha-beta-eta/cordis-rocq/commit/ea18b01617a1f6961f3f00692a0dbcb4f26986e0) ·
+[Downstream reentrant fixture](conformance/scoped-begin-evidence.mjs)
+
 ### Finite Jelly coverage
 
 `JellyCoverageCertificate.v` checks a finite set of source requirements
