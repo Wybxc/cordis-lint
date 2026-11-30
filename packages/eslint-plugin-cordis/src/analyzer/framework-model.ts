@@ -106,11 +106,17 @@ export interface FrameworkModel {
   readonly callbackRegistrations: readonly FrameworkCallbackRegistration[]
   readonly unresolved: readonly {
     readonly site: FrameworkSourceSpan
-    readonly reason: 'open-member' | 'open-binding' | 'open-entry' | 'open-namespace'
+    readonly reason: 'open-member' | 'open-binding' | 'open-entry' | 'open-namespace' | 'open-authority'
   }[]
 }
 
 type Syntax = ReturnType<typeof effectDeclarations>
+type InvocationReferences = ReturnType<Syntax['invocationReferences']>
+type InvocationAuthority = {
+  readonly component: FrameworkSourceSpan
+  readonly phase: 'CallScope' | 'ProviderScope'
+  readonly method: 'use' | 'self'
+}
 
 interface PublicationTable {
   readonly record: FrameworkSourceSpan
@@ -222,6 +228,7 @@ class FrameworkDiscovery {
     member: string
   }[] = []
   readonly #unresolved: FrameworkModel['unresolved'][number][] = []
+  readonly #componentReferences = new Map<FrameworkSourceSpan, InvocationReferences>()
   readonly #entries = new Set<ts.CallExpression>()
   readonly #active = new Set<Callback>()
 
@@ -247,6 +254,7 @@ class FrameworkDiscovery {
   // Projections grant selected members of the same service allocation.
   #protocol(input: ts.Expression | undefined):
     | {
+        access: ts.CallExpression
         service: FrameworkSourceSpan
         shape: ProtocolShape
         invocation?: ReadonlySet<string>
@@ -259,11 +267,12 @@ class FrameworkDiscovery {
     const shape = this.#syntax.kind(allocation)
     if (typeof shape !== 'object') return
     const projection = this.#syntax.projection(allocation)
-    if (!projection) return { service: this.#span(allocation), shape }
+    if (!projection) return { access: allocation, service: this.#span(allocation), shape }
     if (!projection.base) return
     const baseShape = this.#syntax.kind(projection.base)
     if (typeof baseShape !== 'object' || baseShape.projection) return
     return {
+      access: allocation,
       service: this.#span(projection.base),
       shape: baseShape,
       invocation: new Set(projection.invoke),
@@ -441,11 +450,11 @@ class FrameworkDiscovery {
         return
       }
     }
-    this.#invocation(
-      call,
-      'scope',
-      (factory) => this.#syntax.fromScope(factory, scope, phase) === 'use',
-    )
+    this.#invocation(call, (factory) => {
+      const method = this.#syntax.fromScope(factory, scope, phase)
+      if (method === 'use' || (phase === 'ProviderScope' && method === 'self'))
+        return { component, phase, method }
+    })
   }
 
   #derivation(call: ts.CallExpression, component: FrameworkSourceSpan): void {
@@ -577,12 +586,13 @@ class FrameworkDiscovery {
 
   #invocation(
     call: ts.CallExpression,
-    family: 'scope' | 'host',
-    recognizes: (factory: ts.CallExpression) => boolean,
+    authorityOf: (factory: ts.CallExpression) => InvocationAuthority | 'host' | undefined,
   ): void {
     const access = this.#syntax.member(call.expression)
     const facade = access && this.#syntax.valueCall(access.base)
-    if (!access || !facade || !recognizes(facade)) return
+    if (!access || !facade) return
+    const authority = authorityOf(facade)
+    if (!authority) return
     const site = this.#span(call)
     const protocol = this.#protocol(facade.arguments[0])
     if (!protocol) {
@@ -590,13 +600,18 @@ class FrameworkDiscovery {
       return
     }
     const { shape, service } = protocol
-    const grant = family === 'host' ? protocol.host : protocol.invocation
+    const grant = authority === 'host' ? protocol.host : protocol.invocation
     if (
       (grant && !grant.has(access.name)) ||
-      (family === 'host' && shape.operations.has(access.name))
+      (authority === 'host' && shape.operations.has(access.name))
     ) {
       this.#unresolved.push({ site, reason: 'open-member' })
       return
+    }
+    if (authority !== 'host') {
+      const allowed = this.#isDeclaredInvocation(authority, protocol.access, !!protocol.invocation)
+      if (allowed !== true) this.#unresolved.push({ site, reason: 'open-authority' })
+      if (allowed === false) return
     }
     const registration = shape.registrations.get(access.name)
     if (registration === 'projected') {
@@ -612,6 +627,25 @@ class FrameworkDiscovery {
     ) {
       this.#invocations.push({ site, service, member: access.name })
     }
+  }
+
+  #isDeclaredInvocation(
+    { component, phase, method }: InvocationAuthority,
+    access: ts.CallExpression,
+    projected: boolean,
+  ): boolean | undefined {
+    const declarations = this.#componentReferences.get(component)
+    const dependency = declarations?.dependencies?.has(access)
+    // A projection can be declared as a dependency. Provisions use the service itself.
+    const provision = projected ? false : declarations?.provisions?.has(access)
+    if (method === 'self') return provision
+    if (phase === 'ProviderScope') {
+      if (provision || dependency === false) return false
+      if (provision === false) return dependency
+      return undefined
+    }
+    if (dependency || provision) return true
+    if (dependency === false && provision === false) return false
   }
 
   #driver(
@@ -658,12 +692,15 @@ class FrameworkDiscovery {
         if (body && !this.#entries.has(node)) {
           this.#entries.add(node)
           const component = this.#span(node)
+          this.#componentReferences.set(component, this.#syntax.invocationReferences(node))
           this.#boundary('activation', node, component, body, { scopeIndex: 0 })
           this.#scan(body, 0, 'ActivationScope', component)
         }
         if (this.#syntax.runtimeMethod(node, 'react')) this.#boundary('reaction', node, undefined)
         if (!ts.isOptionalChain(node)) {
-          this.#invocation(node, 'host', (factory) => this.#syntax.runtimeMethod(factory, 'bind'))
+          this.#invocation(node, (factory) => {
+            if (this.#syntax.runtimeMethod(factory, 'bind')) return 'host'
+          })
         }
       }
       ts.forEachChild(node, visit)

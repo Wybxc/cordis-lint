@@ -261,6 +261,10 @@ selected provider generation and transfer of an acquired lease require
 independent evidence. Missing or unmapped calls can leave coverage open.
 Callback options may share a namespace across members. The report keeps
 those lookups open until it can establish the namespace identity.
+Scoped call candidates also use the exact service or projection reference in
+the component's declared permissions. An alias of that reference works. Two
+separate projections with the same members remain distinct. When the source
+cannot establish authority, the report records `open-authority`.
 The JSON report includes a `coverage` result for the source call requirements
 the analyzer can identify. Those include private resource leases and calls
 to the installed Node process driver. The analyzer API also accepts

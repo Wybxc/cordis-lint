@@ -1785,6 +1785,18 @@ export function effectDeclarations(program: ts.Program) {
     },
     local: (call: ts.CallExpression) =>
       !ts.isOptionalChain(call) && directFactory(call.expression, provenance, origin) === 'local',
+    invocationReferences: (component: ts.CallExpression) => ({
+      dependencies: declaredServiceReferences(
+        component.arguments[0],
+        provenance,
+        new Set(['requires', 'optional']),
+      ),
+      provisions: declaredServiceReferences(
+        component.arguments[0],
+        provenance,
+        new Set(['provides', 'exports']),
+      ),
+    }),
     activation: (call: ts.CallExpression) => activationProof(call, provenance),
     handlerEntry: (call: ts.CallExpression, scope: ts.ParameterDeclaration) =>
       registeredHandler(call, { scope, symbols: scopeSymbols(scope, provenance) }, provenance),
