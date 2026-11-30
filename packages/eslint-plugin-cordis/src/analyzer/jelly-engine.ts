@@ -16,7 +16,14 @@ import {
   type JellyStartupFlow,
 } from './jelly-startup-engine.js'
 
+import {
+  prepareJellyTimers,
+  type JellyTimerDelivery,
+  type JellyTimerFlow,
+} from './jelly-timer-engine.js'
+
 export type { JellyReactionDelivery, JellyReactionEndpoint, JellyReactionFlow }
+export type { JellyTimerDelivery, JellyTimerFlow }
 export type { JellyStartupDelivery, JellyStartupFlow }
 
 export const jellyEnginePin = Object.freeze({
@@ -79,6 +86,7 @@ export interface JellyEngineRequest {
   readonly resourcePairs?: readonly JellyResourcePair[]
   readonly reactionFlows?: readonly JellyReactionFlow[]
   readonly startupFlows?: readonly JellyStartupFlow[]
+  readonly timerFlows?: readonly JellyTimerFlow[]
   readonly ignoreDependencies?: boolean
   readonly spread?: boolean
   readonly timeoutSeconds?: number
@@ -99,6 +107,8 @@ export interface JellyModeledCall extends Partial<PublicationLink> {
     | 'reaction-activation'
     | 'startup-task'
     | 'startup-acquire'
+    | 'timer-task'
+    | 'timer-operation'
   readonly site: JellySourceSpan
   readonly entry: JellySourceSpan
 }
@@ -119,6 +129,7 @@ export interface JellyEngineResult {
   readonly resourceTransfers: readonly JellyResourceTransfer[]
   readonly reactionDeliveries: readonly JellyReactionDelivery[]
   readonly startupDeliveries: readonly JellyStartupDelivery[]
+  readonly timerDeliveries: readonly JellyTimerDelivery[]
   readonly unresolved: readonly { readonly site: JellySourceSpan; readonly reason: string }[]
 }
 
@@ -492,6 +503,25 @@ async function observe(request: JellyEngineRequest): Promise<JellyEngineResult> 
       service: validSpan(service),
     })),
   }))
+  const timerFlows = (request.timerFlows ?? []).map((flow): JellyTimerFlow => ({
+    kind: flow.kind,
+    ref: flow.ref,
+    component: validSpan(flow.component),
+    activation: validSpan(flow.activation),
+    site: validSpan(flow.site),
+    entry: validSpan(flow.entry),
+    delay: validSpan(flow.delay),
+    ...(flow.options && { options: validSpan(flow.options) }),
+    operations: flow.operations.map(({ site, use, service, provision, member, entry }) => ({
+      site: validSpan(site),
+      use: validSpan(use),
+      service: validSpan(service),
+      provision: validSpan(provision),
+      member,
+      entry: validSpan(entry),
+    })),
+    signals: flow.signals.map(validSpan),
+  }))
   const endpointCalls = (endpoint: JellyReactionEndpoint) => [
     endpoint.install,
     endpoint.component,
@@ -499,6 +529,14 @@ async function observe(request: JellyEngineRequest): Promise<JellyEngineResult> 
   ]
   const requestedCalls = new Set([
     ...frameworkCalls.map(({ site }) => spanKey(site)),
+    ...timerFlows.flatMap(({ site, component, operations }) =>
+      [
+        site,
+        component,
+        ...operations.flatMap(({ site, use, service, provision }) => [site, use, service, provision]),
+      ].map(spanKey),
+    ),
+
     ...startupFlows.flatMap(({ site, component, drivers, provisions }) =>
       [
         site,
@@ -1065,6 +1103,25 @@ async function observe(request: JellyEngineRequest): Promise<JellyEngineResult> 
     },
     startupFlows,
   )
+  const timers = prepareJellyTimers(
+    {
+      solver,
+      paths,
+      functions,
+      key: spanKey,
+      span: nodeSpan,
+      native: (name, invoke) =>
+        global.canonicalizeToken(new NativeObjectToken(name, undefined, invoke)),
+      scope: scopeAt,
+      callable: (node) => global.canonicalizeToken(new FunctionToken(node)),
+      object: (token) => (token instanceof ObjectToken ? token : undefined),
+      escapeMarker: (token) =>
+        token instanceof AccessPathToken && token.ap === UnknownAccessPath.instance,
+      fields: ownDataProperties,
+      modeled: addModeled,
+    },
+    timerFlows,
+  )
   async function propagate(): Promise<void> {
     try {
       await solver.propagate('Analyzing')
@@ -1079,7 +1136,8 @@ async function observe(request: JellyEngineRequest): Promise<JellyEngineResult> 
     modeledCalls.length ||
     modeledBoundaryConstraints ||
     reactions.hasConstraints ||
-    startups.hasConstraints
+    startups.hasConstraints ||
+    timers.hasConstraints
   )
     await propagate()
   const previousCalls = modeledCalls.length
@@ -1122,6 +1180,7 @@ async function observe(request: JellyEngineRequest): Promise<JellyEngineResult> 
     }),
     reactionDeliveries,
     startupDeliveries: startups.deliveries(),
+    timerDeliveries: timers.deliveries(),
     unresolved,
   }
 }

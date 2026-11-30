@@ -715,3 +715,92 @@ test(
     }
   },
 )
+
+test(
+  'a timer entry carries its own scoped provider receiver and business arguments through Jelly',
+  { skip: !engineDir && 'Set CORDIS_JELLY_ROOT to run the pinned Jelly bridge' },
+  async () => {
+    const baseDir = await mkdtemp(join(tmpdir(), 'cordis-jelly-timer-flow-'))
+    const file = join(baseDir, 'program.mjs')
+    const service = 'defineService("service", {})'
+    const member = 'run(work) { this.hook(); work() }'
+    const provision = 'ctx.provide(Service, { ' + member + ', hook })'
+    const use = 'scope.use(Service)'
+    const operation = use + '.run(argument)'
+    const entry = '(scope) => { ' + operation + '; return scope.signal }'
+    const options = '{ ref: false }'
+    const registration = 'ctx.interval(123, ' + entry + ', ' + options + ')'
+    const activation = '(ctx) => { ' + registration + ' }'
+    const component = 'define({}, ' + activation + ')'
+    const source = [
+      'const define = () => ({})',
+      'const defineService = () => ({})',
+      'const Service = ' + service,
+      'function argument() {}',
+      'function hook() {}',
+      'define({ exports: [Service] }, ctx => { ' + provision + ' })',
+      component,
+    ].join('\n')
+    await writeFile(file, source)
+    const span = (text) => {
+      const start = source.indexOf(text)
+      assert.ok(start >= 0 && start === source.lastIndexOf(text), text)
+      return { file, start, end: start + text.length }
+    }
+    const scopeOperation = {
+      site: span(operation),
+      use: span(use),
+      service: span(service),
+      provision: span(provision),
+      member: 'run',
+      entry: span(member),
+    }
+    const timer = {
+      component: span(component),
+      activation: span(activation),
+      site: span(registration),
+      entry: span(entry),
+      kind: 'interval',
+      delay: span('123'),
+      ref: false,
+      options: span(options),
+      operations: [scopeOperation],
+      signals: [span('scope.signal')],
+    }
+    async function run(flow) {
+      return analyzeJelly({
+        engineDir,
+        baseDir,
+        entries: [file],
+        timerFlows: [flow],
+        queries: [timer.site, scopeOperation.site, span('work()'), span('this.hook()')],
+      })
+    }
+    try {
+      const report = await run(timer)
+      assert.equal(report.diagnostics.incomplete, false)
+      assert.equal(report.timerDeliveries[0].status, 'flowed')
+      assert.equal(report.timerDeliveries[0].operations[0].status, 'flowed')
+      assert.deepEqual(
+        report.augmented.map(({ targets }) => targets.map(({ start }) => start)),
+        [
+          [timer.entry.start],
+          [scopeOperation.entry.start],
+          [span('function argument() {}').start],
+          [span('function hook() {}').start],
+        ],
+      )
+      const wrongRef = await run({ ...timer, ref: true })
+      assert.equal(wrongRef.timerDeliveries[0].status, 'open')
+      assert.equal(wrongRef.timerDeliveries[0].operations[0].status, 'open')
+      const wrongMember = await run({
+        ...timer,
+        operations: [{ ...scopeOperation, member: 'missing' }],
+      })
+      assert.equal(wrongMember.timerDeliveries[0].status, 'flowed')
+      assert.equal(wrongMember.timerDeliveries[0].operations[0].status, 'open')
+    } finally {
+      await rm(baseDir, { recursive: true, force: true })
+    }
+  },
+)

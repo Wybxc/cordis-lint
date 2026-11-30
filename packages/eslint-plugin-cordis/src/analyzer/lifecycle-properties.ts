@@ -244,6 +244,12 @@ export const lifecyclePropertyCatalog = Object.freeze({
     'The source site uses a host lifecycle wait in a phase covered by its host guard.',
     'host-orchestration',
   ),
+  'timer-ownership': property(
+    'theorem-certification',
+    'One authored managed timer callback and its scoped operation sites',
+    'Supported routes identify the exact callback and provider members conditional on timer admission and the selected provider.',
+    'timer',
+  ),
   'startup-ownership': property(
     'theorem-certification',
     'One authored startup task and its owned resource and staging sites',
@@ -303,6 +309,7 @@ export interface ClassifiedLifecycleObligation {
     | 'protected-file-handoff'
     | 'admitted-reaction-source-routes'
     | 'admitted-startup-source-routes'
+    | 'admitted-timer-source-routes'
     | 'abandoned-file-handoff-witness'
     | 'native-release-witness'
     | 'source-joined-work-at-site'
@@ -344,6 +351,8 @@ function claimOf(obligation: AnalysisObligation): ClassifiedLifecycleObligation[
       }
     case 'reaction-source-route':
       return 'admitted-reaction-source-routes'
+    case 'timer-source-route':
+      return 'admitted-timer-source-routes'
     case 'startup-source-route':
       return 'admitted-startup-source-routes'
     case 'managed-staged-rollback':

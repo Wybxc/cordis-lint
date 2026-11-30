@@ -164,6 +164,48 @@ node evaluation/jelly-lifecycle/startup-compare.mjs \
   --candidate-output /tmp/jelly-cordis-notebook-startup-candidates.json
 ```
 
+## Notebook managed timer delivery
+
+The comparison analyzes the unchanged Notebook application. Its observer periodically
+flushes pending notes, reads the SQLite generation through `scope.use(Notes)`, and passes
+the timer's abort signal to the configured flush callback. The source-side demands
+identify the observer activation, the interval call and callback, the configured delay
+and `ref: false`, and the precise `generation` implementation in `startup.provide(Notes, …)`.
+
+| Layer                  | Exact authored targets | Timer route result                                |
+| ---------------------- | ---------------------: | ------------------------------------------------- |
+| A · source analyzer    |            Unavailable | Timer callback lifetime and host work are Unknown |
+| B · raw Jelly          |                    1/2 | Callback candidate found, provider target Unknown |
+| C · Cordis candidates  |                    2/2 | Callback and scoped provider delivery are modeled |
+| D · audited refinement |             2/2 from C | Verified conditional on the exact admitted timer  |
+
+The result concerns delivery through the admitted timer scope and the captured provider
+view. The flush callback's completion, the scheduler's wall-clock progress, and delivery
+of any particular native notification remain separate obligations. The comparison
+opens each typed delivery in turn, substitutes a delay site, ref option, member, and
+provider declaration, and removes the typed provider edge. The ordinary candidate
+graph stays the same. Each control returns Unknown at the affected slot. C measures
+the project inspection, including report assembly. D measures the audit and
+refinement using the existing candidate graph.
+
+The runtime probe runs separately against SQLite and loopback HTTP. The old observer
+starts flushing note 1 and holds its exact SQLite generation across a restart request.
+A second note waits through several timer periods before the old observer flushes it
+at shutdown. The old accepted callback acknowledges before the timer token is withdrawn
+and the old database closes. The replacement observer binds the new SQLite generation
+and flushes note 3. A native timeout control starts retirement after Node selects a
+notification and verifies that the retired callback never enters. A failed activation
+records a timer without publishing or arming it. A live peer still receives its single
+notification. These are runtime observations alongside the static comparison.
+[Managed timer replay](../../verification/README.md)
+
+```sh
+pnpm build
+node evaluation/jelly-lifecycle/timer-compare.mjs \
+  --jelly /absolute/path/to/jelly --output /tmp/jelly-cordis-notebook-timers.json \
+  --candidate-output /tmp/jelly-cordis-notebook-timer-candidates.json
+```
+
 ## Audit source call coverage
 
 ```sh

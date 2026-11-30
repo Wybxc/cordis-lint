@@ -1,15 +1,19 @@
 import type {
   EngineAllocationToken,
-  EngineFunctionToken,
   EngineNativeCall,
   EngineNode,
-  EngineOperations,
-  EnginePath,
-  EngineSolver,
   EngineToken,
   EngineVariable,
   JellySourceSpan,
 } from './jelly-engine.js'
+import {
+  bindOwnedEntry,
+  callableParameters,
+  plainArguments,
+  type JellyBoundCall,
+  type OwnedEntryCandidate,
+  type OwnedEntryEngine,
+} from './jelly-owned-entry.js'
 
 export interface JellyStartupDriver {
   readonly site: JellySourceSpan
@@ -46,18 +50,10 @@ export interface JellyStartupDelivery extends JellyStartupFlow {
   readonly reason?: string
 }
 
-type Call = { readonly path: EnginePath; readonly operation: EngineOperations }
-
-interface StartupEngine {
-  readonly solver: EngineSolver
-  readonly paths: ReadonlyMap<string, Call | null>
-  readonly functions: ReadonlyMap<string, EngineNode | null>
-  readonly key: (span: JellySourceSpan) => string
+interface StartupEngine extends OwnedEntryEngine {
   readonly span: (node: EngineNode) => JellySourceSpan | undefined
   readonly native: (name: string, invoke?: (call: EngineNativeCall) => void) => EngineToken
-  readonly callable: (node: EngineNode) => EngineFunctionToken
   readonly object: (token: EngineToken) => EngineAllocationToken | undefined
-  readonly escapeMarker: (token: EngineToken) => boolean
   readonly fields: (node: EngineNode | undefined) => Map<string, EngineNode> | undefined
   readonly fulfillment: (
     input: EngineVariable,
@@ -72,24 +68,6 @@ interface StartupEngine {
     site: JellySourceSpan,
     entry: JellySourceSpan,
   ) => void
-}
-
-function argsOf(call: Call | null | undefined, count: number): readonly EngineNode[] | undefined {
-  const node = call?.path.node
-  if (
-    node?.type === 'CallExpression' &&
-    node.arguments?.length === count &&
-    node.arguments.every(({ type }) => type !== 'SpreadElement')
-  )
-    return node.arguments
-}
-
-function callableParameter(node: EngineNode, count: number): boolean {
-  return (
-    !node.generator &&
-    node.params?.length === count &&
-    node.params.every(({ type }) => type === 'Identifier' || type === 'ObjectPattern')
-  )
 }
 
 interface DriverCandidates {
@@ -110,8 +88,7 @@ interface StartupCandidates {
   readonly flow: JellyStartupFlow
   readonly drivers: Map<string, DriverCandidates>
   readonly provisions: Map<string, ProvisionCandidate>
-  entered: boolean
-  reason?: string
+  entry: OwnedEntryCandidate
 }
 
 /** Model startup delivery separately from the runtime's readiness and retirement receipts. */
@@ -123,13 +100,13 @@ export function prepareJellyStartups(bridge: StartupEngine, flows: readonly Jell
   const services = new Map<string, EngineToken>()
   const sources = new Set<string>()
   const call = (site: JellySourceSpan) => paths.get(key(site))
-  const exp = (record: Call, node: EngineNode) => record.operation.expVar(node, record.path)
+  const exp = (record: JellyBoundCall, node: EngineNode) => record.operation.expVar(node, record.path)
   const knownService = (site: JellySourceSpan): EngineToken | undefined => {
     const id = key(site)
     const known = services.get(id)
     if (known) return known
     const record = call(site)
-    if (!record || !argsOf(record, 2)) return
+    if (!record || plainArguments(record)?.length !== 2) return
     const result = exp(record, record.path.node)
     if (!result) return
     const token = native('cordis:startup-service:' + id)
@@ -151,35 +128,16 @@ export function prepareJellyStartups(bridge: StartupEngine, flows: readonly Jell
         { provision, token: knownService(provision.service), delivered: false },
       ]),
     )
-    const route: StartupCandidates = { flow, drivers, provisions, entered: false }
-    pending.push(route)
-    const start = call(flow.site)
-    const definition = call(flow.component)
-    const startArgs = argsOf(start, 1)
-    const definitionArgs = argsOf(definition, 2)
-    const activation = functions.get(key(flow.activation))
-    const task = functions.get(key(flow.entry))
-    if (
-      sources.has(keyOfStart) ||
-      !start ||
-      !startArgs ||
-      !definition ||
-      !definitionArgs ||
-      !activation ||
-      !task ||
-      !callableParameter(task, 1) ||
-      global.functionInfos.get(activation) !== global.getEnclosingFunctionOrModule(start.path)
-    ) {
-      route.reason = 'Could not bind the startup task to its exact activation.'
+    if (sources.has(keyOfStart)) {
+      pending.push({
+        flow,
+        drivers,
+        provisions,
+        entry: { entered: false, reason: 'The startup source was ambiguous.' },
+      })
       continue
     }
     sources.add(keyOfStart)
-    const activationValue = exp(definition, definitionArgs[1])
-    const taskValue = exp(start, startArgs[0])
-    if (!activationValue || !taskValue) {
-      route.reason = 'The startup or activation callback operand was unavailable.'
-      continue
-    }
     const scope = native('cordis:startup-scope:' + keyOfStart)
     const acquire = native('cordis:startup-acquire:' + keyOfStart, (nativeCall) => {
       const { path, callArgs, op } = nativeCall
@@ -198,8 +156,10 @@ export function prepareJellyStartups(bridge: StartupEngine, flows: readonly Jell
         !members.has('release') ||
         !left ||
         !right ||
-        (!callableParameter(left, 0) && !callableParameter(left, 1)) ||
-        !callableParameter(right, 1)
+        !callableParameters(left) ||
+        left.params!.length > 1 ||
+        !callableParameters(right) ||
+        right.params!.length !== 1
       ) {
         candidate.reason = 'The authored acquisition did not have an exact own driver table.'
         return
@@ -310,54 +270,21 @@ export function prepareJellyStartups(bridge: StartupEngine, flows: readonly Jell
     })
     solver.addTokenConstraint(acquire, vp.objPropVar(scope, 'acquire'))
     solver.addTokenConstraint(provide, vp.objPropVar(scope, 'provide'))
-    const activationToken = callable(activation)
-    const taskToken = callable(task)
-    let activationBound = false
-    let taskBound = false
-    const enter = () => {
-      if (!activationBound || !taskBound || route.entered || route.reason) return
-      route.entered = true
-      start.operation.callFunctionTokenBound(
-        taskToken,
-        undefined,
-        global.getEnclosingFunctionOrModule(start.path),
-        [scope],
-        undefined,
-        false,
-        start.path,
-        { native: true },
-      )
-      bridge.modeled('startup-task', flow.site, flow.entry)
-    }
-    solver.addForAllTokensConstraint(
-      activationValue,
-      65522,
-      { n: start.path.node, t: activationToken },
-      (token) => {
-        if (token === activationToken) {
-          activationBound = true
-          enter()
-        } else if (!bridge.escapeMarker(token))
-          route.reason ??= 'The activation callback had an extra candidate.'
-      },
+    const entry = bindOwnedEntry(
+      bridge,
+      flow,
+      scope,
+      [65522, 65521],
+      (_registration, args, task) =>
+        args.length === 1 && task.params?.length === 1 ? args[0] : undefined,
+      () => bridge.modeled('startup-task', flow.site, flow.entry),
     )
-    solver.addForAllTokensConstraint(
-      taskValue,
-      65521,
-      { n: start.path.node, t: taskToken },
-      (token) => {
-        if (token === taskToken) {
-          taskBound = true
-          enter()
-        } else if (!bridge.escapeMarker(token))
-          route.reason ??= 'The startup callback had an extra candidate.'
-      },
-    )
+    pending.push({ flow, drivers, provisions, entry })
   }
   return {
     hasConstraints: sources.size > 0,
     deliveries(): JellyStartupDelivery[] {
-      return pending.map(({ flow, drivers, provisions, entered, reason }) => ({
+      return pending.map(({ flow, drivers, provisions, entry: { entered, reason } }) => ({
         ...flow,
         status: entered && !reason ? 'flowed' : 'open',
         drivers: [...drivers.values()].map(({ driver, entered, values, reason, fulfillmentReason }) => {

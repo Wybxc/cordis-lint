@@ -67,3 +67,6 @@ jobs:
       - run: >-
           node evaluation/jelly-lifecycle/compare.mjs --jelly .jelly-engine --with-agent
           --with-agent-fault --output /tmp/jelly-cordis.json
+      - run: >-
+          node evaluation/jelly-lifecycle/timer-compare.mjs --jelly .jelly-engine
+          --output /tmp/jelly-cordis-notebook-timers.json

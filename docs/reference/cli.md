@@ -293,6 +293,16 @@ non-thenable fresh lease under standard Promise semantics. Runtime
 receipts establish whether readiness was reached or cleanup occurred.
 [Reproduce the Notebook startup comparison](../../evaluation/jelly-lifecycle/README.md)
 
+Add `--timers` to audit managed `ctx.timeout` and `ctx.interval` callbacks.
+The audit identifies the authored callback and supported provider calls through
+its invocation scope. CL6016 identifies a missing source or candidate role.
+A verified route is conditional on the exact Cordis API, a delay accepted by
+the runtime, and runtime admission with the identified provider. An admitted
+callback may continue using its pinned provider during retirement. Runtime
+receipts determine whether a notification was admitted, which generation it
+held, and when cleanup completed.
+[Reproduce the Notebook timer comparison](../../evaluation/jelly-lifecycle/README.md)
+
 ## Inspect a direct-effects assembly
 
 `inspect --effects` takes a TypeScript project and an entry relative to its configuration file.

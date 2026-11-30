@@ -33,6 +33,7 @@ const sourceCodes = {
   EFFECTS_JELLY_PUBLICATION_COVERAGE: 'CL6013',
   EFFECTS_JELLY_REACTION_COVERAGE: 'CL6014',
   EFFECTS_JELLY_STARTUP_COVERAGE: 'CL6015',
+  EFFECTS_JELLY_TIMER_COVERAGE: 'CL6016',
 } as const
 
 export const sourceDiagnosticCatalog: Readonly<Record<string, { title: string; description: string }>> =
@@ -172,6 +173,11 @@ export const sourceDiagnosticCatalog: Readonly<Record<string, { title: string; d
       title: 'Incomplete Jelly coverage for startup ownership',
       description:
         'Establish the exact startup callback, driver acquisition, release route and service staging sites.',
+    },
+    CL6016: {
+      title: 'Incomplete Jelly coverage for a managed timer',
+      description:
+        'Establish the exact timer callback and the provider routes reached through its admitted scope.',
     },
   }
 
@@ -538,6 +544,28 @@ export interface ReactionAttachmentObligation extends AnalysisLocation {
   readonly evidence: ReactionSourceRouteEvidence
 }
 
+type TimerSourceRouteEvidence = {
+  readonly kind: 'timer-source-route'
+  readonly coveredSlots: number
+  readonly requiredSlots: number
+} & (
+  | {
+      readonly conditionalOn: 'runtime-admits-exact-timer'
+      readonly assumptions: readonly [
+        'exact-cordis-api',
+        'runtime-validated-timer-delay',
+        'runtime-selects-authored-provider',
+      ]
+    }
+  | { readonly missing: 'source' | 'timer-task' | 'timer-operation' }
+)
+
+export interface TimerOwnershipObligation extends AnalysisLocation {
+  readonly kind: 'timer-ownership'
+  readonly verdict: 'verified' | 'unknown'
+  readonly evidence: TimerSourceRouteEvidence
+}
+
 export interface StartupOwnershipObligation extends AnalysisLocation {
   readonly kind: 'startup-ownership'
   readonly verdict: 'verified' | 'unknown'
@@ -545,6 +573,7 @@ export interface StartupOwnershipObligation extends AnalysisLocation {
 }
 
 export type AnalysisObligation =
+  | TimerOwnershipObligation
   | StartupOwnershipObligation
   | ReactionAttachmentObligation
   | PlanObligation
@@ -695,7 +724,11 @@ export function planObligation(
 }
 
 function freezeObligation(item: AnalysisObligation): AnalysisObligation {
-  if (item.kind === 'reaction-attachment' || item.kind === 'startup-ownership') {
+  if (
+    item.kind === 'reaction-attachment' ||
+    item.kind === 'startup-ownership' ||
+    item.kind === 'timer-ownership'
+  ) {
     Object.freeze(item.evidence)
     return Object.freeze(item)
   }

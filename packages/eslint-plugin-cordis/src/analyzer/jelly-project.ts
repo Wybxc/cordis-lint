@@ -24,6 +24,7 @@ import {
   refineStartups,
   type StartupRefinement,
 } from './jelly-startup-coverage.js'
+import { inspectTimerCoverage, refineTimers, type TimerRefinement } from './jelly-timer-coverage.js'
 import { analyzePreparedEffectsProject, parseProject, position } from './project.js'
 import {
   report,
@@ -41,6 +42,7 @@ export interface JellyProjectOptions {
   readonly publications?: boolean
   readonly reactions?: boolean
   readonly startups?: boolean
+  readonly timers?: boolean
   readonly providers?: readonly {
     readonly source: string
     readonly component: string
@@ -110,10 +112,12 @@ export async function analyzeJellyEffectsProject(config: string, options: JellyP
   type Route =
     | { readonly kind: 'reaction'; readonly decision: ReactionRefinement }
     | { readonly kind: 'startup'; readonly decision: StartupRefinement }
+    | { readonly kind: 'timer'; readonly decision: TimerRefinement }
   const sourceRoutes = new Map<string, Route[]>()
   const routes: readonly Route[] = [
     ...inspection.reactions.map((decision) => ({ kind: 'reaction', decision }) as const),
     ...inspection.startups.map((decision) => ({ kind: 'startup', decision }) as const),
+    ...inspection.timers.map((decision) => ({ kind: 'timer', decision }) as const),
   ]
   for (const route of routes) {
     const path = route.decision.source.site.file
@@ -201,7 +205,7 @@ export async function analyzeJellyEffectsProject(config: string, options: JellyP
                   : { missing: decision.missing }),
               },
             })
-          } else {
+          } else if (kind === 'startup') {
             obligations.push({
               ...location,
               kind: 'startup-ownership',
@@ -209,6 +213,19 @@ export async function analyzeJellyEffectsProject(config: string, options: JellyP
               evidence: {
                 ...summary,
                 kind: 'startup-source-route',
+                ...(decision.verdict === 'verified'
+                  ? { conditionalOn: decision.conditionalOn, assumptions: decision.assumptions }
+                  : { missing: decision.missing }),
+              },
+            })
+          } else {
+            obligations.push({
+              ...location,
+              kind: 'timer-ownership',
+              verdict: decision.verdict,
+              evidence: {
+                ...summary,
+                kind: 'timer-source-route',
                 ...(decision.verdict === 'verified'
                   ? { conditionalOn: decision.conditionalOn, assumptions: decision.assumptions }
                   : { missing: decision.missing }),
@@ -222,7 +239,9 @@ export async function analyzeJellyEffectsProject(config: string, options: JellyP
                   code:
                     kind === 'reaction'
                       ? 'EFFECTS_JELLY_REACTION_COVERAGE'
-                      : 'EFFECTS_JELLY_STARTUP_COVERAGE',
+                      : kind === 'startup'
+                        ? 'EFFECTS_JELLY_STARTUP_COVERAGE'
+                        : 'EFFECTS_JELLY_TIMER_COVERAGE',
                   path: [],
                   message:
                     'reason' in decision.source
@@ -291,8 +310,14 @@ async function inspectProject(config: string, options: JellyProjectOptions) {
     }
     return diskHashes.get(span.file) === span.sha256
   }
+  const timers = options.timers ? inspectTimerCoverage(program) : undefined
+  const timerOperations = new Set(
+    timers?.flows.flatMap(({ operations }) => operations.map(({ site }) => spanKey(site))),
+  )
   const targets = new Map<string, FrameworkSourceSpan>()
   const candidates = model.calls.flatMap((call) => {
+    if (call.kind === 'provider-operation' && timerOperations.has(spanKey(call.site))) return []
+
     const site = authenticate(call.site)
     const entry = authenticate(call.entry)
     const publication =
@@ -339,6 +364,7 @@ async function inspectProject(config: string, options: JellyProjectOptions) {
     ...(publications?.demands ?? []),
     ...(reactions?.demands ?? []),
     ...(startups?.demands ?? []),
+    ...(timers?.demands ?? []),
   ]
   const sites = [
     ...candidates.map(({ site }) => site),
@@ -389,6 +415,27 @@ async function inspectProject(config: string, options: JellyProjectOptions) {
           ].every(queryable),
       ),
     }),
+    ...(timers && {
+      timerFlows: timers.flows.filter(
+        ({ site, entry, component, activation, delay, options, operations, signals }) =>
+          [
+            site,
+            entry,
+            component,
+            activation,
+            delay,
+            ...(options ? [options] : []),
+            ...signals,
+            ...operations.flatMap(({ site, use, service, provision, entry }) => [
+              site,
+              use,
+              service,
+              provision,
+              entry,
+            ]),
+          ].every(queryable),
+      ),
+    }),
     ...(options.timeoutSeconds !== undefined && { timeoutSeconds: options.timeoutSeconds }),
   })
   const refined = new Set<string>()
@@ -415,6 +462,7 @@ async function inspectProject(config: string, options: JellyProjectOptions) {
       publications: refinePublications(publications?.publications ?? [], coverage),
       reactions: refineReactions(reactions?.reactions ?? [], coverage),
       startups: refineStartups(startups?.startups ?? [], coverage),
+      timers: refineTimers(timers?.timers ?? [], coverage),
     },
   }
 }

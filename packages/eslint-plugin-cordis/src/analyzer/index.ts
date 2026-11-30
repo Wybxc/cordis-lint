@@ -159,3 +159,11 @@ export type {
   JellyStartupFlow,
   JellyStartupProvision,
 } from './jelly-startup-engine.js'
+
+export {
+  inspectTimerCoverage,
+  refineTimers,
+  type TimerRefinement,
+  type TimerSource,
+} from './jelly-timer-coverage.js'
+export type { JellyTimerDelivery, JellyTimerFlow, JellyTimerOperation } from './jelly-timer-engine.js'

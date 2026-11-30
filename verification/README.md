@@ -1875,3 +1875,13 @@ staging. A closed attempt cannot publish, and a late acquired token stays
 owned through the accepted release or leak outcome. Physical cleanup
 depends on the driver's host behavior.
 [Notebook startup experiment](../evaluation/jelly-lifecycle/README.md)
+
+`JellyTimerDecision.v` relates an authenticated timer callback and each
+authored operation role to a separately interpreted physical registration.
+An accepted delivery binds the timer owner and its captured generations.
+A cancelled timer or a retiring owner refuses delivery. An admitted operation
+uses the provider selected in the captured view, and release requires an
+accepted acknowledgement for the admitted call. Connecting source roles and
+the physical registration requires independent evidence about the runtime
+instrumentation.
+[Notebook timer experiment](../evaluation/jelly-lifecycle/README.md)

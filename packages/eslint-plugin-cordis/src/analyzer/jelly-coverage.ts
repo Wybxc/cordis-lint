@@ -21,6 +21,8 @@ export type JellyCoverageRelation =
   | 'startup-acquire'
   | 'startup-release'
   | 'startup-provision'
+  | 'timer-task'
+  | 'timer-operation'
 
 export interface JellyCoverageSlot {
   readonly site: JellySourceSpan
@@ -34,6 +36,7 @@ export type JellyCoverageEvidence =
       readonly target: JellySourceSpan
       readonly lease?: JellySourceSpan
       readonly member?: string
+      readonly timer?: { readonly kind: 'interval' | 'timeout'; readonly ref: boolean }
     }
   | { readonly kind: 'open'; readonly reason: string }
 
@@ -123,6 +126,7 @@ function group(facts: readonly JellyCoverageDemand[]) {
             jellySpanKey(evidence.target),
             evidence.lease && jellySpanKey(evidence.lease),
             evidence.member,
+            evidence.timer && [evidence.timer.kind, evidence.timer.ref],
           ])
         : 'open'
     row.facts.set(identity, evidence)
@@ -177,22 +181,65 @@ export function projectJellyCoverage(
       continue
     }
     const site = jellySpanKey(slot.site)
-    if (slot.relation.startsWith('startup-')) {
-      const same = (candidate: JellySourceSpan, callers: readonly JellySourceSpan[]) =>
-        jellySpanKey(candidate) === site && jellySlotKey({ ...slot, callers }) === jellySlotKey(slot)
-      const typedCall = (kind: 'startup-task' | 'startup-acquire', target: JellySourceSpan) => {
-        const location = locations.get(site)
-        return (
-          location?.status === 'mapped' &&
-          location.targets.some((span) => jellySpanKey(span) === jellySpanKey(target)) &&
-          engine.modeledCalls.some(
-            ({ kind: relation, site: found, entry }) =>
-              relation === kind &&
-              jellySpanKey(found) === site &&
-              jellySpanKey(entry) === jellySpanKey(target),
-          )
+    const context = jellySlotKey(slot)
+    const same = (candidate: JellySourceSpan, callers: readonly JellySourceSpan[]) =>
+      jellySpanKey(candidate) === site && jellySlotKey({ ...slot, callers }) === context
+    const typedCall = (
+      kind: JellyEngineResult['modeledCalls'][number]['kind'],
+      target: JellySourceSpan,
+    ) => {
+      const location = locations.get(site)
+      const targetKey = jellySpanKey(target)
+      return (
+        location?.status === 'mapped' &&
+        location.targets.some((span) => jellySpanKey(span) === targetKey) &&
+        engine.modeledCalls.some(
+          ({ kind: relation, site: source, entry }) =>
+            relation === kind && jellySpanKey(source) === site && jellySpanKey(entry) === targetKey,
         )
+      )
+    }
+    if (slot.relation === 'timer-task' || slot.relation === 'timer-operation') {
+      for (const delivery of engine.timerDeliveries ?? []) {
+        const { component, activation, delay, options, kind, ref, entry } = delivery
+        if (slot.relation === 'timer-task') {
+          if (!same(delivery.site, [component, activation, delay, ...(options ? [options] : [])]))
+            continue
+          if (delivery.status === 'flowed' && typedCall('timer-task', entry))
+            result.push({ ...slot, evidence: { kind: 'known', target: entry, timer: { kind, ref } } })
+          else if (delivery.reason)
+            result.push({ ...slot, evidence: { kind: 'open', reason: delivery.reason } })
+        } else {
+          for (const operation of delivery.operations) {
+            if (
+              !same(operation.site, [
+                delivery.site,
+                entry,
+                operation.use,
+                operation.service,
+                operation.provision,
+              ])
+            )
+              continue
+            if (
+              delivery.status === 'flowed' &&
+              operation.status === 'flowed' &&
+              typedCall('timer-operation', operation.entry)
+            ) {
+              result.push({
+                ...slot,
+                evidence: { kind: 'known', target: operation.entry, member: operation.member },
+              })
+            } else {
+              const reason = operation.reason ?? delivery.reason
+              if (reason) result.push({ ...slot, evidence: { kind: 'open', reason } })
+            }
+          }
+        }
       }
+      continue
+    }
+    if (slot.relation.startsWith('startup-')) {
       for (const delivery of engine.startupDeliveries ?? []) {
         if (delivery.status !== 'flowed') continue
         const scope = [delivery.site, delivery.entry]
@@ -249,24 +296,12 @@ export function projectJellyCoverage(
             : undefined
     if (role) {
       for (const delivery of engine.reactionDeliveries ?? []) {
-        if (
-          jellySpanKey(delivery.site) !== site ||
-          jellySlotKey({ ...slot, callers: reactionCallerPath(delivery, role) }) !== jellySlotKey(slot)
-        )
-          continue
+        if (!same(delivery.site, reactionCallerPath(delivery, role))) continue
         const target = role === 'activation' ? delivery.entry : delivery[role].component
         const targetKey = jellySpanKey(target)
-        const location = locations.get(site)
         const retained =
           role === 'activation'
-            ? location?.status === 'mapped' &&
-              location.targets.some((span) => jellySpanKey(span) === targetKey) &&
-              engine.modeledCalls.some(
-                ({ kind, site: source, entry }) =>
-                  kind === 'reaction-activation' &&
-                  jellySpanKey(source) === site &&
-                  jellySpanKey(entry) === targetKey,
-              )
+            ? typedCall('reaction-activation', target)
             : (role === 'owner' ? delivery.ownerCandidates : delivery.subjectCandidates)?.some(
                 (span) => jellySpanKey(span) === targetKey,
               )

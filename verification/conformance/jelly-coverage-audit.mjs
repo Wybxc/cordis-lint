@@ -17,6 +17,7 @@ import {
 } from '../../packages/eslint-plugin-cordis/lib/analyzer/index.js'
 import { inspectReactionCoverage } from '../../packages/eslint-plugin-cordis/lib/analyzer/jelly-reaction-coverage.js'
 import { inspectStartupCoverage } from '../../packages/eslint-plugin-cordis/lib/analyzer/jelly-startup-coverage.js'
+import { inspectTimerCoverage } from '../../packages/eslint-plugin-cordis/lib/analyzer/jelly-timer-coverage.js'
 import { agentSubjects } from '../../evaluation/jelly-lifecycle/agent-control.mjs'
 import {
   providerEntry,
@@ -84,6 +85,7 @@ function encodeCoverage(demands, proposed) {
         spanIdentity(evidence.target),
         evidence.lease && spanIdentity(evidence.lease),
         evidence.member,
+        evidence.timer && [evidence.timer.kind, evidence.timer.ref],
       ]),
     )
     if (isDemand) allowed.get(slot).add(target)
@@ -749,10 +751,9 @@ function reactionFixtures(capture) {
   }))
 }
 
-function startupFixtures(capture) {
-  assert.equal(capture.kind, 'jelly-candidates', 'Use a candidates --startups JSON capture.')
-  assert.equal(capture.engine?.diagnostics?.incomplete, false, 'The Notebook engine is incomplete.')
-  const authored = 'examples/lifecycle-effects/app.ts'
+const notebookSource = 'examples/lifecycle-effects/app.ts'
+
+function notebookProgram() {
   const config = join(root, 'examples/lifecycle-effects/tsconfig.json')
   const loaded = ts.readConfigFile(config, ts.sys.readFile)
   assert.equal(loaded.error, undefined)
@@ -770,7 +771,39 @@ function startupFixtures(capture) {
     projectReferences: parsed.projectReferences,
   })
   assert.deepEqual(ts.getPreEmitDiagnostics(program), [])
-  const { startups } = inspectStartupCoverage(program)
+  return program
+}
+
+function authenticateNotebookDelivery(deliveries, role) {
+  const localFile = realpathSync(join(root, notebookSource))
+  const source = readFileSync(localFile, 'utf8')
+  const digest = createHash('sha256').update(source).digest('hex')
+  const captured = deliveries.filter(({ site }) =>
+    site.file.replaceAll('\\', '/').endsWith('/' + notebookSource),
+  )
+  assert.equal(captured.length, 1, 'Expected one Notebook ' + role + ' candidate.')
+  const [delivery] = captured
+  const authenticate = (span) => {
+    assert.equal(span.file, delivery.site.file, 'A captured span crossed the Notebook source.')
+    assert.equal(span.sha256, digest, 'The captured span has a stale hash.')
+    assert.ok(
+      Number.isSafeInteger(span.start) &&
+        Number.isSafeInteger(span.end) &&
+        0 <= span.start &&
+        span.start < span.end &&
+        span.end <= source.length,
+      'The captured span is outside the authored source.',
+    )
+    return { ...span, file: localFile }
+  }
+
+  return { delivery, authenticate }
+}
+
+function startupFixtures(capture) {
+  assert.equal(capture.kind, 'jelly-candidates', 'Use a candidates --startups JSON capture.')
+  assert.equal(capture.engine?.diagnostics?.incomplete, false, 'The Notebook engine is incomplete.')
+  const { startups } = inspectStartupCoverage(notebookProgram())
   const supported = startups.filter(({ flow }) => flow !== undefined)
   assert.equal(supported.length, 1, 'Expected one authored Notebook startup task.')
   const [{ demands, flow }] = supported
@@ -782,29 +815,11 @@ function startupFixtures(capture) {
   assert.equal(new Set(demands.map(slotKey)).size, roles.length)
 
   // Rebuild the four demands before reading the captured candidate observations.
-  const localFile = realpathSync(join(root, authored))
-  const source = readFileSync(localFile, 'utf8')
-  const digest = createHash('sha256').update(source).digest('hex')
-  const captured = capture.engine.startupDeliveries.filter(({ site }) =>
-    site.file.replaceAll('\\', '/').endsWith('/' + authored),
+  const { delivery: captured, authenticate } = authenticateNotebookDelivery(
+    capture.engine.startupDeliveries,
+    'startup',
   )
-  assert.equal(captured.length, 1, 'Expected the Notebook startup candidate.')
-  const capturedFile = captured[0].site.file
-  const authenticate = (span) => {
-    assert.equal(span.file, capturedFile, 'A startup span crossed the Notebook source.')
-    assert.equal(span.sha256, digest, 'The captured startup span has a stale hash.')
-    assert.ok(
-      Number.isSafeInteger(span.start) &&
-        Number.isSafeInteger(span.end) &&
-        0 <= span.start &&
-        span.start < span.end &&
-        span.end <= source.length,
-      'The captured startup span is outside the authored source.',
-    )
-    return { ...span, file: localFile }
-  }
-
-  const { component, activation, site, entry, drivers, provisions, ...status } = captured[0]
+  const { component, activation, site, entry, drivers, provisions, ...status } = captured
   const delivery = {
     ...status,
     component: authenticate(component),
@@ -837,7 +852,7 @@ function startupFixtures(capture) {
   assert.notEqual(targetKey(driver.lease), targetKey(driver.acquire))
   const engine = {
     ...rebaseCandidateCalls(capture.engine, (span) =>
-      span.file === capturedFile ? authenticate(span) : span,
+      span.file === captured.site.file ? authenticate(span) : span,
     ),
     startupDeliveries: [delivery],
   }
@@ -920,6 +935,142 @@ function startupFixtures(capture) {
   }))
 }
 
+function timerFixtures(capture) {
+  assert.equal(capture.kind, 'jelly-candidates', 'Use a candidates --timers JSON capture.')
+  assert.equal(capture.engine?.diagnostics?.incomplete, false, 'The Notebook engine is incomplete.')
+  const { timers } = inspectTimerCoverage(notebookProgram())
+  const supported = timers.filter(({ flow }) => flow !== undefined)
+  assert.equal(supported.length, 1, 'Expected one authored Notebook timer.')
+  const [{ demands, flow }] = supported
+  const roles = ['timer-task', 'timer-operation']
+  assert.deepEqual(
+    demands.map(({ relation }) => relation),
+    roles,
+  )
+  assert.equal(new Set(demands.map(slotKey)).size, roles.length)
+  assert.deepEqual(demands[0].evidence.timer, { kind: 'interval', ref: false })
+  assert.equal(demands[1].evidence.member, 'generation')
+
+  // Derive the grounds again from the current Notebook source. Authenticate
+  // captured source coordinates before relocating them into this checkout.
+  const { delivery: captured, authenticate } = authenticateNotebookDelivery(
+    capture.engine.timerDeliveries,
+    'timer',
+  )
+  const { component, activation, site, entry, delay, options, operations, signals, ...status } =
+    captured
+  const delivery = {
+    ...status,
+    component: authenticate(component),
+    activation: authenticate(activation),
+    site: authenticate(site),
+    entry: authenticate(entry),
+    delay: authenticate(delay),
+    options: options && authenticate(options),
+    operations: operations.map((operation) => ({
+      ...operation,
+      site: authenticate(operation.site),
+      use: authenticate(operation.use),
+      service: authenticate(operation.service),
+      provision: authenticate(operation.provision),
+      entry: authenticate(operation.entry),
+    })),
+    signals: signals.map(authenticate),
+  }
+  assert.equal(
+    targetKey(delivery.site),
+    targetKey(flow.site),
+    'Expected the exact Notebook timer call.',
+  )
+  assert.equal(delivery.operations.length, 1)
+  const [operation] = delivery.operations
+  const engine = {
+    ...rebaseCandidateCalls(capture.engine, (span) =>
+      span.file === captured.site.file ? authenticate(span) : span,
+    ),
+    timerDeliveries: [delivery],
+  }
+
+  for (const { relation, site, evidence } of demands) {
+    assert.equal(
+      engine.modeledCalls.filter(
+        (row) =>
+          row.kind === relation &&
+          targetKey(row.site) === targetKey(site) &&
+          targetKey(row.entry) === targetKey(evidence.target),
+      ).length,
+      1,
+      'Expected one typed ' + relation + ' delivery.',
+    )
+    assert.ok(
+      engine.augmented.some(
+        (row) =>
+          targetKey(row.site) === targetKey(site) &&
+          row.targets.some((target) => targetKey(target) === targetKey(evidence.target)),
+      ),
+      'Expected the corresponding code target: ' + relation,
+    )
+  }
+
+  const cases = [
+    { name: 'Notebook captured timer exact task and operation', graph: engine, expected: 'covered' },
+    {
+      name: 'Notebook captured timer known with unresolved competing delivery',
+      graph: {
+        ...engine,
+        timerDeliveries: [
+          delivery,
+          { ...delivery, status: 'open', reason: 'The matching delivery was ambiguous.' },
+        ],
+      },
+      expected: 'unknown',
+    },
+    ...[
+      [
+        'missing typed task despite the raw call edge',
+        { modeledCalls: engine.modeledCalls.filter(({ kind }) => kind !== roles[0]) },
+        0,
+      ],
+      [
+        'missing typed operation despite the raw call edge',
+        { modeledCalls: engine.modeledCalls.filter(({ kind }) => kind !== roles[1]) },
+        1,
+      ],
+      [
+        'substituted timer delay operand',
+        { timerDeliveries: [{ ...delivery, delay: delivery.site }] },
+        0,
+      ],
+      ['substituted timer mode', { timerDeliveries: [{ ...delivery, kind: 'timeout' }] }, 0],
+      ['substituted timer ref flag', { timerDeliveries: [{ ...delivery, ref: true }] }, 0],
+      [
+        'substituted operation member',
+        { timerDeliveries: [{ ...delivery, operations: [{ ...operation, member: 'list' }] }] },
+        1,
+      ],
+      [
+        'substituted operation provision',
+        {
+          timerDeliveries: [
+            { ...delivery, operations: [{ ...operation, provision: operation.service }] },
+          ],
+        },
+        1,
+      ],
+    ].map(([name, overlay, slot]) => ({
+      name: 'Notebook captured timer ' + name,
+      graph: { ...engine, ...overlay },
+      expected: 'unknown',
+      diagnostic: new RegExp('^MissingFact ' + slot + ' [0-9]+$'),
+    })),
+  ]
+  return cases.map(({ graph, ...testCase }) => ({
+    ...testCase,
+    demands,
+    proposed: projectJellyCoverage(demands, graph),
+  }))
+}
+
 /**
  * Compare finite ground audits and the source handoff decision using authored spans.
  * Build the packages first with pnpm build. No Rocq submodule is required.
@@ -931,12 +1082,14 @@ function startupFixtures(capture) {
  * and pass --publication-capture with candidates --publications JSON.
  * Pass --reaction-capture with candidates --reactions JSON for the DSH attachment roles.
  * Pass --startup-capture with candidates --startups JSON for the Notebook startup roles.
+ * Pass --timer-capture with candidates --timers JSON for the Notebook timer roles.
  */
 export function runJellyCoverageAudit({
   capture,
   publicationCapture,
   reactionCapture,
   startupCapture,
+  timerCapture,
 } = {}) {
   const observed = capture === undefined ? undefined : JSON.parse(readFileSync(capture, 'utf8'))
   const { coverageCases, handoffCases } = fixtures(observed)
@@ -949,6 +1102,7 @@ export function runJellyCoverageAudit({
   const startups = startupCapture
     ? startupFixtures(JSON.parse(readFileSync(startupCapture, 'utf8')))
     : []
+  const timers = timerCapture ? timerFixtures(JSON.parse(readFileSync(timerCapture, 'utf8'))) : []
   const scratch = mkdtempSync(join(tmpdir(), 'cordis-jelly-coverage-'))
   try {
     const executable = buildReference(scratch)
@@ -958,6 +1112,7 @@ export function runJellyCoverageAudit({
       ...publications.map((testCase) => compareCoverage(executable, testCase)),
       ...reactions.map((testCase) => compareCoverage(executable, testCase)),
       ...startups.map((testCase) => compareCoverage(executable, testCase)),
+      ...timers.map((testCase) => compareCoverage(executable, testCase)),
     ]
   } finally {
     rmSync(scratch, { recursive: true, force: true })
@@ -971,6 +1126,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1]
       'publication-capture': { type: 'string' },
       'reaction-capture': { type: 'string' },
       'startup-capture': { type: 'string' },
+      'timer-capture': { type: 'string' },
     },
   })
   for (const { name, status } of runJellyCoverageAudit({
@@ -978,6 +1134,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1]
     publicationCapture: values['publication-capture'],
     reactionCapture: values['reaction-capture'],
     startupCapture: values['startup-capture'],
+    timerCapture: values['timer-capture'],
   }))
     console.log(status + ' · ' + name)
 }
