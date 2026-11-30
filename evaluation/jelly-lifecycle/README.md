@@ -129,6 +129,41 @@ node evaluation/jelly-lifecycle/reaction-compare.mjs \
   --candidate-output /tmp/jelly-cordis-dsh-reaction-candidates.json
 ```
 
+## Notebook SQLite startup
+
+This comparison uses the unchanged Notebook startup in `examples/lifecycle-effects/app.ts`.
+The authored witnesses identify the startup callback, the driver acquire method, the
+named release function, its fresh lease allocation, and the staged Notes service.
+
+| Layer                  | Exact task and acquire targets | Startup route result                                   |
+| ---------------------- | -----------------------------: | ------------------------------------------------------ |
+| A · source analyzer    |                    Unavailable | Startup lifetime, effects and effect count are Unknown |
+| B · raw Jelly          |                            1/2 | Unknown                                                |
+| C · Cordis candidates  |                            2/2 | Four typed deliveries available for audit              |
+| D · audited refinement |                     2/2 from C | Verified conditional on the exact admitted startup     |
+
+The audit checks the task, acquire, private fulfillment to release, and staged service
+as separate deliveries. The report records the authentic API, non-thenable lease and
+standard Promise premises. Six controls remove individual typed deliveries or substitute
+a lease allocation or staged service. Each returns Unknown at the affected slot while
+the ordinary candidate graph stays the same. Whole-body lifetime requires separate evidence.
+
+The runtime probe uses the same Notebook source, a temporary SQLite database, and
+loopback HTTP. Its 163 receipts include one published generation, a readiness exception
+with compensation before handoff, and a closing generation that receives and releases
+a late lease. Only the ready generation publishes. Disposal waits for the late release,
+and the note written by the published generation remains in the database. The separate
+blue-green fixture records 539 receipts for SQLite, a file index, and a listener, including
+reverse cleanup of distinct resources after a stale attempt.
+[Structured startup replay](../../verification/README.md)
+
+```sh
+pnpm build
+node evaluation/jelly-lifecycle/startup-compare.mjs \
+  --jelly /absolute/path/to/jelly --output /tmp/jelly-cordis-notebook-startup.json \
+  --candidate-output /tmp/jelly-cordis-notebook-startup-candidates.json
+```
+
 ## Audit source call coverage
 
 ```sh

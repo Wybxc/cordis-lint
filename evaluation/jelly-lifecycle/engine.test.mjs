@@ -614,3 +614,104 @@ test(
     }
   },
 )
+
+test(
+  'startup fulfillment reaches the awaited lease and its exact paired release',
+  { skip: !engineDir && 'Set CORDIS_JELLY_ROOT to run the pinned Jelly bridge' },
+  async () => {
+    const baseDir = await mkdtemp(join(tmpdir(), 'cordis-jelly-startup-flow-'))
+    const file = join(baseDir, 'program.mjs')
+    const lease = '{ resource: selected }'
+    const other = '{ resource: competing }'
+    const driver = 'async function prepare(signal) { const lease = ' + lease + '; return lease }'
+    const release = 'function release({ resource }) { const cleanup = resource; cleanup() }'
+    const wrongRelease = 'function wrongRelease({ resource }) { resource() }'
+    const acquisition = 'startup.acquire({ acquire: prepare, release })'
+    const staging = 'startup.provide(Service, {})'
+    const task =
+      'async (startup) => { const { resource } = await ' +
+      acquisition +
+      '; const use = resource; use(); ' +
+      staging +
+      ' }'
+    const start = 'ctx.start(' + task + ')'
+    const activation = '(ctx) => { ' + start + ' }'
+    const component = 'define({}, ' + activation + ')'
+    const service = 'defineService("service", {})'
+    const source = [
+      'const define = () => ({})',
+      'const defineService = () => ({})',
+      'const Service = ' + service,
+      'function selected() {}',
+      'function competing() {}',
+      'const unrelated = ' + other,
+      driver,
+      release,
+      wrongRelease,
+      component,
+    ].join('\n')
+    await writeFile(file, source)
+    const span = (text) => {
+      const start = source.indexOf(text)
+      assert.ok(start >= 0 && start === source.lastIndexOf(text), text)
+      return { file, start, end: start + text.length }
+    }
+    const flow = {
+      component: span(component),
+      activation: span(activation),
+      site: span(start),
+      entry: span(task),
+      drivers: [
+        { site: span(acquisition), acquire: span(driver), release: span(release), lease: span(lease) },
+      ],
+      provisions: [{ site: span(staging), service: span(service) }],
+    }
+    async function run(startupFlows) {
+      return analyzeJelly({
+        engineDir,
+        baseDir,
+        entries: [file],
+        startupFlows,
+        queries: [flow.site, flow.drivers[0].site, span('use()'), span('cleanup()')],
+      })
+    }
+    try {
+      const report = await run([flow])
+      assert.equal(report.diagnostics.incomplete, false)
+      assert.deepEqual(
+        report.augmented.map(({ targets }) => targets.map(({ start }) => start)),
+        [
+          [flow.entry.start],
+          [flow.drivers[0].acquire.start],
+          [span('function selected() {}').start],
+          [span('function selected() {}').start],
+        ],
+      )
+      const [delivery] = report.startupDeliveries
+      assert.equal(delivery.status, 'flowed')
+      assert.equal(delivery.provisions[0].status, 'flowed')
+      const [prepared] = delivery.drivers
+      assert.equal(prepared.acquireStatus, 'flowed')
+      assert.equal(prepared.releaseStatus, 'flowed')
+      assert.deepEqual(
+        prepared.values.map(({ start }) => start),
+        [span(lease).start],
+      )
+
+      const wrongLease = await run([{ ...flow, drivers: [{ ...flow.drivers[0], lease: span(other) }] }])
+      assert.equal(wrongLease.startupDeliveries[0].drivers[0].acquireStatus, 'flowed')
+      assert.equal(wrongLease.startupDeliveries[0].drivers[0].releaseStatus, 'open')
+      assert.deepEqual(
+        wrongLease.augmented.slice(2).map(({ targets }) => targets),
+        [[], []],
+      )
+      const wrongPair = await run([
+        { ...flow, drivers: [{ ...flow.drivers[0], release: span(wrongRelease) }] },
+      ])
+      assert.equal(wrongPair.startupDeliveries[0].drivers[0].acquireStatus, 'open')
+      assert.equal(wrongPair.startupDeliveries[0].drivers[0].releaseStatus, 'open')
+    } finally {
+      await rm(baseDir, { recursive: true, force: true })
+    }
+  },
+)

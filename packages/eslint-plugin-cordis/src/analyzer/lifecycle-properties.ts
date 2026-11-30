@@ -244,6 +244,12 @@ export const lifecyclePropertyCatalog = Object.freeze({
     'The source site uses a host lifecycle wait in a phase covered by its host guard.',
     'host-orchestration',
   ),
+  'startup-ownership': property(
+    'theorem-certification',
+    'One authored startup task and its owned resource and staging sites',
+    'Supported acquisition, release and staging routes are bound to the exact startup scope under the stated premises.',
+    'startup',
+  ),
   'reaction-attachment': property(
     'theorem-certification',
     'One source reaction site and its finite authored caller contexts',
@@ -296,6 +302,7 @@ export interface ClassifiedLifecycleObligation {
     | 'joined-native-release-at-site'
     | 'protected-file-handoff'
     | 'admitted-reaction-source-routes'
+    | 'admitted-startup-source-routes'
     | 'abandoned-file-handoff-witness'
     | 'native-release-witness'
     | 'source-joined-work-at-site'
@@ -337,6 +344,8 @@ function claimOf(obligation: AnalysisObligation): ClassifiedLifecycleObligation[
       }
     case 'reaction-source-route':
       return 'admitted-reaction-source-routes'
+    case 'startup-source-route':
+      return 'admitted-startup-source-routes'
     case 'managed-staged-rollback':
       return 'staged-ownership-at-site'
     case 'native-file-handoff':

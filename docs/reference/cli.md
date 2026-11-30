@@ -282,6 +282,17 @@ route is conditional on the selected Cordis API, reaching the site, and
 runtime admission of the exact endpoints. CL6014 identifies uncovered
 reaction sites or roles. [Reproduce the DSH reaction comparison](../../evaluation/jelly-lifecycle/README.md)
 
+Add `--startups` to select startup ownership. For the supported source
+profile, the audit checks the startup callback, the acquire and paired
+release, and the exact service staged by the task. It follows the same
+fresh lease into the awaited startup result and the private release
+parameter. CL6015 reports a missing source or candidate role.
+
+A verified route requires the exact Cordis API, runtime admission, and a
+non-thenable fresh lease under standard Promise semantics. Runtime
+receipts establish whether readiness was reached or cleanup occurred.
+[Reproduce the Notebook startup comparison](../../evaluation/jelly-lifecycle/README.md)
+
 ## Inspect a direct-effects assembly
 
 `inspect --effects` takes a TypeScript project and an entry relative to its configuration file.

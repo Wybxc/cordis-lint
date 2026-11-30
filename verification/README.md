@@ -1867,3 +1867,11 @@ traces. The source-to-runtime interpretation and accepted receipts are
 premises. The finite source check records separate caller contexts even
 when both endpoints use the same source installation.
 [DSH reaction experiment](../evaluation/jelly-lifecycle/README.md)
+
+`JellyStartupDecision.v` joins an authenticated startup route with
+independently accepted runtime receipts. The reservation belongs to the
+exact generation, job, ticket and token. A scoped provision establishes
+staging. A closed attempt cannot publish, and a late acquired token stays
+owned through the accepted release or leak outcome. Physical cleanup
+depends on the driver's host behavior.
+[Notebook startup experiment](../evaluation/jelly-lifecycle/README.md)

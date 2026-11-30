@@ -10,7 +10,14 @@ import {
   type JellyReactionFlow,
 } from './jelly-reaction-engine.js'
 
+import {
+  prepareJellyStartups,
+  type JellyStartupDelivery,
+  type JellyStartupFlow,
+} from './jelly-startup-engine.js'
+
 export type { JellyReactionDelivery, JellyReactionEndpoint, JellyReactionFlow }
+export type { JellyStartupDelivery, JellyStartupFlow }
 
 export const jellyEnginePin = Object.freeze({
   revision: '62e60eb4fd5b991c5bf4cfc992f018984f560ea4',
@@ -71,6 +78,7 @@ export interface JellyEngineRequest {
   readonly frameworkCalls?: readonly FrameworkCallCandidate[]
   readonly resourcePairs?: readonly JellyResourcePair[]
   readonly reactionFlows?: readonly JellyReactionFlow[]
+  readonly startupFlows?: readonly JellyStartupFlow[]
   readonly ignoreDependencies?: boolean
   readonly spread?: boolean
   readonly timeoutSeconds?: number
@@ -85,7 +93,12 @@ export interface JellyCallObservation {
 }
 
 export interface JellyModeledCall extends Partial<PublicationLink> {
-  readonly kind: FrameworkCallCandidate['kind'] | 'with-scope' | 'reaction-activation'
+  readonly kind:
+    | FrameworkCallCandidate['kind']
+    | 'with-scope'
+    | 'reaction-activation'
+    | 'startup-task'
+    | 'startup-acquire'
   readonly site: JellySourceSpan
   readonly entry: JellySourceSpan
 }
@@ -105,6 +118,7 @@ export interface JellyEngineResult {
   readonly modeledCalls: readonly JellyModeledCall[]
   readonly resourceTransfers: readonly JellyResourceTransfer[]
   readonly reactionDeliveries: readonly JellyReactionDelivery[]
+  readonly startupDeliveries: readonly JellyStartupDelivery[]
   readonly unresolved: readonly { readonly site: JellySourceSpan; readonly reason: string }[]
 }
 
@@ -141,13 +155,14 @@ export interface EngineFunctionToken extends EngineToken {
   readonly fun: EngineNode
 }
 
-interface EngineAllocationToken extends EngineToken {
+export interface EngineAllocationToken extends EngineToken {
   readonly kind: string
   readonly allocSite: EngineNode
 }
 
 export interface EngineOperations {
   callFunction(path: EnginePath): void
+  newPromiseToken(node: EngineNode): EngineAllocationToken
   expVar(node: EngineNode, path: EnginePath): EngineVariable | undefined
   callFunctionTokenBound(
     token: EngineFunctionToken,
@@ -161,7 +176,7 @@ export interface EngineOperations {
   ): void
 }
 
-interface EngineNativeCall {
+export interface EngineNativeCall {
   readonly path: EnginePath
   readonly callArgs: EngineNode[]
   readonly op: EngineOperations
@@ -461,6 +476,22 @@ async function observe(request: JellyEngineRequest): Promise<JellyEngineResult> 
     owner: validateEndpoint(flow.owner),
     subject: validateEndpoint(flow.subject),
   }))
+  const startupFlows = (request.startupFlows ?? []).map((flow): JellyStartupFlow => ({
+    component: validSpan(flow.component),
+    activation: validSpan(flow.activation),
+    site: validSpan(flow.site),
+    entry: validSpan(flow.entry),
+    drivers: flow.drivers.map(({ site, acquire, release, lease }) => ({
+      site: validSpan(site),
+      acquire: validSpan(acquire),
+      release: validSpan(release),
+      lease: validSpan(lease),
+    })),
+    provisions: flow.provisions?.map(({ site, service }) => ({
+      site: validSpan(site),
+      service: validSpan(service),
+    })),
+  }))
   const endpointCalls = (endpoint: JellyReactionEndpoint) => [
     endpoint.install,
     endpoint.component,
@@ -468,6 +499,14 @@ async function observe(request: JellyEngineRequest): Promise<JellyEngineResult> 
   ]
   const requestedCalls = new Set([
     ...frameworkCalls.map(({ site }) => spanKey(site)),
+    ...startupFlows.flatMap(({ site, component, drivers, provisions }) =>
+      [
+        site,
+        component,
+        ...drivers.map(({ site }) => site),
+        ...(provisions?.flatMap(({ site, service }) => [site, service]) ?? []),
+      ].map(spanKey),
+    ),
     ...reactionFlows.flatMap((flow) =>
       [
         flow.site,
@@ -1006,6 +1045,26 @@ async function observe(request: JellyEngineRequest): Promise<JellyEngineResult> 
     },
     reactionFlows,
   )
+  const startups = prepareJellyStartups(
+    {
+      solver,
+      paths,
+      functions,
+      key: spanKey,
+      span: nodeSpan,
+      native: (name, invoke) =>
+        global.canonicalizeToken(new NativeObjectToken(name, undefined, invoke)),
+      callable: (node) => global.canonicalizeToken(new FunctionToken(node)),
+      object: (token) => (token instanceof ObjectToken ? token : undefined),
+      escapeMarker: (token) =>
+        token instanceof AccessPathToken && token.ap === UnknownAccessPath.instance,
+      fields: ownDataProperties,
+      fulfillment: observeFulfilled,
+      fulfilledProperty: PROMISE_FULFILLED_VALUES,
+      modeled: addModeled,
+    },
+    startupFlows,
+  )
   async function propagate(): Promise<void> {
     try {
       await solver.propagate('Analyzing')
@@ -1016,7 +1075,13 @@ async function observe(request: JellyEngineRequest): Promise<JellyEngineResult> 
     }
     solver.updateDiagnostics()
   }
-  if (modeledCalls.length || modeledBoundaryConstraints || reactions.hasConstraints) await propagate()
+  if (
+    modeledCalls.length ||
+    modeledBoundaryConstraints ||
+    reactions.hasConstraints ||
+    startups.hasConstraints
+  )
+    await propagate()
   const previousCalls = modeledCalls.length
   const reactionDeliveries = reactions.finish((site, entry) =>
     addModeled('reaction-activation', site, entry),
@@ -1056,6 +1121,7 @@ async function observe(request: JellyEngineRequest): Promise<JellyEngineResult> 
       }
     }),
     reactionDeliveries,
+    startupDeliveries: startups.deliveries(),
     unresolved,
   }
 }

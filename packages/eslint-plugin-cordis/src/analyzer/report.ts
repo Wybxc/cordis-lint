@@ -32,6 +32,7 @@ const sourceCodes = {
   EFFECTS_JELLY_HANDOFF_COVERAGE: 'CL6012',
   EFFECTS_JELLY_PUBLICATION_COVERAGE: 'CL6013',
   EFFECTS_JELLY_REACTION_COVERAGE: 'CL6014',
+  EFFECTS_JELLY_STARTUP_COVERAGE: 'CL6015',
 } as const
 
 export const sourceDiagnosticCatalog: Readonly<Record<string, { title: string; description: string }>> =
@@ -166,6 +167,11 @@ export const sourceDiagnosticCatalog: Readonly<Record<string, { title: string; d
       title: 'Incomplete Jelly coverage for a reaction attachment',
       description:
         'Establish both handle routes and the declared child for each authored reaction caller.',
+    },
+    CL6015: {
+      title: 'Incomplete Jelly coverage for startup ownership',
+      description:
+        'Establish the exact startup callback, driver acquisition, release route and service staging sites.',
     },
   }
 
@@ -398,7 +404,27 @@ type ReactionSourceRouteEvidence = {
   | { readonly missing: 'source' | 'reaction-owner' | 'reaction-subject' | 'reaction-activation' }
 )
 
+type StartupSourceRouteEvidence = {
+  readonly kind: 'startup-source-route'
+  readonly coveredSlots: number
+  readonly requiredSlots: number
+} & (
+  | {
+      readonly conditionalOn: 'runtime-admits-exact-startup'
+      readonly assumptions: readonly [
+        'exact-cordis-api',
+        'non-thenable-fresh-startup-lease',
+        'standard-promise-semantics',
+      ]
+    }
+  | {
+      readonly missing:
+        'source' | 'startup-task' | 'startup-acquire' | 'startup-release' | 'startup-provision'
+    }
+)
+
 export type AnalysisEvidence =
+  | StartupSourceRouteEvidence
   | ReactionSourceRouteEvidence
   | PlanEvidence
   | NativeEvidence
@@ -512,7 +538,14 @@ export interface ReactionAttachmentObligation extends AnalysisLocation {
   readonly evidence: ReactionSourceRouteEvidence
 }
 
+export interface StartupOwnershipObligation extends AnalysisLocation {
+  readonly kind: 'startup-ownership'
+  readonly verdict: 'verified' | 'unknown'
+  readonly evidence: StartupSourceRouteEvidence
+}
+
 export type AnalysisObligation =
+  | StartupOwnershipObligation
   | ReactionAttachmentObligation
   | PlanObligation
   | NativeObligation
@@ -662,8 +695,9 @@ export function planObligation(
 }
 
 function freezeObligation(item: AnalysisObligation): AnalysisObligation {
-  if (item.kind === 'reaction-attachment') {
-    return Object.freeze({ ...item, evidence: Object.freeze({ ...item.evidence }) })
+  if (item.kind === 'reaction-attachment' || item.kind === 'startup-ownership') {
+    Object.freeze(item.evidence)
+    return Object.freeze(item)
   }
   if (item.kind === 'direct-effects') {
     const evidence = item.evidence

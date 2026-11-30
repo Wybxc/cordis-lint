@@ -146,3 +146,16 @@ export type {
   JellyReactionEndpoint,
   JellyReactionFlow,
 } from './jelly-reaction-engine.js'
+
+export {
+  inspectStartupCoverage,
+  refineStartups,
+  type StartupRefinement,
+  type StartupSource,
+} from './jelly-startup-coverage.js'
+export type {
+  JellyStartupDelivery,
+  JellyStartupDriver,
+  JellyStartupFlow,
+  JellyStartupProvision,
+} from './jelly-startup-engine.js'

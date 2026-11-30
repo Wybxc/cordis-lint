@@ -16,6 +16,7 @@ import {
   refineNativeHandoffs,
 } from '../../packages/eslint-plugin-cordis/lib/analyzer/index.js'
 import { inspectReactionCoverage } from '../../packages/eslint-plugin-cordis/lib/analyzer/jelly-reaction-coverage.js'
+import { inspectStartupCoverage } from '../../packages/eslint-plugin-cordis/lib/analyzer/jelly-startup-coverage.js'
 import { agentSubjects } from '../../evaluation/jelly-lifecycle/agent-control.mjs'
 import {
   providerEntry,
@@ -603,6 +604,22 @@ function publicationFixtures(capture) {
   }))
 }
 
+function rebaseCandidateCalls(engine, authenticate) {
+  return {
+    ...engine,
+    augmented: engine.augmented.map((row) => ({
+      ...row,
+      site: authenticate(row.site),
+      targets: row.targets.map(authenticate),
+    })),
+    modeledCalls: engine.modeledCalls.map((row) => ({
+      ...row,
+      site: authenticate(row.site),
+      entry: authenticate(row.entry),
+    })),
+  }
+}
+
 function reactionFixtures(capture) {
   assert.equal(capture.kind, 'jelly-candidates', 'Use a candidates --reactions JSON capture.')
   assert.equal(
@@ -669,8 +686,13 @@ function reactionFixtures(capture) {
     ...(row.projection && { projection: authenticate(row.projection) }),
     owner: endpoint(row.owner),
     subject: endpoint(row.subject),
+    ownerCandidates: row.ownerCandidates.map(authenticate),
+    subjectCandidates: row.subjectCandidates.map(authenticate),
   }))
   assert.equal(deliveries.length, flows.length)
+  const graph = rebaseCandidateCalls(capture.engine, (span) =>
+    span.file === capturedFile ? authenticate(span) : span,
+  )
   const first = flows[0]
   const matching = deliveries.filter(
     ({ site, caller }) =>
@@ -723,7 +745,178 @@ function reactionFixtures(capture) {
   return cases.map(({ observations, ...testCase }) => ({
     ...testCase,
     demands,
-    proposed: projectJellyCoverage(demands, { ...capture.engine, reactionDeliveries: observations }),
+    proposed: projectJellyCoverage(demands, { ...graph, reactionDeliveries: observations }),
+  }))
+}
+
+function startupFixtures(capture) {
+  assert.equal(capture.kind, 'jelly-candidates', 'Use a candidates --startups JSON capture.')
+  assert.equal(capture.engine?.diagnostics?.incomplete, false, 'The Notebook engine is incomplete.')
+  const authored = 'examples/lifecycle-effects/app.ts'
+  const config = join(root, 'examples/lifecycle-effects/tsconfig.json')
+  const loaded = ts.readConfigFile(config, ts.sys.readFile)
+  assert.equal(loaded.error, undefined)
+  const parsed = ts.parseJsonConfigFileContent(
+    loaded.config,
+    ts.sys,
+    dirname(config),
+    undefined,
+    config,
+  )
+  assert.deepEqual(parsed.errors, [])
+  const program = ts.createProgram({
+    rootNames: parsed.fileNames,
+    options: parsed.options,
+    projectReferences: parsed.projectReferences,
+  })
+  assert.deepEqual(ts.getPreEmitDiagnostics(program), [])
+  const { startups } = inspectStartupCoverage(program)
+  const supported = startups.filter(({ flow }) => flow !== undefined)
+  assert.equal(supported.length, 1, 'Expected one authored Notebook startup task.')
+  const [{ demands, flow }] = supported
+  const roles = ['startup-task', 'startup-acquire', 'startup-release', 'startup-provision']
+  assert.deepEqual(
+    demands.map(({ relation }) => relation),
+    roles,
+  )
+  assert.equal(new Set(demands.map(slotKey)).size, roles.length)
+
+  // Rebuild the four demands before reading the captured candidate observations.
+  const localFile = realpathSync(join(root, authored))
+  const source = readFileSync(localFile, 'utf8')
+  const digest = createHash('sha256').update(source).digest('hex')
+  const captured = capture.engine.startupDeliveries.filter(({ site }) =>
+    site.file.replaceAll('\\', '/').endsWith('/' + authored),
+  )
+  assert.equal(captured.length, 1, 'Expected the Notebook startup candidate.')
+  const capturedFile = captured[0].site.file
+  const authenticate = (span) => {
+    assert.equal(span.file, capturedFile, 'A startup span crossed the Notebook source.')
+    assert.equal(span.sha256, digest, 'The captured startup span has a stale hash.')
+    assert.ok(
+      Number.isSafeInteger(span.start) &&
+        Number.isSafeInteger(span.end) &&
+        0 <= span.start &&
+        span.start < span.end &&
+        span.end <= source.length,
+      'The captured startup span is outside the authored source.',
+    )
+    return { ...span, file: localFile }
+  }
+
+  const { component, activation, site, entry, drivers, provisions, ...status } = captured[0]
+  const delivery = {
+    ...status,
+    component: authenticate(component),
+    activation: authenticate(activation),
+    site: authenticate(site),
+    entry: authenticate(entry),
+    drivers: drivers.map((row) => ({
+      ...row,
+      site: authenticate(row.site),
+      acquire: authenticate(row.acquire),
+      release: authenticate(row.release),
+      lease: authenticate(row.lease),
+      values: row.values.map(authenticate),
+    })),
+    provisions: provisions.map((row) => ({
+      ...row,
+      site: authenticate(row.site),
+      service: authenticate(row.service),
+    })),
+  }
+  assert.equal(
+    targetKey(delivery.site),
+    targetKey(flow.site),
+    'Expected the exact Notebook start call.',
+  )
+  assert.equal(delivery.drivers.length, 1)
+  assert.equal(delivery.provisions.length, 1)
+  const [driver] = delivery.drivers
+  const [provision] = delivery.provisions
+  assert.notEqual(targetKey(driver.lease), targetKey(driver.acquire))
+  const engine = {
+    ...rebaseCandidateCalls(capture.engine, (span) =>
+      span.file === capturedFile ? authenticate(span) : span,
+    ),
+    startupDeliveries: [delivery],
+  }
+  for (const [kind, site, target] of [
+    ['startup-task', flow.site, flow.entry],
+    ['startup-acquire', flow.drivers[0].site, flow.drivers[0].acquire],
+  ]) {
+    assert.equal(
+      engine.modeledCalls.filter(
+        (row) =>
+          row.kind === kind &&
+          targetKey(row.site) === targetKey(site) &&
+          targetKey(row.entry) === targetKey(target),
+      ).length,
+      1,
+      'Expected one typed ' + kind + ' delivery.',
+    )
+    assert.ok(
+      engine.augmented.some(
+        (row) =>
+          targetKey(row.site) === targetKey(site) &&
+          row.targets.some((value) => targetKey(value) === targetKey(target)),
+      ),
+      'Expected the corresponding code target: ' + kind,
+    )
+  }
+
+  const cases = [
+    { name: 'Notebook captured startup exact four slots', graph: engine, expected: 'covered' },
+    ...[
+      [
+        'missing typed task',
+        { modeledCalls: engine.modeledCalls.filter(({ kind }) => kind !== roles[0]) },
+        0,
+      ],
+      [
+        'missing typed acquire',
+        { modeledCalls: engine.modeledCalls.filter(({ kind }) => kind !== roles[1]) },
+        1,
+      ],
+      [
+        'same release target with a substituted lease and fulfillment',
+        {
+          startupDeliveries: [
+            { ...delivery, drivers: [{ ...driver, lease: driver.acquire, values: [driver.acquire] }] },
+          ],
+        },
+        2,
+      ],
+      [
+        'release with no fulfilled value',
+        { startupDeliveries: [{ ...delivery, drivers: [{ ...driver, values: [] }] }] },
+        2,
+      ],
+      [
+        'same provision site with a substituted service',
+        {
+          startupDeliveries: [
+            { ...delivery, provisions: [{ ...provision, service: delivery.component }] },
+          ],
+        },
+        3,
+      ],
+      [
+        'same task in a different activation route',
+        { startupDeliveries: [{ ...delivery, activation: delivery.component }] },
+        0,
+      ],
+    ].map(([name, overlay, slot]) => ({
+      name: 'Notebook captured startup ' + name,
+      graph: { ...engine, ...overlay },
+      expected: 'unknown',
+      diagnostic: new RegExp('^MissingFact ' + slot + ' [0-9]+$'),
+    })),
+  ]
+  return cases.map(({ graph, ...testCase }) => ({
+    ...testCase,
+    demands,
+    proposed: projectJellyCoverage(demands, graph),
   }))
 }
 
@@ -737,8 +930,14 @@ function reactionFixtures(capture) {
  * To audit the DSH publication slots, install its fixture by its lockfile
  * and pass --publication-capture with candidates --publications JSON.
  * Pass --reaction-capture with candidates --reactions JSON for the DSH attachment roles.
+ * Pass --startup-capture with candidates --startups JSON for the Notebook startup roles.
  */
-export function runJellyCoverageAudit({ capture, publicationCapture, reactionCapture } = {}) {
+export function runJellyCoverageAudit({
+  capture,
+  publicationCapture,
+  reactionCapture,
+  startupCapture,
+} = {}) {
   const observed = capture === undefined ? undefined : JSON.parse(readFileSync(capture, 'utf8'))
   const { coverageCases, handoffCases } = fixtures(observed)
   const publications = publicationCapture
@@ -746,6 +945,9 @@ export function runJellyCoverageAudit({ capture, publicationCapture, reactionCap
     : []
   const reactions = reactionCapture
     ? reactionFixtures(JSON.parse(readFileSync(reactionCapture, 'utf8')))
+    : []
+  const startups = startupCapture
+    ? startupFixtures(JSON.parse(readFileSync(startupCapture, 'utf8')))
     : []
   const scratch = mkdtempSync(join(tmpdir(), 'cordis-jelly-coverage-'))
   try {
@@ -755,6 +957,7 @@ export function runJellyCoverageAudit({ capture, publicationCapture, reactionCap
       ...handoffCases.map((testCase) => compareHandoff(executable, testCase)),
       ...publications.map((testCase) => compareCoverage(executable, testCase)),
       ...reactions.map((testCase) => compareCoverage(executable, testCase)),
+      ...startups.map((testCase) => compareCoverage(executable, testCase)),
     ]
   } finally {
     rmSync(scratch, { recursive: true, force: true })
@@ -767,12 +970,14 @@ if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1]
       capture: { type: 'string' },
       'publication-capture': { type: 'string' },
       'reaction-capture': { type: 'string' },
+      'startup-capture': { type: 'string' },
     },
   })
   for (const { name, status } of runJellyCoverageAudit({
     capture: values.capture,
     publicationCapture: values['publication-capture'],
     reactionCapture: values['reaction-capture'],
+    startupCapture: values['startup-capture'],
   }))
     console.log(status + ' · ' + name)
 }

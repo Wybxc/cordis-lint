@@ -59,7 +59,7 @@ const version = (
   }
 ).version
 const defaultPlan = 'cordis.plan.json'
-const help = `Usage\n  cordis-lint check [<plan.json> ... | --project <tsconfig>] [--effects | --native | --scoped] [--strict] [--format terminal|json|sarif]\n  cordis-lint check --effects --jelly <engine> --entry <source> [--project <tsconfig>] [--base-dir <dir>] [--publications] [--reactions] [--strict]\n  cordis-lint compile --project <tsconfig> --entry <source.ts> [--export <name>] [--config <settings.json>] [--output <plan.json>] [--format json|terminal]\n  cordis-lint explain [<CL code>] [--format terminal|json]\n  cordis-lint inspect [<plan.json>] [--scoped] [--format terminal|json]\n  cordis-lint inspect --effects [--lexical] --project <tsconfig> --entry <project-relative source.ts> [--export <name>] [--format terminal|json]\n  cordis-lint candidates --jelly <engine> --project <tsconfig> --entry <source> [--base-dir <dir>] [--publications] [--reactions] [--strict] [--format terminal|json]\n  cordis-lint init [<new-plan.json>]\n  cordis-lint --version\n\nWithout an explicit input, check uses tsconfig.json first, then cordis.plan.json.\nRefused checks and native findings exit 1. Unknown checks exit 1 under --strict. Incomplete or refused compilation exits 1. Usage and I/O errors exit 2.\n`
+const help = `Usage\n  cordis-lint check [<plan.json> ... | --project <tsconfig>] [--effects | --native | --scoped] [--strict] [--format terminal|json|sarif]\n  cordis-lint check --effects --jelly <engine> --entry <source> [--project <tsconfig>] [--base-dir <dir>] [--publications] [--reactions] [--startups] [--strict]\n  cordis-lint compile --project <tsconfig> --entry <source.ts> [--export <name>] [--config <settings.json>] [--output <plan.json>] [--format json|terminal]\n  cordis-lint explain [<CL code>] [--format terminal|json]\n  cordis-lint inspect [<plan.json>] [--scoped] [--format terminal|json]\n  cordis-lint inspect --effects [--lexical] --project <tsconfig> --entry <project-relative source.ts> [--export <name>] [--format terminal|json]\n  cordis-lint candidates --jelly <engine> --project <tsconfig> --entry <source> [--base-dir <dir>] [--publications] [--reactions] [--startups] [--strict] [--format terminal|json]\n  cordis-lint init [<new-plan.json>]\n  cordis-lint --version\n\nWithout an explicit input, check uses tsconfig.json first, then cordis.plan.json.\nRefused checks and native findings exit 1. Unknown checks exit 1 under --strict. Incomplete or refused compilation exits 1. Usage and I/O errors exit 2.\n`
 
 class UsageError extends Error {}
 
@@ -76,6 +76,7 @@ const supportedFlags = {
     'base-dir',
     'publications',
     'reactions',
+    'startups',
   ],
   compile: ['project', 'entry', 'export', 'config', 'output', 'format'],
   candidates: [
@@ -85,6 +86,7 @@ const supportedFlags = {
     'base-dir',
     'publications',
     'reactions',
+    'startups',
     'strict',
     'format',
   ],
@@ -159,6 +161,7 @@ interface CheckOptions {
   readonly baseDir?: string
   readonly publications?: boolean
   readonly reactions?: boolean
+  readonly startups?: boolean
   readonly strict: boolean
   readonly native: boolean
   readonly effects: boolean
@@ -175,6 +178,7 @@ async function check(
     baseDir,
     publications,
     reactions,
+    startups,
     strict,
     native,
     effects,
@@ -198,6 +202,9 @@ async function check(
   if (reactions && jelly === undefined) {
     throw new UsageError('--reactions requires a Jelly-backed direct-effects check.')
   }
+  if (startups && jelly === undefined) {
+    throw new UsageError('--startups requires a Jelly-backed direct-effects check.')
+  }
   if (jelly === undefined && (entry !== undefined || baseDir !== undefined)) {
     throw new UsageError('--entry and --base-dir require --jelly when used with check.')
   }
@@ -220,6 +227,7 @@ async function check(
             entry,
             publications,
             reactions,
+            startups,
           })
         : analyzeProject(file, { mode: effects ? 'effects' : native ? 'native' : 'plan' }),
     ]
@@ -461,6 +469,7 @@ export async function main(
         'base-dir': { type: 'string' },
         publications: { type: 'boolean' },
         reactions: { type: 'boolean' },
+        startups: { type: 'boolean' },
         config: { type: 'string' },
         entry: { type: 'string' },
         export: { type: 'string' },
@@ -505,6 +514,7 @@ export async function main(
             baseDir: values['base-dir'],
             publications: values.publications,
             reactions: values.reactions,
+            startups: values.startups,
             strict: values.strict ?? false,
             native: values.native ?? false,
             effects: values.effects ?? false,
@@ -527,6 +537,7 @@ export async function main(
           entry: values.entry,
           publications: values.publications,
           reactions: values.reactions,
+          startups: values.startups,
         })
         if (format === 'json') printJson(io, report)
         else {

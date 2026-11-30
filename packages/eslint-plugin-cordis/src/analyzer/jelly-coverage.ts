@@ -17,6 +17,10 @@ export type JellyCoverageRelation =
   | 'reaction-owner'
   | 'reaction-subject'
   | 'reaction-activation'
+  | 'startup-task'
+  | 'startup-acquire'
+  | 'startup-release'
+  | 'startup-provision'
 
 export interface JellyCoverageSlot {
   readonly site: JellySourceSpan
@@ -173,6 +177,68 @@ export function projectJellyCoverage(
       continue
     }
     const site = jellySpanKey(slot.site)
+    if (slot.relation.startsWith('startup-')) {
+      const same = (candidate: JellySourceSpan, callers: readonly JellySourceSpan[]) =>
+        jellySpanKey(candidate) === site && jellySlotKey({ ...slot, callers }) === jellySlotKey(slot)
+      const typedCall = (kind: 'startup-task' | 'startup-acquire', target: JellySourceSpan) => {
+        const location = locations.get(site)
+        return (
+          location?.status === 'mapped' &&
+          location.targets.some((span) => jellySpanKey(span) === jellySpanKey(target)) &&
+          engine.modeledCalls.some(
+            ({ kind: relation, site: found, entry }) =>
+              relation === kind &&
+              jellySpanKey(found) === site &&
+              jellySpanKey(entry) === jellySpanKey(target),
+          )
+        )
+      }
+      for (const delivery of engine.startupDeliveries ?? []) {
+        if (delivery.status !== 'flowed') continue
+        const scope = [delivery.site, delivery.entry]
+        if (
+          slot.relation === 'startup-task' &&
+          same(delivery.site, [delivery.component, delivery.activation]) &&
+          typedCall('startup-task', delivery.entry)
+        ) {
+          result.push({ ...slot, evidence: { kind: 'known', target: delivery.entry } })
+        }
+        for (const driver of delivery.drivers) {
+          if (
+            slot.relation === 'startup-acquire' &&
+            driver.acquireStatus === 'flowed' &&
+            same(driver.site, scope) &&
+            typedCall('startup-acquire', driver.acquire)
+          ) {
+            result.push({ ...slot, evidence: { kind: 'known', target: driver.acquire } })
+          }
+          if (
+            slot.relation === 'startup-release' &&
+            driver.releaseStatus === 'flowed' &&
+            same(driver.site, [...scope, driver.acquire]) &&
+            driver.values.length &&
+            driver.values.every(
+              (span) => hasSourceIdentity(span) && jellySpanKey(span) === jellySpanKey(driver.lease),
+            )
+          ) {
+            result.push({
+              ...slot,
+              evidence: { kind: 'known', target: driver.release, lease: driver.lease },
+            })
+          }
+        }
+        for (const provision of delivery.provisions) {
+          if (
+            slot.relation === 'startup-provision' &&
+            provision.status === 'flowed' &&
+            same(provision.site, scope)
+          ) {
+            result.push({ ...slot, evidence: { kind: 'known', target: provision.service } })
+          }
+        }
+      }
+      continue
+    }
     const role =
       slot.relation === 'reaction-owner'
         ? 'owner'

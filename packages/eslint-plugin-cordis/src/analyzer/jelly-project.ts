@@ -19,6 +19,11 @@ import {
   type ReactionRefinement,
 } from './jelly-reaction-coverage.js'
 import { reactionCallerPath } from './jelly-reaction-engine.js'
+import {
+  inspectStartupCoverage,
+  refineStartups,
+  type StartupRefinement,
+} from './jelly-startup-coverage.js'
 import { analyzePreparedEffectsProject, parseProject, position } from './project.js'
 import {
   report,
@@ -35,6 +40,7 @@ export interface JellyProjectOptions {
   readonly timeoutSeconds?: number
   readonly publications?: boolean
   readonly reactions?: boolean
+  readonly startups?: boolean
   readonly providers?: readonly {
     readonly source: string
     readonly component: string
@@ -101,12 +107,19 @@ export async function analyzeJellyEffectsProject(config: string, options: JellyP
   const publications = new Map(
     inspection.publications.map((decision) => [decision.source.ownership, decision]),
   )
-  const reactions = new Map<string, ReactionRefinement[]>()
-  for (const decision of inspection.reactions) {
-    const path = decision.source.site.file
-    const list = reactions.get(path)
-    if (list) list.push(decision)
-    else reactions.set(path, [decision])
+  type Route =
+    | { readonly kind: 'reaction'; readonly decision: ReactionRefinement }
+    | { readonly kind: 'startup'; readonly decision: StartupRefinement }
+  const sourceRoutes = new Map<string, Route[]>()
+  const routes: readonly Route[] = [
+    ...inspection.reactions.map((decision) => ({ kind: 'reaction', decision }) as const),
+    ...inspection.startups.map((decision) => ({ kind: 'startup', decision }) as const),
+  ]
+  for (const route of routes) {
+    const path = route.decision.source.site.file
+    const list = sourceRoutes.get(path)
+    if (list) list.push(route)
+    else sourceRoutes.set(path, [route])
   }
   return analyzePreparedEffectsProject(config, {
     parsed,
@@ -164,36 +177,59 @@ export async function analyzeJellyEffectsProject(config: string, options: JellyP
           jellyCoverage: { verdict: 'unknown', missing },
         } as const
       })
-      if (options.reactions && current === program) {
-        for (const decision of reactions.get(realpathSync(source.fileName)) ?? []) {
+      if (routes.length && current === program) {
+        for (const { kind, decision } of sourceRoutes.get(realpathSync(source.fileName)) ?? []) {
           changed = true
           const { site } = decision.source
           const start = position(source, site.start)
           const end = position(source, site.end)
           const location = { ...start, endLine: end.line, endColumn: end.column }
-          obligations.push({
-            ...location,
-            kind: 'reaction-attachment',
-            verdict: decision.verdict,
-            evidence: {
-              kind: 'reaction-source-route',
-              requiredSlots: decision.slots.length,
-              coveredSlots: decision.slots.filter(({ status }) => status === 'covered').length,
-              ...(decision.verdict === 'verified'
-                ? { conditionalOn: decision.conditionalOn, premises: decision.premises }
-                : { missing: decision.missing }),
-            },
-          })
+          const summary = {
+            coveredSlots: decision.slots.filter(({ status }) => status === 'covered').length,
+            requiredSlots: decision.slots.length,
+          }
+          if (kind === 'reaction') {
+            obligations.push({
+              ...location,
+              kind: 'reaction-attachment',
+              verdict: decision.verdict,
+              evidence: {
+                ...summary,
+                kind: 'reaction-source-route',
+                ...(decision.verdict === 'verified'
+                  ? { conditionalOn: decision.conditionalOn, premises: decision.premises }
+                  : { missing: decision.missing }),
+              },
+            })
+          } else {
+            obligations.push({
+              ...location,
+              kind: 'startup-ownership',
+              verdict: decision.verdict,
+              evidence: {
+                ...summary,
+                kind: 'startup-source-route',
+                ...(decision.verdict === 'verified'
+                  ? { conditionalOn: decision.conditionalOn, assumptions: decision.assumptions }
+                  : { missing: decision.missing }),
+              },
+            })
+          }
           if (decision.verdict === 'unknown') {
             diagnostics.push(
               sourceIssue(
                 {
-                  code: 'EFFECTS_JELLY_REACTION_COVERAGE',
+                  code:
+                    kind === 'reaction'
+                      ? 'EFFECTS_JELLY_REACTION_COVERAGE'
+                      : 'EFFECTS_JELLY_STARTUP_COVERAGE',
                   path: [],
                   message:
                     'reason' in decision.source
                       ? decision.source.reason
-                      : 'Candidate coverage of this reaction is incomplete at ' +
+                      : 'Candidate coverage of this ' +
+                        kind +
+                        ' is incomplete at ' +
                         decision.missing +
                         '.',
                 },
@@ -296,11 +332,13 @@ async function inspectProject(config: string, options: JellyProjectOptions) {
     }) ?? []
   const publications = options.publications ? inspectPublicationCoverage(program) : undefined
   const reactions = options.reactions ? inspectReactionCoverage(program) : undefined
+  const startups = options.startups ? inspectStartupCoverage(program) : undefined
   const selected = [
     ...demands,
     ...providers,
     ...(publications?.demands ?? []),
     ...(reactions?.demands ?? []),
+    ...(startups?.demands ?? []),
   ]
   const sites = [
     ...candidates.map(({ site }) => site),
@@ -338,6 +376,19 @@ async function inspectProject(config: string, options: JellyProjectOptions) {
         ].every(queryable),
       ),
     }),
+    ...(startups && {
+      startupFlows: startups.flows.filter(
+        ({ site, entry, component, activation, drivers, provisions }) =>
+          [
+            site,
+            entry,
+            component,
+            activation,
+            ...drivers.flatMap(({ site, acquire, release, lease }) => [site, acquire, release, lease]),
+            ...(provisions?.flatMap(({ site, service }) => [site, service]) ?? []),
+          ].every(queryable),
+      ),
+    }),
     ...(options.timeoutSeconds !== undefined && { timeoutSeconds: options.timeoutSeconds }),
   })
   const refined = new Set<string>()
@@ -363,6 +414,7 @@ async function inspectProject(config: string, options: JellyProjectOptions) {
       handoffs: refineNativeHandoffs(handoffs, coverage),
       publications: refinePublications(publications?.publications ?? [], coverage),
       reactions: refineReactions(reactions?.reactions ?? [], coverage),
+      startups: refineStartups(startups?.startups ?? [], coverage),
     },
   }
 }
