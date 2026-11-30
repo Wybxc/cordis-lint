@@ -5,9 +5,22 @@ A long-running request can overlap a provider restart. A global lookup after an 
 1. Admission selects the handler and captures its authorized provider generations.
 2. Retirement prevents fresh work from entering the old view and can send a cooperative cancellation signal.
 3. Accepted work retains its original generations until the body, tracked operations, child scopes, and cleanup finish.
-4. The runtime releases the holds. A replacement can become available according to the new dependency view.
+4. Acknowledgment releases the exact holds. Cleanup requires all dependent holds and child work to finish as well.
 
-At the host boundary, each call on a bound facade selects the current public provider. A change can leave an interval where no provider is eligible. Old requests can still hold the preceding one. Wait for lifecycle completion from the host, and distinguish cancellation from confirmation that the work has ended. [Handle hot reload](../how-to/handle-hot-reload.md)
+Each call on a bound host facade selects the current public provider. A
+higher-priority provider can accept new requests while older calls retain
+their original generation. Equal top priorities produce a conflict.
+Withdrawing the higher provider lets the remaining lower provider serve
+new calls. An imported Realm projection selects from its declared lane
+with its granted members.
+
+An already admitted provider child continues with its captured view.
+Starting another scoped provider operation requires a live view at its own
+admission. When that admission is refused, the caller keeps its original
+bindings for the work it already holds. Wait for lifecycle completion from
+the host and distinguish cancellation from confirmation of completed work.
+[Handle hot reload](../how-to/handle-hot-reload.md) ·
+[Provider rebinding comparison](../../evaluation/k4-provider)
 
 Several consistency boundaries matter within a generation.
 

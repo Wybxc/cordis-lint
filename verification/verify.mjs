@@ -115,6 +115,10 @@ import {
   runManagedNotebookTimerEvidence,
   runManagedTimerFenceEvidence,
 } from './conformance/managed-timer-evidence.mjs'
+import {
+  runProviderRebindingEvidence,
+  verifyProviderRebinding,
+} from './conformance/provider-rebinding.mjs'
 import { runRetainedWorkerEvidence, verifyRetainedWorker } from './conformance/retained-worker.mjs'
 import { verifyUpstreamTimerRuntime } from './conformance/upstream-timer-evidence.mjs'
 import { createNotesApplication } from '../examples/lifecycle-effects/app.ts'
@@ -529,6 +533,10 @@ await withRocqReference(
     const qualifiedIngress = await verifyQualifiedCallbackIngress(api, directReplay)
     console.log(
       `Rocq Realm callback ingress: ${qualifiedIngress.lifecycle} lifecycle and ${qualifiedIngress.ingress} ingress receipts, one refused Realm substitution.`,
+    )
+    const rebinding = verifyProviderRebinding(directReplay, await runProviderRebindingEvidence(api))
+    console.log(
+      `Rocq qualified provider rebinding: ${rebinding.receipts} runtime receipts, ${rebinding.refused} refused binding or retirement substitutions.`,
     )
     const worker = await runManagedWorkerInvocationEvidence(api)
     const workerInvocation = verifyWorkerExit(directReplay, worker.trace, worker.result, 'invocation')

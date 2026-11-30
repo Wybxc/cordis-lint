@@ -30,6 +30,17 @@ independent withdrawal of owned registration tokens and permutation equivalence 
 audience after successful additions. The audience observation excludes the order and business results
 of arbitrary listener code.
 
+A scoped provider admission pins its exact physical generation and captures
+its logical view. The rebinding proof preserves both through an accepted
+prefix leading to a qualified route for that lane. The route may select a
+replacement, restore an earlier winner, or report conflict or absence.
+Cleanup of a pinned generation requires a prior acknowledgment of the
+exact call. The conformance case holds a scoped operation over HTTP,
+changes selection through a Realm projection, and observes physical SQLite
+closure after the child and parent acknowledgments.
+[Provider rebinding theorem](../../verification/rocq/ProviderRebinding.v) ·
+[Qualified HTTP and SQLite case](../../verification/conformance/provider-rebinding.mjs)
+
 A process lease uses this same invocation ledger. While its exact release
 ticket is pending, the Rocq checker excludes local closure and outer
 acknowledgment even across unrelated steps. Once a result is accepted, the
