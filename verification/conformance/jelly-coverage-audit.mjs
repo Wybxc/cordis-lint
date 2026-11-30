@@ -3,12 +3,16 @@ import { execFileSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { copyFileSync, mkdtempSync, readFileSync, realpathSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join, resolve } from 'node:path'
+import { dirname, join, resolve } from 'node:path'
 import { parseArgs } from 'node:util'
 import { fileURLToPath, pathToFileURL } from 'node:url'
+import ts from 'typescript'
 import {
   auditJellyCoverageFacts,
+  inspectFrameworkModel,
+  inspectNativeHandoffCoverage,
   projectJellyCoverage,
+  refineNativeHandoffs,
 } from '../../packages/eslint-plugin-cordis/lib/analyzer/index.js'
 import { agentSubjects } from '../../evaluation/jelly-lifecycle/agent-control.mjs'
 import {
@@ -32,13 +36,14 @@ function buildReference(scratch) {
     'AffineEffectSummary.v',
     'AffineOpaqueBusiness.v',
     'JellyCoverageCertificate.v',
+    'JellyHandoffDecision.v',
     'JellyCoverageExtract.v',
   ]
   for (const proof of proofs) {
     copyFileSync(join(root, 'verification', 'rocq', proof), join(scratch, proof))
     run('rocq', ['compile', proof], scratch)
   }
-  run('rocq', ['check', '-silent', 'JellyCoverageCertificate'], scratch)
+  run('rocq', ['check', '-silent', 'JellyHandoffDecision'], scratch)
   const driver = 'jelly-coverage-replay.ml'
   copyFileSync(join(root, 'verification', 'conformance', driver), join(scratch, driver))
   const executable = join(scratch, process.platform === 'win32' ? 'coverage.exe' : 'coverage')
@@ -55,7 +60,9 @@ const targetKey = (span) => JSON.stringify(spanIdentity(span))
 const slotKey = ({ site, callers, relation }) =>
   JSON.stringify([spanIdentity(site), callers.map(spanIdentity), relation])
 
-function compareCase(executable, { name, demands, proposed, expected, diagnostic }) {
+const csv = (rows) => [...rows].join(',') || '-'
+
+function encodeCoverage(demands, proposed) {
   const slots = new Map()
   const targets = new Map()
   const allowed = new Map()
@@ -78,7 +85,11 @@ function compareCase(executable, { name, demands, proposed, expected, diagnostic
 
   const grounds = demands.map((demand) => encode(demand, true))
   const proposal = proposed.map((fact) => encode(fact, false))
-  const csv = (rows) => [...rows].join(',') || '-'
+  return { grounds, proposal, allowed }
+}
+
+function compareCoverage(executable, { name, demands, proposed, expected, diagnostic }) {
+  const { grounds, proposal, allowed } = encodeCoverage(demands, proposed)
   const native = [...allowed].map(([slot, proved]) =>
     run(executable, [csv(grounds), csv(proposal), String(slot), csv(proved)]),
   )
@@ -92,6 +103,79 @@ function compareCase(executable, { name, demands, proposed, expected, diagnostic
       name + ' diagnostic',
     )
   return { name, status: typescript, native }
+}
+
+function compareHandoff(executable, { name, source, demands, proposed, incomplete = false, expected }) {
+  const { grounds, proposal } = encodeCoverage(demands, proposed)
+  const authenticated = ({ file, start, end, sha256 }) =>
+    Number.isSafeInteger(start) &&
+    Number.isSafeInteger(end) &&
+    start >= 0 &&
+    end > start &&
+    createHash('sha256').update(readFileSync(file)).digest('hex') === sha256
+  // Authenticate each demand independently of the TypeScript audit rows.
+  // The extracted decision covers exact facts within an authenticated role.
+  const roles = ['resource-acquire', 'javascript', 'private-release', 'javascript']
+  const seen = new Set()
+  const rows = roles.map((role, index) => {
+    const demand = demands[index]
+    if (!demand) return 'false/-'
+    const key = slotKey(demand)
+    const duplicate = seen.has(key)
+    seen.add(key)
+    if (demand.evidence.kind !== 'known') return 'false/-'
+    const { target, lease } = demand.evidence
+    const spans = [demand.site, ...demand.callers, target, ...(lease ? [lease] : [])]
+    const slotGrounds = new Set(grounds.filter((_, at) => slotKey(demands[at]) === key))
+    const bound =
+      !duplicate &&
+      slotGrounds.size === 1 &&
+      demand.relation === role &&
+      (role !== 'private-release' || lease !== undefined) &&
+      spans.every(authenticated)
+    return String(bound) + '/' + grounds[index]
+  })
+  const sourceClass = !source
+    ? '-'
+    : source.verdict === 'refuted' && source.evidence.disposition === 'abandoned-before-transfer'
+      ? 'refused'
+      : source.verdict === 'verified' && source.evidence.disposition === 'protected-transfer'
+        ? 'protected'
+        : 'unresolved'
+  const native = run(executable, ['handoff', sourceClass, String(!incomplete), ...rows, csv(proposal)])
+  const audit = auditJellyCoverageFacts(demands, proposed, incomplete)
+  const [decision] = refineNativeHandoffs(source ? [{ source, demands }] : [], audit)
+  const status = decision
+    ? decision.verdict === 'unknown'
+      ? 'unknown ' + decision.missing
+      : decision.verdict
+    : 'unknown source'
+  assert.equal(native, expected, name + ' Rocq')
+  assert.equal(status, expected, name + ' TypeScript')
+  return { name, status, native }
+}
+
+function authoredAgentHandoff() {
+  const config = join(root, 'examples/agent-harness/tsconfig.json')
+  const loaded = ts.readConfigFile(config, ts.sys.readFile)
+  assert.equal(loaded.error, undefined)
+  const parsed = ts.parseJsonConfigFileContent(
+    loaded.config,
+    ts.sys,
+    dirname(config),
+    undefined,
+    config,
+  )
+  assert.deepEqual(parsed.errors, [])
+  const program = ts.createProgram({
+    rootNames: parsed.fileNames,
+    options: parsed.options,
+    projectReferences: parsed.projectReferences,
+  })
+  const model = inspectFrameworkModel(program)
+  const { handoffs } = inspectNativeHandoffCoverage(program, model)
+  assert.equal(handoffs.length, 1, 'Expected one authored Agent file handoff')
+  return handoffs[0]
 }
 
 function fixtures(capture) {
@@ -201,8 +285,14 @@ function fixtures(capture) {
     agent.lease,
   )
   const close = known('javascript', agent.releaseCall, [agent.acquireSite], agent.leaseClose)
-  const pairedDemands = [factory, privateRelease, close]
-  const sources = graph([factory, close], capture?.agent.C.graph)
+  const managedAcquire = known('resource-acquire', agent.acquireSite, [], agent.acquisitionBoundary)
+  const scopedFactory = known('javascript', agent.acquireCall, [agent.acquireSite], agent.nativeFactory)
+  const pairedDemands = [managedAcquire, scopedFactory, privateRelease, close]
+  const authored = authoredAgentHandoff()
+  assert.equal(authored.source.verdict, 'verified')
+  assert.equal(authored.source.conditionalOn, 'native-file-opened')
+  assert.deepEqual(authored.demands, pairedDemands)
+  const sources = graph([managedAcquire, scopedFactory, close], capture?.agent.C.graph)
   const transferRows = capture
     ? capture.agent.C.resourceTransfers
     : [
@@ -225,9 +315,10 @@ function fixtures(capture) {
     values: row.values.map(authentic),
   }))
   const pairedGraph = { ...sources, resourceTransfers }
+  const pairedProposal = projectJellyCoverage(pairedDemands, pairedGraph)
   const substitute = authentic(agent.leaseClose)
   const heldFork = providerDemands[2]
-  return [
+  const coverageCases = [
     {
       name: 'provider exact',
       demands: providerDemands,
@@ -265,7 +356,7 @@ function fixtures(capture) {
     {
       name: 'agent exact private allocation and release',
       demands: pairedDemands,
-      proposed: projectJellyCoverage(pairedDemands, pairedGraph),
+      proposed: pairedProposal,
       expected: 'covered',
     },
     {
@@ -273,7 +364,7 @@ function fixtures(capture) {
       demands: pairedDemands,
       proposed: projectJellyCoverage(pairedDemands, { ...pairedGraph, resourceTransfers: [] }),
       expected: 'unknown',
-      diagnostic: /^MissingFact 1 \d+$/,
+      diagnostic: /^MissingFact 2 \d+$/,
     },
     {
       name: 'agent same release callback with a substituted allocation',
@@ -287,7 +378,7 @@ function fixtures(capture) {
         })),
       }),
       expected: 'unknown',
-      diagnostic: /^MissingFact 1 \d+$/,
+      diagnostic: /^MissingFact 2 \d+$/,
     },
     {
       name: 'agent release candidate with no value',
@@ -297,7 +388,7 @@ function fixtures(capture) {
         resourceTransfers: resourceTransfers.map((row) => ({ ...row, values: [] })),
       }),
       expected: 'unknown',
-      diagnostic: /^MissingFact 1 \d+$/,
+      diagnostic: /^MissingFact 2 \d+$/,
     },
     {
       name: 'agent retained Open release',
@@ -314,10 +405,77 @@ function fixtures(capture) {
       diagnostic: /^MissingFact 1 Open$/,
     },
   ]
+  const { source } = authored
+  const missingLease = {
+    ...privateRelease,
+    evidence: { kind: 'known', target: privateRelease.evidence.target },
+  }
+  const handoffCases = [
+    { name: 'handoff Agent source and four exact slots', expected: 'verified' },
+    ...['acquire', 'factory', 'private-release', 'close'].map((slot, index) => ({
+      name: 'handoff Agent missing ' + slot,
+      proposed: pairedProposal.filter((fact) => slotKey(fact) !== slotKey(pairedDemands[index])),
+      expected: 'unknown ' + slot,
+    })),
+    {
+      name: 'handoff incomplete engine cannot corroborate the Agent source',
+      incomplete: true,
+      expected: 'unknown acquire',
+    },
+    {
+      name: 'handoff Agent extra close target is not an inverse proof',
+      proposed: [
+        ...pairedProposal,
+        { ...close, evidence: { kind: 'known', target: authentic(agent.nativeFactory) } },
+      ],
+      expected: 'unknown close',
+    },
+    {
+      name: 'handoff swapped acquisition and factory roles despite exact facts',
+      demands: [scopedFactory, managedAcquire, privateRelease, close],
+      expected: 'unknown acquire',
+    },
+    {
+      name: 'handoff duplicate factory slot cannot fill close',
+      demands: [managedAcquire, scopedFactory, privateRelease, scopedFactory],
+      expected: 'unknown close',
+    },
+    {
+      name: 'handoff matching private release without the lease identity',
+      demands: [managedAcquire, scopedFactory, missingLease, close],
+      proposed: pairedProposal.map((fact) =>
+        slotKey(fact) === slotKey(privateRelease) ? missingLease : fact,
+      ),
+      expected: 'unknown private-release',
+    },
+    {
+      name: 'handoff refuted status alone cannot supply the authored refusal witness',
+      source: { ...source, verdict: 'refuted' },
+      expected: 'unknown source',
+    },
+    {
+      name: 'handoff source unresolved despite exact coverage',
+      source: { ...source, verdict: 'unknown', evidence: { disposition: 'unresolved' } },
+      expected: 'unknown source',
+    },
+    {
+      name: 'handoff missing source despite exact coverage',
+      source: undefined,
+      expected: 'unknown source',
+    },
+    {
+      name: 'handoff authored refusal remains despite absent candidate facts',
+      source: { ...source, verdict: 'refuted', evidence: { disposition: 'abandoned-before-transfer' } },
+      proposed: [],
+      incomplete: true,
+      expected: 'refuted',
+    },
+  ].map((control) => ({ source, demands: pairedDemands, proposed: pairedProposal, ...control }))
+  return { coverageCases, handoffCases }
 }
 
 /**
- * Compare finite ground audits on complete, bound source projections.
+ * Compare finite ground audits and the source handoff decision using authored spans.
  * Build the packages first with pnpm build. No Rocq submodule is required.
  * With no capture, the graphs contain only the authored reference targets.
  * To use a measured candidate graph, regenerate it with
@@ -326,11 +484,14 @@ function fixtures(capture) {
  */
 export function runJellyCoverageAudit({ capture } = {}) {
   const observed = capture === undefined ? undefined : JSON.parse(readFileSync(capture, 'utf8'))
-  const cases = fixtures(observed)
+  const { coverageCases, handoffCases } = fixtures(observed)
   const scratch = mkdtempSync(join(tmpdir(), 'cordis-jelly-coverage-'))
   try {
     const executable = buildReference(scratch)
-    return cases.map((testCase) => compareCase(executable, testCase))
+    return [
+      ...coverageCases.map((testCase) => compareCoverage(executable, testCase)),
+      ...handoffCases.map((testCase) => compareHandoff(executable, testCase)),
+    ]
   } finally {
     rmSync(scratch, { recursive: true, force: true })
   }

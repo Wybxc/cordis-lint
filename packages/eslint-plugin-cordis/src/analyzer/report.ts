@@ -28,6 +28,8 @@ const sourceCodes = {
   EFFECTS_DETACHED_INVOCATION: 'CL6008',
   EFFECTS_DETACHED_FILE_WORK: 'CL6009',
   EFFECTS_NATIVE_FILE_RELEASE: 'CL6010',
+  EFFECTS_NATIVE_FILE_HANDOFF: 'CL6011',
+  EFFECTS_JELLY_HANDOFF_COVERAGE: 'CL6012',
 } as const
 
 export const sourceDiagnosticCatalog: Readonly<Record<string, { title: string; description: string }>> =
@@ -142,6 +144,16 @@ export const sourceDiagnosticCatalog: Readonly<Record<string, { title: string; d
       title: 'Native file release does not join the acquired handle',
       description:
         'Join the close of the exact acquired FileHandle at the callback or driver boundary.',
+    },
+    CL6011: {
+      title: 'Driver abandons an acquired handle before ownership transfer',
+      description:
+        'Close the exact FileHandle on paths that fail after open and before the managed lease is returned.',
+    },
+    CL6012: {
+      title: 'Incomplete Jelly coverage for a native file handoff',
+      description:
+        'The selected handoff needs coverage of its authenticated resource call and its applicable fulfillment path before it can be certified with Jelly.',
     },
   }
 
@@ -320,6 +332,11 @@ type NativeFileHandoffEvidence = {
       readonly releaseEntry: AnalysisLocation
     }
   | {
+      readonly disposition: 'abandoned-before-transfer'
+      readonly boundary: AnalysisLocation
+      readonly thrown: AnalysisLocation
+    }
+  | {
       readonly disposition: 'unresolved'
       readonly boundary: AnalysisLocation
     }
@@ -423,6 +440,12 @@ export interface DirectEffectObligation extends AnalysisLocation {
     | 'native-file-start'
     | 'native-file-opened'
     | 'managed-file-admitted'
+  readonly jellyCoverage?:
+    | { readonly verdict: 'covered' }
+    | {
+        readonly verdict: 'unknown'
+        readonly missing: 'source' | 'acquire' | 'factory' | 'private-release' | 'close'
+      }
   readonly evidence:
     | DirectEffectEvidence
     | AsyncOwnershipEvidence
@@ -626,6 +649,7 @@ function freezeObligation(item: AnalysisObligation): AnalysisObligation {
     if (evidence.kind === 'native-file-handoff') {
       return Object.freeze({
         ...item,
+        ...(item.jellyCoverage && { jellyCoverage: Object.freeze(item.jellyCoverage) }),
         evidence: Object.freeze({
           ...evidence,
           acquisition: Object.freeze(evidence.acquisition),
@@ -642,7 +666,12 @@ function freezeObligation(item: AnalysisObligation): AnalysisObligation {
                 release: Object.freeze(evidence.release),
                 releaseEntry: Object.freeze(evidence.releaseEntry),
               }
-            : { boundary: Object.freeze(evidence.boundary) }),
+            : {
+                boundary: Object.freeze(evidence.boundary),
+                ...(evidence.disposition === 'abandoned-before-transfer' && {
+                  thrown: Object.freeze(evidence.thrown),
+                }),
+              }),
         }),
       })
     }

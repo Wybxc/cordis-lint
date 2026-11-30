@@ -50,11 +50,34 @@ export interface ProjectAnalysisOptions {
   readonly mode?: 'plan' | 'native' | 'effects'
 }
 
+interface PreparedEffectsProject {
+  readonly parsed: ts.ParsedCommandLine
+  readonly program: ts.Program
+  readonly analyzeSource: (program: ts.Program, source: ts.SourceFile) => AnalysisReport
+}
+
 export function analyzeProject(
   tsconfigPath: string,
   { mode = 'plan' }: ProjectAnalysisOptions = {},
 ): AnalysisReport {
+  return analyzeConfiguredProject(tsconfigPath, mode)
+}
+
+/** Use one compiler snapshot for candidate discovery and the root source obligations. */
+export function analyzePreparedEffectsProject(
+  tsconfigPath: string,
+  prepared: PreparedEffectsProject,
+): AnalysisReport {
+  return analyzeConfiguredProject(tsconfigPath, 'effects', prepared)
+}
+
+function analyzeConfiguredProject(
+  tsconfigPath: string,
+  mode: NonNullable<ProjectAnalysisOptions['mode']>,
+  prepared?: PreparedEffectsProject,
+): AnalysisReport {
   const config = resolve(tsconfigPath)
+  const root = realpathSync(config)
   const visited = new Set<string>()
   const reports = new Map<string, AnalysisReport[]>()
   const diagnostics: AnalysisDiagnostic[] = []
@@ -65,15 +88,18 @@ export function analyzeProject(
     const canonical = realpathSync(path)
     if (visited.has(canonical)) return
     visited.add(canonical)
-    const parsed = parseProject(path)
+    const snapshot = canonical === root ? prepared : undefined
+    const parsed = snapshot?.parsed ?? parseProject(path)
     for (const reference of parsed.projectReferences ?? []) {
       analyzeConfig(ts.resolveProjectReferencePath(reference))
     }
-    const program = ts.createProgram({
-      rootNames: parsed.fileNames,
-      options: parsed.options,
-      projectReferences: parsed.projectReferences,
-    })
+    const program =
+      snapshot?.program ??
+      ts.createProgram({
+        rootNames: parsed.fileNames,
+        options: parsed.options,
+        projectReferences: parsed.projectReferences,
+      })
     for (const issue of ts.getPreEmitDiagnostics(program)) {
       if (issue.category !== ts.DiagnosticCategory.Error) continue
       const location =
@@ -103,7 +129,9 @@ export function analyzeProject(
         }
       } else {
         observations.push(
-          mode === 'effects' ? analyzeEffectsSource(program, source) : analyzeSource(program, source),
+          mode === 'effects'
+            ? (prepared?.analyzeSource ?? analyzeEffectsSource)(program, source)
+            : analyzeSource(program, source),
         )
       }
     }

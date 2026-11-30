@@ -38,7 +38,27 @@ Both Jelly phases run on the same disposable, byte-identical copies of the appli
 
 Add `--with-agent` to run the same comparison with the existing Agent Harness and a real temporary workspace file. The independent [Agent file-lifetime observer](../../verification/conformance/agent-file-lifetime.mjs) authenticates the scenario’s source, exact JavaScript handles and managed lease objects, and await boundaries. It covers native compensation before handoff, normal transfers across provider replacement, and cancellation between source return and the framework acquiring the returned file. The benchmark records the exact owner, selected registration, resource ticket, and physical outcome for each role.
 
-Raw Jelly recovers the import call to `fileLease`. The framework model pairs the two authored driver methods at `scope.acquire`, including the joined callback through `withWorkspaceOutcome`. Jelly sends the supported fulfilled lease record to the release formal and recovers the exact `lease.close()` target. The augmented graph matches all three observed code targets, up from one in raw Jelly. D independently matches the protected-transfer source claim, conditional on a native file being opened. Native close fulfillment and cancellation order are observed separately. General lifetime remains Unknown.
+Raw Jelly recovers the import call to `fileLease`. The framework model pairs the two authored driver methods at `scope.acquire`, including the joined callback through `withWorkspaceOutcome`. Jelly sends the supported fulfilled lease record to the release formal and recovers the exact `lease.close()` target. The augmented graph matches all three observed code targets, up from one in raw Jelly. D uses the production handoff decision on the exact graph from C. The runtime observer supplies independent physical evidence in a separate report field.
+
+| Agent FileHandle property                | A · source analyzer                    | B · raw Jelly | C · Cordis candidates | D · audited refinement                                            |
+| ---------------------------------------- | -------------------------------------- | ------------- | --------------------- | ----------------------------------------------------------------- |
+| Observed source target matches           | Unavailable                            | 1/3           | 3/3                   | 3/3 from C                                                        |
+| Source handoff on successful native open | Verified under the intrinsic contracts | Unknown       | Unknown               | Verified under the same contracts, with four audited source slots |
+| Physical close fulfillment               | Host contract                          | Host contract | Host contract         | Host contract                                                     |
+
+D audits acquisition, the imported factory call, private lease delivery, and the release callback's close call. The diagnostic cost of D includes the finite coverage audit and the verdict. It reuses C's solver result. The experiment removes each of the four slots in turn from that result and requires D to identify the missing evidence as Unknown. The close target stays present when acquisition, the factory call, or the private transfer is removed. These controls measure the evidence gate. The runtime observer exercises actual cleanup and leaves the host close contract separate from static certification. General scope lifetime remains Unknown.
+
+```sh
+node evaluation/jelly-lifecycle/compare.mjs --jelly /absolute/path/to/jelly --with-agent \
+  --with-agent-fault --output /tmp/jelly-cordis-agent.json
+```
+
+The fault control copies the same app and runtime, then replaces the file factory body after the successful native open with a literal throw. A and D report Refuted conditional on that open. B and C provide candidate graphs and leave the handoff property Unknown. The exact throw is sufficient source evidence for the refutation, so D can report it with the private release and close slots still Unknown.
+The source analyzer from `e3fa4ec` returned Unknown on the same fault input.
+The detection change comes from the new source-path check. The Jelly audit
+adds a separate requirement for the positive protected-transfer result.
+
+The independent runtime probe observes one reserved ticket, a refusal, and acknowledgment. It checks that the same real file descriptor still identifies the workspace file after application teardown, then closes it. Its observations remain in the oracle field and play no part in the static verdict. This is a controlled defect in a copy of the application.
 
 ## Audit source call coverage
 

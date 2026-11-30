@@ -64,4 +64,6 @@ jobs:
       - run: node --test evaluation/jelly-lifecycle/*.test.mjs
         env:
           CORDIS_JELLY_ROOT: .jelly-engine
-      - run: node evaluation/jelly-lifecycle/compare.mjs --jelly .jelly-engine --with-agent --output /tmp/jelly-cordis.json
+      - run: >-
+          node evaluation/jelly-lifecycle/compare.mjs --jelly .jelly-engine --with-agent
+          --with-agent-fault --output /tmp/jelly-cordis.json

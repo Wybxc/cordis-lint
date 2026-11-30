@@ -1,5 +1,6 @@
 From Stdlib Require Import Extraction ExtrOcamlBasic ExtrOcamlNatInt.
-Require JellyCoverageCertificate.
+Require JellyCoverageCertificate JellyHandoffDecision.
 
 Extraction "jelly_coverage_reference.ml"
-  JellyCoverageCertificate.CoverageCertificate.audit_adapter.
+  JellyCoverageCertificate.CoverageCertificate.audit_adapter
+  JellyHandoffDecision.HandoffDecision.decide.

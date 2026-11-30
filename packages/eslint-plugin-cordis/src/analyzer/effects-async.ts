@@ -66,7 +66,7 @@ export type NativeFileRelease = {
 }
 
 type NativeFileHandoff = {
-  readonly verdict: 'verified' | 'unknown'
+  readonly verdict: 'verified' | 'unknown' | 'refuted'
   readonly node: ts.CallExpression
   readonly helpers: readonly ts.CallExpression[]
   readonly fileHandoff: FileHandoff
@@ -746,7 +746,12 @@ class OwnershipSites {
       })
       if (fileHandoff) {
         this.#record({
-          verdict: fileHandoff.disposition === 'protected-transfer' ? 'verified' : 'unknown',
+          verdict:
+            fileHandoff.disposition === 'protected-transfer'
+              ? 'verified'
+              : fileHandoff.disposition === 'abandoned-before-transfer'
+                ? 'refuted'
+                : 'unknown',
           node: call,
           helpers,
           fileHandoff,

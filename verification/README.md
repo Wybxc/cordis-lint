@@ -1840,3 +1840,10 @@ private fulfillment evidence. The driver may fulfill before public delivery
 is cancelled, and cleanup then uses the exact private lease. Relating a
 solver allocation to the actual JavaScript value and observing successful
 OS close require their own evidence.
+
+`JellyHandoffDecision.v` proves the property client's decision rule. A
+conditional verification requires an independent protected-source judgment
+and exact, authenticated coverage of the acquire, factory, private release,
+and close slots. An authored failure witness remains a refusal even when the
+engine is incomplete. Source and coverage gaps remain Unknown. The model
+takes source identity and the finite source judgment as inputs.

@@ -234,9 +234,31 @@ the same source position cannot satisfy a different authored caller slot.
 
 Add `--strict` to exit 1 when this coverage is Unknown, including when the
 program supplies no supported requirements. A covered report accounts for
-the selected call routes. Source properties, physical release, and
-`check --strict` and ESLint verdicts keep their separate evidence.
+the selected call routes. The `handoffs` field pairs each local source judgment
+with the coverage of its own four call slots.
 [Build and compare the pinned engine](../../evaluation/jelly-lifecycle/README.md)
+
+### Check direct effects with Jelly coverage
+
+```sh
+cordis-lint check --effects --project tsconfig.json --jelly /path/to/jelly \
+  --entry src/main.ts --strict --format json
+```
+
+The check runs the regular direct-effects analysis on the project and requires
+extra call coverage for each verified FileHandle handoff. It checks the managed
+acquire entry, factory call, private release with its lease allocation, and
+close method. If evidence is missing, CL6012 identifies the first uncovered
+slot. JSON output records the result on the obligation as `jellyCoverage`.
+Each successful handoff remains conditional on successful open and the stated
+intrinsic contracts. Physical close still requires host evidence.
+
+CL6011 identifies a different case. The source checker found an unconditional
+literal throw immediately after opening the file, before the driver could pass
+its lease to the runtime or close the handle. This source finding appears in
+regular checks and the ESLint `direct-effects` rule. Opaque initialization still
+needs separate evidence. The Jelly-backed check preserves other source
+obligations, including Unknowns about effects unrelated to the handoff.
 
 ## Inspect a direct-effects assembly
 

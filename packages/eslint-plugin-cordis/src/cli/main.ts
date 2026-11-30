@@ -2,6 +2,7 @@ import { existsSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSyn
 import { dirname, join, relative, resolve } from 'node:path'
 import { parseArgs } from 'node:util'
 import {
+  analyzeJellyEffectsProject,
   analyzePlan,
   analyzeProject,
   analyzeScopedPlan,
@@ -58,12 +59,12 @@ const version = (
   }
 ).version
 const defaultPlan = 'cordis.plan.json'
-const help = `Usage\n  cordis-lint check [<plan.json> ... | --project <tsconfig>] [--effects | --native | --scoped] [--strict] [--format terminal|json|sarif]\n  cordis-lint compile --project <tsconfig> --entry <source.ts> [--export <name>] [--config <settings.json>] [--output <plan.json>] [--format json|terminal]\n  cordis-lint explain [<CL code>] [--format terminal|json]\n  cordis-lint inspect [<plan.json>] [--scoped] [--format terminal|json]\n  cordis-lint inspect --effects [--lexical] --project <tsconfig> --entry <project-relative source.ts> [--export <name>] [--format terminal|json]\n  cordis-lint candidates --jelly <engine> --project <tsconfig> --entry <source> [--base-dir <dir>] [--strict] [--format terminal|json]\n  cordis-lint init [<new-plan.json>]\n  cordis-lint --version\n\nWithout an explicit input, check uses tsconfig.json first, then cordis.plan.json.\nRefused checks and native findings exit 1. Unknown checks exit 1 under --strict. Incomplete or refused compilation exits 1. Usage and I/O errors exit 2.\n`
+const help = `Usage\n  cordis-lint check [<plan.json> ... | --project <tsconfig>] [--effects | --native | --scoped] [--strict] [--format terminal|json|sarif]\n  cordis-lint check --effects --jelly <engine> --entry <source> [--project <tsconfig>] [--base-dir <dir>] [--strict]\n  cordis-lint compile --project <tsconfig> --entry <source.ts> [--export <name>] [--config <settings.json>] [--output <plan.json>] [--format json|terminal]\n  cordis-lint explain [<CL code>] [--format terminal|json]\n  cordis-lint inspect [<plan.json>] [--scoped] [--format terminal|json]\n  cordis-lint inspect --effects [--lexical] --project <tsconfig> --entry <project-relative source.ts> [--export <name>] [--format terminal|json]\n  cordis-lint candidates --jelly <engine> --project <tsconfig> --entry <source> [--base-dir <dir>] [--strict] [--format terminal|json]\n  cordis-lint init [<new-plan.json>]\n  cordis-lint --version\n\nWithout an explicit input, check uses tsconfig.json first, then cordis.plan.json.\nRefused checks and native findings exit 1. Unknown checks exit 1 under --strict. Incomplete or refused compilation exits 1. Usage and I/O errors exit 2.\n`
 
 class UsageError extends Error {}
 
 const supportedFlags = {
-  check: ['project', 'native', 'scoped', 'effects', 'strict', 'format'],
+  check: ['project', 'native', 'scoped', 'effects', 'strict', 'format', 'jelly', 'entry', 'base-dir'],
   compile: ['project', 'entry', 'export', 'config', 'output', 'format'],
   candidates: ['jelly', 'project', 'entry', 'base-dir', 'strict', 'format'],
   explain: ['format'],
@@ -132,6 +133,9 @@ function parsePlan(file: string, scoped: boolean): { input: unknown; report: Ana
 
 interface CheckOptions {
   readonly project?: string
+  readonly jelly?: string
+  readonly entry?: string
+  readonly baseDir?: string
   readonly strict: boolean
   readonly native: boolean
   readonly effects: boolean
@@ -139,12 +143,12 @@ interface CheckOptions {
   readonly format: Format
 }
 
-function check(
+async function check(
   paths: readonly string[],
-  { project, strict, native, effects, scoped, format }: CheckOptions,
+  { project, jelly, entry, baseDir, strict, native, effects, scoped, format }: CheckOptions,
   io: Io,
   cwd: string,
-): number {
+): Promise<number> {
   if (effects && (scoped || native))
     throw new UsageError('Choose one of --effects, --scoped or --native.')
   if (scoped && native) throw new UsageError('Choose --scoped or --native.')
@@ -153,6 +157,12 @@ function check(
   const defaultProject =
     paths.length === 0 && existsSync(resolve(cwd, 'tsconfig.json')) ? 'tsconfig.json' : undefined
   const config = project ?? (scoped ? undefined : defaultProject)
+  if (jelly === undefined && (entry !== undefined || baseDir !== undefined)) {
+    throw new UsageError('--entry and --base-dir require --jelly when used with check.')
+  }
+  if (jelly !== undefined && (!jelly || !effects || !entry || baseDir === '' || !config)) {
+    throw new UsageError('Jelly-backed checks require --effects, a TypeScript project and --entry.')
+  }
   if (config !== undefined && scoped) {
     throw new UsageError(
       'Use --scoped with a JSON plan. TypeScript projects recognize defineScopedPlan directly.',
@@ -160,8 +170,15 @@ function check(
   }
   let reports: AnalysisReport[]
   if (config !== undefined) {
+    const file = resolve(cwd, config)
     reports = [
-      analyzeProject(resolve(cwd, config), { mode: effects ? 'effects' : native ? 'native' : 'plan' }),
+      jelly !== undefined && entry !== undefined
+        ? await analyzeJellyEffectsProject(file, {
+            engineDir: resolve(cwd, jelly),
+            baseDir: resolve(cwd, baseDir ?? dirname(file)),
+            entry,
+          })
+        : analyzeProject(file, { mode: effects ? 'effects' : native ? 'native' : 'plan' }),
     ]
   } else {
     if (effects) throw new UsageError('--effects requires a TypeScript project.')
@@ -434,10 +451,13 @@ export async function main(
     const format = formatOf(values.format ?? (command === 'compile' ? 'json' : undefined), command)
     switch (command) {
       case 'check':
-        return check(
+        return await check(
           inputs,
           {
             project: values.project,
+            jelly: values.jelly,
+            entry: values.entry,
+            baseDir: values['base-dir'],
             strict: values.strict ?? false,
             native: values.native ?? false,
             effects: values.effects ?? false,

@@ -81,12 +81,12 @@ function hasSourceIdentity({ start, end, sha256 }: JellySourceSpan): boolean {
   )
 }
 
-function spanKey(span: JellySourceSpan): string {
+export function jellySpanKey(span: JellySourceSpan): string {
   return JSON.stringify([span.file, span.start, span.end, span.sha256])
 }
 
-function slotKey({ site, callers, relation }: JellyCoverageSlot): string {
-  return JSON.stringify([spanKey(site), callers.map(spanKey), relation])
+export function jellySlotKey({ site, callers, relation }: JellyCoverageSlot): string {
+  return JSON.stringify([jellySpanKey(site), callers.map(jellySpanKey), relation])
 }
 
 function group(facts: readonly JellyCoverageDemand[]) {
@@ -95,7 +95,7 @@ function group(facts: readonly JellyCoverageDemand[]) {
     { slot: JellyCoverageSlot; facts: Map<string, JellyCoverageEvidence> }
   >()
   for (const { site, callers, relation, evidence } of facts) {
-    const key = slotKey({ site, callers, relation })
+    const key = jellySlotKey({ site, callers, relation })
     let row = slots.get(key)
     if (!row) {
       row = { slot: { site, callers, relation }, facts: new Map() }
@@ -103,7 +103,10 @@ function group(facts: readonly JellyCoverageDemand[]) {
     }
     const identity =
       evidence.kind === 'known'
-        ? JSON.stringify([spanKey(evidence.target), evidence.lease && spanKey(evidence.lease)])
+        ? JSON.stringify([
+            jellySpanKey(evidence.target),
+            evidence.lease && jellySpanKey(evidence.lease),
+          ])
         : 'open'
     row.facts.set(identity, evidence)
   }
@@ -115,7 +118,7 @@ export function projectJellyCoverage(
   demands: readonly JellyCoverageDemand[],
   engine: JellyEngineResult,
 ): readonly JellyCoverageDemand[] {
-  const locations = new Map(engine.augmented.map((entry) => [spanKey(entry.site), entry]))
+  const locations = new Map(engine.augmented.map((entry) => [jellySpanKey(entry.site), entry]))
   const result: JellyCoverageDemand[] = []
   for (const { slot, facts } of group(demands).values()) {
     const open = facts.get('open')
@@ -125,15 +128,16 @@ export function projectJellyCoverage(
       if (slot.callers.length !== 1 || !acquire) continue
       for (const transfer of engine.resourceTransfers ?? []) {
         if (
-          spanKey(transfer.site) !== spanKey(slot.site) ||
-          spanKey(transfer.acquire) !== spanKey(acquire)
+          jellySpanKey(transfer.site) !== jellySpanKey(slot.site) ||
+          jellySpanKey(transfer.acquire) !== jellySpanKey(acquire)
         )
           continue
         const lease = transfer.lease
         const boundValues =
           transfer.values.length > 0 &&
           transfer.values.every(
-            (value) => hasSourceIdentity(value) && (!lease || spanKey(value) === spanKey(lease)),
+            (value) =>
+              hasSourceIdentity(value) && (!lease || jellySpanKey(value) === jellySpanKey(lease)),
           )
         if (transfer.status === 'fulfilled-candidate' && boundValues) {
           result.push({
@@ -152,15 +156,15 @@ export function projectJellyCoverage(
       }
       continue
     }
-    const location = locations.get(spanKey(slot.site))
+    const location = locations.get(jellySpanKey(slot.site))
     if (!location || location.status !== 'mapped') continue
     const targets =
       slot.relation === 'javascript'
         ? location.targets
         : engine.modeledCalls.flatMap((candidate) =>
             candidate.kind === slot.relation &&
-            spanKey(candidate.site) === spanKey(slot.site) &&
-            location.targets.some((target) => spanKey(target) === spanKey(candidate.entry))
+            jellySpanKey(candidate.site) === jellySpanKey(slot.site) &&
+            location.targets.some((target) => jellySpanKey(target) === jellySpanKey(candidate.entry))
               ? [candidate.entry]
               : [],
           )

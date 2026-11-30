@@ -609,3 +609,34 @@ test('Jelly inspection is explicit and reports an unavailable engine without a v
   assert.equal(unavailable.stdout, '')
   assert.match(unavailable.stderr, /no-engine/)
 })
+
+test('Jelly-backed checks require an explicit direct-effects entry', (context) => {
+  const { file, run } = fixture(context)
+  file('app.ts', 'export const example = 1')
+  file('project.json', { files: ['app.ts'] })
+  const project = ['--project', 'project.json']
+  const missingEntry = run('check', '--effects', '--jelly', 'no-engine', ...project)
+  assert.equal(missingEntry.status, 2)
+  assert.match(
+    missingEntry.stderr,
+    /Jelly-backed checks require --effects, a TypeScript project and --entry/,
+  )
+  const unexpectedEntry = run('check', '--effects', '--entry', 'app.ts', ...project)
+  assert.equal(unexpectedEntry.status, 2)
+  assert.match(unexpectedEntry.stderr, /--entry and --base-dir require --jelly/)
+  const unavailable = run(
+    'check',
+    '--effects',
+    '--jelly',
+    'no-engine',
+    '--entry',
+    'app.ts',
+    ...project,
+    '--strict',
+    '--format',
+    'json',
+  )
+  assert.equal(unavailable.status, 2)
+  assert.equal(unavailable.stdout, '')
+  assert.match(unavailable.stderr, /no-engine/)
+})

@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { spawnSync } from 'node:child_process'
 import { mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
@@ -289,5 +290,67 @@ test(
     } finally {
       await rm(baseDir, { recursive: true, force: true })
     }
+  },
+)
+
+test(
+  'strict direct-effects checking binds only the handoff reached from the selected entry',
+  { skip: !engineDir && 'Set CORDIS_JELLY_ROOT to run the pinned Jelly bridge' },
+  () => {
+    const cwd = fileURLToPath(new URL('../../', import.meta.url))
+    const cli = 'packages/eslint-plugin-cordis/bin/cordis-lint.mjs'
+    const common = [
+      'check',
+      '--effects',
+      '--project',
+      'examples/agent-harness/tsconfig.json',
+      '--strict',
+      '--format',
+      'json',
+    ]
+    function check(...options) {
+      const { status, stdout, stderr, error } = spawnSync(
+        process.execPath,
+        [cli, ...common, ...options],
+        {
+          cwd,
+          encoding: 'utf8',
+        },
+      )
+      assert.ifError(error)
+      assert.equal(status, 1, stderr)
+      return JSON.parse(stdout)
+    }
+    const withJelly = ['--jelly', engineDir, '--base-dir', '.', '--entry']
+    const baseline = check()
+    const agent = check(...withJelly, 'evaluation/jelly-lifecycle/agent-entry.mjs')
+    const unreachable = check(...withJelly, providerEntry)
+    const handoffs = ({ obligations }) =>
+      obligations.filter(({ check }) => check === 'native-file-handoff')
+    assert.equal(baseline.verdict, 'unknown')
+    assert.equal(agent.verdict, 'unknown')
+    assert.equal(unreachable.verdict, 'unknown')
+    assert.deepEqual(agent.coverage, baseline.coverage)
+    assert.deepEqual(handoffs(agent), [
+      { ...handoffs(baseline)[0], jellyCoverage: { verdict: 'covered' } },
+    ])
+    assert.deepEqual(
+      handoffs(unreachable).map(({ verdict, conditionalOn, jellyCoverage }) => ({
+        verdict,
+        conditionalOn,
+        jellyCoverage,
+      })),
+      [
+        {
+          verdict: 'unknown',
+          conditionalOn: undefined,
+          jellyCoverage: { verdict: 'unknown', missing: 'acquire' },
+        },
+      ],
+    )
+    const [gap] = unreachable.diagnostics.filter(({ code }) => code === 'CL6012')
+    assert.equal(gap.file, handoffs(baseline)[0].evidence.scopeCall.file)
+    assert.equal(gap.line, handoffs(baseline)[0].evidence.scopeCall.line)
+    assert.equal(unreachable.coverage.unknown, baseline.coverage.unknown + 1)
   },
 )

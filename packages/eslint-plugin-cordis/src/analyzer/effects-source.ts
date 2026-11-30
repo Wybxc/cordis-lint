@@ -2510,7 +2510,7 @@ function inspectComponent(
             phase,
             check: 'native-file-handoff',
             verdict: fact.verdict,
-            ...(fact.verdict === 'verified' && { conditionalOn: 'native-file-opened' }),
+            ...(fact.verdict !== 'unknown' && { conditionalOn: 'native-file-opened' }),
             evidence: {
               kind: 'native-file-handoff',
               acquisition: range(source.acquisition),
@@ -2528,10 +2528,30 @@ function inspectComponent(
                     release: range(source.release),
                     releaseEntry: range(source.releaseEntry),
                   }
-                : { disposition: source.disposition, boundary: range(source.boundary) }),
+                : source.disposition === 'abandoned-before-transfer'
+                  ? {
+                      disposition: source.disposition,
+                      boundary: range(source.boundary),
+                      thrown: range(source.boundary.expression),
+                    }
+                  : { disposition: source.disposition, boundary: range(source.boundary) }),
             },
             ...range(fact.node),
           })
+          if (source.disposition === 'abandoned-before-transfer') {
+            diagnostics.push(
+              sourceIssue(
+                {
+                  code: 'EFFECTS_NATIVE_FILE_HANDOFF',
+                  path: [],
+                  message:
+                    'This driver throws after opening a FileHandle and before it can transfer ownership or close the handle.',
+                },
+                'refusal',
+                range(fact.node),
+              ),
+            )
+          }
           continue
         }
         if ('fileRelease' in fact) {

@@ -3,7 +3,6 @@ import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import ts from 'typescript'
 import {
-  assertAgentFileSourceClaim,
   runAgentFileLifetimeEvidence,
   validateAgentFileLifetime,
 } from '../../verification/conformance/agent-file-lifetime.mjs'
@@ -161,18 +160,5 @@ export function observeAgentControl() {
       profileDigest: validated.profileDigest,
       targets,
     },
-  }
-}
-
-export function refineAgentBoundary(boundaries, validated, baselineReport) {
-  if (!boundaries.every(({ matched }) => matched)) {
-    return { status: 'unknown', reason: 'missing-exact-resource-boundary' }
-  }
-  const evidence = assertAgentFileSourceClaim(validated, baselineReport)
-  return {
-    status: 'conditional-source-candidate',
-    evidence,
-    scopeLifetime: 'unknown',
-    physicalClose: 'covered-by-independent-runtime-observations',
   }
 }

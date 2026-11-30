@@ -289,6 +289,7 @@ export interface ClassifiedLifecycleObligation {
     | 'staged-ownership-at-site'
     | 'joined-native-release-at-site'
     | 'protected-file-handoff'
+    | 'abandoned-file-handoff-witness'
     | 'native-release-witness'
     | 'source-joined-work-at-site'
     | 'no-conclusion'
@@ -330,7 +331,9 @@ function claimOf(obligation: AnalysisObligation): ClassifiedLifecycleObligation[
     case 'managed-staged-rollback':
       return 'staged-ownership-at-site'
     case 'native-file-handoff':
-      return 'protected-file-handoff'
+      return obligation.evidence.disposition === 'abandoned-before-transfer'
+        ? 'abandoned-file-handoff-witness'
+        : 'protected-file-handoff'
     case 'native-file-release':
       return obligation.evidence.disposition === 'joined-close'
         ? 'joined-native-release-at-site'

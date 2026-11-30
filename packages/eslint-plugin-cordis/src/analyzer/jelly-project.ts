@@ -6,10 +6,14 @@ import { analyzeEffectsSource } from './effects-source.js'
 import { inspectFrameworkModel, type FrameworkSourceSpan } from './framework-model.js'
 import { auditJellyCoverage } from './jelly-coverage.js'
 import { analyzeJelly, type JellySourceSpan } from './jelly-engine.js'
-import { inspectNativeHandoffCoverage } from './jelly-native-coverage.js'
+import {
+  inspectNativeHandoffCoverage,
+  isNativeHandoff,
+  refineNativeHandoffs,
+} from './jelly-native-coverage.js'
 import { providerCoverageEnvelope } from './jelly-provider-coverage.js'
-import { parseProject } from './project.js'
-import type { AnalysisLocation, DirectEffectObligation } from './report.js'
+import { analyzePreparedEffectsProject, parseProject } from './project.js'
+import { report, sourceIssue, type AnalysisLocation, type DirectEffectObligation } from './report.js'
 
 export interface JellyProjectOptions {
   readonly engineDir: string
@@ -72,6 +76,65 @@ function reportForEntry(
 
 /** Run Jelly and keep framework candidates separate from source property evidence. */
 export async function inspectJellyProject(config: string, options: JellyProjectOptions) {
+  return (await inspectProject(config, options)).inspection
+}
+
+/** Check direct effects and require independent candidate coverage for protected file handoffs. */
+export async function analyzeJellyEffectsProject(config: string, options: JellyProjectOptions) {
+  const { parsed, program, inspection } = await inspectProject(config, options)
+  const decisions = new Map(inspection.handoffs.map((decision) => [decision.source, decision]))
+  return analyzePreparedEffectsProject(config, {
+    parsed,
+    program,
+    analyzeSource(current, source) {
+      const local = analyzeEffectsSource(current, source)
+      const diagnostics = [...local.diagnostics]
+      let changed = false
+      const obligations = local.obligations.map((obligation) => {
+        if (!isNativeHandoff(obligation) || obligation.verdict !== 'verified') return obligation
+        changed = true
+        const decision = decisions.get(obligation)
+        if (decision?.verdict === 'verified') {
+          return { ...obligation, jellyCoverage: { verdict: 'covered' } } as const
+        }
+        const missing = decision?.verdict === 'unknown' ? decision.missing : 'source'
+        const { conditionalOn: _condition, ...unverified } = obligation
+        const location = obligation.evidence.scopeCall
+        diagnostics.push(
+          sourceIssue(
+            {
+              code: 'EFFECTS_JELLY_HANDOFF_COVERAGE',
+              path: [],
+              message:
+                missing === 'source'
+                  ? 'The resource handoff has no bound candidate coverage in this compiler program.'
+                  : 'Candidate coverage of this resource handoff is incomplete at ' + missing + '.',
+            },
+            'unknown',
+            location,
+          ),
+        )
+        return {
+          ...unverified,
+          verdict: 'unknown',
+          jellyCoverage: { verdict: 'unknown', missing },
+        } as const
+      })
+      return changed
+        ? report(
+            local.components ?? 0,
+            diagnostics,
+            obligations,
+            local.coverage.sources,
+            'effects',
+            local.structuralWords,
+          )
+        : local
+    },
+  })
+}
+
+async function inspectProject(config: string, options: JellyProjectOptions) {
   const file = resolve(config)
   const baseDir = realpathSync(options.baseDir ?? dirname(file))
   const entry = realpathSync(resolve(baseDir, options.entry))
@@ -116,7 +179,7 @@ export async function inspectJellyProject(config: string, options: JellyProjectO
     targets.set(spanKey(entry), call.entry)
     return [{ ...call, site, entry }]
   })
-  const { demands, resourcePairs } = inspectNativeHandoffCoverage(program, model)
+  const { demands, resourcePairs, handoffs } = inspectNativeHandoffCoverage(program, model)
   const providers =
     options.providers?.flatMap(({ source, ...selector }) => {
       const path = realpathSync(resolve(baseDir, source))
@@ -149,11 +212,17 @@ export async function inspectJellyProject(config: string, options: JellyProjectO
     refined.add(key)
     refinements.push(reportForEntry(program, source, target))
   }
+  const coverage = auditJellyCoverage(selected, engine)
   return {
-    kind: 'jelly-candidates' as const,
-    model,
-    engine,
-    refinements,
-    coverage: auditJellyCoverage(selected, engine),
+    parsed,
+    program,
+    inspection: {
+      kind: 'jelly-candidates' as const,
+      model,
+      engine,
+      refinements,
+      coverage,
+      handoffs: refineNativeHandoffs(handoffs, coverage),
+    },
   }
 }

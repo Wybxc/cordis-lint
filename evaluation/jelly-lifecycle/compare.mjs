@@ -22,17 +22,21 @@ import {
   inspectAsyncProviderSourcePaths,
   inspectFrameworkModel,
 } from '../../packages/eslint-plugin-cordis/lib/analyzer/index.js'
+import { assertAgentFileSourceClaim } from '../../verification/conformance/agent-file-lifetime.mjs'
 import { analyzeJelly } from '../../packages/eslint-plugin-cordis/lib/analyzer/jelly-engine.js'
 import { auditJellyCoverage } from '../../packages/eslint-plugin-cordis/lib/analyzer/jelly-coverage.js'
-import { inspectNativeHandoffCoverage } from '../../packages/eslint-plugin-cordis/lib/analyzer/jelly-native-coverage.js'
+import {
+  inspectNativeHandoffCoverage,
+  refineNativeHandoffs,
+} from '../../packages/eslint-plugin-cordis/lib/analyzer/jelly-native-coverage.js'
 import {
   agentApp,
+  agentDomain,
   agentEntry,
   agentFiles,
   agentSubjects,
   checkAgentEntry,
   observeAgentControl,
-  refineAgentBoundary,
 } from './agent-control.mjs'
 import {
   checkProviderEntry,
@@ -156,9 +160,9 @@ async function measure(run) {
   }
 }
 
-function createAuthorProgram(entry, target) {
-  const file = resolve(root, target)
-  const program = ts.createProgram([file, resolve(root, entry)], {
+function createAuthorProgram(entry, target, base = root) {
+  const file = resolve(base, target)
+  const program = ts.createProgram([file, resolve(base, entry)], {
     allowJs: true,
     allowImportingTsExtensions: true,
     module: ts.ModuleKind.NodeNext,
@@ -167,6 +171,8 @@ function createAuthorProgram(entry, target) {
     strict: true,
     noEmit: true,
     types: ['node'],
+    typeRoots: [resolve(root, 'node_modules/@types')],
+    paths: { 'cordis-safe': [resolve(root, 'packages/cordis-safe/lib/index.d.ts')] },
   })
   const source = program.getSourceFile(file)
   assert.ok(source)
@@ -192,11 +198,11 @@ function baseline(program, source, subjects) {
   return { generalCallGraph: 'unavailable', checks }
 }
 
-function rebaseCalls(model, base) {
+function rebaseCalls(model, base, sourceBase = root) {
   const rebase = (span) => {
     const sha256 = model.sources[span.file]
     assert.match(sha256, /^[0-9a-f]{64}$/)
-    return { ...span, file: resolve(base, relative(root, span.file)), sha256 }
+    return { ...span, file: resolve(base, relative(sourceBase, span.file)), sha256 }
   }
   return model.calls.map(({ site, entry, service, component, ...other }) => ({
     ...other,
@@ -298,8 +304,21 @@ async function analyzeAgentControl(base, engineDir) {
     const model = inspectFrameworkModel(program)
     for (const file of agentFiles)
       assert.equal(model.sources[resolve(root, file)] ?? digest(file), evidence.sourceDigests[file])
-    const { demands, resourcePairs } = inspectNativeHandoffCoverage(program, model)
+    const { demands, resourcePairs, handoffs } = inspectNativeHandoffCoverage(program, model)
     const rebase = (span) => ({ ...span, file: resolve(base, relative(root, span.file)) })
+    const rebaseDemand = ({ site, callers, relation, evidence }) => ({
+      site: rebase(site),
+      callers: callers.map(rebase),
+      relation,
+      evidence:
+        evidence.kind === 'known'
+          ? {
+              kind: 'known',
+              target: rebase(evidence.target),
+              ...(evidence.lease && { lease: rebase(evidence.lease) }),
+            }
+          : evidence,
+    })
     const graph = await analyzeJelly({
       ...engine,
       frameworkCalls: rebaseCalls(model, base),
@@ -310,23 +329,12 @@ async function analyzeAgentControl(base, engineDir) {
         ...(lease && { lease: rebase(lease) }),
       })),
     })
-    const coverage = auditJellyCoverage(
-      demands.map(({ site, callers, relation, evidence }) => ({
-        site: rebase(site),
-        callers: callers.map(rebase),
-        relation,
-        evidence:
-          evidence.kind === 'known'
-            ? {
-                kind: 'known',
-                target: rebase(evidence.target),
-                ...(evidence.lease && { lease: rebase(evidence.lease) }),
-              }
-            : evidence,
-      })),
+    return {
+      model,
       graph,
-    )
-    return { model, graph, coverage }
+      demands: demands.map(rebaseDemand),
+      handoffs: handoffs.map((handoff) => ({ ...handoff, demands: handoff.demands.map(rebaseDemand) })),
+    }
   })
   assert.deepEqual(b.result.engine, c.result.graph.engine)
   const projected = (span) => normalize(root, span)
@@ -371,30 +379,159 @@ async function analyzeAgentControl(base, engineDir) {
     status: 'fulfilled-candidate',
     values: [subjects.lease],
   })
-  assert.equal(c.result.coverage.status, 'covered')
-  const d = await measure(() => refineAgentBoundary(boundaries, validated, a.result))
+  const d = await measure(() => refineAgentHandoff(c.result, subjects, base))
+  assert.equal(d.result.verdict, 'verified')
+  assert.equal(d.result.coverage.status, 'covered')
+  const sourceClaimCrossCheck = assertAgentFileSourceClaim(validated, a.result)
   return {
-    oracle: { ...evidence, staticEntryObservation },
+    inputDigests: {
+      entry: digest(agentEntry),
+      handoffAnalysis: digest('packages/eslint-plugin-cordis/lib/analyzer/native-file-handoff.js'),
+      refinement: digest('packages/eslint-plugin-cordis/lib/analyzer/jelly-native-coverage.js'),
+      coverageAudit: digest('packages/eslint-plugin-cordis/lib/analyzer/jelly-coverage.js'),
+    },
+    oracle: { ...evidence, staticEntryObservation, sourceClaimCrossCheck },
     A: {
+      generalCallGraph: 'unavailable',
       nativeFileHandoff: { verdict: handoff.verdict, conditionalOn: handoff.conditionalOn },
       cost: a.cost,
     },
     B: {
       property: 'unknown',
       graph: raw,
+      metrics: measures(raw),
       stats: b.result.diagnostics,
       cost: b.cost,
     },
     C: {
       property: 'unknown',
       graph: augmented,
+      metrics: measures(augmented),
       boundaries,
       resourceTransfers: [projectedTransfer],
-      coverage: { status: c.result.coverage.status, slots: c.result.coverage.slots.length },
       stats: c.result.graph.diagnostics,
       cost: c.cost,
     },
-    D: { ...d.result, cost: d.cost },
+    D: { ...d.result, cost: d.cost, controls: agentCandidateControls(c.result, subjects, base) },
+  }
+}
+
+function refineAgentHandoff({ demands, handoffs, graph }, subjects, base) {
+  const coverage = auditJellyCoverage(demands, graph)
+  const refinements = refineNativeHandoffs(handoffs, coverage)
+  assert.equal(refinements.length, 1, 'One authored handoff in the Agent fixture')
+  const [result] = refinements
+  const { source, verdict, slots, missing } = result
+  const acquire = slots.find(({ kind }) => kind === 'acquire')
+  assert.ok(acquire && sameSpan(normalize(base, acquire.demand.site), subjects.acquireSite))
+  return {
+    verdict,
+    ...(missing && { missing }),
+    coverage: { status: coverage.status, slots: slots.map(({ kind, status }) => ({ kind, status })) },
+    conditionalOn: source.conditionalOn,
+    assumptions: source.evidence?.assumptions,
+    scopeLifetime: 'unknown',
+    physicalClose: 'host-contract',
+  }
+}
+
+function agentCandidateControls(candidate, subjects, base) {
+  const { graph } = candidate
+  const isSite = (actual, expected) => sameSpan(normalize(base, actual), expected)
+  const holes = {
+    acquire: {
+      modeledCalls: graph.modeledCalls.filter(
+        ({ kind, site }) => kind !== 'resource-acquire' || !isSite(site, subjects.acquireSite),
+      ),
+    },
+    factory: {
+      augmented: graph.augmented.filter(({ site }) => !isSite(site, subjects.acquireCall)),
+    },
+    'private-release': {
+      resourceTransfers: graph.resourceTransfers.filter(
+        ({ site }) => !isSite(site, subjects.acquireSite),
+      ),
+    },
+    close: {
+      augmented: graph.augmented.filter(({ site }) => !isSite(site, subjects.releaseCall)),
+    },
+  }
+  return Object.entries(holes).map(([slot, delta]) => {
+    const without = { ...graph, ...delta }
+    const { verdict, missing } = refineAgentHandoff({ ...candidate, graph: without }, subjects, base)
+    assert.equal(verdict, 'unknown', `Removing ${slot} must prevent certification`)
+    assert.equal(missing, slot)
+    return {
+      removed: slot,
+      verdict,
+      closeStillMapped: without.augmented.some(
+        ({ site, targets }) =>
+          isSite(site, subjects.releaseCall) &&
+          targets.some((target) => isSite(target, subjects.leaseClose)),
+      ),
+    }
+  })
+}
+
+async function analyzeAgentHandoffFault(base, engineDir) {
+  const oracleEntry = 'evaluation/jelly-lifecycle/agent-handoff-fault-entry.mjs'
+  prepare(base, agentEntry, [...agentFiles, oracleEntry])
+  const domain = resolve(base, agentDomain)
+  const sourceText = readFileSync(domain, 'utf8')
+  const anchor = "const file: FileHandle = await open(candidate, 'r')"
+  const start = sourceText.indexOf(anchor) + anchor.length
+  const end = sourceText.indexOf('\n}\n\nexport async function executeTool', start)
+  assert.equal(sourceText.indexOf(anchor), sourceText.lastIndexOf(anchor))
+  assert.ok(start >= anchor.length && end > start)
+  writeFileSync(
+    domain,
+    sourceText.slice(0, start) + "\n  throw 'post-open setup failed'" + sourceText.slice(end),
+  )
+
+  const { program, source } = createAuthorProgram(agentEntry, agentApp, base)
+  const a = await measure(() => analyzeEffectsSource(program, source))
+  const checks = a.result.obligations.filter(({ check }) => check === 'native-file-handoff')
+  assert.equal(checks.length, 1)
+  const model = inspectFrameworkModel(program)
+  const { demands, handoffs, resourcePairs } = inspectNativeHandoffCoverage(program, model)
+  const queries = [...new Map(demands.map(({ site }) => [JSON.stringify(site), site])).values()]
+  const engine = jellyOptions(engineDir, base, agentEntry, queries)
+  const b = await measure(() => analyzeJelly(engine))
+  const c = await measure(() =>
+    analyzeJelly({ ...engine, frameworkCalls: rebaseCalls(model, base, base), resourcePairs }),
+  )
+  assert.deepEqual(b.result.engine, c.result.engine)
+  const d = await measure(() => refineNativeHandoffs(handoffs, auditJellyCoverage(demands, c.result)))
+  assert.equal(d.result.length, 1)
+  assert.equal(checks[0].verdict, 'refuted')
+  assert.equal(d.result[0].verdict, 'refuted')
+  const { source: handoff, slots } = d.result[0]
+  assert.equal(handoff.evidence.disposition, 'abandoned-before-transfer')
+  const evidence = {
+    conditionalOn: handoff.conditionalOn,
+    assumptions: handoff.evidence.assumptions,
+    throw: {
+      file: relative(base, handoff.evidence.thrown.file),
+      line: handoff.evidence.thrown.line,
+      column: handoff.evidence.thrown.column,
+    },
+  }
+  return {
+    inputDigests: {
+      authored: digest(agentDomain),
+      modified: digest(domain),
+      oracle: digest(oracleEntry),
+    },
+    oracle: runEntry(base, oracleEntry),
+    A: { verdict: checks[0].verdict, cost: a.cost },
+    B: { verdict: 'unknown', cost: b.cost },
+    C: { verdict: 'unknown', cost: c.cost },
+    D: {
+      verdict: d.result[0].verdict,
+      evidence,
+      slots: slots.map(({ kind, status }) => ({ kind, status })),
+      cost: d.cost,
+    },
   }
 }
 
@@ -417,7 +554,10 @@ function jellyOptions(engineDir, base, entry, queries) {
   }
 }
 
-export async function runJellyProviderComparison(engineDir, { withAgent = false } = {}) {
+export async function runJellyProviderComparison(
+  engineDir,
+  { withAgent = false, withAgentFault = false } = {},
+) {
   const subjects = providerSubjects(root)
   const rows = anchors(subjects)
   const runtime = runProviderOracle(root, subjects)
@@ -453,6 +593,7 @@ export async function runJellyProviderComparison(engineDir, { withAgent = false 
       schema: 1,
       application: 'loopback HTTP with a hot-replaced SQLite provider',
       node: process.version,
+      typescript: ts.version,
       jelly: b.result.engine,
       inputDigests: {
         entry: digest(providerEntry),
@@ -504,6 +645,9 @@ export async function runJellyProviderComparison(engineDir, { withAgent = false 
       },
       D: { ...d.result, cost: d.cost },
       ...(withAgent && { agent: await analyzeAgentControl(base, engineDir) }),
+      ...(withAgentFault && {
+        agentHandoffFault: await analyzeAgentHandoffFault(resolve(base, 'fault'), engineDir),
+      }),
     }
   } finally {
     rmSync(base, { recursive: true, force: true })
@@ -516,10 +660,14 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
       jelly: { type: 'string' },
       output: { type: 'string' },
       'with-agent': { type: 'boolean' },
+      'with-agent-fault': { type: 'boolean' },
     },
   })
   if (!values.jelly) throw new TypeError('Supply --jelly <checkout> for the pinned Jelly engine.')
-  const report = await runJellyProviderComparison(values.jelly, { withAgent: values['with-agent'] })
+  const report = await runJellyProviderComparison(values.jelly, {
+    withAgent: values['with-agent'],
+    withAgentFault: values['with-agent-fault'],
+  })
   const encoded = JSON.stringify(report, null, 2) + '\n'
   if (values.output) writeFileSync(values.output, encoded)
   else process.stdout.write(encoded)

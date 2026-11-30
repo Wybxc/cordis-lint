@@ -25,6 +25,7 @@ type HandoffOrigin = {
 export type FileHandoff = HandoffOrigin &
   (
     | { readonly disposition: 'unresolved'; readonly boundary: ts.Node }
+    | { readonly disposition: 'abandoned-before-transfer'; readonly boundary: ts.ThrowStatement }
     | {
         readonly disposition: 'protected-transfer'
         readonly protectedSetup: ts.TryStatement
@@ -285,6 +286,20 @@ export function protectedFileHandoff(
       return { ...origin, disposition: 'unresolved', boundary: statement }
     }
     const [setup, transfer] = statements.slice(index + 1)
+    // A top-level literal throw immediately after open cannot hand off or close the new handle.
+    if (setup && ts.isThrowStatement(setup)) {
+      const thrown = unwrap(setup.expression)
+      if (
+        ts.isStringLiteralLike(thrown) ||
+        ts.isNumericLiteral(thrown) ||
+        ts.isBigIntLiteral(thrown) ||
+        thrown.kind === ts.SyntaxKind.TrueKeyword ||
+        thrown.kind === ts.SyntaxKind.FalseKeyword ||
+        thrown.kind === ts.SyntaxKind.NullKeyword
+      ) {
+        return { ...origin, disposition: 'abandoned-before-transfer', boundary: setup }
+      }
+    }
     if (
       !setup ||
       !ts.isTryStatement(setup) ||

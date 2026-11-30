@@ -3,10 +3,92 @@ import ts from 'typescript'
 import { unwrap } from './effects-reachability.js'
 import { analyzeEffectsSource } from './effects-source.js'
 import type { FrameworkModel } from './framework-model.js'
-import { jellySourceSpan, type JellyCoverageDemand } from './jelly-coverage.js'
+import {
+  jellySlotKey,
+  jellySourceSpan,
+  jellySpanKey,
+  type JellyCoverageAudit,
+  type JellyCoverageDemand,
+} from './jelly-coverage.js'
 import type { JellyResourcePair, JellySourceSpan } from './jelly-engine.js'
 import { inlineResourceDriver } from './native-file-release.js'
-import type { AnalysisLocation } from './report.js'
+import type { AnalysisLocation, AnalysisReport, DirectEffectObligation } from './report.js'
+
+type NativeHandoffObligation = DirectEffectObligation & {
+  readonly evidence: Extract<DirectEffectObligation['evidence'], { kind: 'native-file-handoff' }>
+}
+
+export function isNativeHandoff(
+  obligation: AnalysisReport['obligations'][number],
+): obligation is NativeHandoffObligation {
+  return obligation.kind === 'direct-effects' && obligation.evidence.kind === 'native-file-handoff'
+}
+
+export interface NativeHandoffSource {
+  readonly source: NativeHandoffObligation
+  readonly demands: readonly JellyCoverageDemand[]
+}
+
+const handoffSlots = [
+  ['acquire', 'resource-acquire'],
+  ['factory', 'javascript'],
+  ['private-release', 'private-release'],
+  ['close', 'javascript'],
+] as const
+type HandoffSlot = (typeof handoffSlots)[number][0]
+
+export type JellyHandoffDecision = {
+  readonly source: NativeHandoffObligation
+  readonly slots: readonly {
+    readonly kind: HandoffSlot
+    readonly status: 'covered' | 'unknown'
+    readonly demand?: JellyCoverageDemand
+  }[]
+} & (
+  | { readonly verdict: 'verified' | 'refuted' }
+  | { readonly verdict: 'unknown'; readonly missing: 'source' | HandoffSlot }
+)
+
+/** Join positive source evidence with exact candidate coverage at each authored site. */
+export function refineNativeHandoffs(
+  handoffs: readonly NativeHandoffSource[],
+  coverage: JellyCoverageAudit,
+): readonly JellyHandoffDecision[] {
+  const audited = new Map(coverage.slots.map((slot) => [jellySlotKey(slot), slot]))
+  return handoffs.map(({ source, demands }) => {
+    const seen = new Set<string>()
+    const slots = handoffSlots.map(([kind, relation], index) => {
+      const demand = demands[index]
+      const key = demand && jellySlotKey(demand)
+      const row = key && !seen.has(key) ? audited.get(key) : undefined
+      if (key) seen.add(key)
+      const [expected] = row?.required ?? []
+      const covered =
+        !coverage.engineIncomplete &&
+        row?.status === 'covered' &&
+        row.required.length === 1 &&
+        expected?.kind === 'known' &&
+        demand?.relation === relation &&
+        demand.evidence.kind === 'known' &&
+        (kind !== 'private-release' || demand.evidence.lease !== undefined) &&
+        jellySpanKey(expected.target) === jellySpanKey(demand.evidence.target) &&
+        (expected.lease && jellySpanKey(expected.lease)) ===
+          (demand.evidence.lease && jellySpanKey(demand.evidence.lease))
+      const status = covered ? 'covered' : 'unknown'
+      return { kind, status, ...(demand && { demand }) } as const
+    })
+    if (source.verdict === 'refuted' && source.evidence.disposition === 'abandoned-before-transfer') {
+      return { source, slots, verdict: 'refuted' }
+    }
+    if (source.verdict !== 'verified' || source.evidence.disposition !== 'protected-transfer') {
+      return { source, slots, verdict: 'unknown', missing: 'source' }
+    }
+    const first = slots.find(({ status }) => status === 'unknown')
+    return first
+      ? { source, slots, verdict: 'unknown', missing: first.kind }
+      : { source, slots, verdict: 'verified' }
+  })
+}
 
 /** Match the source analyzer's exact occurrence to the authored syntax node. */
 function locate<T extends ts.Node>(
@@ -39,7 +121,11 @@ const callable = (node: ts.Node): node is ts.FunctionLikeDeclaration =>
 export function inspectNativeHandoffCoverage(
   program: ts.Program,
   model: FrameworkModel,
-): { demands: readonly JellyCoverageDemand[]; resourcePairs: readonly JellyResourcePair[] } {
+): {
+  demands: readonly JellyCoverageDemand[]
+  resourcePairs: readonly JellyResourcePair[]
+  handoffs: readonly NativeHandoffSource[]
+} {
   const sources = new Map(
     program
       .getSourceFiles()
@@ -64,13 +150,14 @@ export function inspectNativeHandoffCoverage(
   const pairKey = ({ site, acquire, release }: JellyResourcePair) =>
     JSON.stringify([key(site), key(acquire), key(release)])
   const leaseSites = new Map<string, JellySourceSpan | null>()
-  const demands: JellyCoverageDemand[] = []
+  const handoffs: NativeHandoffSource[] = []
   // Discover demands from authored reports even when the framework graph omitted a site.
   for (const source of sources.values()) {
     for (const obligation of analyzeEffectsSource(program, source).obligations) {
-      if (obligation.kind !== 'direct-effects' || obligation.evidence?.kind !== 'native-file-handoff')
-        continue
+      if (!isNativeHandoff(obligation)) continue
       const evidence = obligation.evidence
+      const demands: JellyCoverageDemand[] = []
+      handoffs.push({ source: obligation, demands })
       const scopeCall = locate(sources, evidence.scopeCall, ts.isCallExpression)
       if (!scopeCall) {
         demands.push({
@@ -180,7 +267,11 @@ export function inspectNativeHandoffCoverage(
     const lease = leaseSites.get(identity)
     resourcePairs.set(identity, { ...pair, ...(lease && { lease }) })
   }
-  return { demands, resourcePairs: [...resourcePairs.values()] }
+  return {
+    demands: handoffs.flatMap(({ demands }) => demands),
+    resourcePairs: [...resourcePairs.values()],
+    handoffs,
+  }
 }
 
 /** Build the source demands of the supported FileHandle handoff. */

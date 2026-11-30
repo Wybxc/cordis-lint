@@ -167,14 +167,21 @@ export function makeReport(reports: readonly AnalysisReport[], strict: boolean, 
               acquireCall: relativeLocation(evidence.acquireCall),
               releaseCall: relativeLocation(evidence.releaseCall),
               scopeCall: relativeLocation(evidence.scopeCall),
+              factory: relativeLocation(evidence.factory),
               ...(evidence.disposition === 'protected-transfer'
                 ? {
                     protectedSetup: relativeLocation(evidence.protectedSetup),
                     compensation: relativeLocation(evidence.compensation),
                     transfer: relativeLocation(evidence.transfer),
                     release: relativeLocation(evidence.release),
+                    releaseEntry: relativeLocation(evidence.releaseEntry),
                   }
-                : { boundary: relativeLocation(evidence.boundary) }),
+                : {
+                    boundary: relativeLocation(evidence.boundary),
+                    ...(evidence.disposition === 'abandoned-before-transfer' && {
+                      thrown: relativeLocation(evidence.thrown),
+                    }),
+                  }),
             },
           }
         }
