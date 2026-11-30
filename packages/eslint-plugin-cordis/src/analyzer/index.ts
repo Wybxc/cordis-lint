@@ -191,3 +191,5 @@ export {
   refineMulticasts,
   type MulticastRefinement,
 } from './jelly-multicast-coverage.js'
+
+export { inspectNativeHostForwarding, type NativeHostForwarding } from './native-host-forwarding.js'
