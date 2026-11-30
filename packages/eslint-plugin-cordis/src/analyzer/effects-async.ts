@@ -583,7 +583,7 @@ class OwnershipSites {
     return callback.body && scan(callback.body)
   }
 
-  #closedArgument(input: ts.Expression, environment: Environment, callback: Closure): boolean {
+  #closedArgument(input: ts.Expression, environment: Environment, boundaryNode: ts.Node): boolean {
     const node = unwrap(input)
     if (literalTruth(node) !== undefined || ts.isArrowFunction(node) || ts.isFunctionExpression(node)) {
       return true
@@ -593,8 +593,18 @@ class OwnershipSites {
     if (value) return value.kind !== 'host-config'
     const declaration = valueSymbol(node, this.syntax.provenance)?.valueDeclaration
     if (
+      declaration &&
+      ts.isParameter(declaration) &&
+      ts.isFunctionLike(declaration.parent) &&
+      'body' in declaration.parent &&
+      declaration.parent.body &&
+      within(node, declaration.parent.body)
+    ) {
+      return true
+    }
+    if (
       !declaration ||
-      declaration.getSourceFile() !== callback.getSourceFile() ||
+      declaration.getSourceFile() !== boundaryNode.getSourceFile() ||
       !ts.isVariableDeclaration(declaration) ||
       !declaration.initializer ||
       !isConst(declaration.parent) ||
@@ -608,7 +618,7 @@ class OwnershipSites {
     }
     // Inside a later top-level variable initializer, an earlier const in the
     // same module has initialized. A hoisted function can run before that const.
-    let boundary: ts.Node = callback
+    let boundary = boundaryNode
     while (boundary.parent && !ts.isSourceFile(boundary.parent)) boundary = boundary.parent
     return ts.isVariableStatement(boundary) && declaration.parent.parent.end <= boundary.pos
   }
@@ -946,6 +956,7 @@ class OwnershipSites {
     helpers: readonly ts.CallExpression[],
     detachedExit: boolean,
     use?: LocalCompletion,
+    closedFileEntry = false,
   ): void {
     if (--this.#fuel < 0) throw new AnalysisLimit()
     const node = unwrap(input)
@@ -958,16 +969,33 @@ class OwnershipSites {
         helpers,
         detachedExit,
         use,
+        closedFileEntry,
       )
       return
     }
     if (ts.isConditionalExpression(node)) {
       const known = literalTruth(node.condition)
-      this.#expr(node.condition, environment, 'opaque', helpers, false)
+      this.#expr(node.condition, environment, 'opaque', helpers, false, undefined, closedFileEntry)
       if (known !== false)
-        this.#expr(node.whenTrue, environment, consumption, helpers, detachedExit && known === true)
+        this.#expr(
+          node.whenTrue,
+          environment,
+          consumption,
+          helpers,
+          detachedExit && known === true,
+          undefined,
+          closedFileEntry && known === true,
+        )
       if (known !== true)
-        this.#expr(node.whenFalse, environment, consumption, helpers, detachedExit && known === false)
+        this.#expr(
+          node.whenFalse,
+          environment,
+          consumption,
+          helpers,
+          detachedExit && known === false,
+          undefined,
+          closedFileEntry && known === false,
+        )
       return
     }
     if (ts.isCallExpression(node)) {
@@ -1055,7 +1083,7 @@ class OwnershipSites {
         ) {
           const captured = new Map([...environment, ...callback.environment])
           if (consumption === 'awaited' || consumption === 'returned') {
-            this.#body(callback.callback, [], captured, 'returned', [...helpers, node])
+            this.#body(callback.callback, [], captured, 'returned', [...helpers, node], closedFileEntry)
           } else if (this.#capture(callback, environment)) {
             this.#record({ verdict: 'unknown', node, helpers })
           }
@@ -1093,6 +1121,9 @@ class OwnershipSites {
           }
         } else if (target?.kind === 'closure' && helpers.length < 12) {
           if (!node.arguments.some(ts.isSpreadElement)) {
+            const entered =
+              closedFileEntry &&
+              node.arguments.every((argument) => this.#closedArgument(argument, environment, node))
             const args = node.arguments.map((argument) => {
               const value = this.#value(argument, environment)
               this.#observeResolution(argument, value, helpers)
@@ -1112,10 +1143,14 @@ class OwnershipSites {
                   detached ? 'detached' : 'unresolved',
                   use?.at ?? node,
                   () =>
-                    this.#body(target.callback, args, target.environment, 'returned', [
-                      ...helpers,
-                      node,
-                    ]),
+                    this.#body(
+                      target.callback,
+                      args,
+                      target.environment,
+                      'returned',
+                      [...helpers, node],
+                      entered,
+                    ),
                   use?.promiseIntrinsic,
                 )
               }
@@ -1126,6 +1161,7 @@ class OwnershipSites {
                 new Map([...environment, ...target.environment]),
                 consumption,
                 [...helpers, node],
+                entered,
               )
             }
           }
@@ -1159,7 +1195,8 @@ class OwnershipSites {
       detachedExit: boolean,
       local?: LocalCompletion,
     ) => {
-      const inspect = () => this.#expr(input, environment, use, helpers, detachedExit, local)
+      const inspect = () =>
+        this.#expr(input, environment, use, helpers, detachedExit, local, closedFilePrefix)
       if (!closedFilePrefix && this.#fileBoundary?.kind === 'detached') {
         this.#inspectFileBoundary('unresolved', this.#fileBoundary.at, inspect)
       } else inspect()
@@ -1324,6 +1361,7 @@ class OwnershipSites {
     initial: Environment,
     result: Consumption,
     helpers: readonly ts.CallExpression[],
+    entered = helpers.length === 0,
   ): void {
     if (!callback.body || this.#active.has(callback)) return
     const arrow = ts.isArrowFunction(callback)
@@ -1351,6 +1389,10 @@ class OwnershipSites {
       this.#unknownFrameworkSites(callback.body, helpers)
       return
     }
+    const closedFileEntry =
+      entered &&
+      (arrow || !!named || !!ordinary) &&
+      callback.parameters.every((parameter, index) => closedParameterEntry(parameter, args[index]))
     this.#active.add(callback)
     try {
       if (ts.isBlock(callback.body)) {
@@ -1365,12 +1407,9 @@ class OwnershipSites {
             callback.parameters.every((parameter, index) =>
               closedParameterEntry(parameter, args[index]),
             ),
-          (arrow || !!named || !!ordinary) &&
-            callback.parameters.every((parameter, index) =>
-              closedParameterEntry(parameter, args[index]),
-            ),
+          closedFileEntry,
         )
-      } else this.#expr(callback.body, environment, result, helpers, false)
+      } else this.#expr(callback.body, environment, result, helpers, false, undefined, closedFileEntry)
     } finally {
       this.#active.delete(callback)
     }

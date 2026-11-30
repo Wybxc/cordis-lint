@@ -179,10 +179,19 @@ finalizer preserves a pending return, and an abrupt finalizer can replace
 it. A helper can discard its result while the caller still has the original
 Promise and can retrieve the handle from it. The release check identifies
 where the caller receives the exact handle, or where a checked path exits
-with it unowned. Unresolved calls or writes leave an Unknown obligation.
+with it unowned. If a checked finalizer rejects the helper's Promise after
+allocation, awaiting that Promise enters the caller's catch. The caller
+can still recover and close the handle through the original Promise. A bare
+return preserves the Promise for adoption after the caller's finalizers.
+An overriding return can discard that saved adoption. Unresolved calls or
+writes leave an Unknown obligation. A resource-loss witness through a
+helper requires an authenticated entry, including its caller's evaluation
+of the arguments. Optional calls and unchecked argument computations
+leave this premise open.
 These results assume that the native opening fulfills and that standard
 Promise and file intrinsics are in use.
 [FileHandle delivery controls](../../packages/eslint-plugin-cordis/test/native-file-promise-carrier.test.mjs)
+[Protected completion and rejection proof](../../verification/rocq/AnalysisEvidence.v)
 
 Release uses a separate identity for each opening and follows initialized
 const aliases and certified record fields. A direct wait or an immutable close

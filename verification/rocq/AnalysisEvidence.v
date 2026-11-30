@@ -487,6 +487,25 @@ Proof.
   split; [reflexivity|].
   split; [now exists earlier|reflexivity].
 Qed.
+
+(** The protected return has resumed from a fulfilled operand. The checked
+    finalizer replaces that value with its own throw. Only the caller that
+    resumes the wrapper observes the throw in its protected body. *)
+Theorem observed_finalizer_rejection_selects_awaiting_catch wrapper undefined_id
+    time resource reason observed handler :
+  let completed :=
+    finish_protected None (return_after_await (PromiseFulfilled resource)) (Thrown reason) in
+  let invoked := invoke_async wrapper undefined_id completed in
+  resolution_contract wrapper (snd invoked) ->
+  settled wrapper time observed ->
+  observed = PromiseRejected reason /\
+  select_catch (Some handler) (return_after_await observed) = (Some reason, handler reason) /\
+  select_catch (Some handler) (fst invoked) = (None, Returned (Promise wrapper)).
+Proof.
+  cbn [finish_protected finish_finally return_after_await select_catch invoke_async async_resolution].
+  intros Contract Settled.
+  specialize (Contract _ _ Settled). subst observed. repeat split.
+Qed.
 End PayloadHost.
 
 Example synchronous_throw_and_async_rejection_cross_different_boundaries :
@@ -928,6 +947,7 @@ End CheckedCallCompletion.
 Print Assumptions CheckedCallCompletion.awaited_catch_receives_exact_reason.
 Print Assumptions CheckedCallCompletion.bare_async_forwarding_skips_catch.
 Print Assumptions CheckedCallCompletion.observed_adoption_of_raised_body_preserves_reason.
+Print Assumptions CheckedCallCompletion.observed_finalizer_rejection_selects_awaiting_catch.
 Print Assumptions CheckedCallCompletion.checked_join_has_exact_distinct_promise.
 Print Assumptions CheckedCallCompletion.detached_result_never_certifies_completion.
 Print Assumptions CheckedCallCompletion.checked_call_completion_depends_on_exact_promise.

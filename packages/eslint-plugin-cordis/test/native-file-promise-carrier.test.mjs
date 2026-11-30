@@ -39,12 +39,21 @@ export async function returnedValueOverridden(pending: Promise<FileHandle>) {
   }
 }
 
+export async function rejectAfterOpen(pending: Promise<FileHandle>) {
+  try {
+    return await pending
+  } finally {
+    throw 'reject after open'
+  }
+}
+
 async function returnedThroughAlias(pending: Promise<FileHandle>) {
   const owned = await pending
   return owned
 }
 
 declare function opaqueCarrier(pending: Promise<FileHandle>): Promise<FileHandle>
+const disabled = undefined as undefined | ((resource: FileHandle) => void)
 
 let saved: FileHandle | undefined
 async function joinedThenStored(pending: Promise<FileHandle>) {
@@ -54,6 +63,19 @@ async function joinedThenStored(pending: Promise<FileHandle>) {
 
 function fail(): never {
   throw new Error('initializer failed')
+}
+
+function failBeforeEntry(): never {
+  throw 'argument fails'
+}
+
+async function neverEntered(path: string, _argument: string) {
+  const pending = open(path, 'r') // entry-helper-acquire
+  try {
+    return await rejectAfterOpen(pending)
+  } catch {
+    return 'handled' // entry-helper-exit
+  }
 }
 
 // TypeScript includes both return expressions of the overriding helper.
@@ -109,6 +131,69 @@ defineComponent({ name: 'file carrier', requires: [Routes] }, (ctx) => {
     const pending = open(path, 'r') // stored-acquire
     return await joinedThenStored(pending)
   })
+  routes.read('caught rejection loses resource', async (path) => {
+    const pending = open(path, 'r') // caught-loss-acquire
+    try {
+      return await rejectAfterOpen(pending)
+    } catch {
+      return 'handled' // caught-loss-exit
+    }
+  })
+  routes.read('caught rejection preserves original carrier', async (path) => {
+    const pending = open(path, 'r') // caught-recovery-acquire
+    try {
+      await rejectAfterOpen(pending)
+    } catch {
+      void 0
+    }
+    const owned = await pending
+    await owned.close() // caught-recovery-close
+    return 'recovered'
+  })
+  routes.read('initializer rejection preserves original carrier', async (path) => {
+    const pending = open(path, 'r') // caught-initializer-acquire
+    try {
+      const discarded = await rejectAfterOpen(pending)
+    } catch {
+      void 0
+    }
+    const owned = await pending
+    await owned.close() // caught-initializer-close
+    return 'recovered'
+  })
+  routes.read('bare return adopts rejection outside catch', async (path) => {
+    const pending = open(path, 'r') // bare-rejection-acquire
+    try {
+      return rejectAfterOpen(pending) // bare-rejection-exit
+    } catch {
+      return 'caught fallback' // bare-rejection-unreachable-catch
+    }
+  })
+  routes.read('finally replaces return before adoption', async (path) => {
+    const pending = open(path, 'r') // cancelled-adoption-acquire
+    try {
+      return rejectAfterOpen(pending)
+    } finally {
+      return 'overridden'
+    }
+  })
+  routes.read('optional call skips rejecting argument', async (path) => {
+    const pending = open(path, 'r') // skipped-argument-acquire
+    try {
+      disabled?.(await rejectAfterOpen(pending))
+    } catch {
+      return 'unreachable catch'
+    }
+    const owned = await pending
+    await owned.close()
+    return 'done'
+  })
+  routes.read('helper blocked by argument evaluation', async (path) =>
+    neverEntered(path, failBeforeEntry()), // blocked-entry-call
+  )
+  routes.read('helper entered after argument evaluation', async (path) =>
+    neverEntered(path, 'ordinary'), // feasible-entry-call
+  )
 })
 `
 
@@ -151,18 +236,25 @@ test('joining an open Promise and keeping its FileHandle supply separate evidenc
   }
   assert.deepEqual(work['opaque-acquire'], ['unknown', undefined, 'unresolved'])
 
-  const release = Object.fromEntries(
-    report.obligations
-      .filter(({ evidence }) => evidence.kind === 'native-file-release')
-      .map((item) => [marker(item.evidence.acquisition), item]),
+  const releaseObligations = report.obligations.filter(
+    ({ evidence }) => evidence.kind === 'native-file-release',
   )
-  for (const acquisition of ['opaque-acquire', 'stored-acquire', 'interrupted-acquire']) {
+  const release = Object.fromEntries(
+    releaseObligations.map((item) => [marker(item.evidence.acquisition), item]),
+  )
+  for (const acquisition of [
+    'opaque-acquire',
+    'stored-acquire',
+    'interrupted-acquire',
+    'cancelled-adoption-acquire',
+    'skipped-argument-acquire',
+  ]) {
     assert.equal(release[acquisition]?.verdict, 'unknown')
     assert.equal(release[acquisition].evidence.disposition, 'unresolved')
     assert.equal(release[acquisition].conditionalOn, undefined)
   }
 
-  for (const route of ['dropped', 'overridden']) {
+  for (const route of ['dropped', 'overridden', 'caught-loss', 'bare-rejection']) {
     const dropped = release[route + '-acquire']
     assert.equal(dropped?.verdict, 'refuted', route)
     assert.equal(dropped.conditionalOn, 'native-file-opened')
@@ -173,7 +265,7 @@ test('joining an open Promise and keeping its FileHandle supply separate evidenc
     assert.equal(dropped.evidence.physicalClose, undefined)
   }
 
-  for (const route of ['returned', 'recovered', 'alias']) {
+  for (const route of ['returned', 'recovered', 'alias', 'caught-recovery', 'caught-initializer']) {
     const returned = release[route + '-acquire']
     assert.equal(returned?.verdict, 'verified', route)
     assert.equal(returned.conditionalOn, 'native-file-opened')
@@ -184,9 +276,28 @@ test('joining an open Promise and keeping its FileHandle supply separate evidenc
     assert.equal(marker(returned.evidence.close), route + '-close')
   }
 
+  const helperCalls = releaseObligations
+    .filter(({ evidence }) => marker(evidence.acquisition) === 'entry-helper-acquire')
+    .map(({ verdict, conditionalOn, evidence }) => [
+      evidence.helpers.map(marker),
+      verdict,
+      conditionalOn,
+      evidence.disposition,
+    ])
+  assert.deepEqual(helperCalls, [
+    [['blocked-entry-call'], 'unknown', undefined, 'unresolved'],
+    [['feasible-entry-call'], 'refuted', 'native-file-opened', 'missing-close'],
+  ])
+
   const issues = report.diagnostics.filter(({ stableCode }) => stableCode === 'CL6010')
-  const missingClose = ['dropped-exit', 'overridden-exit']
-  assert.deepEqual(issues.map(marker), missingClose)
+  const missingClose = [
+    'entry-helper-exit',
+    'dropped-exit',
+    'overridden-exit',
+    'caught-loss-exit',
+    'bare-rejection-exit',
+  ]
+  assert.deepEqual(issues.map(marker).sort(), missingClose.toSorted())
   const linter = new Linter({ cwd: packageDirectory })
   const messages = linter.verify(
     source,
@@ -200,8 +311,11 @@ test('joining an open Promise and keeping its FileHandle supply separate evidenc
     file,
   )
   assert.deepEqual(
-    messages.filter(({ message }) => message.startsWith('CL6010 ')).map(marker),
-    missingClose,
+    messages
+      .filter(({ message }) => message.startsWith('CL6010 '))
+      .map(marker)
+      .sort(),
+    missingClose.toSorted(),
   )
 })
 
@@ -235,4 +349,61 @@ test('the exact authored Promise helpers can leave a real FileHandle open or ret
   const released = await returned
   assert.equal(released.fd, -1)
   await assert.rejects(released.stat(), { code: 'EBADF' })
+})
+
+test('an awaited rejection enters the local catch and preserves the original FileHandle Promise', async (context) => {
+  const { directory, file } = stage(context)
+  const { rejectAfterOpen } = await import(pathToFileURL(file))
+  const path = join(directory, 'rejection-data.txt')
+  writeFileSync(path, 'still owned')
+
+  let caught = 0
+  const catchAwaited = async (pending) => {
+    try {
+      return await rejectAfterOpen(pending)
+    } catch (reason) {
+      assert.equal(reason, 'reject after open')
+      caught += 1
+      return 'handled'
+    }
+  }
+  const catchBareReturn = async (pending) => {
+    try {
+      return rejectAfterOpen(pending)
+    } catch {
+      caught += 1
+      return 'caught fallback'
+    }
+  }
+
+  const awaited = open(path, 'r')
+  try {
+    assert.equal(await catchAwaited(awaited), 'handled')
+    const recovered = await awaited
+    assert.equal(await recovered.readFile('utf8'), 'still owned')
+  } finally {
+    await (await awaited).close()
+  }
+  await assert.rejects((await awaited).stat(), { code: 'EBADF' })
+
+  const bare = open(path, 'r')
+  try {
+    await assert.rejects(catchBareReturn(bare), (reason) => reason === 'reject after open')
+    assert.equal(caught, 1)
+    assert.equal(await (await bare).readFile('utf8'), 'still owned')
+  } finally {
+    await (await bare).close()
+  }
+  await assert.rejects((await bare).stat(), { code: 'EBADF' })
+
+  const optional = open(path, 'r')
+  const absent = undefined
+  try {
+    absent?.(await catchAwaited(optional))
+    assert.equal(caught, 1)
+    assert.equal(await (await optional).readFile('utf8'), 'still owned')
+  } finally {
+    await (await optional).close()
+  }
+  await assert.rejects((await optional).stat(), { code: 'EBADF' })
 })

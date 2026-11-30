@@ -46,13 +46,16 @@ export function simpleCatchBinding(clause: ts.CatchClause): ts.Identifier | null
 
 export type PrefixUse = 'expression' | 'return' | 'throw'
 
+export type PrefixThrow = { readonly kind: 'throw'; readonly origin: ts.ThrowStatement }
+
+type PrefixObservation<Observed> = { readonly kind: 'observed'; readonly evidence: Observed }
 export type PrefixEvaluation<Observed, Saved> =
-  | { readonly kind: 'normal'; readonly saved?: Saved }
-  | { readonly kind: 'observed'; readonly evidence: Observed }
-type PrefixBinding<Observed> = boolean | { readonly evidence: Observed }
+  { readonly kind: 'normal'; readonly saved?: Saved } | PrefixObservation<Observed> | PrefixThrow
+type PrefixBinding<Observed> = boolean | PrefixObservation<Observed> | PrefixThrow
 
 type PrefixExit<Observed, Saved> =
-  | { readonly exit: 'continue' | 'open' | 'throw'; readonly at: ts.Node }
+  | { readonly exit: 'continue' | 'open'; readonly at: ts.Node }
+  | { readonly exit: 'throw'; readonly at: ts.Node; readonly origin: ts.ThrowStatement }
   | { readonly exit: 'observed'; readonly evidence: Observed }
   | { readonly exit: 'return'; readonly at: ts.Node; readonly saved?: Saved }
 
@@ -60,14 +63,14 @@ type PrefixExit<Observed, Saved> =
  * Walk one checked prefix of the authored body. A saved return is pending
  * until all enclosing finalizers finish. An exact observation and an open
  * prefix both stop this query. The client supplies expression and binding
- * semantics and can only admit normal evaluation or an established observation.
+ * semantics, including witnessed throws that are eligible for a catch.
  */
 export function checkedCompletionPrefix<Observed, Saved>(
   input: ts.Expression | readonly ts.Statement[],
   boundary: ts.Node,
   semantics: {
     evaluate: (input: ts.Expression, use: PrefixUse) => PrefixEvaluation<Observed, Saved> | undefined
-    bind: (declaration: ts.VariableDeclaration, input: ts.Expression) => boolean
+    bind: (declaration: ts.VariableDeclaration, input: ts.Expression) => PrefixBinding<Observed>
     bindAwait?: (
       declaration: ts.VariableDeclaration,
       input: ts.AwaitExpression,
@@ -82,6 +85,7 @@ export function checkedCompletionPrefix<Observed, Saved>(
     if (!result) return { exit: 'open', at, state: undefined }
     if (result.kind === 'observed')
       return { exit: 'observed', evidence: result.evidence, state: undefined }
+    if (result.kind === 'throw') return { exit: 'throw', at, origin: result.origin, state: undefined }
     if (use === 'return') {
       return {
         exit: 'return',
@@ -90,7 +94,9 @@ export function checkedCompletionPrefix<Observed, Saved>(
         state: undefined,
       }
     }
-    return { exit: use === 'throw' ? 'throw' : 'continue', at, state: undefined }
+    if (use === 'throw' && ts.isThrowStatement(at))
+      return { exit: 'throw', at, origin: at, state: undefined }
+    return { exit: 'continue', at, state: undefined }
   }
 
   function sequence(statements: readonly ts.Statement[], at: ts.Node, depth: number): Path {
@@ -141,18 +147,20 @@ export function checkedCompletionPrefix<Observed, Saved>(
       for (const declaration of statement.declarationList.declarations) {
         if (--remaining < 0 || !declaration.initializer) return open
         const input = unwrap(declaration.initializer)
-        if (ts.isAwaitExpression(input)) {
-          if (semantics.bindAwait) {
-            const result = semantics.bindAwait(declaration, input)
-            if (typeof result === 'object')
-              return { exit: 'observed', evidence: result.evidence, state: undefined }
-            if (!result) return open
-            continue
-          }
+        const awaited = ts.isAwaitExpression(input)
+        if (awaited && !semantics.bindAwait) {
           const result = evaluate(input, 'expression', declaration)
-          return result.exit === 'observed' ? result : open
+          return result.exit === 'observed' || result.exit === 'throw' ? result : open
         }
-        if (!semantics.bind(declaration, input)) return open
+        const result =
+          awaited && semantics.bindAwait
+            ? semantics.bindAwait(declaration, input)
+            : semantics.bind(declaration, input)
+        if (!result) return open
+        if (result === true) continue
+        if (result.kind === 'throw')
+          return { exit: 'throw', at: declaration, origin: result.origin, state: undefined }
+        return { exit: 'observed', evidence: result.evidence, state: undefined }
       }
       return normal
     }

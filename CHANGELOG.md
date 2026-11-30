@@ -17,6 +17,8 @@
 - Track whether a joined file-opening Promise delivers the exact handle to its caller. Report
   a supported path that drops the handle through `CL6010` and reuse the existing close
   check when the caller receives it.
+- Follow a checked helper's rejection through an explicit `await` into the caller's `catch`.
+  Apply the finalizer before deciding whether a returned Promise is adopted.
 - Compose direct activation effect bounds across branches and helper calls. Assembly `bounds`
   uses charged activation effects, and `programBound` still describes structural projection.
 - Track ordered continuations through inspectable helpers and report evidenced repeat calls.
