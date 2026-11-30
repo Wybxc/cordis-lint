@@ -206,6 +206,41 @@ node evaluation/jelly-lifecycle/timer-compare.mjs \
   --candidate-output /tmp/jelly-cordis-notebook-timer-candidates.json
 ```
 
+## Native resource handoff
+
+The unchanged Notebook opens SQLite in a startup driver. If preparation fails
+before the lease is returned, the driver passes the exact lease to the same
+release function it gives the runtime. The Agent Harness uses a FileHandle
+factory with an awaited close. Both drivers must protect resources after
+successful allocation and before the runtime can take ownership.
+
+On the Notebook, raw Jelly finds two of four authored callable addresses.
+The startup callback address is recorded as an external use candidate.
+The direct compensation is the only role raw Jelly covers. The Cordis model
+adds the owning startup and acquire edges, and binds the private release to
+the exact lease flowing out of the acquire callback. Refinement checks all
+four roles under the stated source contracts. Six substitutions and removals
+each produce Unknown. Native constructor and close identity come from the
+source contract.
+
+The runtime probe separately tests a successful transfer, a synchronous setup
+throw, and an awaited setup rejection using SQLite and loopback HTTP. The
+exceptional variants have the same startup refusal receipts. The protected
+driver closes the original connection. The omitted compensation and the
+compensation of a new connection to the same database each leave the original
+connection usable. The report also includes the existing Agent FileHandle
+probe. The static data and the independent physical observations are available
+as separate fields.
+
+```sh
+pnpm build
+node evaluation/jelly-lifecycle/resource-handoff-compare.mjs \
+  --jelly /absolute/path/to/jelly --output /tmp/jelly-cordis-notebook-resource-handoff.json \
+  --candidate-output /tmp/jelly-cordis-notebook-resource-handoff-candidates.json
+node verification/conformance/native-resource-handoff-evidence.mjs
+opam exec -- node verification/conformance/native-resource-handoff-parity.mjs
+```
+
 ## Audit source call coverage
 
 ```sh

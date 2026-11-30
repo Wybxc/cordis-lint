@@ -15,6 +15,8 @@ import { immutableDeclaration, staticMember, valueSymbol } from './lifecycle-val
 import { ordinaryParameters } from './native-file-release.js'
 import { NativeProvenance, precedingConst } from './native-provenance.js'
 
+import { blockIn, ownDriver, propertyName, sameRelease } from './resource-driver-source.js'
+
 type StartupRelation = 'startup-task' | 'startup-acquire' | 'startup-release' | 'startup-provision'
 type StartupDemand = JellyCoverageDemand & { readonly relation: StartupRelation }
 
@@ -47,10 +49,6 @@ export type StartupRefinement = {
 
 type Syntax = ReturnType<typeof effectDeclarations>
 
-function propertyName(name: ts.PropertyName | undefined): string | undefined {
-  if (name && (ts.isIdentifier(name) || ts.isStringLiteralLike(name))) return name.text
-}
-
 /** Own data descriptors make both the driver and the lease shape independent of prototype lookup. */
 function dataRecord(input: ts.Expression | undefined): ReadonlyMap<string, ts.Expression> | undefined {
   const record = input && unwrap(input)
@@ -65,98 +63,6 @@ function dataRecord(input: ts.Expression | undefined): ReadonlyMap<string, ts.Ex
     } else return
   }
   return fields
-}
-
-function blockIn(node: ts.Node, body: ts.Block): boolean {
-  for (let current: ts.Node | undefined = node; current; current = current.parent) {
-    if (current === body) return true
-    if (ts.isFunctionLike(current) || ts.isClassLike(current)) return false
-  }
-  return false
-}
-
-function ownedCallable(
-  input: ts.Expression,
-  region: ts.Block,
-  provenance: NativeProvenance,
-): Callback | undefined {
-  const value = unwrap(input)
-  if (ts.isArrowFunction(value) || ts.isFunctionExpression(value)) return value
-  if (!ts.isIdentifier(value)) return
-  const binding = valueSymbol(value, provenance)
-  const declaration = binding?.valueDeclaration
-  if (
-    !binding ||
-    binding.declarations?.length !== 1 ||
-    !declaration ||
-    !bindingsAreStable(region, new Set([binding]), provenance)
-  )
-    return
-  if (ts.isFunctionDeclaration(declaration) && declaration.parent === region && declaration.body) {
-    return declaration
-  }
-  if (!immutableDeclaration(declaration) || !blockIn(declaration, region)) return
-  const defined = precedingConst(declaration, value)?.initializer
-  const callable = defined && unwrap(defined)
-  if (callable && (ts.isArrowFunction(callable) || ts.isFunctionExpression(callable))) return callable
-}
-
-function ownDriver(
-  input: ts.Expression,
-  activation: ts.Block,
-  startup: ts.Block,
-  provenance: NativeProvenance,
-): { readonly acquire: Callback; readonly release: Callback } | undefined {
-  const object = unwrap(input)
-  if (!ts.isObjectLiteralExpression(object) || object.properties.length !== 2) return
-  const pair = new Map<string, Callback>()
-  for (const member of object.properties) {
-    const name = propertyName(member.name)
-    if ((name !== 'acquire' && name !== 'release') || pair.has(name)) return
-    const expression = ts.isPropertyAssignment(member)
-      ? member.initializer
-      : ts.isShorthandPropertyAssignment(member) && !member.objectAssignmentInitializer
-        ? member.name
-        : undefined
-    const callback = ts.isMethodDeclaration(member)
-      ? member
-      : expression &&
-        (ownedCallable(expression, startup, provenance) ??
-          ownedCallable(expression, activation, provenance))
-    if (
-      !callback?.body ||
-      ('asteriskToken' in callback && callback.asteriskToken) ||
-      (name === 'acquire' &&
-        (callback.parameters.length > 1 || !ordinaryParameters(callback.parameters))) ||
-      (name === 'release' &&
-        (callback.parameters.length !== 1 ||
-          callback.parameters[0].dotDotDotToken ||
-          callback.parameters[0].initializer ||
-          callback.parameters[0].name.getText() === 'this'))
-    )
-      return
-    pair.set(name, callback)
-  }
-  const acquire = pair.get('acquire')
-  const release = pair.get('release')
-  if (acquire && release && acquire !== release) return { acquire, release }
-}
-
-function sameRelease(
-  candidate: ts.Expression,
-  release: Callback,
-  provenance: NativeProvenance,
-): boolean {
-  const value = unwrap(candidate)
-  if (!ts.isIdentifier(value)) return false
-  const binding = valueSymbol(value, provenance)
-  const declaration = binding?.valueDeclaration
-  return (
-    declaration === release ||
-    (immutableDeclaration(declaration) &&
-      !!declaration.initializer &&
-      unwrap(declaration.initializer) === release)
-  )
 }
 
 function cannotFallThrough(statement: ts.Statement | undefined): boolean {

@@ -260,6 +260,20 @@ regular checks and the ESLint `direct-effects` rule. Opaque initialization still
 needs separate evidence. The Jelly-backed check preserves other source
 obligations, including Unknowns about effects unrelated to the handoff.
 
+A direct SQLite startup driver can also receive a resource-handoff verdict.
+The source check follows the connection into a fresh lease and verifies that
+the exceptional path calls the same release function on that lease before
+throwing. When Jelly is selected, the check requires the owning startup,
+acquire, private release, and compensation routes, even without `--startups`.
+CL6018 identifies missing candidate coverage. CL6017 reports a source
+witness that throws after allocation without compensating or transferring.
+Cases outside the supported source profile stay Unknown.
+
+Both resource profiles are conditional on successful allocation and their
+native contracts. A reported compensation route identifies the exact
+resource and its close call. Actual release depends on the host call
+succeeding. [Compare the SQLite and FileHandle experiments](../../evaluation/jelly-lifecycle/README.md#native-resource-handoff)
+
 Add `--publications` to `candidates` or a Jelly-backed `check --effects` to
 select publication leases. The audit checks the derivation builder, lease
 callback, and authored member calls against the same freshly returned operation

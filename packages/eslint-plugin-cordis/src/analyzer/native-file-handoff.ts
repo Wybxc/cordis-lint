@@ -1,12 +1,7 @@
 import ts from 'typescript'
 import type { Callback } from './effects-fragment.js'
 import { unwrap } from './effects-reachability.js'
-import {
-  immutableDeclaration,
-  runtimeClassBase,
-  staticMember,
-  valueSymbol,
-} from './lifecycle-value-flow.js'
+import { runtimeClassBase, staticMember, valueSymbol } from './lifecycle-value-flow.js'
 import type { NativeProvenance } from './native-provenance.js'
 import {
   inlineResourceDriver,
@@ -14,6 +9,15 @@ import {
   ordinaryParameters,
   returnValue,
 } from './native-file-release.js'
+
+import {
+  exactResourceClose,
+  literalThrow,
+  resourceAllocationAt,
+  type NativeResourceContract,
+} from './resource-handoff-source.js'
+
+const fileInverse = { inverse: 'joined', isClose: inFileHandle } as const
 
 type HandoffOrigin = {
   readonly acquisition: ts.CallExpression
@@ -53,22 +57,6 @@ function underlyingCall(input: ts.Expression | undefined): ts.CallExpression | u
     !call.arguments.some(ts.isSpreadElement)
   )
     return call
-}
-
-function awaitClose(
-  statement: ts.Statement | undefined,
-  sameFile: (expression: ts.Expression) => boolean,
-  provenance: NativeProvenance,
-): ts.CallExpression | undefined {
-  if (!statement || !ts.isExpressionStatement(statement)) return
-  const awaited = unwrap(statement.expression)
-  if (!ts.isAwaitExpression(awaited)) return
-  const call = underlyingCall(awaited)
-  if (!call || call.arguments.length) return
-  const receiver = staticMember(unwrap(call.expression))
-  if (receiver?.key === 'close' && sameFile(receiver.base) && inFileHandle(call, provenance)) {
-    return call
-  }
 }
 
 function catchBinding(clause: ts.CatchClause | undefined): ts.Identifier | undefined {
@@ -181,7 +169,7 @@ function tryCompensation(
   )
     return
   if (cleanup.tryBlock.statements.length === 1) {
-    return awaitClose(cleanup.tryBlock.statements[0], sameFile, provenance)
+    return exactResourceClose(cleanup.tryBlock.statements[0], sameFile, fileInverse, provenance)
   }
 }
 
@@ -217,7 +205,7 @@ function returnedLease(
     if (name === releaseMember) {
       if (method.parameters.length || !ts.isBlock(method.body)) return
       const [closing, ...after] = method.body.statements
-      const close = awaitClose(closing, sameFile, provenance)
+      const close = exactResourceClose(closing, sameFile, fileInverse, provenance)
       if (!close || !after.every((item) => isolatedFile(item, file, provenance, false))) return
       release = { close, entry: method }
     } else if (!isolatedFile(method.body, file, provenance, true)) return
@@ -267,18 +255,18 @@ export function protectedFileHandoff(
   )
     return
   const statements = factory.body.statements
+  const contract: NativeResourceContract<ts.CallExpression> = {
+    ...fileInverse,
+    allocate(input) {
+      return ts.isAwaitExpression(input) ? syntax.nativeOpen(input.expression) : undefined
+    },
+  }
   for (const [index, statement] of statements.entries()) {
-    if (!ts.isVariableStatement(statement) || statement.declarationList.declarations.length !== 1)
-      continue
-    const [binding] = statement.declarationList.declarations
-    if (!immutableDeclaration(binding) || !ts.isIdentifier(binding.name) || !binding.initializer)
-      continue
-    const initializer = unwrap(binding.initializer)
-    if (!ts.isAwaitExpression(initializer)) continue
-    const acquisition = syntax.nativeOpen(initializer.expression)
-    if (!acquisition) continue
+    const allocation = resourceAllocationAt(statement, contract)
+    if (!allocation) continue
+    const { name, acquisition } = allocation
     const origin = { acquisition, acquireCall, releaseCall, factory }
-    const file = valueSymbol(binding.name, provenance)
+    const file = valueSymbol(name, provenance)
     if (
       !file ||
       !statements.slice(0, index).every((node) => isolatedFile(node, file, provenance, false))
@@ -286,19 +274,8 @@ export function protectedFileHandoff(
       return { ...origin, disposition: 'unresolved', boundary: statement }
     }
     const [setup, transfer] = statements.slice(index + 1)
-    // A top-level literal throw immediately after open cannot hand off or close the new handle.
-    if (setup && ts.isThrowStatement(setup)) {
-      const thrown = unwrap(setup.expression)
-      if (
-        ts.isStringLiteralLike(thrown) ||
-        ts.isNumericLiteral(thrown) ||
-        ts.isBigIntLiteral(thrown) ||
-        thrown.kind === ts.SyntaxKind.TrueKeyword ||
-        thrown.kind === ts.SyntaxKind.FalseKeyword ||
-        thrown.kind === ts.SyntaxKind.NullKeyword
-      ) {
-        return { ...origin, disposition: 'abandoned-before-transfer', boundary: setup }
-      }
+    if (literalThrow(setup)) {
+      return { ...origin, disposition: 'abandoned-before-transfer', boundary: setup }
     }
     if (
       !setup ||

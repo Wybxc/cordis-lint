@@ -34,6 +34,8 @@ const sourceCodes = {
   EFFECTS_JELLY_REACTION_COVERAGE: 'CL6014',
   EFFECTS_JELLY_STARTUP_COVERAGE: 'CL6015',
   EFFECTS_JELLY_TIMER_COVERAGE: 'CL6016',
+  EFFECTS_NATIVE_RESOURCE_HANDOFF: 'CL6017',
+  EFFECTS_JELLY_RESOURCE_HANDOFF: 'CL6018',
 } as const
 
 export const sourceDiagnosticCatalog: Readonly<Record<string, { title: string; description: string }>> =
@@ -178,6 +180,16 @@ export const sourceDiagnosticCatalog: Readonly<Record<string, { title: string; d
       title: 'Incomplete Jelly coverage for a managed timer',
       description:
         'Establish the exact timer callback and the provider routes reached through its admitted scope.',
+    },
+    CL6017: {
+      title: 'Driver abandons a native resource before transfer',
+      description:
+        'Ensure a failure after successful allocation either joins release of that resource or transfers a complete lease.',
+    },
+    CL6018: {
+      title: 'Incomplete Jelly coverage for a native resource handoff',
+      description:
+        'Establish the exact owning startup, the paired driver and lease, and the exceptional compensation call.',
     },
   }
 
@@ -366,6 +378,30 @@ type NativeFileHandoffEvidence = {
     }
 )
 
+type NativeResourceHandoffEvidence = {
+  readonly kind: 'native-resource-handoff'
+  readonly contract: 'node-sqlite-database-sync'
+  readonly acquisition: AnalysisLocation
+  readonly acquireEntry: AnalysisLocation
+  readonly releaseEntry: AnalysisLocation
+  readonly scopeCall: AnalysisLocation
+  readonly boundary: AnalysisLocation
+  readonly assumptions: readonly [
+    'standard-node-sqlite-intrinsics',
+    'standard-js-intrinsics',
+    'non-thenable-fresh-lease-record',
+  ]
+} & (
+  | {
+      readonly disposition: 'protected-transfer'
+      readonly lease: AnalysisLocation
+      readonly compensation: AnalysisLocation
+      readonly transfer: AnalysisLocation
+      readonly release: AnalysisLocation
+    }
+  | { readonly disposition: 'abandoned-before-transfer' | 'unresolved' }
+)
+
 type ManagedStagedRollbackEvidence = {
   readonly kind: 'managed-staged-rollback'
   readonly activation: AnalysisLocation
@@ -493,6 +529,7 @@ export interface DirectEffectObligation extends AnalysisLocation {
     | 'async-work-ownership'
     | 'native-file-release'
     | 'native-file-handoff'
+    | 'native-resource-handoff'
     | 'staged-rollback'
   readonly verdict: 'verified' | 'refuted' | 'unknown'
   readonly conditionalOn?:
@@ -500,6 +537,7 @@ export interface DirectEffectObligation extends AnalysisLocation {
     | 'activation-driver-failure'
     | 'native-file-start'
     | 'native-file-opened'
+    | 'native-resource-opened'
     | 'managed-file-admitted'
   readonly jellyCoverage?:
     | {
@@ -521,6 +559,10 @@ export interface DirectEffectObligation extends AnalysisLocation {
           | 'derivation-build'
           | 'publication-scope'
           | 'publication-operation'
+          | 'startup-task'
+          | 'startup-acquire'
+          | 'startup-release'
+          | 'compensation'
       }
   readonly evidence:
     | DirectEffectEvidence
@@ -528,6 +570,7 @@ export interface DirectEffectObligation extends AnalysisLocation {
     | NativeFileWorkEvidence
     | NativeFileReleaseEvidence
     | NativeFileHandoffEvidence
+    | NativeResourceHandoffEvidence
     | ManagedStagedRollbackEvidence
     | HostContractEvidence
 }
@@ -765,6 +808,27 @@ function freezeObligation(item: AnalysisObligation): AnalysisObligation {
           site: Object.freeze(evidence.site),
           boundary: Object.freeze(evidence.boundary),
           helpers: Object.freeze(evidence.helpers.map((site) => Object.freeze(site))),
+        }),
+      })
+    }
+    if (evidence.kind === 'native-resource-handoff') {
+      return Object.freeze({
+        ...item,
+        ...(item.jellyCoverage && { jellyCoverage: Object.freeze(item.jellyCoverage) }),
+        evidence: Object.freeze({
+          ...evidence,
+          acquisition: Object.freeze(evidence.acquisition),
+          acquireEntry: Object.freeze(evidence.acquireEntry),
+          releaseEntry: Object.freeze(evidence.releaseEntry),
+          scopeCall: Object.freeze(evidence.scopeCall),
+          boundary: Object.freeze(evidence.boundary),
+          assumptions: Object.freeze(evidence.assumptions),
+          ...(evidence.disposition === 'protected-transfer' && {
+            lease: Object.freeze(evidence.lease),
+            compensation: Object.freeze(evidence.compensation),
+            transfer: Object.freeze(evidence.transfer),
+            release: Object.freeze(evidence.release),
+          }),
         }),
       })
     }

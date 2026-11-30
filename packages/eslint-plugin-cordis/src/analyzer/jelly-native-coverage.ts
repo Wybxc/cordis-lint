@@ -11,6 +11,7 @@ import {
   type JellyCoverageDemand,
 } from './jelly-coverage.js'
 import type { JellyResourcePair, JellySourceSpan } from './jelly-engine.js'
+import { callable, locate } from './jelly-source-location.js'
 import { inlineResourceDriver } from './native-file-release.js'
 import type { AnalysisLocation, AnalysisReport, DirectEffectObligation } from './report.js'
 
@@ -89,33 +90,6 @@ export function refineNativeHandoffs(
       : { source, slots, verdict: 'verified' }
   })
 }
-
-/** Match the source analyzer's exact occurrence to the authored syntax node. */
-function locate<T extends ts.Node>(
-  sources: ReadonlyMap<string, ts.SourceFile>,
-  location: AnalysisLocation,
-  match: (node: ts.Node) => node is T,
-): T | undefined {
-  const { file, line, column, endLine, endColumn } = location
-  if (!file || !line || !column || !endLine || !endColumn) return
-  const source = sources.get(realpathSync(file))
-  if (!source) return
-  const start = source.getPositionOfLineAndCharacter(line - 1, column - 1)
-  const end = source.getPositionOfLineAndCharacter(endLine - 1, endColumn - 1)
-  function visit(node: ts.Node): T | undefined {
-    const at = node.getStart(source)
-    if (at > start || node.end < end) return
-    if (at === start && node.end === end && match(node)) return node
-    return ts.forEachChild(node, visit)
-  }
-  return visit(source)
-}
-
-const callable = (node: ts.Node): node is ts.FunctionLikeDeclaration =>
-  ts.isFunctionDeclaration(node) ||
-  ts.isFunctionExpression(node) ||
-  ts.isArrowFunction(node) ||
-  ts.isMethodDeclaration(node)
 
 /** Collect independent source demands and exact private lease allocation anchors. */
 export function inspectNativeHandoffCoverage(

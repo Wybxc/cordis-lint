@@ -26,6 +26,7 @@ import {
   type SourceOccurrence,
   type StructuralWordReceipt,
 } from './report.js'
+import { sqliteStartupHandoff } from './sqlite-handoff.js'
 
 type Phase = DirectEffectObligation['phase']
 type Check = DirectEffectObligation['check']
@@ -2469,6 +2470,72 @@ function inspectComponent(
         }
       }
       if (name === 'acquire') {
+        if (
+          phase === 'startup-scope' &&
+          activation &&
+          parameter &&
+          officialMethod(node, provenance, 'StartupScope') === 'acquire' &&
+          methodFromParameter(node.expression, 'acquire', parameter, provenance)
+        ) {
+          const handoff = sqliteStartupHandoff(node, activation, callback, provenance)
+          if (handoff) {
+            const { disposition } = handoff
+            const location = range(
+              disposition === 'abandoned-before-transfer' ? handoff.boundary : node,
+            )
+            const verdict =
+              disposition === 'protected-transfer'
+                ? 'verified'
+                : disposition === 'abandoned-before-transfer'
+                  ? 'refuted'
+                  : 'unknown'
+            obligations.push({
+              ...location,
+              kind: 'direct-effects',
+              phase,
+              check: 'native-resource-handoff',
+              verdict,
+              ...(verdict !== 'unknown' && { conditionalOn: 'native-resource-opened' }),
+              evidence: {
+                kind: 'native-resource-handoff',
+                contract: 'node-sqlite-database-sync',
+                assumptions: [
+                  'standard-node-sqlite-intrinsics',
+                  'standard-js-intrinsics',
+                  'non-thenable-fresh-lease-record',
+                ],
+                acquisition: range(handoff.acquisition),
+                acquireEntry: range(handoff.acquireEntry),
+                releaseEntry: range(handoff.releaseEntry),
+                scopeCall: range(node),
+                boundary: range(handoff.boundary),
+                ...(handoff.disposition === 'protected-transfer'
+                  ? {
+                      disposition: handoff.disposition,
+                      lease: range(handoff.lease),
+                      compensation: range(handoff.compensation),
+                      transfer: range(handoff.transfer),
+                      release: range(handoff.release),
+                    }
+                  : { disposition: handoff.disposition }),
+              },
+            })
+            if (verdict === 'refuted') {
+              diagnostics.push(
+                sourceIssue(
+                  {
+                    code: 'EFFECTS_NATIVE_RESOURCE_HANDOFF',
+                    path: [],
+                    message:
+                      'After a successful SQLite allocation, this path throws before releasing or transferring the acquired connection.',
+                  },
+                  'refusal',
+                  location,
+                ),
+              )
+            }
+          }
+        }
         const index =
           phase === 'activation' || phase === 'startup-scope' || phase === 'derivation-scope' ? 0 : 1
         for (const method of methodsOf(node.arguments[index], provenance)) {

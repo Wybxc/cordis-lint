@@ -125,6 +125,16 @@ the handoff uncertified. Source evidence is consumed separately from the
 runtime ledger and physical completion observations.
 [Exact Agent Harness file handoff](../../verification/conformance/agent-file-lifetime.mjs)
 
+The resource-handoff checker also handles a direct startup driver that
+allocates SQLite synchronously. Its allocation and close contract shares
+the source checks for resource identity and inverse completion with the
+FileHandle profile. The record-lease checker resolves the resource field
+through the acquire return and the paired release parameter. It checks
+which path compensates before transfer and which passes the lease to the
+runtime. Jelly supplies candidate addresses for these routes. The source
+check derives the required coverage independently.
+[SQLite and FileHandle comparison](../../evaluation/jelly-lifecycle/README.md#native-resource-handoff)
+
 For a direct activation, the analyzer also joins the ordered structural words of normally
 returning paths. Two branches can share one word even when they call the API at different
 locations. They must preserve the same constructor occurrences and effect order. The

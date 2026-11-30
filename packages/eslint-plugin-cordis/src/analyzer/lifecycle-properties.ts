@@ -223,6 +223,13 @@ export const lifecyclePropertyCatalog = Object.freeze({
     'invocation',
     'resource-lease',
   ),
+  'native-resource-handoff': property(
+    'theorem-certification',
+    'One native resource allocation and the two ownership paths of its managed driver',
+    'Covered exceptional paths release the same resource before ownership transfer. A successful acquisition returns the exact lease to its paired inverse.',
+    'startup',
+    'resource-lease',
+  ),
   'native-file-handoff': property(
     'theorem-certification',
     'One native acquisition and the two ownership paths of its managed driver',
@@ -307,6 +314,8 @@ export interface ClassifiedLifecycleObligation {
     | 'staged-ownership-at-site'
     | 'joined-native-release-at-site'
     | 'protected-file-handoff'
+    | 'protected-resource-handoff'
+    | 'abandoned-resource-handoff-witness'
     | 'admitted-reaction-source-routes'
     | 'admitted-startup-source-routes'
     | 'admitted-timer-source-routes'
@@ -357,6 +366,10 @@ function claimOf(obligation: AnalysisObligation): ClassifiedLifecycleObligation[
       return 'admitted-startup-source-routes'
     case 'managed-staged-rollback':
       return 'staged-ownership-at-site'
+    case 'native-resource-handoff':
+      return obligation.evidence.disposition === 'abandoned-before-transfer'
+        ? 'abandoned-resource-handoff-witness'
+        : 'protected-resource-handoff'
     case 'native-file-handoff':
       return obligation.evidence.disposition === 'abandoned-before-transfer'
         ? 'abandoned-file-handoff-witness'

@@ -92,6 +92,7 @@ import {
   runScopedOptionalSupersededFailureEvidence,
 } from './conformance/scoped-optional-failure-evidence.mjs'
 import { verifyDirectEffects } from './conformance/direct-effects.mjs'
+import { verifyNotebookSqliteHandoffParity } from './conformance/native-resource-handoff-parity.mjs'
 import { verifyInvocationRuntime } from './conformance/invocation.mjs'
 import { verifyManagedTimerReplay } from './conformance/managed-timer.mjs'
 import {
@@ -422,6 +423,10 @@ await withRocqReference(
     const agentFiles = await verifyAgentFileLifetime(directReplay, analyzeProject)
     console.log(
       `Agent file handoff matched ${agentFiles.targets.length} physical handles and checked ${agentFiles.commands} Rocq commands. It refused ${agentFiles.physicalProbes.length} physical substitutions and ${agentFiles.replayProbes} lifecycle mutations.`,
+    )
+    const sqliteHandoffs = verifyNotebookSqliteHandoffParity()
+    console.log(
+      `Rocq SQLite ownership handoff: ${sqliteHandoffs.attempts.length} observed attempts and ${sqliteHandoffs.controls.length} altered projections checked.`,
     )
     const structuredStartup = await runStructuredStartupEvidence(api)
     const mixedStartup = await runMixedStructuredStartupEvidence(api)

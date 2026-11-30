@@ -70,3 +70,6 @@ jobs:
       - run: >-
           node evaluation/jelly-lifecycle/timer-compare.mjs --jelly .jelly-engine
           --output /tmp/jelly-cordis-notebook-timers.json
+      - run: >-
+          node evaluation/jelly-lifecycle/resource-handoff-compare.mjs --jelly .jelly-engine
+          --output /tmp/jelly-cordis-notebook-resource-handoff.json

@@ -20,6 +20,11 @@ import {
 } from './jelly-reaction-coverage.js'
 import { reactionCallerPath } from './jelly-reaction-engine.js'
 import {
+  inspectResourceHandoffCoverage,
+  isNativeResourceHandoff,
+  refineResourceHandoffs,
+} from './jelly-resource-handoff.js'
+import {
   inspectStartupCoverage,
   refineStartups,
   type StartupRefinement,
@@ -62,6 +67,7 @@ const lifecycleChecks = new Set<DirectEffectObligation['check']>([
   'ordered-continuation',
   'native-file-release',
   'native-file-handoff',
+  'native-resource-handoff',
   'scope-lifetime',
 ])
 
@@ -106,6 +112,9 @@ export async function inspectJellyProject(config: string, options: JellyProjectO
 export async function analyzeJellyEffectsProject(config: string, options: JellyProjectOptions) {
   const { parsed, program, inspection } = await inspectProject(config, options)
   const handoffs = new Map(inspection.handoffs.map((decision) => [decision.source, decision]))
+  const resourceHandoffs = new Map(
+    inspection.resourceHandoffs.map((decision) => [decision.source, decision]),
+  )
   const publications = new Map(
     inspection.publications.map((decision) => [decision.source.ownership, decision]),
   )
@@ -137,13 +146,18 @@ export async function analyzeJellyEffectsProject(config: string, options: JellyP
           return obligation
         }
         const handoff = isNativeHandoff(obligation)
+        const resource = isNativeResourceHandoff(obligation)
         const publication =
           options.publications &&
           obligation.evidence.kind === 'async-work-ownership' &&
           obligation.evidence.ownership === 'framework-publication'
-        if (!handoff && !publication) return obligation
+        if (!handoff && !publication && !resource) return obligation
         changed = true
-        const decision = handoff ? handoffs.get(obligation) : publications.get(obligation)
+        const decision = resource
+          ? resourceHandoffs.get(obligation)
+          : handoff
+            ? handoffs.get(obligation)
+            : publications.get(obligation)
         if (decision?.verdict === 'verified') {
           const jellyCoverage = {
             verdict: 'covered',
@@ -157,14 +171,19 @@ export async function analyzeJellyEffectsProject(config: string, options: JellyP
         const missing = decision?.verdict === 'unknown' ? decision.missing : 'source'
         const { conditionalOn: _condition, ...unverified } = obligation
         const location =
-          obligation.evidence.kind === 'native-file-handoff'
+          obligation.evidence.kind === 'native-file-handoff' ||
+          obligation.evidence.kind === 'native-resource-handoff'
             ? obligation.evidence.scopeCall
             : obligation
-        const subject = handoff ? 'resource handoff' : 'publication lease'
+        const subject = handoff || resource ? 'resource handoff' : 'publication lease'
         diagnostics.push(
           sourceIssue(
             {
-              code: handoff ? 'EFFECTS_JELLY_HANDOFF_COVERAGE' : 'EFFECTS_JELLY_PUBLICATION_COVERAGE',
+              code: resource
+                ? 'EFFECTS_JELLY_RESOURCE_HANDOFF'
+                : handoff
+                  ? 'EFFECTS_JELLY_HANDOFF_COVERAGE'
+                  : 'EFFECTS_JELLY_PUBLICATION_COVERAGE',
               path: [],
               message:
                 missing === 'source'
@@ -357,13 +376,30 @@ async function inspectProject(config: string, options: JellyProjectOptions) {
     }) ?? []
   const publications = options.publications ? inspectPublicationCoverage(program) : undefined
   const reactions = options.reactions ? inspectReactionCoverage(program) : undefined
-  const startups = options.startups ? inspectStartupCoverage(program) : undefined
+  const resourceObligations = [...sources.values()].flatMap((source) =>
+    analyzeEffectsSource(program, source).obligations.filter(isNativeResourceHandoff),
+  )
+  const startups =
+    options.startups || resourceObligations.some(({ verdict }) => verdict === 'verified')
+      ? inspectStartupCoverage(program)
+      : undefined
+  const resourceHandoffs = inspectResourceHandoffCoverage(
+    program,
+    startups?.demands ?? [],
+    resourceObligations,
+  )
+  const resourceSites = new Set(
+    resourceHandoffs.demands
+      .filter(({ relation }) => relation === 'startup-acquire')
+      .map(({ site }) => spanKey(site)),
+  )
   const selected = [
     ...demands,
     ...providers,
     ...(publications?.demands ?? []),
     ...(reactions?.demands ?? []),
-    ...(startups?.demands ?? []),
+    ...(options.startups ? (startups?.demands ?? []) : []),
+    ...resourceHandoffs.demands,
     ...(timers?.demands ?? []),
   ]
   const sites = [
@@ -405,6 +441,7 @@ async function inspectProject(config: string, options: JellyProjectOptions) {
     ...(startups && {
       startupFlows: startups.flows.filter(
         ({ site, entry, component, activation, drivers, provisions }) =>
+          (options.startups || drivers.some((driver) => resourceSites.has(spanKey(driver.site)))) &&
           [
             site,
             entry,
@@ -461,7 +498,8 @@ async function inspectProject(config: string, options: JellyProjectOptions) {
       handoffs: refineNativeHandoffs(handoffs, coverage),
       publications: refinePublications(publications?.publications ?? [], coverage),
       reactions: refineReactions(reactions?.reactions ?? [], coverage),
-      startups: refineStartups(startups?.startups ?? [], coverage),
+      startups: refineStartups(options.startups ? (startups?.startups ?? []) : [], coverage),
+      resourceHandoffs: refineResourceHandoffs(resourceHandoffs.handoffs, coverage),
       timers: refineTimers(timers?.timers ?? [], coverage),
     },
   }

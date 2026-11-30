@@ -304,6 +304,7 @@ export async function withRocqReference(
               'JellyHandoffDecision.v',
               'JellyPublicationDecision.v',
               'JellyStartupDecision.v',
+              'NativeResourceHandoff.v',
               'JellyTimerDecision.v',
               'ReactionReplay.v',
               'SourceScopeAuthority.v',

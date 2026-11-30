@@ -125,6 +125,11 @@ export {
   type JellyHandoffDecision,
   type NativeHandoffSource,
 } from './jelly-native-coverage.js'
+export {
+  inspectResourceHandoffCoverage,
+  refineResourceHandoffs,
+  type ResourceHandoffRefinement,
+} from './jelly-resource-handoff.js'
 export { providerCoverageEnvelope } from './jelly-provider-coverage.js'
 
 export type { JellyResourcePair, JellyResourceTransfer, JellySourceSpan } from './jelly-engine.js'

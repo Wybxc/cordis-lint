@@ -1885,3 +1885,17 @@ accepted acknowledgement for the admitted call. Connecting source roles and
 the physical registration requires independent evidence about the runtime
 instrumentation.
 [Notebook timer experiment](../evaluation/jelly-lifecycle/README.md)
+
+`NativeResourceHandoff.v` checks completion paths after a successful
+allocation. The state model carries dynamic resource, release, and ticket
+identities. A rejecting path must join the release of the selected resource.
+A resolving path must transfer that resource with its exact ticket. The
+checker treats open behavior as missing evidence and requires separate
+feasibility evidence for an abandonment witness. Successful physical closure
+uses a host release contract. The model takes path coverage and the
+interpretation of concrete events as premises. The Notebook conformance
+check projects nine observed attempts and three controls into the model.
+It combines startup settlements with separately observed SQLite connection
+identity and synchronous close. Missing transfer or close evidence produces
+Unknown in the corresponding controls.
+[SQLite and FileHandle experiment](../evaluation/jelly-lifecycle/README.md#native-resource-handoff)
