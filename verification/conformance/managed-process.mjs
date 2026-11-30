@@ -404,6 +404,16 @@ export async function runManagedInvocationProcessEvidence(api) {
     ])
     assert.ok(trace.some(({ kind, call }) => kind === 'ack' && call === failedSpawn.call))
     const probe = (event, reason) => ({ index: checkpoint, event, reason })
+    const repeatedFinishes = [
+      { index: release + 1, phase: 'before acknowledgment' },
+      { index: ack + 1, phase: 'after acknowledgment' },
+    ].flatMap(({ index, phase }) =>
+      ['released', 'leaked'].map((kind) => ({
+        index,
+        event: { kind: 'invocation', call: oldCall.call, action: { kind, ticket } },
+        reason: `finish the already released subprocess ticket as ${kind} ${phase}`,
+      })),
+    )
     return {
       trace,
       note: 'cancelled subprocess scope joins native exit before resource release and acknowledgment',
@@ -425,6 +435,7 @@ export async function runManagedInvocationProcessEvidence(api) {
           { kind: 'invocation', call: oldCall.call, action: { kind: 'released', ticket: ticket + 1 } },
           'finish a different resource ticket',
         ),
+        ...repeatedFinishes,
       ],
     }
   } finally {

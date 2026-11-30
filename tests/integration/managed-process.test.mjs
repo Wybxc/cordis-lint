@@ -3,6 +3,7 @@ import { spawnSync } from 'node:child_process'
 import { test } from 'node:test'
 import { fileURLToPath } from 'node:url'
 import * as api from 'cordis-safe'
+import { runManagedProcessSourceEvidence } from '../../verification/conformance/managed-process-source.mjs'
 import {
   runManagedDaemonEvidence,
   runManagedInvocationProcessEvidence,
@@ -55,4 +56,18 @@ test('the TypeScript process example runs a native transform and identifies its 
   assert.equal(evidence.builtInDriver.factory.file, source)
   assert.equal(evidence.builtInDriver.kind, 'node-child-process')
   assert.equal(report.diagnostics.filter(({ code }) => code === 'CL6024').length, 0)
+
+  const { scenarios, probes, acquire, factory } = runManagedProcessSourceEvidence()
+  assert.deepEqual(
+    scenarios.map(({ summary }) => summary.role),
+    ['completed', 'cancelled'],
+  )
+  assert.equal(probes.length, 5)
+  for (const [observed, claim] of [
+    [acquire, evidence.site],
+    [factory, evidence.builtInDriver.factory],
+  ]) {
+    assert.equal(claim.file, source)
+    assert.deepEqual([observed.line, observed.column], [claim.line, claim.column])
+  }
 })

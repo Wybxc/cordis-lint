@@ -100,6 +100,7 @@ import {
   runManagedDaemonEvidence,
   runManagedInvocationProcessEvidence,
 } from './conformance/managed-process.mjs'
+import { runManagedProcessSourceEvidence } from './conformance/managed-process-source.mjs'
 import { runNoteMulticastReplayEvidence } from './conformance/note-multicast.mjs'
 import { verifyInvocationRuntime } from './conformance/invocation.mjs'
 import { verifyManagedTimerReplay } from './conformance/managed-timer.mjs'
@@ -558,6 +559,7 @@ await withRocqReference(
       await runAgentProjectedMulticastReplayEvidence(),
       await runManagedDaemonEvidence(api),
       await runManagedInvocationProcessEvidence(api),
+      ...runManagedProcessSourceEvidence().scenarios,
       {
         trace: guardedSource.activation.trace,
         note: 'guarded widget activation and exact TDZ rollback',

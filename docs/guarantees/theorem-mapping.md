@@ -32,11 +32,13 @@ of arbitrary listener code.
 
 A process lease uses this same invocation ledger. While its exact release
 ticket is pending, the Rocq checker excludes local closure and outer
-acknowledgment even across unrelated steps. A direct-child integration
-test separately verifies that the PID is gone when the driver acknowledges
-release. The upstream EDSL process primitive uses its own host termination
-contract. [Invocation resource theorem](../../verification/rocq/InvocationResourceTrace.v) ·
-[Process conformance](../../verification/conformance/managed-process.mjs)
+acknowledgment even across unrelated steps. Once a result is accepted, the
+same ticket cannot be finished again or relabelled. The example's source
+conformance check joins the acquisition to the actual child and confirms
+exit and pipe closure before that ticket reports release. The Node driver
+and the upstream EDSL process primitive have separate host termination
+contracts. [Invocation resource theorem](../../verification/rocq/InvocationResourceTrace.v) ·
+[Process source conformance](../../verification/conformance/managed-process-source.mjs)
 
 [ContributionBuckets.v](../../verification/rocq/ContributionBuckets.v) relates exact
 key-bucket insertion and withdrawal to upstream `Contrib`. The built store's bucket

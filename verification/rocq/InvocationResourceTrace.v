@@ -1082,6 +1082,57 @@ Proof.
     exists view, status, true. auto.
 Qed.
 
+Lemma local_run_keeps_reported_cleanup view before word after ticket (leaked : bool) :
+  I.local_run view before word after ->
+  nth_error (I.resources before) ticket =
+    Some (if leaked then I.Leaked else I.Released) ->
+  nth_error (I.resources after) ticket =
+    Some (if leaked then I.Leaked else I.Released) /\
+  filter (uses_resource_ticket ticket) word = [].
+Proof.
+  intros Run Reported.
+  assert (History : ticket_history ticket (transferred_cleanup ticket I.BodyEnded leaked)
+      (if leaked then I.Leaked else I.Released)).
+  { destruct leaked; now exists I.BodyEnded. }
+  destruct (local_run_extends_exact_ticket_history _ _ _ _ _ _ _ Run Reported History)
+    as (phase & At & Receipt).
+  destruct leaked, phase; cbn [ticket_history transferred_cleanup app] in Receipt;
+    try discriminate;
+    destruct Receipt as (reason & Action); inversion Action; subst; auto.
+Qed.
+
+(** Completion records the driver's exact reported outcome. Other accepted
+    transitions cannot relabel it or complete the same physical ticket again. *)
+Theorem accepted_cleanup_outcome_is_final
+    before finished word later call ticket leaked view status :
+  scope_at (J.lifecycle before) call = Some (view, status) ->
+  J.next before (J.Local call (I.FinishCleanup ticket leaked)) = Some finished ->
+  J.AcceptedTrace finished word later ->
+  exists current,
+    scope_at (J.lifecycle later) call = Some (view, current) /\
+    nth_error (I.resources current) ticket = Some (if leaked then I.Leaked else I.Released) /\
+    ticket_actions call ticket word = [] /\
+    forall replacement,
+      J.next later (J.Local call (I.FinishCleanup ticket replacement)) = None.
+Proof.
+  intros At Finish Word.
+  destruct (accepted_selected_local_receipt _ _ _ _ _ _ At Finish)
+    as (completed & Completed & _ & Step).
+  assert (Reported : nth_error (I.resources completed) ticket =
+      Some (if leaked then I.Leaked else I.Released)).
+  { inversion Step; subst; eapply I.replace_at_same; eassumption. }
+  destruct (accepted_joined_word_projects_selected_invocation _ _ _ _ _ _ Word Completed)
+    as (current & Current & Run).
+  destruct (local_run_keeps_reported_cleanup _ _ _ _ _ _ Run Reported) as (Outcome & Exact).
+  exists current; split; [exact Current|]. split; [exact Outcome|]. split; [exact Exact|].
+  intros replacement.
+  destruct (J.next later (J.Local call (I.FinishCleanup ticket replacement)))
+    as [overwritten|] eqn:Replay; [|reflexivity].
+  destruct (accepted_selected_local_receipt _ _ _ _ _ _ Current Replay)
+    as (updated & _ & _ & Transition).
+  inversion Transition; subst. destruct leaked; congruence.
+Qed.
+
 End ScopedResourceTrace.
 
 Print Assumptions ScopedResourceTrace.accepted_joined_step_projects_selected_scope.
@@ -1098,3 +1149,4 @@ Print Assumptions ScopedResourceTrace.accepted_transfer_allows_compensation_for_
 Print Assumptions ScopedResourceTrace.revoked_transfer_permits_projection_receipt.
 Print Assumptions ScopedResourceTrace.accepted_post_transfer_claim_has_exact_outcome.
 Print Assumptions ScopedResourceTrace.accepted_cleanup_without_exact_finish_blocks_both_acks.
+Print Assumptions ScopedResourceTrace.accepted_cleanup_outcome_is_final.

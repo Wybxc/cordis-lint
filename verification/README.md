@@ -1232,6 +1232,9 @@ rules out a refusal for the same slot through any accepted suffix.
 immediate claim is accepted exactly when the local reason guard holds.
 An in-flight claim prevents scope close, and physical acknowledgment
 requires exactly one finish receipt with the matching terminal outcome.
+`accepted_cleanup_outcome_is_final` preserves the exact Released or Leaked
+outcome over every accepted suffix. It rules out duplicate and contradictory
+finishes for the same physical call and ticket, including after acknowledgment.
 The model can also accept a projection-labelled claim for a revoked
 scope. The observed source handler establishes why a particular claim
 used the signal or projection reason.
@@ -1259,6 +1262,19 @@ successful native close, with one exact `Leaked` outcome and no open
 descriptor. These observations exercise the theorem's application
 premises for the selected executions. They leave unrestricted
 TypeScript-to-lifecycle refinement open.
+
+The [managed process source check](conformance/managed-process-source.mjs)
+runs the packaged driver against the same [TypeScript example](../examples/managed-process/app.ts)
+that the CLI checks. The integration test matches the analyzer's acquisition
+and factory locations to the loaded source. The observer identifies the exact
+driver object, the private lease it hands to the runtime, and the native
+child and its three pipes. A normal run and a cancelled run reuse the same
+numeric call and ticket coordinates in different runtime instances. Each run
+must observe its own child exit and pipe closure before the release receipt
+and acknowledgment. The extracted checker rejects early closure, early
+acknowledgment and a mismatched ticket. The observation check also rejects
+evidence copied from the other run. These checks establish the host facts
+for the recorded executions under the Node child-process contract.
 
 The source-aware replay uses the same owned-child fact as the async ownership diagnostic.
 The authority path starts at the invocation parameter of the authenticated registration.
