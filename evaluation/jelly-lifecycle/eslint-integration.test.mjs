@@ -125,7 +125,14 @@ test(
   'pinned Jelly ESLint rejects an editor buffer without hiding its source refusal',
   pinned,
   async () => {
-    const eslint = await guarded()
+    const parserWithoutFallbackProject = {
+      ...parser,
+      parseForESLint(text, options) {
+        const input = options?.programs ? options : { ...options, project: false }
+        return parser.parseForESLint(text, input)
+      },
+    }
+    const eslint = await guarded({ parser: parserWithoutFallbackProject })
     const original = await readFile(join(root, application), 'utf8')
     const anchor = 'const lease = { connection, generation }'
     const changed = original.replace(anchor, 'throw "editor failure"\n          ' + anchor)

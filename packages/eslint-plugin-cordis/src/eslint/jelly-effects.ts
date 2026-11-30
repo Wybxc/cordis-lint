@@ -3,7 +3,11 @@ import { dirname, resolve } from 'node:path'
 import type { AST, Linter, Rule } from 'eslint'
 import ts from 'typescript'
 import { analyzeEffectsSource } from '../analyzer/effects-source.js'
-import { prepareJellyEffectsProject, type JellyProjectOptions } from '../analyzer/jelly-project.js'
+import {
+  prepareJellyEffectsProject,
+  type JellyProjectOptions,
+  type PreparedJellyEffectsProject,
+} from '../analyzer/jelly-project.js'
 import { renderDiagnostic, type AnalysisLocation, type AnalysisReport } from '../analyzer/report.js'
 
 export interface JellyEffectsConfigOptions extends JellyProjectOptions {
@@ -37,6 +41,30 @@ function physicalFile(file: string): string {
 
 function currentText(text: string, source: ts.SourceFile): boolean {
   return text === source.text || (source.text.startsWith('\ufeff') && text === source.text.slice(1))
+}
+
+function sourceOverlay(
+  project: PreparedJellyEffectsProject,
+  source: ts.SourceFile,
+  text: string,
+): ts.Program | undefined {
+  const { parsed } = project
+  const selected = physicalFile(source.fileName)
+  const host = ts.createCompilerHost(parsed.options)
+  const getSourceFile = host.getSourceFile.bind(host)
+  host.getSourceFile = (file, languageVersion, onError, createNew) =>
+    physicalFile(file) === selected
+      ? ts.createSourceFile(file, text, languageVersion, true)
+      : getSourceFile(file, languageVersion, onError, createNew)
+  const program = ts.createProgram({
+    rootNames: parsed.fileNames,
+    options: parsed.options,
+    projectReferences: parsed.projectReferences,
+    host,
+  })
+  const replacement = program.getSourceFile(source.fileName)
+  if (!replacement || !currentText(text, replacement) || !project.current()) return
+  return program
 }
 
 function putDiagnostic(
@@ -147,13 +175,19 @@ export async function createJellyEffectsConfig({
     meta: { name: 'cordis-jelly/typescript-parser', version: parser.meta?.version ?? '0.1.0' },
     parseForESLint(text: string, parserOptions?: { readonly filePath?: string }) {
       const source = parserOptions?.filePath && sources.get(physicalFile(parserOptions.filePath))
-      if (prepared && source && currentText(text, source) && prepared.current()) {
-        return parseForESLint(text, {
-          ...parserOptions,
-          project: false,
-          projectService: false,
-          programs: [prepared.program],
-        })
+      if (prepared && source && prepared.current()) {
+        // Editable buffers need their own typed Program. They cannot reuse the saved proof.
+        const program = currentText(text, source)
+          ? prepared.program
+          : sourceOverlay(prepared, source, text)
+        if (program) {
+          return parseForESLint(text, {
+            ...parserOptions,
+            project: false,
+            projectService: false,
+            programs: [program],
+          })
+        }
       }
       const parsed = parseForESLint(text, parserOptions)
       const parsedSource =
